@@ -130,6 +130,9 @@ pub struct WorkspaceRequest {
     pub new_branch: String,
     /// Existing branch to work on, local or only on the remote.
     pub branch: Option<String>,
+    /// `branch` is created from the base when it exists nowhere, instead of being refused: for a
+    /// name the master chose, shared by several repositories.
+    pub create_missing_branch: bool,
     /// Existing worktree to work in.
     pub worktree_path: Option<String>,
     /// Work in the main working tree of the repository.
@@ -194,7 +197,8 @@ fn default_base_branch(repo_root: &str) -> Result<String, WorkspaceError> {
 /// - `in_place`: the main working tree, on the branch checked out there;
 /// - `worktree_path`: that existing worktree;
 /// - `branch`: the worktree where it is already checked out, else a new worktree on it, taking the
-///   branch from the remote when it only exists there;
+///   branch from the remote when it only exists there, or creating it like a new branch when
+///   `create_missing_branch` says so;
 /// - `is_detached`: a new worktree with no branch, at the base;
 /// - nothing: the worktree where `new_branch` is already checked out, else a new worktree on it,
 ///   started from `origin/<base>` freshly fetched, from the local base when there is no remote;
@@ -309,29 +313,28 @@ pub fn prepare_workspace(request: &WorkspaceRequest) -> Result<Workspace, Worksp
             git(repo_path, &["worktree", "add", new_path, branch])?;
         } else {
             let _ = git(repo_path, &["fetch", "--quiet", "origin", branch]);
-            if !ref_exists(repo_path, &format!("refs/remotes/origin/{branch}")) {
+            if ref_exists(repo_path, &format!("refs/remotes/origin/{branch}")) {
+                let remote = format!("origin/{branch}");
+                git(
+                    repo_path,
+                    &["worktree", "add", "--track", "-b", branch, new_path, &remote],
+                )?;
+            } else if request.create_missing_branch {
+                // Never tracking the base: a push without a refspec would otherwise land on origin/<base>.
+                let start_point = start_point(repo_path, &base_branch);
+                git(
+                    repo_path,
+                    &["worktree", "add", "--no-track", "-b", branch, new_path, &start_point],
+                )?;
+            } else {
                 return Err(WorkspaceError::BranchNotFound { branch: branch.clone() });
             }
-            let remote = format!("origin/{branch}");
-            git(
-                repo_path,
-                &["worktree", "add", "--track", "-b", branch, new_path, &remote],
-            )?;
             mark_created(repo_path, branch);
         }
         return Ok(created(branch));
     }
 
-    // The base deduced from the main folder is fetched like a named one: a local branch nobody
-    // pulls would start the work far behind origin. Offline, what origin held at the last fetch is
-    // still closer to it. A fetch that succeeds proves nothing: a bare clone keeps no
-    // remote-tracking branch.
-    let _ = git(repo_path, &["fetch", "--quiet", "origin", &base_branch]);
-    let start_point = if ref_exists(repo_path, &format!("refs/remotes/origin/{base_branch}")) {
-        format!("origin/{base_branch}")
-    } else {
-        base_branch.clone()
-    };
+    let start_point = start_point(repo_path, &base_branch);
     if request.is_detached {
         git(repo_path, &["worktree", "add", "--detach", new_path, &start_point])?;
         return Ok(created(""));
@@ -358,6 +361,19 @@ pub fn prepare_workspace(request: &WorkspaceRequest) -> Result<Workspace, Worksp
         mark_created(repo_path, &request.new_branch);
     }
     Ok(created(&request.new_branch))
+}
+
+/// Where a new branch starts: its base freshly fetched from origin. The base deduced from the main
+/// folder is fetched like a named one: a local branch nobody pulls would start the work far behind
+/// origin. Offline, what origin held at the last fetch is still closer to it. A fetch that succeeds
+/// proves nothing: a bare clone keeps no remote-tracking branch.
+fn start_point(repo_path: &str, base_branch: &str) -> String {
+    let _ = git(repo_path, &["fetch", "--quiet", "origin", base_branch]);
+    if ref_exists(repo_path, &format!("refs/remotes/origin/{base_branch}")) {
+        format!("origin/{base_branch}")
+    } else {
+        base_branch.to_owned()
+    }
 }
 
 /// Removes a worktree created by `prepare_workspace` and no longer used, with its branch when
@@ -721,6 +737,45 @@ mod tests {
         })
         .expect_err("refusal");
         assert_eq!(error, WorkspaceError::BranchNotFound { branch: "ghost".into() });
+    }
+
+    #[test]
+    fn creates_a_missing_branch_from_the_base_freshly_fetched_when_asked() {
+        let (_dir, root, ahead) = repository_with_origin();
+        let workspace = prepare_workspace(&WorkspaceRequest {
+            branch: Some("feat/shared-name".into()),
+            create_missing_branch: true,
+            base_branch: Some("main".into()),
+            ..request(&root, "wt")
+        })
+        .expect("workspace");
+        assert_eq!(
+            (
+                workspace.branch.as_str(),
+                workspace.base_branch.as_str(),
+                workspace.is_created
+            ),
+            ("feat/shared-name", "main", true)
+        );
+        assert_eq!(head_commit(&workspace.path), Some(ahead));
+        assert!(git(&workspace.path, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_err());
+
+        // A branch that exists is still taken as it is, not started again from the base.
+        let (_dir, root, _) = repository_with_origin();
+        let workspace = prepare_workspace(&WorkspaceRequest {
+            branch: Some("fix/remote-only".into()),
+            create_missing_branch: true,
+            base_branch: Some("main".into()),
+            ..request(&root, "wt")
+        })
+        .expect("workspace");
+        assert_eq!(
+            run(
+                Path::new(&workspace.path),
+                &["rev-parse", "--abbrev-ref", "@{upstream}"]
+            ),
+            "origin/fix/remote-only"
+        );
     }
 
     #[test]
