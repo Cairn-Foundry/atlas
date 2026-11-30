@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Atlas (Beta)",
+  "identifier": "com.bonneton-dev.cairn-foundry.atlas.beta",
+  "mainBinaryName": "atlas-beta",
+  "bundle": {
+    "icon": [
+      "icons-beta/icon.png",
+      "icons-beta/32x32.png",
+      "icons-beta/128x128.png",
+      "icons-beta/128x128@2x.png",
+      "icons-beta/icon.icns",
+      "icons-beta/icon.ico"
+    ],
+    "externalBin": [
+      "binaries/atlas-beta-daemon"
+    ]
+  }
+}
