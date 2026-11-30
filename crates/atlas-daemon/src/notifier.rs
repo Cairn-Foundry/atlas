@@ -86,7 +86,7 @@ impl Notifier for OsNotifier {
         // On a thread of its own: a slow delivery would hold the factory back at every warning.
         std::thread::spawn(move || {
             if let Err(error) = notify_rust::Notification::new()
-                .appname("Atlas")
+                .appname(atlas_link::CHANNEL.app_name())
                 .summary(&title)
                 .body(&body)
                 .show()

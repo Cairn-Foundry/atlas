@@ -678,7 +678,7 @@ impl AgentService {
 
     fn notify_master_of(&self, text: &str, agent_id: Option<&str>, extras: MessageExtras) -> Result<ChatMessage> {
         let message = self.post_message(text, agent_id, extras)?;
-        self.0.deps.notifier.notify("Atlas", text);
+        self.0.deps.notifier.notify(atlas_link::CHANNEL.app_name(), text);
         Ok(message)
     }
 }

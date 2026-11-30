@@ -11,8 +11,64 @@ use std::time::Duration;
 
 use atlas_i18n::tr;
 
+/// The release channel a build belongs to. Each has an application of its own, installed and running
+/// next to the other, so nothing of what it writes or listens on is shared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Stable,
+    Beta,
+}
+
+impl Channel {
+    /// The channel `ATLAS_CHANNEL` named at build time. Any other value panics, which stops the
+    /// build: a typo must not hand a beta the folder and the port of the stable application.
+    const fn parse(value: Option<&str>) -> Self {
+        match value {
+            None => Self::Stable,
+            Some(name) => match name.as_bytes() {
+                b"beta" => Self::Beta,
+                _ => panic!("ATLAS_CHANNEL must be unset or `beta`"),
+            },
+        }
+    }
+
+    /// Folder of Atlas under the home of the user.
+    pub const fn home_dir_name(self) -> &'static str {
+        match self {
+            Self::Stable => ".atlas",
+            Self::Beta => ".atlas-beta",
+        }
+    }
+
+    pub const fn default_port(self) -> u16 {
+        match self {
+            Self::Stable => 4317,
+            Self::Beta => 4417,
+        }
+    }
+
+    /// Name the master reads, on the window, the tray and the notifications.
+    pub const fn app_name(self) -> &'static str {
+        match self {
+            Self::Stable => "Atlas",
+            Self::Beta => "Atlas (Beta)",
+        }
+    }
+
+    /// File name of the daemon installed next to the shell, without extension: both channels may
+    /// install their binaries in one folder, `/usr/bin` for the Linux packages.
+    pub const fn daemon_binary_stem(self) -> &'static str {
+        match self {
+            Self::Stable => "atlas-daemon",
+            Self::Beta => "atlas-beta-daemon",
+        }
+    }
+}
+
+/// The channel of this build.
+pub const CHANNEL: Channel = Channel::parse(option_env!("ATLAS_CHANNEL"));
 /// Port the daemon listens on when `config.yml` sets none.
-pub const DEFAULT_PORT: u16 = 4317;
+pub const DEFAULT_PORT: u16 = CHANNEL.default_port();
 /// Name the daemon gives on `/api/health`: tells it from another program on the same port.
 pub const DAEMON_NAME: &str = "atlas";
 
@@ -34,11 +90,12 @@ pub enum LinkError {
     InvalidPort(String, String),
 }
 
-/// Folder of Atlas on this machine: `ATLAS_HOME`, else `~/.atlas`.
+/// Folder of Atlas on this machine: `ATLAS_HOME`, else the folder of the channel, `~/.atlas` for
+/// the stable one.
 pub fn atlas_home() -> PathBuf {
     std::env::var_os("ATLAS_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".atlas"))
+        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(CHANNEL.home_dir_name()))
 }
 
 pub fn config_path(home: &Path) -> PathBuf {
@@ -248,6 +305,34 @@ mod tests {
             .and_then(|length| length.parse::<usize>().ok())
             .unwrap_or(0);
         body.len() >= announced
+    }
+
+    #[test]
+    fn a_build_given_no_channel_keeps_the_stable_folder_port_and_names() {
+        let channel = Channel::parse(None);
+        assert_eq!(channel, Channel::Stable);
+        assert_eq!((channel.home_dir_name(), channel.default_port()), (".atlas", 4317));
+        assert_eq!(
+            (channel.app_name(), channel.daemon_binary_stem()),
+            ("Atlas", "atlas-daemon")
+        );
+    }
+
+    #[test]
+    fn a_beta_build_shares_no_folder_port_or_name_with_the_stable_one() {
+        let channel = Channel::parse(Some("beta"));
+        assert_eq!(channel, Channel::Beta);
+        assert_eq!((channel.home_dir_name(), channel.default_port()), (".atlas-beta", 4417));
+        assert_eq!(
+            (channel.app_name(), channel.daemon_binary_stem()),
+            ("Atlas (Beta)", "atlas-beta-daemon")
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "ATLAS_CHANNEL")]
+    fn an_unknown_channel_is_refused() {
+        Channel::parse(Some("Beta"));
     }
 
     #[test]
