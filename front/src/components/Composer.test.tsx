@@ -235,6 +235,10 @@ describe('Composer project mentions', () => {
     ]);
     type(textarea, '@api');
     expect(labelledGroups()).toEqual([['Projets', ['api.v2/repos/api.v2']]]);
+    type(textarea, '@NOTES');
+    expect(labelledGroups()).toEqual([['Agents', ['TOY-2Ajouter NOTES.md']]]);
+    type(textarea, '@nothing');
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 
   it('opens on projects alone, without an agent', () => {
@@ -282,6 +286,18 @@ describe('Composer project mentions', () => {
         mentions: [],
         projects: ['api.v2', 'my-toy'],
       }),
+    );
+  });
+
+  it('closes a list of projects on Escape, then lets Enter send the text as typed', async () => {
+    render(<Composer agents={[]} projects={projects} sentTexts={[]} />);
+    const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
+    type(textarea, '@toy');
+    fireEvent.keyDown(textarea, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await vi.waitFor(() =>
+      expect(sendOrchestratorMessage).toHaveBeenCalledWith({ text: '@toy', broadcast: false, mentions: [], projects: [] }),
     );
   });
 
