@@ -36,6 +36,9 @@ instructions: |
   This is the only step that runs the full suite. Run it once at the start, with the command
   of the project, keeping only the failures in the output.
 
+  Several working folders: run the full suite of each repository whose code changed, with its
+  own command, and report each one apart.
+
   To do:
   - For each criterion, name the test that would fail if the behaviour broke.
   - Complete what is missing: edge cases, invalid inputs, error paths.

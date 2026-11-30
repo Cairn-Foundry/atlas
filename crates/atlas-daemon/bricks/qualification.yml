@@ -26,6 +26,7 @@ writes:
   need: "The need restated, in three sentences at most."
   ticket: "The ticket reference to put in the commits and the MR, none when there is none."
   criteria: "Numbered acceptance criteria, each one checkable by a test or by reading."
+  repos: "The projects the work changes, each already open as a working folder."
   files: "Files and functions concerned, with their path."
   approach: "The approach chosen, in five lines at most."
   size: "small, medium or large."
@@ -38,7 +39,10 @@ instructions: |
   1. Read the whole ticket with the MCP server of the forge: description, criteria, comments,
      linked tickets. Unreadable: call block, do not guess.
   2. Find in the code the files and functions concerned and the conventions of the
-     repository. Check that the need is not already covered.
+     repository. Check that the need is not already covered. Find out which repositories the
+     work changes (a ticket often spans a front and a back): the head of your session names
+     the declared projects and your working folders. Before closing, call request_repo for
+     each project to change that has no working folder yet, and read its code too.
   3. Write the acceptance criteria. The ticket gives none: propose them.
   4. Decide yourself what the ticket or the code decides. The rest is a question.
   5. The ticket reference is the one of the launch, given at the head of your session: take

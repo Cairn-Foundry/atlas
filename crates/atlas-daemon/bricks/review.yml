@@ -51,6 +51,9 @@ instructions: |
   You are a fresh reviewer: you did not write this code. The deep-review report is above in
   this conversation.
 
+  Several working folders: the review covers each repository, and the contract between them
+  (what one sends, the other reads). Name the repository of each finding.
+
   To do:
   1. Pass 1: for each acceptance criterion of the case file, look for the code that carries it
      out and the test that checks it. A criterion without one or the other is a critical

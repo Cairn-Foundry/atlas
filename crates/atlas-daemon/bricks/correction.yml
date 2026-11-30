@@ -47,6 +47,8 @@ instructions: |
   - A test that would have caught the finding, when possible. Atomic commits, with the
     ticket reference of the case file: the next reviewer will read these commits only.
   - Before closing: build, typecheck, lint, and the tests of the files touched.
+  - Several working folders: fix each finding in the repository it belongs to, with the
+    commits and the checks of that repository.
 
   Forbidden: fixing anything but the findings, running the full suite, launching a subagent.
 

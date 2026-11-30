@@ -31,6 +31,8 @@ instructions: |
   To do: a short plan, grounded in files and functions that exist.
   - The approach, and the serious alternative set aside when there is one.
   - The files to create or change, in the order of the commits.
+  - Several working folders: what changes in each repository, with its commits and its tests,
+    and the order the repositories can be delivered in.
   - The tests, tied to the criteria.
   - What stays out of scope.
 

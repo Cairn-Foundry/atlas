@@ -54,6 +54,9 @@ instructions: |
   - A thread that only closes with a decision of the master (choice of approach, trade-off on
     the need): ask_user right away, with the options and your recommendation.
 
+  Several working folders: handle the merge request of each repository, its jobs and its
+  threads, in the folder of that repository, and run its checks there.
+
   Atomic commits with the ticket reference of the case file, and a test that would have caught
   the problem when possible. Before closing: build, typecheck, lint, and the tests of the files
   touched.

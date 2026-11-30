@@ -24,8 +24,8 @@ subagents: false
 # The ship pushes commits: nothing may be left uncommitted.
 requiresCleanTree: true
 writes:
-  mrUrl: "URL of the merge request of the main repository."
-  otherMrs: "URLs of the merge requests of the other working folders, none when there are none."
+  mrUrl: "URL of the merge request of the main repository; when it has no commit, of the first repository that has one."
+  otherMrs: "URLs of the other merge requests, none when there are none."
 instructions: |
   Goal: hand the master a merge request ready to review.
 
@@ -46,8 +46,11 @@ instructions: |
      file. Description drawn from the case file: the need, what was done, the criteria and the
      test of each. Link the ticket.
 
-  Several working folders: do the same in each, one MR per repository, and cite in each
-  description the MRs of the other repositories.
+  Several working folders: take them one by one. A folder whose branch has commits its base
+  does not have (`git log origin/<base>..HEAD`) is pushed and gets its own MR; a folder with
+  none gets no push and no MR. Once all are open, update each description to cite the MRs of
+  the other repositories. Hand in the URL of the main repository in mrUrl and the others in
+  otherMrs.
 
   Forbidden: merging, changing the code, running the build or the tests.
 
