@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { makeAgent, makeStep } from '@/test/fixtures';
+import { MR_BRICK, REVIEW_BRICK, makeAgent, makeStep, makeSteps } from '@/test/fixtures';
 import {
   COLUMN_GAP,
   COLUMN_WIDTH,
@@ -10,6 +10,7 @@ import {
   FRAME_MIN_CONTENT_WIDTH,
   FRAME_PADDING,
   GROUP_GAP,
+  LOOP_EXTRA_HEIGHT,
   MIN_ZOOM,
   ROW_GAP,
   ROW_HEIGHT,
@@ -17,7 +18,7 @@ import {
   fitViewport,
   initialViewport,
   layoutBoard,
-  rowCellCount,
+  rowSize,
 } from './canvas';
 
 describe('layoutBoard', () => {
@@ -26,7 +27,7 @@ describe('layoutBoard', () => {
   const none = new Set<string>();
 
   it('stacks the rows top to bottom in the given order, steps aligned at x 0', () => {
-    const layout = layoutBoard([{ feature: null, agents: [makeAgent({ id: 'a' }), makeAgent({ id: 'b' })] }], none);
+    const layout = layoutBoard([{ feature: null, agents: [makeAgent({ id: 'a' }), makeAgent({ id: 'b' })] }], none, []);
     expect(layout.rows.map((row) => row.position)).toEqual([
       { x: 0, y: 0 },
       { x: 0, y: ROW_HEIGHT + ROW_GAP },
@@ -35,16 +36,16 @@ describe('layoutBoard', () => {
   });
 
   it('sizes each row from its own number of steps', () => {
-    const layout = layoutBoard([{ feature: null, agents: [makeAgent({ id: 'a', steps: steps(2) }), makeAgent({ id: 'b', steps: steps(5) })] }], none);
+    const layout = layoutBoard([{ feature: null, agents: [makeAgent({ id: 'a', steps: steps(2) }), makeAgent({ id: 'b', steps: steps(5) })] }], none, []);
     expect(layout.rows.map((row) => row.width)).toEqual([2 * COLUMN_WIDTH + COLUMN_GAP, 5 * COLUMN_WIDTH + 4 * COLUMN_GAP]);
     expect(layout.bounds).toEqual({ x: 0, y: 0, width: 5 * COLUMN_WIDTH + 4 * COLUMN_GAP, height: 2 * ROW_HEIGHT + ROW_GAP });
   });
 
   it('counts the agent card as one more cell when no step is current', () => {
     const done = [makeStep({ id: 'a', state: 'done' }), makeStep({ id: 'b', state: 'done' })];
-    expect(rowCellCount(makeAgent({ steps: done }))).toBe(3);
-    expect(rowCellCount(makeAgent({ steps: steps(2) }))).toBe(2);
-    expect(layoutBoard([{ feature: null, agents: [makeAgent({ steps: done })] }], none).rows[0]?.width).toBe(3 * COLUMN_WIDTH + 2 * COLUMN_GAP);
+    expect(rowSize(makeAgent({ steps: done }), []).columnCount).toBe(3);
+    expect(rowSize(makeAgent({ steps: steps(2) }), []).columnCount).toBe(2);
+    expect(layoutBoard([{ feature: null, agents: [makeAgent({ steps: done })] }], none, []).rows[0]?.width).toBe(3 * COLUMN_WIDTH + 2 * COLUMN_GAP);
   });
 
   it('frames a feature around its rows, under its header, and puts the next group below it', () => {
@@ -54,6 +55,7 @@ describe('layoutBoard', () => {
         { feature: null, agents: [makeAgent({ id: 'c' })] },
       ],
       none,
+      [],
     );
     const frameHeight = FRAME_HEADER_HEIGHT + 2 * ROW_HEIGHT + ROW_GAP + FRAME_PADDING;
     expect(layout.frames).toEqual([
@@ -70,14 +72,47 @@ describe('layoutBoard', () => {
 
   it('keeps a frame wide enough for its header, and draws only the header of a collapsed feature', () => {
     const groups = [{ feature: pay, agents: [makeAgent({ id: 'a', steps: steps(1) })] }];
-    expect(layoutBoard(groups, none).frames[0]?.width).toBe(FRAME_MIN_CONTENT_WIDTH + 2 * FRAME_PADDING);
-    const collapsed = layoutBoard(groups, new Set(['pay']));
+    expect(layoutBoard(groups, none, []).frames[0]?.width).toBe(FRAME_MIN_CONTENT_WIDTH + 2 * FRAME_PADDING);
+    const collapsed = layoutBoard(groups, new Set(['pay']), []);
     expect(collapsed.rows).toEqual([]);
     expect(collapsed.frames[0]?.height).toBe(FRAME_HEADER_HEIGHT);
   });
 
+  describe('with workflow loops', () => {
+    const bricks = [REVIEW_BRICK, MR_BRICK];
+    const reviewed = makeSteps('plan', 'review', 'correction', 'review', 'correction', { brickId: 'review', state: 'current' });
+    const watched = makeSteps('review', 'ship', 'mr-watch', 'address-threads', 'ship', 'mr-watch');
+
+    it('counts a loop as the columns of one iteration, however many passes it ran', () => {
+      expect(rowSize(makeAgent({ steps: reviewed }), bricks).columnCount).toBe(1 + 2);
+      // A review loop of one pass, the ship, the loop on the merge requests and the closing card.
+      expect(rowSize(makeAgent({ steps: watched }), bricks).columnCount).toBe(2 + 1 + 3 + 1);
+    });
+
+    it('grows only the rows that hold a loop, and stacks them without overlap', () => {
+      const agents = [makeAgent({ id: 'a', steps: reviewed }), makeAgent({ id: 'b' }), makeAgent({ id: 'c', steps: watched })];
+      const layout = layoutBoard([{ feature: null, agents }], none, bricks);
+      const tall = ROW_HEIGHT + LOOP_EXTRA_HEIGHT;
+      expect(layout.rows.map((row) => [row.position.y, row.height])).toEqual([
+        [0, tall],
+        [tall + ROW_GAP, ROW_HEIGHT],
+        [tall + ROW_HEIGHT + 2 * ROW_GAP, tall],
+      ]);
+      expect(layout.rows[0]?.width).toBe(3 * COLUMN_WIDTH + 2 * COLUMN_GAP);
+      expect(layout.bounds.height).toBe(2 * tall + ROW_HEIGHT + 2 * ROW_GAP);
+    });
+
+    it('sums the heights of its rows in the frame of a feature', () => {
+      const agents = [makeAgent({ id: 'a', steps: reviewed }), makeAgent({ id: 'b' })];
+      const layout = layoutBoard([{ feature: pay, agents }, { feature: null, agents: [makeAgent({ id: 'c' })] }], none, bricks);
+      const frameHeight = FRAME_HEADER_HEIGHT + 2 * ROW_HEIGHT + LOOP_EXTRA_HEIGHT + ROW_GAP + FRAME_PADDING;
+      expect(layout.frames[0]?.height).toBe(frameHeight);
+      expect(layout.rows.at(-1)?.position.y).toBe(frameHeight + GROUP_GAP);
+    });
+  });
+
   it('gives an empty board empty bounds', () => {
-    expect(layoutBoard([], none).bounds).toEqual({ x: 0, y: 0, width: 0, height: 0 });
+    expect(layoutBoard([], none, []).bounds).toEqual({ x: 0, y: 0, width: 0, height: 0 });
   });
 });
 

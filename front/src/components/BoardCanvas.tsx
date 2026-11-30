@@ -17,8 +17,9 @@ import {
 import '@xyflow/react/dist/base.css';
 import type { AgentView, FeatureView } from '@/lib/contract';
 import type { BoardGroup } from '@/lib/board';
-import { MAX_ZOOM, MIN_ZOOM, ROW_HEIGHT, fitViewport, initialViewport, layoutBoard } from '@/lib/canvas';
+import { MAX_ZOOM, MIN_ZOOM, fitViewport, initialViewport, layoutBoard } from '@/lib/canvas';
 import type { FilterKey } from '@/lib/filters';
+import { useBricks } from '@/hooks/use-bricks';
 import { useMessages } from '@/hooks/use-messages';
 import { BoardRow } from './BoardRow';
 import { FeatureHeader } from './FeatureHeader';
@@ -113,7 +114,8 @@ const STATIC_NODE = { draggable: false, selectable: false, connectable: false, f
  */
 export function BoardCanvas({ groups, collapsedFeatureIds, filter, now, onOpenAgent, onToggleFeature }: BoardCanvasProps): ReactElement {
   const messages = useMessages();
-  const layout = useMemo(() => layoutBoard(groups, collapsedFeatureIds), [groups, collapsedFeatureIds]);
+  const bricks = useBricks();
+  const layout = useMemo(() => layoutBoard(groups, collapsedFeatureIds, bricks), [groups, collapsedFeatureIds, bricks]);
   const nodes = useMemo<(FrameNode | RowNode)[]>(() => {
     const agents = new Map(groups.flatMap((group) => group.agents).map((agent) => [agent.id, agent]));
     const features = new Map(groups.flatMap((group) => (group.feature === null ? [] : [[group.feature.id, group] as const])));
@@ -136,7 +138,7 @@ export function BoardCanvas({ groups, collapsedFeatureIds, filter, now, onOpenAg
     const rows = layout.rows.flatMap((row): RowNode[] => {
       const agent = agents.get(row.id);
       if (agent === undefined) return [];
-      return [{ id: row.id, type: 'row', position: row.position, width: row.width, height: ROW_HEIGHT, data: { agent, filter, now, onOpenAgent }, ...STATIC_NODE }];
+      return [{ id: row.id, type: 'row', position: row.position, width: row.width, height: row.height, data: { agent, filter, now, onOpenAgent }, ...STATIC_NODE }];
     });
     return [...frames, ...rows];
   }, [groups, layout, collapsedFeatureIds, filter, now, onOpenAgent, onToggleFeature]);
