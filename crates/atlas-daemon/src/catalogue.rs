@@ -13,14 +13,14 @@ use std::time::SystemTime;
 use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
 
-use crate::brick::{Brick, catalogue_issues};
+use crate::brick::{Brick, CacheTtl, catalogue_issues};
 use crate::config::{ConfigError, parse_yaml_file};
 use crate::embedded::{DEFAULT_BRICKS, DEFAULT_SKILLS, DEFAULT_SUBAGENTS};
 use crate::files::write_whole;
 
 mod change;
 
-pub use change::{apply_change, check_change, describe_change};
+pub use change::{apply_change, check_change, describe_change, set_cache_ttl};
 
 /// The bricks by id, in the order of their file names.
 pub type Catalogue = IndexMap<String, Brick>;
@@ -41,6 +41,10 @@ const LEFT_OUT: &str = "left-out";
 /// Ids of the bricks taken out of service, in the bricks folder: a brick is disabled, never deleted,
 /// so a shipped one does not come back with the next update.
 const DISABLED_FILE: &str = ".disabled.json";
+/// The prompt cache TTL the master picked for a brick from the settings, by id, in the bricks
+/// folder: it goes over the one of the brick's file, which is not rewritten and so keeps following
+/// the updates.
+const CACHE_TTL_FILE: &str = ".cache-ttl.json";
 const BRICK_EXTENSION: &str = ".yml";
 const BRICKS_DIR: &str = "bricks";
 /// One folder per skill, holding its `SKILL.md`, as Claude Code lays them out.
@@ -128,10 +132,27 @@ fn read_disabled(dir: &Path) -> Result<Vec<String>, ConfigError> {
     }
 }
 
+/// The TTLs of the cache TTL file of `dir` by brick id, none when it is absent.
+fn read_cache_ttls(dir: &Path) -> Result<BTreeMap<String, CacheTtl>, ConfigError> {
+    let path = dir.join(CACHE_TTL_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(source) => serde_json::from_str(&source).map_err(|error| {
+            ConfigError(tr!(
+                "{} : TTL de cache (5m ou 1h) par id de brique attendus ({error})",
+                "{}: cache TTLs (5m or 1h) by brick id expected ({error})",
+                path.display()
+            ))
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(io_error(&path, error)),
+    }
+}
+
 /// Reads every brick of `home/bricks` and checks the catalogue as a whole.
 pub fn read_catalogue(home: &Path) -> Result<Catalogue, ConfigError> {
     let dir = &home.join(BRICKS_DIR);
     let disabled = read_disabled(dir)?;
+    let cache_ttls = read_cache_ttls(dir)?;
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .map_err(|error| io_error(dir, error))?
         .flatten()
@@ -145,6 +166,9 @@ pub fn read_catalogue(home: &Path) -> Result<Catalogue, ConfigError> {
         .collect::<Result<Vec<_>, _>>()?;
     for brick in &mut bricks {
         brick.is_disabled = disabled.contains(&brick.id);
+        if let Some(cache_ttl) = cache_ttls.get(&brick.id) {
+            brick.cache_ttl = Some(*cache_ttl);
+        }
     }
     if bricks.is_empty() {
         return Err(ConfigError(tr!(
@@ -294,7 +318,7 @@ fn stamp(home: &Path) -> Stamp {
         .flatten()
         .filter(|entry| {
             let name = entry.file_name();
-            is_brick_file(&name.to_string_lossy()) || name == DISABLED_FILE
+            is_brick_file(&name.to_string_lossy()) || name == DISABLED_FILE || name == CACHE_TTL_FILE
         })
         .map(|entry| {
             let modified = entry.metadata().ok().and_then(|metadata| metadata.modified().ok());
@@ -370,7 +394,6 @@ impl LiveCatalogue {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::brick::CacheTtl;
     use crate::language::Language;
 
     #[test]
@@ -610,6 +633,28 @@ pub(crate) mod tests {
             panic!("an unreadable list was taken");
         };
         assert!(reason.contains("liste d'ids de briques attendue"), "{reason}");
+    }
+
+    #[test]
+    fn puts_the_cache_ttl_the_master_picked_over_the_one_of_the_brick_file() {
+        let home = tempfile::tempdir().expect("home");
+        let live = LiveCatalogue::load(home.path()).expect("catalogue");
+        let plan = home.path().join("bricks/plan.yml");
+        let written = std::fs::read(&plan).expect("brick");
+        set_cache_ttl(home.path(), &live.current(), "plan", CacheTtl::OneHour).expect("set");
+        assert_eq!(live.refresh(), Refresh::Reloaded);
+        assert_eq!(live.current()["plan"].cache_ttl, Some(CacheTtl::OneHour));
+        assert_eq!(live.current()["tests"].cache_ttl, Some(CacheTtl::FiveMinutes));
+        assert_eq!(std::fs::read(&plan).expect("brick"), written);
+        // It holds across a restart of the daemon, which brings the shipped bricks up to date.
+        let restarted = load_catalogue(home.path()).expect("catalogue");
+        assert_eq!(restarted["plan"].cache_ttl, Some(CacheTtl::OneHour));
+
+        std::fs::write(home.path().join("bricks").join(CACHE_TTL_FILE), r#"{"plan": "30m"}"#).expect("garbage");
+        let Refresh::Rejected(reason) = live.refresh() else {
+            panic!("an unknown TTL was taken");
+        };
+        assert!(reason.contains("TTL de cache (5m ou 1h)"), "{reason}");
     }
 
     fn edit(path: &Path, from: &str, to: &str) {

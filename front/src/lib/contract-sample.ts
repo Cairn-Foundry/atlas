@@ -86,6 +86,7 @@ export const contractSample = {
             "name": "Review",
             "description": "Relit le travail.",
             "effort": "high",
+            "cacheTtl": "5m",
             "isDisabled": false,
             "isWatch": false,
             "maxPasses": 3,

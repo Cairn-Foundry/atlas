@@ -6,15 +6,15 @@
 use crate::language::tr;
 use std::path::{Component, Path};
 
-use crate::brick::{Brick, catalogue_issues};
+use crate::brick::{Brick, CacheTtl, catalogue_issues};
 use crate::config::parse_yaml_file;
 use crate::contract::{CatalogueChange, is_brick_id};
 use crate::error::{Error, Result, refuse};
 use crate::files::write_whole;
 
 use super::{
-    BRICK_EXTENSION, BRICKS_DIR, Catalogue, DISABLED_FILE, SKILL_FILE, SKILLS_DIR, SUBAGENT_EXTENSION, SUBAGENTS_DIR,
-    leave_out_missing_defaults, missing_resources, read_disabled,
+    BRICK_EXTENSION, BRICKS_DIR, CACHE_TTL_FILE, Catalogue, DISABLED_FILE, SKILL_FILE, SKILLS_DIR, SUBAGENT_EXTENSION,
+    SUBAGENTS_DIR, leave_out_missing_defaults, missing_resources, read_cache_ttls, read_disabled,
 };
 
 /// Past this, a skill is not text a model wrote or copied: it is refused rather than shown.
@@ -221,6 +221,24 @@ fn write_disabled(home: &Path, change: impl FnOnce(&mut Vec<String>)) -> Result<
     write_file(
         &dir.join(DISABLED_FILE),
         &format!("{}\n", serde_json::to_string_pretty(&disabled)?),
+    )
+}
+
+/// Records the prompt cache TTL the master picks for the sessions of a brick. Not a change of the
+/// catalogue: the orchestrator does not propose it.
+pub fn set_cache_ttl(home: &Path, catalogue: &Catalogue, id: &str, cache_ttl: CacheTtl) -> Result<()> {
+    if require_known(catalogue, id)?.watch.is_some() {
+        refuse!(
+            "la brique {id} n'ouvre pas de session : elle n'a pas de TTL de cache",
+            "the brick {id} opens no session: it has no cache TTL"
+        );
+    }
+    let dir = home.join(BRICKS_DIR);
+    let mut cache_ttls = read_cache_ttls(&dir).map_err(|error| Error::refusal(error.0))?;
+    cache_ttls.insert(id.to_owned(), cache_ttl);
+    write_file(
+        &dir.join(CACHE_TTL_FILE),
+        &format!("{}\n", serde_json::to_string_pretty(&cache_ttls)?),
     )
 }
 

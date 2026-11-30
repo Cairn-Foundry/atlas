@@ -7,7 +7,7 @@
 //! `front/src/lib/contract.ts`, and one of everything the daemon sends as
 //! `front/src/lib/contract-sample.ts`, which the front's compiler checks against those types.
 
-use crate::brick::Effort;
+use crate::brick::{CacheTtl, Effort};
 use crate::language::tr;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -675,6 +675,8 @@ pub struct BrickSummary {
     pub description: String,
     /// Reasoning effort the brick declares, if it declares one.
     pub effort: Option<Effort>,
+    /// Prompt cache TTL the sessions of the brick run with; none for a brick that opens no session.
+    pub cache_ttl: Option<CacheTtl>,
     /// Out of service: offered to no new workflow, nor added by the daemon.
     pub is_disabled: bool,
     /// Run by the daemon itself: the watch of the merge requests.
@@ -723,6 +725,14 @@ pub struct Snapshot {
 #[serde(rename_all = "camelCase")]
 pub struct BrickEnabledInput {
     pub is_enabled: bool,
+}
+
+/// Body of `POST /api/bricks/:id/cache-ttl`: the master picks the prompt cache TTL of a brick.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrickCacheTtlInput {
+    pub cache_ttl: CacheTtl,
 }
 
 /// Body of `POST /api/language`: the language the master picks for the whole factory.
@@ -1577,6 +1587,7 @@ mod tests {
                 name: "Review".into(),
                 description: "Relit le travail.".into(),
                 effort: Some(Effort::High),
+                cache_ttl: Some(CacheTtl::FiveMinutes),
                 is_disabled: false,
                 is_watch: false,
                 max_passes: Some(3),
@@ -1755,6 +1766,7 @@ mod tests {
             declare::<AgentStatus>(&config),
             declare::<StepState>(&config),
             declare::<Effort>(&config),
+            declare::<CacheTtl>(&config),
             declare::<StepUsage>(&config),
             declare::<WorkflowSummary>(&config),
             declare::<UsageTotals>(&config),
@@ -1786,6 +1798,7 @@ mod tests {
             declare::<ChatMessage>(&config),
             declare::<BrickSummary>(&config),
             declare::<BrickEnabledInput>(&config),
+            declare::<BrickCacheTtlInput>(&config),
             declare::<ProjectSummary>(&config),
             declare::<Snapshot>(&config),
             declare::<ServerEvent>(&config),

@@ -406,6 +406,7 @@ mod launching_an_agent {
 
 mod the_prompt_cache_ttl_of_a_session {
     use super::*;
+    use crate::brick::CacheTtl;
 
     const VARIABLE: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
 
@@ -463,6 +464,18 @@ mod the_prompt_cache_ttl_of_a_session {
         env.walk_to(&agent.id, "implementation").await;
         let reply = env.close_step(&agent.id).await;
         assert!(reply.contains("goes to another session"), "{reply}");
+        assert_eq!(env.terminals.last().env(VARIABLE), Some("1h"));
+    }
+
+    #[tokio::test]
+    async fn starts_the_next_session_of_a_brick_with_the_ttl_the_master_picked() {
+        let env = Env::new();
+        let mut events = env.service.subscribe();
+        env.service
+            .set_brick_cache_ttl("qualification", CacheTtl::OneHour)
+            .expect("set");
+        assert!(matches!(events.try_recv(), Ok(Event::Catalogue)));
+        env.launch_default().await;
         assert_eq!(env.terminals.last().env(VARIABLE), Some("1h"));
     }
 

@@ -379,6 +379,54 @@ mod rest_api {
     }
 
     #[tokio::test]
+    async fn sets_the_cache_ttl_of_a_brick_from_the_settings() {
+        let factory = factory();
+        let cache_ttl = |state: Value, id: &str| {
+            state["bricks"]
+                .as_array()
+                .expect("bricks")
+                .iter()
+                .find(|brick| brick["id"] == id)
+                .expect("brick")["cacheTtl"]
+                .clone()
+        };
+        let state = factory.get("/api/state").await.json();
+        assert_eq!(cache_ttl(state.clone(), "plan"), "5m");
+        assert_eq!(cache_ttl(state, "mr-watch"), Value::Null);
+
+        let set = factory
+            .post("/api/bricks/plan/cache-ttl", Some(json!({ "cacheTtl": "1h" })))
+            .await;
+        assert_eq!(set.status, StatusCode::NO_CONTENT);
+        assert_eq!(cache_ttl(factory.get("/api/state").await.json(), "plan"), "1h");
+
+        let unknown_value = factory
+            .post("/api/bricks/plan/cache-ttl", Some(json!({ "cacheTtl": "30m" })))
+            .await;
+        assert_eq!(unknown_value.status, StatusCode::BAD_REQUEST);
+        for (id, error) in [
+            (
+                "mr-watch",
+                "la brique mr-watch n'ouvre pas de session : elle n'a pas de TTL de cache",
+            ),
+            ("ghost", "brique inconnue : ghost"),
+        ] {
+            let refused = factory
+                .post(
+                    &format!("/api/bricks/{id}/cache-ttl"),
+                    Some(json!({ "cacheTtl": "5m" })),
+                )
+                .await;
+            assert_eq!(
+                (refused.status, refused.json()),
+                (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": error }))
+            );
+        }
+        let anonymous = factory.without_token(Method::POST, "/api/bricks/plan/cache-ttl").await;
+        assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
     async fn refuses_requests_that_do_not_target_localhost() {
         let factory = factory();
         for path in ["/api/state", "/api/repos", "/api/notes"] {

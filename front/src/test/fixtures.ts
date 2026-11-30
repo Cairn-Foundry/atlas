@@ -74,6 +74,7 @@ export function makeBrick(overrides: Partial<BrickSummary> = {}): BrickSummary {
     name: 'Qualification',
     description: 'Lit le ticket et fixe les critères.',
     effort: null,
+    cacheTtl: '1h',
     isDisabled: false,
     isWatch: false,
     maxPasses: null,

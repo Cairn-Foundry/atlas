@@ -21,6 +21,12 @@ export type StepState = "upcoming" | "current" | "done" | "skipped" | "external"
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
+ * How long Claude Code keeps the prompt cache a session writes: a 5 minute write costs less, and
+ * is lost after a longer pause between two turns.
+ */
+export type CacheTtl = "5m" | "1h";
+
+/**
  * Tokens a step consumed, read from the Claude Code transcripts of its sessions.
  */
 export type StepUsage = { inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, };
@@ -365,6 +371,10 @@ export type BrickSummary = { id: string, name: string, description: string,
  */
 effort: Effort | null, 
 /**
+ * Prompt cache TTL the sessions of the brick run with; none for a brick that opens no session.
+ */
+cacheTtl: CacheTtl | null, 
+/**
  * Out of service: offered to no new workflow, nor added by the daemon.
  */
 isDisabled: boolean, 
@@ -385,6 +395,11 @@ fixedBy: Array<string>, };
  * Body of `POST /api/bricks/:id/enabled`: the master puts a brick out of service or back in.
  */
 export type BrickEnabledInput = { isEnabled: boolean, };
+
+/**
+ * Body of `POST /api/bricks/:id/cache-ttl`: the master picks the prompt cache TTL of a brick.
+ */
+export type BrickCacheTtlInput = { cacheTtl: CacheTtl, };
 
 /**
  * A declared project, as the snapshot lists it.

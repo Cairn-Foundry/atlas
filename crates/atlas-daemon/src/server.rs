@@ -30,9 +30,10 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::catalogue::Catalogue;
 use crate::contract::{
-    BrickEnabledInput, BrickSummary, CatalogueDecisionInput, CreateAgentInput, DAEMON_NAME, DAEMON_VERSION,
-    DaemonHealth, Issue, LanguageInput, MessageKind, MessageRole, PlanDecisionInput, PostMessageInput, ProjectSummary,
-    ServerEvent, Snapshot, TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport, parse_repo_note,
+    BrickCacheTtlInput, BrickEnabledInput, BrickSummary, CatalogueDecisionInput, CreateAgentInput, DAEMON_NAME,
+    DAEMON_VERSION, DaemonHealth, Issue, LanguageInput, MessageKind, MessageRole, PlanDecisionInput, PostMessageInput,
+    ProjectSummary, ServerEvent, Snapshot, TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport,
+    parse_repo_note,
 };
 use crate::error::{Error, Result};
 use crate::mcp::McpServer;
@@ -248,6 +249,7 @@ fn snapshot(state: &ServerDeps) -> Result<Snapshot> {
                 name: brick.label_name(language).to_owned(),
                 description: brick.label_description(language).to_owned(),
                 effort: brick.effort,
+                cache_ttl: brick.watch.is_none().then(|| brick.effective_cache_ttl()),
                 is_disabled: brick.is_disabled,
                 is_watch: brick.watch.is_some(),
                 max_passes: brick.max_passes,
@@ -456,6 +458,18 @@ async fn set_brick_enabled(State(state): State<AppState>, Path(id): Path<String>
         Err(response) => return *response,
     };
     match state.service.set_brick_enabled(&id, input.is_enabled) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+/// The master picks the prompt cache TTL of a brick; every client is told with a new snapshot.
+async fn set_brick_cache_ttl(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
+    let input: BrickCacheTtlInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    match state.service.set_brick_cache_ttl(&id, input.cache_ttl) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
     }
@@ -863,6 +877,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/messages/{id}/withdraw", post(withdraw_message))
         .route("/api/language", post(set_language))
         .route("/api/bricks/{id}/enabled", post(set_brick_enabled))
+        .route("/api/bricks/{id}/cache-ttl", post(set_brick_cache_ttl))
         .route("/api/messages", post(post_message))
         .route("/hooks/{event}", post(run_hook))
         .route(
