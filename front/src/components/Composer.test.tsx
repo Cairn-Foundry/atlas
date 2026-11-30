@@ -98,6 +98,19 @@ describe('Composer stop button', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('cette requête est déjà terminée');
   });
 
+  it('says that the request could not be stopped when the daemon cannot be reached', async () => {
+    stopOrchestratorRun.mockRejectedValueOnce(new Error('offline'));
+    render(composer('r1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Arrêter' }));
+    expect((await screen.findByRole('alert')).textContent).toBe("Impossible d'arrêter la requête.");
+  });
+
+  it('offers the Stop of the panel for the run the daemon names', () => {
+    render(<OrchestratorPanel messages={[]} agents={[]} projects={[]} isBusy queuedMessageIds={[]} stoppableRunId="r7" now={0} onOpenAgent={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Arrêter' }));
+    expect(stopOrchestratorRun).toHaveBeenCalledWith('r7');
+  });
+
   it('offers no Stop when the orchestrator is busy with nothing stoppable, such as a validation', () => {
     render(<OrchestratorPanel messages={[]} agents={[]} projects={[]} isBusy queuedMessageIds={[]} stoppableRunId={null} now={0} onOpenAgent={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Arrêter' })).toBeNull();
@@ -132,6 +145,24 @@ describe('Withdrawing a queued message', () => {
     // Emptied later, the field does not get the withdrawn text back.
     type(textarea, '');
     expect(textarea.value).toBe('');
+  });
+
+  it('says that the message could not be withdrawn when the daemon cannot be reached', async () => {
+    withdrawMessage.mockRejectedValueOnce(new Error('offline'));
+    render(panel);
+    fireEvent.click(screen.getByRole('button', { name: 'Retirer' }));
+    await screen.findByText('Impossible de retirer ce message.');
+    expect((screen.getByRole('combobox') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('recalls the same text each time it is withdrawn again', async () => {
+    render(panel);
+    const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole('button', { name: 'Retirer' }));
+    await vi.waitFor(() => expect(textarea.value).toBe('Puis PROJ-2'));
+    type(textarea, '');
+    fireEvent.click(screen.getByRole('button', { name: 'Retirer' }));
+    await vi.waitFor(() => expect(textarea.value).toBe('Puis PROJ-2'));
   });
 
   it('says why a message could not be withdrawn and recalls nothing', async () => {

@@ -888,7 +888,12 @@ async fn stops_the_current_run_then_starts_the_next_message_and_stays_usable() {
     // The next message runs in a fresh session that reads the stopped request again.
     let next = script.runs().remove(1);
     assert_eq!(next.resume_id, None);
-    assert!(next.prompt.contains("Master: un\n"), "{}", next.prompt);
+    assert!(
+        next.prompt
+            .contains("Master: un\nYou: Requête arrêtée avant toute action.\n"),
+        "{}",
+        next.prompt
+    );
     assert!(next.prompt.ends_with("Message of the master:\ndeux"), "{}", next.prompt);
     assert_ne!(orchestrator.stoppable_run_id(), Some(first_run));
 
@@ -989,6 +994,12 @@ async fn stops_the_analysis_of_an_anomaly_without_losing_the_chat_session() {
     settle().await;
     stop_current(&orchestrator);
     anomaly.await.expect("anomaly");
+    assert_eq!(env.last_message().text, "Requête arrêtée avant toute action.");
+    assert!(
+        env.messages()
+            .iter()
+            .all(|message| message.kind != MessageKind::OrchestratorError)
+    );
     script.release(1);
     post(&env, &orchestrator, "deux").await.expect("chat");
     assert_eq!(script.runs()[2].resume_id.as_deref(), Some("orch-1"));
@@ -1190,6 +1201,16 @@ async fn withdraws_a_queued_message_whose_run_never_starts_the_others_keeping_th
     }
     assert_eq!(prompts(&script), ["un", "trois", "quatre"]);
     assert!(!orchestrator.is_busy());
+    // Nor does a session that reads the thread again hear of it.
+    orchestrator.rotate_chat_session().expect("rotate");
+    script.release(1);
+    post(&env, &orchestrator, "cinq").await.expect("fifth");
+    let recap = prompts(&script).remove(3);
+    assert!(recap.contains("Master: quatre"), "{recap}");
+    assert!(
+        !recap.contains("deux") && !recap.contains("Aucun agent actif"),
+        "{recap}"
+    );
 }
 
 #[tokio::test]
@@ -1235,4 +1256,32 @@ async fn refuses_to_withdraw_a_message_that_is_not_waiting() {
     assert_eq!(prompts(&script), ["un", "deux"]);
     assert_eq!(texts(&env).len(), 4);
     assert!(script.dropped().is_empty());
+}
+
+#[tokio::test]
+async fn says_in_english_that_a_stopped_run_had_done_nothing() {
+    crate::language::speak(Language::En);
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let run = post(&env, &orchestrator, "one");
+    settle().await;
+    stop_current(&orchestrator);
+    run.await.expect("run");
+    assert_eq!(env.last_message().text, "Request stopped before any action.");
+}
+
+#[tokio::test]
+async fn forgets_the_stopped_run_with_the_conversation_on_a_reset() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let run = post(&env, &orchestrator, "un");
+    settle().await;
+    stop_current(&orchestrator);
+    run.await.expect("run");
+    env.clock.advance_minutes(1);
+    orchestrator.reset().expect("reset");
+    env.clock.advance_minutes(1);
+    script.release(1);
+    post(&env, &orchestrator, "deux").await.expect("second");
+    assert_eq!(prompts(&script)[1], "deux");
 }

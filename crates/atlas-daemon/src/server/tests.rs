@@ -990,6 +990,20 @@ mod rest_api {
         assert_eq!(factory.prompts(), ["un"]);
     }
 
+    #[test]
+    fn tells_the_clients_the_stoppable_run_and_the_withdrawn_messages() {
+        let told = |event: Event| serde_json::to_value(to_server_event(event).expect("told")).expect("json");
+        assert_eq!(
+            told(Event::Running(Some("r1".to_owned()))),
+            json!({ "type": "running", "runId": "r1" })
+        );
+        assert_eq!(told(Event::Running(None)), json!({ "type": "running", "runId": null }));
+        assert_eq!(
+            told(Event::Withdrawn(vec!["m1".to_owned()])),
+            json!({ "type": "messagesRemoved", "messageIds": ["m1"] })
+        );
+    }
+
     #[tokio::test]
     async fn empties_the_thread_of_the_snapshot_on_a_reset() {
         let factory = factory();
