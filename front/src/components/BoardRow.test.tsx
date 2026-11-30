@@ -3,7 +3,8 @@
 
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makeAgent, makeMergeRequest, makeStep } from '@/test/fixtures';
+import { BricksContext } from '@/hooks/use-bricks';
+import { MR_BRICK, REVIEW_BRICK, makeAgent, makeMergeRequest, makeStep, makeSteps } from '@/test/fixtures';
 import { BoardRow } from './BoardRow';
 
 afterEach(cleanup);
@@ -23,6 +24,34 @@ describe('BoardRow', () => {
   it('draws the card once, on the current step, when there is one', () => {
     renderRow(makeAgent());
     expect(screen.getAllByRole('button', { name: /PROJ-1/ })).toHaveLength(1);
+  });
+
+  describe('workflow loops', () => {
+    const renderWithBricks = (steps: ReturnType<typeof makeSteps>) =>
+      render(
+        <BricksContext value={[REVIEW_BRICK, MR_BRICK]}>
+          <BoardRow agent={makeAgent({ steps, status: 'done' })} filter="all" now={now} onOpenAgent={vi.fn()} />
+        </BricksContext>,
+      );
+
+    it('draws a review loop as one group among ordinary cells', () => {
+      renderWithBricks(makeSteps('plan', 'review', 'correction', { brickId: 'review', pass: 2 }, 'tests'));
+      const loop = screen.getByRole('group', { name: 'Revue, boucle, passe 2 sur 3' });
+      for (const name of [/^plan,/, /^tests,/]) {
+        expect(loop.contains(screen.getByRole('button', { name }))).toBe(false);
+      }
+      // One iteration at a time: the first one's cells are behind its pip.
+      expect(screen.queryByRole('button', { name: /^correction,/ })).toBeNull();
+    });
+
+    it('draws each loop of a workflow apart, the first ship between them', () => {
+      renderWithBricks(makeSteps('review', 'ship', 'mr-watch', 'address-threads', 'ship'));
+      const [review, watch] = screen.getAllByRole('group');
+      expect(screen.getAllByRole('group')).toHaveLength(2);
+      const [firstShip, secondShip] = screen.getAllByRole('button', { name: /^ship,/ }) as [HTMLElement, HTMLElement];
+      expect([review, watch].some((loop) => loop?.contains(firstShip))).toBe(false);
+      expect(watch?.contains(secondShip)).toBe(true);
+    });
   });
 
   it('shows the other projects as tags next to the project name', () => {

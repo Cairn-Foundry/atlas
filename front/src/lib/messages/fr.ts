@@ -33,6 +33,19 @@ export const fr = {
     },
     finished: 'Terminée',
     pass: (pass: number) => `passe ${pass}`,
+    loop: {
+      label: (name: string, pass: number, maxPasses: number | null) =>
+        maxPasses === null ? `${name}, boucle, passe ${pass}` : `${name}, boucle, passe ${pass} sur ${maxPasses}`,
+      passOf: (pass: number, maxPasses: number | null) => (maxPasses === null ? `passe ${pass}` : `passe ${pass} / ${maxPasses}`),
+      held: { waiting: 'en attente', blocked: 'bloqué' },
+      unplanned: 'pas encore planifiée',
+      relaunched: (reason: string) => `Relancée : ${reason}`,
+      problems: (count: number) => (count > 1 ? `${count} problèmes` : `${count} problème`),
+      feedbackCount: (count: number) => (count > 1 ? `${count} retours` : `${count} retour`),
+      pipelineFailed: 'pipeline en échec',
+      threadsWaiting: 'commentaires en attente',
+      openPreviousRecap: (pass: number) => `voir le récapitulatif de la passe ${pass}`,
+    },
     tokensTitle: "Coût en équivalent tokens d'entrée : les relectures du cache comptent pour un dixième",
     tokensSpoken: " tokens, en équivalent tokens d'entrée",
     recap: {

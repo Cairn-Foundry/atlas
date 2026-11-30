@@ -31,6 +31,7 @@
 
   --board: #f0f2f5;
   --board-dot: #91919a;
+  --loop: #e8ebf0;
   --slot: #c2c8d1;
   --line: #eef0f2;
   --subtle: #4a5059;
@@ -72,6 +73,7 @@
 
   --board: #0e0e0e;
   --board-dot: #4a4a4a;
+  --loop: #171717;
   --slot: #4d4d4d;
   --line: #2b2b2b;
   --subtle: #b5b5b5;
@@ -117,6 +119,7 @@
   --color-ring: var(--ring);
   --color-board: var(--board);
   --color-slot: var(--slot);
+  --color-loop: var(--loop);
   --color-line: var(--line);
   --color-subtle: var(--subtle);
   --color-working: var(--status-working);

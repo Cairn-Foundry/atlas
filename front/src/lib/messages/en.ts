@@ -33,6 +33,19 @@ export const en: Messages = {
     },
     finished: 'Done',
     pass: (pass: number) => `pass ${pass}`,
+    loop: {
+      label: (name: string, pass: number, maxPasses: number | null) =>
+        maxPasses === null ? `${name}, loop, pass ${pass}` : `${name}, loop, pass ${pass} of ${maxPasses}`,
+      passOf: (pass: number, maxPasses: number | null) => (maxPasses === null ? `pass ${pass}` : `pass ${pass} / ${maxPasses}`),
+      held: { waiting: 'waiting', blocked: 'blocked' },
+      unplanned: 'not planned yet',
+      relaunched: (reason: string) => `Run again: ${reason}`,
+      problems: (count: number) => (count === 1 ? '1 finding' : `${count} findings`),
+      feedbackCount: (count: number) => (count === 1 ? '1 piece of feedback' : `${count} pieces of feedback`),
+      pipelineFailed: 'pipeline failed',
+      threadsWaiting: 'threads waiting',
+      openPreviousRecap: (pass: number) => `see the recap of pass ${pass}`,
+    },
     tokensTitle: 'Cost in input-token equivalents: cache re-reads count for a tenth',
     tokensSpoken: ' tokens, in input-token equivalents',
     recap: {

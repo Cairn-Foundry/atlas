@@ -81,7 +81,7 @@ export function rowSize(agent: AgentView, bricks: readonly BrickSummary[]): { co
   };
 }
 
-function rowWidth(columnCount: number): number {
+export function rowWidth(columnCount: number): number {
   return Math.max(0, columnCount * (COLUMN_WIDTH + COLUMN_GAP) - COLUMN_GAP);
 }
 

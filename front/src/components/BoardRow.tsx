@@ -5,8 +5,11 @@ import type { ReactElement } from 'react';
 import type { AgentView } from '@/lib/contract';
 import { matchesFilter, type FilterKey } from '@/lib/filters';
 import { currentStep } from '@/lib/steps';
+import { groupWorkflowLoops } from '@/lib/workflow-loops';
+import { useBricks } from '@/hooks/use-bricks';
 import { AgentCard } from './AgentCard';
 import { StepCell } from './StepCell';
+import { WorkflowLoop } from './WorkflowLoop';
 
 /** A column of the board: as wide as `COLUMN_WIDTH` in lib/canvas on wide screens. */
 const CELL_CLASS = 'min-w-0 md:w-[208px] md:flex-none';
@@ -18,8 +21,9 @@ interface BoardRowProps {
   onOpenAgent: (agentId: string) => void;
 }
 
-/** One agent's workflow: the steps left to right on wide screens, stacked on small ones, then the agent card when it is not on a step. */
+/** One agent's workflow: the steps and loops left to right on wide screens, stacked on small ones, then the agent card when it is not on a step. */
 export function BoardRow({ agent, filter, now, onOpenAgent }: BoardRowProps): ReactElement {
+  const items = groupWorkflowLoops(agent.steps, useBricks());
   const isDimmed = !matchesFilter(agent, filter);
   // Without a title of its own, the daemon falls back on the reference: saying it twice tells nothing.
   const hasTitle = agent.title !== agent.ticketRef;
@@ -37,12 +41,16 @@ export function BoardRow({ agent, filter, now, onOpenAgent }: BoardRowProps): Re
           </span>
         ))}
       </h2>
-      <div className="flex flex-col gap-2 md:flex-row md:gap-6">
-        {agent.steps.map((step) => (
-          <div key={step.id} className={CELL_CLASS}>
-            <StepCell agent={agent} step={step} now={now} isDimmed={isDimmed} onOpenAgent={onOpenAgent} />
-          </div>
-        ))}
+      <div className="flex flex-col gap-2 md:flex-row md:items-start md:gap-6">
+        {items.map((item) =>
+          item.kind === 'loop' ? (
+            <WorkflowLoop key={item.iterations[0].pass.id} agent={agent} loop={item} now={now} isDimmed={isDimmed} onOpenAgent={onOpenAgent} />
+          ) : (
+            <div key={item.step.id} className={CELL_CLASS}>
+              <StepCell agent={agent} step={item.step} now={now} isDimmed={isDimmed} onOpenAgent={onOpenAgent} />
+            </div>
+          ),
+        )}
         {/* No current step, so no card in the steps above: the agent closes its row. */}
         {currentStep(agent) === undefined && (
           <div className={CELL_CLASS}>
