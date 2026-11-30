@@ -14,9 +14,10 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
 use super::*;
-use crate::contract::{AgentStatus, CreateAgentInput, RepoInput, StepUsage, ToolId, ToolState, ToolView};
+use crate::clock::iso;
+use crate::contract::{AgentStatus, CreateAgentInput, RepoInput, StepState, StepUsage, ToolId, ToolState, ToolView};
 use crate::orchestrator::{ClaudeResult, ClaudeRun, ClaudeRunner};
-use crate::store::{AgentRecord, ExtraWorkspace, OrchestratorRun, OrchestratorRunKind};
+use crate::store::{AgentRecord, ExtraWorkspace, OrchestratorRun, OrchestratorRunKind, StepPatch};
 use crate::testing::{Env, TOKEN, git, ids, init_repository, settle};
 
 const HOST_HEADER: &str = "127.0.0.1:4317";
@@ -235,6 +236,31 @@ mod rest_api {
         for path in ["/api/usage?days=0", "/api/usage?days=8", "/api/usage?days=week"] {
             assert_eq!(factory.get(path).await.status, StatusCode::BAD_REQUEST, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn counts_in_the_usage_report_the_steps_closed_during_the_period() {
+        let factory = factory();
+        let agent = factory.launched().await;
+        let patch = StepPatch {
+            state: Some(StepState::Done),
+            ended_at: Some(Some(iso(factory.env.store.now()))),
+            usage: Some(Some(StepUsage {
+                output_tokens: 7,
+                ..StepUsage::default()
+            })),
+            ..StepPatch::default()
+        };
+        factory.env.store.update_step(&agent.steps[0].id, patch).expect("close");
+        let report = factory.get("/api/usage?days=7").await.json();
+        assert_eq!(report["totals"]["tokens"]["outputTokens"], 7);
+        assert_eq!(report["totals"]["agentCount"], 1);
+        assert_eq!(report["topAgents"][0]["id"], agent.id.as_str());
+        assert!(report["since"].is_string());
+        factory.env.clock.advance_minutes(10 * 24 * 60);
+        let later = factory.get("/api/usage?days=7").await.json();
+        assert_eq!(later["totals"]["agentCount"], 0);
+        assert_eq!(later["topAgents"], json!([]));
     }
 
     #[tokio::test]

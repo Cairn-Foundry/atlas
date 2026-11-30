@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as ApiClient from '@/lib/api-client';
 import type { StepUsage, UsageReport, UsageTotals } from '@/lib/contract';
@@ -94,6 +94,29 @@ describe('SettingsUsage', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Tout' }));
     expect(screen.getByRole('radio', { name: 'Tout' }).getAttribute('aria-checked')).toBe('true');
     expect(fetchUsage).toHaveBeenCalledTimes(4);
+  });
+
+  it('drops the answer of a period left before it came back', async () => {
+    let answerLate: (late: UsageReport) => void = () => {};
+    fetchUsage
+      .mockReturnValueOnce(new Promise((resolve) => (answerLate = resolve)))
+      .mockResolvedValue(emptyReport);
+    render(<SettingsUsage />);
+    fireEvent.click(screen.getByRole('radio', { name: '30 jours' }));
+    await waitFor(() => expect(screen.getByText('Rien de compté sur cette période.')).toBeTruthy());
+    await act(async () => answerLate(report));
+    expect(screen.getByText('Rien de compté sur cette période.')).toBeTruthy();
+    expect(screen.queryByRole('region')).toBeNull();
+  });
+
+  it('shows a period only the orchestrator consumed in, with no project, brick or agent', async () => {
+    fetchUsage.mockResolvedValue({ ...report, projects: [], bricks: [], topAgents: [], stepsWithoutUsage: 0 });
+    render(<SettingsUsage />);
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Orchestrateur' })).toBeTruthy());
+    for (const name of ['Tokens par projet', 'Tokens par brique', 'Agents qui ont consommé le plus']) {
+      expect(section(name).getByText('Aucun agent sur cette période.')).toBeTruthy();
+    }
+    expect(screen.queryByText(/n'ont pas pu être lus|n'a pas pu être lu/)).toBeNull();
   });
 
   it('says when the read failed, and reads again on demand', async () => {

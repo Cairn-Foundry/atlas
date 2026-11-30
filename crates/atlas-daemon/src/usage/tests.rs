@@ -154,6 +154,10 @@ fn lists_the_ten_agents_that_consumed_the_most_tokens_archived_ones_included() {
     let ids: Vec<&str> = report.top_agents.iter().map(|agent| agent.id.as_str()).collect();
     assert_eq!(ids, ["01", "12", "11", "10", "09", "08", "07", "06", "05", "04"]);
     assert!(report.top_agents[1].is_archived);
+    assert_eq!(
+        (report.top_agents[1].active_ms, report.top_agents[1].wait_ms),
+        (480_000, 120_000)
+    );
 }
 
 #[test]
