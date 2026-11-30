@@ -48,7 +48,7 @@ On first run, Atlas creates `~/.atlas/` (or `$ATLAS_HOME`):
 | File | Role |
 | --- | --- |
 | `config.yml` | Port, orchestrator model, allowed repositories, agent arguments, default workflow, branch names |
-| `bricks/` | The catalogue: one `.yml` file per brick (instructions, model, threshold, dependencies), validated by the `brick.schema.json` the daemon writes there |
+| `bricks/` | The catalogue: one `.yml` file per brick (instructions, model, reasoning effort, threshold, dependencies), validated by the `brick.schema.json` the daemon writes there |
 | `skills/` | Skills a brick can hand its sessions (`skills: [name]`), one folder per skill holding its `SKILL.md` |
 | `subagents/` | Subagents a brick can hand its sessions (`subagentTypes: [name]`), one `<name>.md` each |
 | `atlas.db` | SQLite registry: agents, the workflow of each with duration and tokens per step, sessions, chat, broadcasts, projects and their notes |
@@ -81,6 +81,11 @@ files it would write; nothing is written until you validate the card, and Atlas 
 again at that moment. A repository of bricks to share is laid out like `~/.atlas`: `bricks/*.yml`,
 `skills/<name>/SKILL.md` with its files, `subagents/<name>.md`.
 
+A brick may set `effort`, the reasoning effort of its sessions: `low`, `medium`, `high`, `xhigh` or
+`max`. Its sessions then start with `--effort <value>`, which replaces any `--effort` of
+`agentArgs`; without it, the one of `agentArgs` applies, else the default of Claude Code. Two bricks
+that do not declare the same effort, or of which only one declares it, share no session.
+
 A brick names the skills and subagents its sessions need in `skills` and `subagentTypes`; they
 are read from `skills/` and `subagents/` and handed to that session only, as a plugin, on top of
 what Claude Code already loads from `~/.claude`. In the session, a subagent is called
@@ -108,7 +113,7 @@ The other settings of `config.yml`:
 | `port` | `4317` | Port of the daemon, on `127.0.0.1` |
 | `orchestratorModel` | `sonnet` | Model of the orchestrator (`claude -p`) |
 | `claudeCommand` | `claude` | Command that starts Claude Code |
-| `agentArgs` | `[]` | Arguments added to every agent session |
+| `agentArgs` | `[]` | Arguments added to every agent session; the `effort` of a brick replaces their `--effort` |
 | `defaultSteps` | the seven bricks from qualification to ship | Workflow of an agent launched without a specific one |
 | `branchPattern` | `{type}/{ticket}/{name}` | Name of a new branch |
 | `supervisorIntervalSeconds` | `30` | Delay between two supervisor passes |
