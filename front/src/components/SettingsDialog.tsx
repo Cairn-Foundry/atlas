@@ -14,18 +14,19 @@ import { SettingsGeneral } from './SettingsGeneral';
 import { SettingsMemory } from './SettingsMemory';
 import { SettingsProjects } from './SettingsProjects';
 import { SettingsTools, type ToolsCheck } from './SettingsTools';
+import { SettingsUsage } from './SettingsUsage';
 import { StrokeIcon } from './StrokeIcon';
 import { UpdateBanner } from './UpdateBanner';
 
-type SettingsTab = 'general' | 'projects' | 'memory' | 'bricks' | 'tools';
-const TABS: readonly SettingsTab[] = ['general', 'projects', 'memory', 'bricks', 'tools'];
+type SettingsTab = 'general' | 'projects' | 'memory' | 'bricks' | 'tools' | 'usage';
+const TABS: readonly SettingsTab[] = ['general', 'projects', 'memory', 'bricks', 'tools', 'usage'];
 
 interface SettingsDialogProps {
   agents: readonly AgentView[];
   projects: readonly ProjectSummary[];
 }
 
-/** The settings of the factory, opened from the header: language and theme, projects, memory, bricks in service, tools of the machine. */
+/** The settings of the factory, opened from the header: language and theme, projects, memory, bricks in service, tools of the machine, usage. */
 export function SettingsDialog({ agents, projects }: SettingsDialogProps): ReactElement {
   const messages = useMessages();
   const update = useUpdate();
@@ -128,6 +129,9 @@ export function SettingsDialog({ agents, projects }: SettingsDialogProps): React
           </TabsContent>
           <TabsContent value="tools" className="min-h-0 overflow-y-auto">
             <SettingsTools check={check} onCheck={checkTools} />
+          </TabsContent>
+          <TabsContent value="usage" className="min-h-0 overflow-y-auto">
+            <SettingsUsage />
           </TabsContent>
         </Tabs>
       </DialogContent>

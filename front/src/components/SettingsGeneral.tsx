@@ -13,13 +13,10 @@ import { useTheme } from '@/hooks/use-theme';
 import { useUpdate } from '@/hooks/use-update';
 import { Button } from '@/components/ui/button';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { SEGMENT, SEGMENTS } from './segment-classes';
 
 const LANGUAGES: readonly Language[] = ['fr', 'en'];
 const THEMES: readonly Theme[] = ['light', 'dark'];
-
-const SEGMENTS = 'rounded-lg bg-secondary p-0.5';
-const SEGMENT =
-  'h-7 rounded-md px-3 text-[13px] font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm dark:data-[state=on]:bg-input/60';
 
 function chooseLanguage(language: Language): void {
   const previous = currentLanguage();

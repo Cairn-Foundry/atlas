@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { BrickEnabledInput, CatalogueDecision, PlanDecisionInput, DaemonHealth, Language, LanguageInput, PostMessageInput, ProjectView, ToolView } from '@/lib/contract';
+import type { BrickEnabledInput, CatalogueDecision, PlanDecisionInput, DaemonHealth, Language, LanguageInput, PostMessageInput, ProjectView, ToolView, UsageReport } from '@/lib/contract';
 import { daemonFetch } from '@/lib/daemon-connection';
 
 /** A call the daemon answered with an error; `refusal` is the reason it gave, when it gave one in words. */
@@ -53,6 +53,11 @@ export async function fetchVersion(): Promise<string> {
 /** The state of the tools of the machine, checked by the daemon on each call: it may take a few seconds. */
 export function fetchTools(): Promise<ToolView[]> {
   return getJson<ToolView[]>('/api/tools');
+}
+
+/** What the factory consumed over the last `days`, over all time when null, added up by the daemon. */
+export function fetchUsage(days: number | null): Promise<UsageReport> {
+  return getJson<UsageReport>(days === null ? '/api/usage' : `/api/usage?days=${days}`);
 }
 
 /** The declared projects, with the remote of each read by the daemon on each call. */

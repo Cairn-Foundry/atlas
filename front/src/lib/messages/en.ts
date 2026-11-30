@@ -220,7 +220,7 @@ export const en: Messages = {
     title: 'Settings',
     description: 'The settings of Atlas, its bricks and the tools of the machine.',
     sections: 'Settings sections',
-    tabs: { general: 'General', projects: 'Projects', memory: 'Memory', bricks: 'Bricks', tools: 'Tools' },
+    tabs: { general: 'General', projects: 'Projects', memory: 'Memory', bricks: 'Bricks', tools: 'Tools', usage: 'Usage' },
     close: 'Close',
     general: {
       language: 'Language',
@@ -285,6 +285,39 @@ export const en: Messages = {
         glab: 'Install GitLab CLI so that the GitLab MRs are followed.',
       },
       login: (command: string) => `Run ${command} in a terminal.`,
+    },
+    usage: {
+      period: 'Period',
+      lastDays: (days: number) => `${days} days`,
+      allTime: 'All time',
+      scope:
+        'Counts the orchestrator and the finished steps of the agents. Running, skipped or interrupted steps and sessions reopened after the end of a workflow are not counted. Days are those of this machine.',
+      loading: 'Loading the usage...',
+      failed: 'The usage could not be read. Is the daemon answering?',
+      retry: 'Retry',
+      empty: 'Nothing counted over this period.',
+      noLine: 'No agent over this period.',
+      kinds: { inputTokens: 'Input', outputTokens: 'Output', cacheReadTokens: 'Cache read', cacheWriteTokens: 'Cache write' },
+      total: 'Total tokens',
+      activeTime: 'Active time',
+      waitTime: 'Waiting time',
+      agents: 'Agents',
+      withoutUsage: (count: number) =>
+        count === 1
+          ? 'The tokens of one step could not be read: its time counts, its tokens do not.'
+          : `The tokens of ${count} steps could not be read: their time counts, their tokens do not.`,
+      byDay: 'Tokens per day',
+      byModel: 'Tokens per model',
+      byProject: 'Tokens per project',
+      byBrick: 'Tokens per brick',
+      topAgents: 'Agents that consumed the most',
+      archived: 'Archived',
+      times: (active: string, wait: string) => `active ${active}, waiting ${wait}`,
+      orchestrator: 'Orchestrator',
+      orchestratorHint: 'Included in the totals, days and models; absent from projects, bricks and agents.',
+      tokenTotal: (count: string) => `${count} tokens`,
+      runs: (count: number) => (count === 1 ? '1 run' : `${count} runs`),
+      runDuration: (duration: string) => `duration ${duration}`,
     },
   },
   mergeRequest: {

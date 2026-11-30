@@ -24,6 +24,7 @@ vi.mock('@/lib/api-client', async (importOriginal) => ({
   fetchVersion: () => fetchVersion(),
   fetchProjects: () => Promise.resolve([]),
   fetchGlobalNotes: () => Promise.resolve(['Signer chaque commit']),
+  fetchUsage: () => new Promise(() => {}),
 }));
 
 const tools: ToolView[] = [
@@ -75,7 +76,7 @@ describe('SettingsDialog', () => {
     openSettings();
     expect(screen.getByRole('dialog', { name: 'Paramètres' })).toBeTruthy();
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
-    expect(tabs).toEqual(['Général', 'Projets', 'Mémoire', 'Briques', 'Outils']);
+    expect(tabs).toEqual(['Général', 'Projets', 'Mémoire', 'Briques', 'Outils', 'Usage']);
     expect(screen.getByRole('tab', { name: 'Général' }).getAttribute('aria-selected')).toBe('true');
     await waitFor(() => expect(screen.getByText('Atlas 0.4.0')).toBeTruthy());
   });
@@ -115,6 +116,13 @@ describe('SettingsDialog', () => {
     openSettings();
     openTab('Mémoire');
     await waitFor(() => expect(screen.getByRole('listitem').textContent).toBe('Signer chaque commit'));
+  });
+
+  it('reads the usage in its own tab', () => {
+    openSettings();
+    openTab('Usage');
+    expect(screen.getByRole('radio', { name: '7 jours' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('status').textContent).toBe("Chargement de l'usage...");
   });
 
   it('lists the bricks with whether each is in service', () => {

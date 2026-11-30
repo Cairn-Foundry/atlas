@@ -220,7 +220,7 @@ export const fr = {
     title: 'Paramètres',
     description: "Les réglages d'Atlas, ses briques et les outils de la machine.",
     sections: 'Sections des paramètres',
-    tabs: { general: 'Général', projects: 'Projets', memory: 'Mémoire', bricks: 'Briques', tools: 'Outils' },
+    tabs: { general: 'Général', projects: 'Projets', memory: 'Mémoire', bricks: 'Briques', tools: 'Outils', usage: 'Usage' },
     close: 'Fermer',
     general: {
       language: 'Langue',
@@ -285,6 +285,39 @@ export const fr = {
         glab: 'Installez GitLab CLI pour que les MRs GitLab soient suivies.',
       },
       login: (command: string) => `Lancez ${command} dans un terminal.`,
+    },
+    usage: {
+      period: 'Période',
+      lastDays: (days: number) => `${days} jours`,
+      allTime: 'Tout',
+      scope:
+        "Sont comptés l'orchestrateur et les étapes terminées des agents. Les étapes en cours, sautées ou interrompues et les sessions rouvertes après la fin d'un workflow ne le sont pas. Les jours sont ceux de cette machine.",
+      loading: "Chargement de l'usage...",
+      failed: "L'usage n'a pas pu être lu. Le daemon répond-il ?",
+      retry: 'Réessayer',
+      empty: 'Rien de compté sur cette période.',
+      noLine: 'Aucun agent sur cette période.',
+      kinds: { inputTokens: 'Entrée', outputTokens: 'Sortie', cacheReadTokens: 'Lecture cache', cacheWriteTokens: 'Écriture cache' },
+      total: 'Total des tokens',
+      activeTime: 'Temps actif',
+      waitTime: "Temps d'attente",
+      agents: 'Agents',
+      withoutUsage: (count: number) =>
+        count === 1
+          ? "Les tokens d'une étape n'ont pas pu être lus : son temps compte, pas ses tokens."
+          : `Les tokens de ${count} étapes n'ont pas pu être lus : leur temps compte, pas leurs tokens.`,
+      byDay: 'Tokens par jour',
+      byModel: 'Tokens par modèle',
+      byProject: 'Tokens par projet',
+      byBrick: 'Tokens par brique',
+      topAgents: 'Agents qui ont consommé le plus',
+      archived: 'Archivé',
+      times: (active: string, wait: string) => `actif ${active}, attente ${wait}`,
+      orchestrator: 'Orchestrateur',
+      orchestratorHint: 'Compris dans les totaux, les jours et les modèles ; absent des projets, des briques et des agents.',
+      tokenTotal: (count: string) => `${count} tokens`,
+      runs: (count: number) => (count === 1 ? '1 passage' : `${count} passages`),
+      runDuration: (duration: string) => `durée ${duration}`,
     },
   },
   mergeRequest: {
