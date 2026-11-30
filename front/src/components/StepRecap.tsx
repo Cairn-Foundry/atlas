@@ -65,6 +65,7 @@ export function StepRecap({ agent, step, onOpenAgent }: StepRecapProps): ReactEl
         <Row term={recap.activeTime} value={duration === null ? recap.notMeasured : formatDuration(duration)} />
         {step.waitMs > 0 && <Row term={recap.wait} value={formatDuration(step.waitMs)} />}
         <Row term={recap.model} value={step.model} />
+        {step.effort !== null && <Row term={recap.effort} value={step.effort} />}
         <Row term={recap.toolCalls} value={step.toolCalls === null ? recap.notMeasured : count(step.toolCalls)} />
         {step.findings !== null && <Row term={recap.findings} value={count(step.findings)} />}
       </dl>

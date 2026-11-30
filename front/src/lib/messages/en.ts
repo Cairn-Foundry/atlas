@@ -40,6 +40,7 @@ export const en: Messages = {
       activeTime: 'Active time',
       wait: 'Waiting for the master',
       model: 'Model',
+      effort: 'Effort',
       toolCalls: 'Tool calls',
       findings: 'Findings',
       tokens: 'Tokens',
@@ -173,6 +174,7 @@ export const en: Messages = {
     bricks: {
       hint: 'A disabled brick joins no new workflow; the agents that already have it keep it.',
       runByAtlas: 'Run by Atlas',
+      effort: (effort: string) => `Effort ${effort}`,
       more: 'Show more',
       less: 'Show less',
       failed: 'The change did not go through. Is the daemon answering?',

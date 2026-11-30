@@ -41,6 +41,7 @@ describe('StepCell', () => {
         state: 'done',
         pass: 2,
         model: 'opus',
+        effort: 'xhigh',
         startedAt: '2026-11-22T20:00:00.000Z',
         endedAt: '2026-11-22T20:30:00.000Z',
         waitMs: 10 * 60_000,
@@ -59,6 +60,7 @@ describe('StepCell', () => {
     expect(value('Durée active')).toBe('20 min');
     expect(value('Attente du maître')).toBe('10 min');
     expect(value('Modèle')).toBe('opus');
+    expect(value('Effort')).toBe('xhigh');
     expect(value("Appels d'outils")).toBe('42');
     expect(value('Problèmes relevés')).toBe('3');
     expect(value('Tokens en entrée')).toBe(new Intl.NumberFormat('fr-FR').format(1200));
@@ -76,6 +78,7 @@ describe('StepCell', () => {
     expect(recap.getByText("Appels d'outils").nextElementSibling?.textContent).toBe('non mesuré');
     expect(recap.getByText('Tokens').nextElementSibling?.textContent).toBe('non mesuré');
     expect(recap.queryByText('Attente du maître')).toBeNull();
+    expect(recap.queryByText('Effort')).toBeNull();
     expect(recap.queryByRole('region', { name: 'Livré' })).toBeNull();
   });
 

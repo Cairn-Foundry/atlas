@@ -87,6 +87,9 @@ export function SettingsBricks(): ReactElement {
                 <label htmlFor={switchId} className="flex flex-wrap items-baseline gap-x-2 text-[13px] font-medium">
                   {brick.name}
                   <span className="font-mono text-[11px] font-normal text-muted-foreground">{brick.id}</span>
+                  {brick.effort !== null && (
+                    <span className="rounded-[5px] bg-secondary px-1.5 py-px text-[11px] font-normal leading-4 text-subtle">{text.effort(brick.effort)}</span>
+                  )}
                   {brick.isWatch && (
                     <span className="rounded-[5px] bg-secondary px-1.5 py-px text-[11px] font-normal leading-4 text-subtle">{text.runByAtlas}</span>
                   )}

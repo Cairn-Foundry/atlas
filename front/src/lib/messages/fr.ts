@@ -40,6 +40,7 @@ export const fr = {
       activeTime: 'Durée active',
       wait: 'Attente du maître',
       model: 'Modèle',
+      effort: 'Effort',
       toolCalls: "Appels d'outils",
       findings: 'Problèmes relevés',
       tokens: 'Tokens',
@@ -173,6 +174,7 @@ export const fr = {
     bricks: {
       hint: "Une brique désactivée n'entre plus dans aucun nouveau parcours ; les agents qui l'ont déjà la gardent.",
       runByAtlas: 'Exécutée par Atlas',
+      effort: (effort: string) => `Effort ${effort}`,
       more: 'Voir plus',
       less: 'Voir moins',
       failed: "Le changement n'a pas abouti. Le daemon répond-il ?",

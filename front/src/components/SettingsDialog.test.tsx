@@ -51,7 +51,7 @@ afterEach(() => {
 
 const bricks = [
   makeBrick({ id: 'mr-watch', name: 'Retours de MR', isWatch: true, maxPasses: 5 }),
-  makeBrick({ id: 'rapport', name: 'Rapport', isDisabled: true }),
+  makeBrick({ id: 'rapport', name: 'Rapport', isDisabled: true, effort: 'max' }),
 ];
 
 function openSettings(): void {
@@ -109,6 +109,13 @@ describe('SettingsDialog', () => {
     expect(screen.getByRole('switch', { name: /Retours de MR/ }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('switch', { name: /Rapport/ }).getAttribute('aria-checked')).toBe('false');
     expect(screen.getByText('Exécutée par Atlas')).toBeTruthy();
+  });
+
+  it('shows the reasoning effort on the row of a brick that declares one, and on no other', () => {
+    openSettings();
+    openTab('Briques');
+    expect(screen.getAllByText(/^Effort /).map((badge) => badge.textContent)).toEqual(['Effort max']);
+    expect(screen.getByRole('switch', { name: /Rapport.*Effort max/ })).toBeTruthy();
   });
 
   it('asks the daemon for a brick change and shows why it refuses one', async () => {
