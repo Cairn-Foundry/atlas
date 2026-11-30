@@ -59,6 +59,12 @@ pub fn collapse_whitespace(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Removes the characters that open a terminal escape sequence, ESC and its one-character form
+/// CSI: pasted text holding one could end the bracketed paste and type the rest as keystrokes.
+pub fn strip_terminal_escapes(value: &str) -> String {
+    value.replace(['\u{1b}', '\u{9b}'], "")
+}
+
 /// Makes free text safe as part of a command-line prompt: one line, no double quote and no
 /// percent sign, which `cmd.exe` would expand as a variable even inside quotes (Windows).
 pub fn to_command_line_text(value: &str) -> String {

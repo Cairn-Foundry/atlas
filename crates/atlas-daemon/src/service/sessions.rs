@@ -23,6 +23,7 @@ use crate::prompts::{NEW_STEP_PROMPT, PENDING_MESSAGE_PROMPT, RESUME_PROMPT, com
 use crate::server::agent_token;
 use crate::store::{AgentPatch, AgentRecord, NewSession, StepPatch, StepRecord};
 use crate::terminal::{INITIAL_SIZE, MAX_SIZE, SpawnRequest, Utf8Chunks};
+use crate::text::strip_terminal_escapes;
 use crate::workflow::withheld_tools;
 
 use super::{AgentService, Anomaly, LiveSession, LiveState, TerminalEvent, Wakeup};
@@ -465,17 +466,18 @@ impl AgentService {
     /// busy. Without an open session, the session reopens and gets the message as it starts. An
     /// agent waiting for an answer or held gets one: it is back to work, as when the master types.
     pub fn send_to_agent(&self, agent_id: &str, text: &str) -> Result<AgentRecord> {
+        let text = strip_terminal_escapes(text);
         let mut agent = self.store().require_agent(agent_id)?;
         if matches!(agent.status, AgentStatus::Waiting | AgentStatus::Blocked) {
             agent = self.update(agent_id, self.back_to_work_patch(&agent))?;
         }
         let Some(live) = self.live(agent_id) else {
-            return self.resume(agent_id, Some(text.to_owned()));
+            return self.resume(agent_id, Some(text));
         };
         if agent.status == AgentStatus::Done {
             agent = self.update(agent_id, Self::working_patch())?;
         }
-        live.state().atlas_prompts.push(text.to_owned());
+        live.state().atlas_prompts.push(text.clone());
         // Pasted, so a line break does not send half the message; Enter goes once the paste is read.
         live.process
             .write(format!("{BRACKETED_PASTE_START}{text}{BRACKETED_PASTE_END}").as_bytes());

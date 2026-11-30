@@ -1847,6 +1847,62 @@ mod sessions {
     }
 
     #[tokio::test]
+    async fn keeps_a_message_from_ending_its_own_paste() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.service
+            .send_to_agent(&agent.id, "a\u{1b}[201~b\u{9b}201~c")
+            .expect("send");
+        let written = env.terminals.last().written();
+        assert_eq!(written, "\u{1b}[200~a[201~b201~c\u{1b}[201~");
+        assert_eq!(written.matches("\u{1b}[200~").count(), 1);
+        assert_eq!(written.matches("\u{1b}[201~").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn pastes_accents_emojis_quotes_percents_newlines_and_tabs_unchanged() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        let message = "é à ç 🙂 \"x\" 50% %PATH%\n\tfin";
+        env.service.send_to_agent(&agent.id, message).expect("send");
+        assert_eq!(
+            env.terminals.last().written(),
+            format!("\u{1b}[200~{message}\u{1b}[201~")
+        );
+    }
+
+    #[tokio::test]
+    async fn recognises_its_own_prompt_as_pasted_once_its_escapes_are_removed() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.service
+            .send_to_agent(&agent.id, "Voici\u{1b} la suite")
+            .expect("send");
+        // An agent waiting again: only a prompt Atlas did not send itself puts it back to work.
+        env.service.ask_user(&agent.id, "Question").expect("ask");
+        env.service
+            .on_user_prompt(&agent.id, Some("Voici la suite"))
+            .expect("echo");
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Waiting);
+        env.service
+            .on_user_prompt(&agent.id, Some("Voici la suite"))
+            .expect("typed");
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Working);
+    }
+
+    #[tokio::test]
+    async fn removes_the_escapes_of_a_message_that_reopens_the_session() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.service.close(&agent.id).expect("close");
+        env.service
+            .send_to_agent(&agent.id, "Reprends\u{1b}\u{9b} ici")
+            .expect("send");
+        let brief = env.service.on_session_start(&agent.id).expect("brief");
+        assert!(brief.ends_with("closed:\nReprends ici"), "{brief}");
+    }
+
+    #[tokio::test]
     async fn reports_once_a_session_that_waits_for_input_while_the_agent_should_work() {
         let env = Env::new();
         let mut wakeups = env.wakeups();
