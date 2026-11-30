@@ -21,7 +21,7 @@ use chrono::{DateTime, Utc};
 use foundry_pty::{PtyEvent, TerminalMirror};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
-use crate::brick::{Brick, Effort};
+use crate::brick::{Brick, CacheTtl, Effort};
 use crate::catalogue::{Catalogue, LiveCatalogue, Refresh, apply_change, check_change, describe_change};
 use crate::clock::Clock;
 use crate::config::AtlasConfig;
@@ -205,6 +205,8 @@ struct LiveSession {
     group: String,
     model: String,
     effort: Option<Effort>,
+    /// Prompt cache TTL its process was started with.
+    cache_ttl: CacheTtl,
     /// Whether the session was opened with the Agent tool: a later step that launches subagents needs it.
     has_subagents: bool,
     /// Skills and subagents the session was opened with: a later step that needs others opens its own.

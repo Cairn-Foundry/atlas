@@ -88,6 +88,15 @@ pub enum CacheTtl {
     OneHour,
 }
 
+impl CacheTtl {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FiveMinutes => "5m",
+            Self::OneHour => "1h",
+        }
+    }
+}
+
 /// Strict, so a misspelled key is refused instead of silently ignored.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -194,6 +203,13 @@ pub struct Brick {
     #[serde(skip)]
     #[schemars(skip)]
     pub is_disabled: bool,
+}
+
+impl Brick {
+    /// The prompt cache TTL the brick's sessions run with.
+    pub fn effective_cache_ttl(&self) -> CacheTtl {
+        self.cache_ttl.unwrap_or(CacheTtl::OneHour)
+    }
 }
 
 /// The name and the description of a brick as the master reads them.

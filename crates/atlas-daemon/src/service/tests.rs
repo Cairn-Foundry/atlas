@@ -404,6 +404,81 @@ mod launching_an_agent {
     }
 }
 
+mod the_prompt_cache_ttl_of_a_session {
+    use super::*;
+
+    const VARIABLE: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
+
+    /// Replaces the `cacheTtl` line of the master's copy of a shipped brick.
+    fn rewrite_cache_ttl(env: &Env, brick_id: &str, line: &str) {
+        let path = env.home.join("bricks").join(format!("{brick_id}.yml"));
+        let source = std::fs::read_to_string(&path).expect("brick");
+        assert!(source.contains("cacheTtl: 5m\n"), "{brick_id}");
+        std::fs::write(path, source.replace("cacheTtl: 5m\n", line)).expect("edit");
+    }
+
+    #[tokio::test]
+    async fn starts_each_step_session_with_the_ttl_of_its_brick() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        assert_eq!(env.terminals.last().env(VARIABLE), Some("5m"));
+        env.walk_to(&agent.id, "ship").await;
+        assert_eq!(env.terminals.last().env(VARIABLE), Some("1h"));
+    }
+
+    #[tokio::test]
+    async fn gives_one_hour_to_a_brick_without_the_field_such_as_an_edited_copy() {
+        let env = Env::new();
+        rewrite_cache_ttl(&env, "qualification", "");
+        env.launch_default().await;
+        assert_eq!(env.terminals.last().env(VARIABLE), Some("1h"));
+    }
+
+    #[tokio::test]
+    async fn lets_nothing_the_daemon_inherited_change_the_ttl_of_a_step_session() {
+        let env = Env::inheriting(&[
+            (VARIABLE, "5m"),
+            ("claude_code_prompt_cache_ttl", "5m"),
+            ("FORCE_PROMPT_CACHING_5M", "1"),
+            ("Force_Prompt_Caching_5m", "1"),
+        ]);
+        rewrite_cache_ttl(&env, "qualification", "cacheTtl: 1h\n");
+        env.launch_default().await;
+        let session = env.terminals.last();
+        let cache_variables: Vec<(&str, &str)> = session
+            .request
+            .env
+            .iter()
+            .filter(|(key, _)| key.to_ascii_uppercase().contains("PROMPT_CACH"))
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(cache_variables, [(VARIABLE, "1h")]);
+    }
+
+    #[tokio::test]
+    async fn opens_another_session_for_a_step_of_another_ttl() {
+        let env = Env::new();
+        rewrite_cache_ttl(&env, "tests", "cacheTtl: 1h\n");
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "implementation").await;
+        let reply = env.close_step(&agent.id).await;
+        assert!(reply.contains("goes to another session"), "{reply}");
+        assert_eq!(env.terminals.last().env(VARIABLE), Some("1h"));
+    }
+
+    #[tokio::test]
+    async fn gives_a_resumed_session_the_ttl_its_brick_has_by_then() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.service.stop(&agent.id, "le maître reprend la main").expect("stop");
+        rewrite_cache_ttl(&env, "qualification", "cacheTtl: 1h\n");
+        env.service.resume(&agent.id, None).expect("resume");
+        let session = env.terminals.last();
+        assert_eq!(session.arg("--resume"), agent.live_session_id.as_deref());
+        assert_eq!(session.env(VARIABLE), Some("1h"));
+    }
+}
+
 mod the_prompts_along_the_chain {
     use super::*;
 

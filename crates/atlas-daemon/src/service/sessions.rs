@@ -44,6 +44,9 @@ const BRACKETED_PASTE_END: &str = "\u{1b}[201~";
 /// Delay between a pasted message and the Enter that sends it, so Claude Code has read the paste.
 pub(super) const PASTE_SUBMIT_DELAY: Duration = Duration::from_millis(300);
 const EFFORT_FLAG: &str = "--effort";
+const CACHE_TTL_VARIABLE: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
+/// Wins over the TTL asked for: no step session inherits it.
+const FORCE_SHORT_CACHE_VARIABLE: &str = "FORCE_PROMPT_CACHING_5M";
 
 /// The master's `agentArgs`, followed or not by the effort of the step: a declared one replaces
 /// theirs, so the session is told a single effort.
@@ -226,7 +229,8 @@ impl AgentService {
         // --add-dir is variadic: without the separator it swallows the prompt.
         args.extend(["--".to_owned(), prompt.clone()]);
         let session_token = agent_token(&deps.token, &agent.id);
-        let env = claude_env(
+        let cache_ttl = brick.effective_cache_ttl();
+        let mut env = claude_env(
             &deps.environment,
             &[
                 ("ATLAS_URL", &deps.daemon_url),
@@ -235,6 +239,13 @@ impl AgentService {
                 ("ATLAS_SESSION_ID", &session_id),
             ],
         );
+        // Windows reads variable names in any case: no inherited spelling may stay next to ours.
+        env.retain(|(key, _)| {
+            ![CACHE_TTL_VARIABLE, FORCE_SHORT_CACHE_VARIABLE]
+                .iter()
+                .any(|name| key.eq_ignore_ascii_case(name))
+        });
+        env.push((CACHE_TTL_VARIABLE.to_owned(), cache_ttl.as_str().to_owned()));
 
         let token = self.0.next_token.fetch_add(1, Ordering::Relaxed);
         let reports = self.0.pty_reports.clone();
@@ -266,6 +277,7 @@ impl AgentService {
             group: brick.session.clone(),
             model: step.model.clone(),
             effort: step.effort,
+            cache_ttl,
             has_subagents: brick.subagents,
             skills: brick.skills.clone(),
             subagent_types: brick.subagent_types.clone(),

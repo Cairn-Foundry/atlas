@@ -596,6 +596,7 @@ impl AgentService {
                 group: &live.group,
                 model: &live.model,
                 effort: live.effort,
+                cache_ttl: live.cache_ttl,
                 has_subagents: live.has_subagents,
                 skills: &live.skills,
                 subagent_types: &live.subagent_types,

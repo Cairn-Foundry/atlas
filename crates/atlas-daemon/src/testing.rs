@@ -281,6 +281,11 @@ pub(crate) struct Env {
 
 impl Env {
     pub(crate) fn new() -> Self {
+        Self::inheriting(&[])
+    }
+
+    /// Like `new`, for a daemon started with these variables on top of the usual ones.
+    pub(crate) fn inheriting(variables: &[(&str, &str)]) -> Self {
         let root = tempfile::tempdir().expect("root");
         let repo = root.path().join("repos").join("shop");
         init_repository(&repo);
@@ -310,10 +315,11 @@ impl Env {
             forge: Arc::clone(&forge) as Arc<dyn ForgeClient>,
             claude_dir: claude_dir.clone(),
             claude_state_path: base.join("claude.json"),
-            environment: vec![
-                ("PATH".to_owned(), "/usr/bin".to_owned()),
-                ("CLAUDECODE".to_owned(), "1".to_owned()),
-            ],
+            environment: [("PATH", "/usr/bin"), ("CLAUDECODE", "1")]
+                .iter()
+                .chain(variables)
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
             now: clock.clock(),
             close_delay: Duration::ZERO,
         });
