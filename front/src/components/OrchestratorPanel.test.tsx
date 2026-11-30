@@ -48,6 +48,20 @@ describe('OrchestratorPanel', () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
+  it('gives the composer what the master sent, broadcasts included, to recall with ArrowUp', () => {
+    renderPanel([
+      { ...message('m1', 'Lance PROJ-1'), role: 'user' },
+      message('m2', 'Lancé.'),
+      { ...message('m3', 'Diffuse ceci'), role: 'user' },
+      message('m4', 'Diffusé.'),
+    ]);
+    const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(textarea.value).toBe('Diffuse ceci');
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(textarea.value).toBe('Lance PROJ-1');
+  });
+
   it('shows the thinking indicator while busy, and the empty state otherwise', () => {
     const { rerender } = renderPanel([], true);
     expect(screen.getByText("L'orchestrateur réfléchit")).toBeTruthy();

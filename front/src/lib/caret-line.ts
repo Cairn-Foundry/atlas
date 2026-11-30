@@ -43,7 +43,10 @@ function measureCaretLine(textarea: HTMLTextAreaElement): { isFirst: boolean; is
   const caret = document.createElement('span');
   const end = document.createElement('span');
   const { value, selectionStart } = textarea;
-  mirror.append(start, value.slice(0, selectionStart), caret, value.slice(selectionStart), end);
+  // The caret marker holds what follows it: left empty, it would stay at the end of the line above
+  // when the caret opens a wrapped line.
+  caret.textContent = value.slice(selectionStart);
+  mirror.append(start, value.slice(0, selectionStart), caret, end);
   document.body.append(mirror);
   const result = { isFirst: caret.offsetTop === start.offsetTop, isLast: caret.offsetTop === end.offsetTop };
   mirror.remove();

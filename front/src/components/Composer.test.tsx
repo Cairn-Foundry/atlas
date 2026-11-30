@@ -75,6 +75,22 @@ describe('Composer history', () => {
     expect(textarea.value).toBe('one');
   });
 
+  it('moves the caret to the end even when the recalled text is the one already shown', () => {
+    const { textarea } = renderComposer(['same', 'same']);
+    press(textarea, 'ArrowUp');
+    textarea.setSelectionRange(0, 0);
+    press(textarea, 'ArrowUp');
+    expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([4, 4]);
+  });
+
+  it('keeps the native arrows with nothing sent yet', () => {
+    const { textarea } = renderComposer([]);
+    type(textarea, 'draft');
+    expect(press(textarea, 'ArrowUp')).toBe(true);
+    expect(press(textarea, 'ArrowDown')).toBe(true);
+    expect(textarea.value).toBe('draft');
+  });
+
   it('comes back with ArrowDown to the newer message, then to the draft', () => {
     const { textarea } = renderComposer(['one', 'two']);
     type(textarea, 'draft');
