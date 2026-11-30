@@ -1354,6 +1354,24 @@ mod planned_model_and_effort {
         }
     }
 
+    /// What the orchestrator reads back from one of its tools.
+    async fn answer_of(env: &Env, tool: &str, input: Value) -> Value {
+        let orchestrator = McpServer::Orchestrator {
+            service: env.service.clone(),
+            store: env.store.clone(),
+        };
+        let call = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": tool, "arguments": input },
+        });
+        orchestrator.handle(call).await.expect("answer")["result"].clone()
+    }
+
+    async fn call_tool(env: &Env, tool: &str, input: Value) {
+        let answer = answer_of(env, tool, input).await;
+        assert!(answer["isError"].is_null(), "{tool}: {answer}");
+    }
+
     fn models_and_efforts(agent: &AgentRecord) -> Vec<(&str, &str, Option<Effort>)> {
         agent
             .steps
@@ -1509,6 +1527,48 @@ mod planned_model_and_effort {
     }
 
     #[tokio::test]
+    async fn takes_ids_and_objects_mixed_through_every_tool_that_plans_steps() {
+        let env = Env::new();
+        let mut wakeups = env.wakeups();
+        let mixed = |first: &str| json!([first, { "brick": "tache", "model": "opus", "effort": "max" }]);
+        let launch = json!({
+            "ticketRef": "PROJ-224", "title": "Relances", "repoPath": env.repo_path(),
+            "steps": mixed("qualification"), "reason": "x",
+        });
+        call_tool(&env, "launch_agent", launch).await;
+        let agent = env.store.list_agents(false).expect("agents").remove(0);
+        let asserts_the_override = |tool: &str| {
+            let agent = env.agent(&agent.id);
+            let step = agent.steps.iter().rfind(|step| step.state != StepState::Skipped);
+            let step = step.expect("step");
+            assert_eq!(
+                (step.brick_id.as_str(), step.model.as_str(), step.effort),
+                ("tache", "opus", Some(Effort::Max)),
+                "{tool}"
+            );
+        };
+        asserts_the_override("launch_agent");
+
+        let (service, agent_id, input) = (
+            env.service.clone(),
+            agent.id.clone(),
+            env.fields_for("qualification", &[]),
+        );
+        let closing = tokio::spawn(async move { service.complete_step(&agent_id, input).await });
+        wakeups.recv().await.expect("approval request");
+        let approval = json!({ "agentId": agent.id, "steps": mixed("implementation"), "reason": "x" });
+        call_tool(&env, "approve_step", approval).await;
+        closing.await.expect("join").expect("reply");
+        asserts_the_override("approve_step");
+
+        for tool in ["set_workflow", "jump_to_step"] {
+            let input = json!({ "agentId": agent.id, "steps": mixed("implementation"), "reason": "x" });
+            call_tool(&env, tool, input).await;
+            asserts_the_override(tool);
+        }
+    }
+
+    #[tokio::test]
     async fn refuses_an_invalid_step_before_closing_the_session_or_writing_anything() {
         let env = Env::new();
         let agent = env.launch_default().await;
@@ -1522,10 +1582,6 @@ mod planned_model_and_effort {
         assert!(!session.is_killed());
         assert_eq!(env.agent(&agent.id).steps, before);
 
-        let orchestrator = McpServer::Orchestrator {
-            service: env.service.clone(),
-            store: env.store.clone(),
-        };
         for tool in ["set_workflow", "jump_to_step"] {
             for refused in [
                 json!({ "brick": "tache", "effort": "ultra" }),
@@ -1533,12 +1589,8 @@ mod planned_model_and_effort {
                 json!({ "brick": "tache", "model": "opus & calc" }),
             ] {
                 let input = json!({ "agentId": agent.id, "steps": [refused], "reason": "x" });
-                let call = json!({
-                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                    "params": { "name": tool, "arguments": input },
-                });
-                let answer = orchestrator.handle(call).await.expect("answer");
-                assert_eq!(answer["result"]["isError"], true, "{answer}");
+                let answer = answer_of(&env, tool, input).await;
+                assert_eq!(answer["isError"], true, "{answer}");
             }
         }
         assert!(!session.is_killed());
