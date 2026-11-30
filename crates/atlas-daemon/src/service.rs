@@ -73,6 +73,14 @@ pub enum Anomaly {
     },
 }
 
+impl Anomaly {
+    pub fn agent_id(&self) -> &str {
+        match self {
+            Self::Threshold { agent_id } | Self::SessionDied { agent_id, .. } | Self::Idle { agent_id } => agent_id,
+        }
+    }
+}
+
 /// What an alert to the master is made of, besides its sentence.
 struct Alert {
     kind: MessageKind,

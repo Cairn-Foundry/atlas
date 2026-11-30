@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 
 use super::*;
-use crate::contract::{CreateAgentInput, MessageKind};
+use crate::contract::{CreateAgentInput, MessageAction, MessageKind};
 use crate::language::Language;
 use crate::mcp::McpServer;
 use crate::store::RepoRecord;
@@ -990,11 +990,19 @@ async fn stops_the_analysis_of_an_anomaly_without_losing_the_chat_session() {
     let agent = env.launch_default().await;
     script.release(1);
     post(&env, &orchestrator, "un").await.expect("chat");
-    let anomaly = tokio::spawn(orchestrator.handle_anomaly(Anomaly::Threshold { agent_id: agent.id }));
+    let anomaly = tokio::spawn(orchestrator.handle_anomaly(Anomaly::Threshold {
+        agent_id: agent.id.clone(),
+    }));
     settle().await;
     stop_current(&orchestrator);
     anomaly.await.expect("anomaly");
-    assert_eq!(env.last_message().text, "Requête arrêtée avant toute action.");
+    let told = env.last_message();
+    assert_eq!(
+        told.text,
+        "Analyse de l'anomalie de PROJ-224 arrêtée avant toute action."
+    );
+    assert_eq!(told.agent_id, Some(agent.id));
+    assert_eq!(told.actions, [MessageAction::Session]);
     assert!(
         env.messages()
             .iter()

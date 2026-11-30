@@ -24,7 +24,7 @@ use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::claude::{claude_env, process_env, write_atlas_mcp_config};
 use crate::clock::{Clock, iso};
 use crate::config::AtlasConfig;
-use crate::contract::{ChatMessage, MessageKind, MessageRole, StepUsage};
+use crate::contract::{ChatMessage, MessageAction, MessageKind, MessageRole, StepUsage};
 use crate::error::{Error, Result, refuse};
 use crate::files::write_whole;
 use crate::language::{self, Language, tr};
@@ -315,6 +315,12 @@ impl Waiting {
     }
 }
 
+/// What a queued run is about, as far as stopping it goes.
+enum QueuedRun {
+    Chat,
+    Anomaly { agent_id: String },
+}
+
 struct CurrentRun {
     id: String,
     cancel: oneshot::Sender<()>,
@@ -399,12 +405,7 @@ impl Orchestrator {
     /// starts: a queued message already shows the orchestrator busy. `posted` is the master's
     /// message and what came with it, empty for another run: the message is told as queued while
     /// its run is behind another one.
-    fn enqueue<F>(
-        &self,
-        kind: OrchestratorRunKind,
-        posted: Vec<String>,
-        task: F,
-    ) -> impl Future<Output = ()> + Send + 'static
+    fn enqueue<F>(&self, queued: QueuedRun, posted: Vec<String>, task: F) -> impl Future<Output = ()> + Send + 'static
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
@@ -449,7 +450,7 @@ impl Orchestrator {
             orchestrator.end_run(&run_id);
             match outcome {
                 Some(outcome) => orchestrator.report(outcome),
-                None => orchestrator.report(orchestrator.close_stopped_run(kind, &actions)),
+                None => orchestrator.report(orchestrator.close_stopped_run(&queued, &actions)),
             }
         }
     }
@@ -503,40 +504,65 @@ impl Orchestrator {
     }
 
     /// Tells the master his stop took effect, and what the run had done by then, which is kept.
-    fn close_stopped_run(&self, kind: OrchestratorRunKind, actions: &RunActions) -> Result<()> {
-        // The killed session told neither its size nor whether it can be resumed: the next message
-        // opens a fresh one, which reads the thread again. The size is kept even without a session,
-        // so a first message stopped is recapped too.
-        if kind == OrchestratorRunKind::Chat {
-            self.0.store.set_value(CONTEXT_TOKENS_KEY, &u64::MAX.to_string())?;
-        }
+    fn close_stopped_run(&self, queued: &QueuedRun, actions: &RunActions) -> Result<()> {
         let done: Vec<String> = actions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .map(|action| format!("- {action}"))
             .collect();
-        let text = if done.is_empty() {
-            tr!(
-                "Requête arrêtée avant toute action.",
-                "Request stopped before any action."
-            )
-        } else {
-            tr!(
-                "Requête arrêtée. Déjà fait :\n\n{}",
-                "Request stopped. Already done:\n\n{}",
-                done.join("\n")
-            )
-        };
-        self.reply(&text)
+        let done = (!done.is_empty()).then(|| done.join("\n"));
+        match queued {
+            QueuedRun::Chat => {
+                // The killed session told neither its size nor whether it can be resumed: the next
+                // message opens a fresh one, which reads the thread again. The size is kept even
+                // without a session, so a first message stopped is recapped too.
+                self.0.store.set_value(CONTEXT_TOKENS_KEY, &u64::MAX.to_string())?;
+                let text = match done {
+                    None => tr!(
+                        "Requête arrêtée avant toute action.",
+                        "Request stopped before any action."
+                    ),
+                    Some(done) => tr!(
+                        "Requête arrêtée. Déjà fait :\n\n{done}",
+                        "Request stopped. Already done:\n\n{done}"
+                    ),
+                };
+                self.reply(&text)
+            }
+            // The master may have meant to stop a message of his that waits behind: the agent left
+            // as it was is named, since its anomaly may not be raised again.
+            QueuedRun::Anomaly { agent_id } => {
+                let ticket = self.0.store.require_agent(agent_id)?.ticket_ref;
+                let text = match done {
+                    None => tr!(
+                        "Analyse de l'anomalie de {ticket} arrêtée avant toute action.",
+                        "Analysis of the anomaly of {ticket} stopped before any action."
+                    ),
+                    Some(done) => tr!(
+                        "Analyse de l'anomalie de {ticket} arrêtée. Déjà fait :\n\n{done}",
+                        "Analysis of the anomaly of {ticket} stopped. Already done:\n\n{done}"
+                    ),
+                };
+                self.post(&text, Some(agent_id), vec![MessageAction::Session])
+            }
+        }
     }
 
     /// Posts what the orchestrator answers in the thread.
     fn reply(&self, text: &str) -> Result<()> {
+        self.post(text, None, Vec::new())
+    }
+
+    fn post(&self, text: &str, agent_id: Option<&str>, actions: Vec<MessageAction>) -> Result<()> {
+        let extras = MessageExtras {
+            actions,
+            ..MessageExtras::default()
+        };
         let message = self
             .0
             .store
-            .add_message(MessageRole::Assistant, text, None, MessageExtras::default())?;
+            .add_message(MessageRole::Assistant, text, agent_id, extras)?;
         self.0.service.emit(Event::Message(Box::new(message)));
         Ok(())
     }
@@ -728,7 +754,7 @@ impl Orchestrator {
         // Taken now, before the run waits its turn: the message of the master is the last one he
         // posted when he sent it, not when it runs.
         let posted = self.last_posted_by_master().unwrap_or_default();
-        self.enqueue(OrchestratorRunKind::Chat, posted.clone(), async move {
+        self.enqueue(QueuedRun::Chat, posted.clone(), async move {
             let store = &orchestrator.0.store;
             let resume_id = orchestrator.chat_session()?;
             let has_earlier_session =
@@ -826,7 +852,10 @@ impl Orchestrator {
     /// An anomaly: a one-shot run that reads the state, tries to unblock and warns the master if it cannot.
     pub fn handle_anomaly(&self, anomaly: Anomaly) -> impl Future<Output = ()> + Send + 'static {
         let orchestrator = self.clone();
-        self.enqueue(OrchestratorRunKind::Anomaly, Vec::new(), async move {
+        let queued = QueuedRun::Anomaly {
+            agent_id: anomaly.agent_id().to_owned(),
+        };
+        self.enqueue(queued, Vec::new(), async move {
             let prompt = orchestrator.describe_anomaly(&anomaly)?;
             let result = orchestrator.run(prompt, None, true).await?;
             orchestrator.record(OrchestratorRunKind::Anomaly, &result)?;
