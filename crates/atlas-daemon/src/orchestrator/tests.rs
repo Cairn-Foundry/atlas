@@ -393,6 +393,41 @@ async fn interleaves_anomalies_in_arrival_order_and_runs_validations_apart() {
 }
 
 #[tokio::test]
+async fn recaps_earlier_replies_for_a_queued_message_in_a_fresh_session() {
+    let (env, script) = (Env::new(), Script::gated());
+    script.answer(said("Réponse à zéro.", "orch-1"));
+    // Past the limit: the session is rotated before the next message runs.
+    script.answer(ClaudeResult {
+        text: "Réponse à un.".to_owned(),
+        ..with_context(env.config.orchestrator_max_context_tokens + 1)
+    });
+    let orchestrator = orchestrator(&env, &script);
+    let first = post(&env, &orchestrator, "zéro");
+    script.release(1);
+    first.await.expect("first");
+    orchestrator.rotate_chat_session().expect("rotate");
+    let sent: Vec<_> = ["un", "deux", "trois"]
+        .into_iter()
+        .map(|text| post(&env, &orchestrator, text))
+        .collect();
+    settle().await;
+    env.clock.advance_ms(10);
+    script.release(3);
+    for run in sent {
+        run.await.expect("run");
+    }
+    let run = script.runs().remove(2);
+    assert_eq!(run.resume_id, None);
+    assert!(
+        run.prompt.ends_with(
+            "Master: zéro\nYou: Réponse à zéro.\nMaster: un\nYou: Réponse à un.\n\nMessage of the master:\ndeux"
+        ),
+        "{}",
+        run.prompt
+    );
+}
+
+#[tokio::test]
 async fn warns_the_master_when_a_run_fails_instead_of_crashing() {
     let (env, script) = (Env::new(), Script::default());
     script.fail("claude -p a échoué (code 1) : not logged in");
