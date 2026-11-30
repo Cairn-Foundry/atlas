@@ -22,6 +22,11 @@ function renderPanel(messages: ChatMessage[], isBusy = false) {
   );
 }
 
+/** jsdom lays nothing out: without a width, every press on the thread would be one on its scrollbar. */
+function giveThreadAWidth(): void {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
+}
+
 describe('OrchestratorPanel', () => {
   // Regression: scrollIntoView also scrolled the window, so in the stacked layout every new
   // message moved the page down to the chat and the board went out of view.
@@ -51,6 +56,36 @@ describe('OrchestratorPanel', () => {
   it('keeps the space between and around the messages out of the selection', () => {
     const { container } = renderPanel([message('m1', 'Bonjour')]);
     expect(container.querySelector('[aria-live="polite"]')?.classList).toContain('select-none');
+  });
+
+  // fireEvent answers false when the press was prevented: WebKit then starts no selection.
+  it('starts no selection from a press outside the text of a message', () => {
+    giveThreadAWidth();
+    const { container } = renderPanel([{ ...message('m1', 'Bonjour'), actions: [{ type: 'link', label: 'Voir la MR', url: 'https://git.example/mr/1' }] }]);
+    const thread = container.querySelector('[aria-live="polite"]') as HTMLElement;
+    expect(fireEvent.mouseDown(thread)).toBe(false);
+    expect(fireEvent.mouseDown(container.querySelector('time') as HTMLElement)).toBe(false);
+    expect(fireEvent.mouseDown(screen.getByRole('link', { name: 'Voir la MR' }))).toBe(false);
+  });
+
+  it('leaves a press on the text of a message, and one of another button, to the browser', () => {
+    giveThreadAWidth();
+    const { container } = renderPanel([message('m1', 'Bonjour')]);
+    expect(fireEvent.mouseDown(screen.getByText('Bonjour'))).toBe(true);
+    expect(fireEvent.mouseDown(container.querySelector('[aria-live="polite"]') as HTMLElement, { button: 2 })).toBe(true);
+  });
+
+  it('leaves a press on the scrollbar of the thread to the browser', () => {
+    giveThreadAWidth();
+    const { container } = renderPanel([message('m1', 'Bonjour')]);
+    const thread = container.querySelector('[aria-live="polite"]') as HTMLElement;
+    const pressAt = (offsetX: number): boolean => {
+      const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      Object.defineProperty(press, 'offsetX', { value: offsetX });
+      return fireEvent(thread, press);
+    };
+    expect(pressAt(305)).toBe(true);
+    expect(pressAt(299)).toBe(false);
   });
 
   it('shows the thinking indicator while busy, and the empty state otherwise', () => {
