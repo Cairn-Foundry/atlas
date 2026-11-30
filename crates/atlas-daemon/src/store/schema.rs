@@ -76,7 +76,10 @@ CREATE TABLE IF NOT EXISTS agent_steps (
   output TEXT,
   session_id TEXT,
   head_sha TEXT,
-  findings INTEGER
+  findings INTEGER,
+  -- Set while what the step submitted waits for the decision of the master.
+  submitted_at TEXT,
+  submissions INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS agent_steps_agent ON agent_steps(agent_id, position);
 CREATE TABLE IF NOT EXISTS agent_workspaces (
@@ -296,6 +299,8 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     add_column(db, "agent_steps", "tool_calls", "INTEGER")?;
     add_column(db, "agent_steps", "effort", "TEXT")?;
     add_column(db, "sessions", "effort", "TEXT")?;
+    add_column(db, "agent_steps", "submitted_at", "TEXT")?;
+    add_column(db, "agent_steps", "submissions", "INTEGER NOT NULL DEFAULT 0")?;
     if add_column(db, "sessions", "group_id", "TEXT NOT NULL DEFAULT ''")? {
         // Sessions of the single workflow: authors kept one session, reviewers a fresh one per pass.
         db.execute_batch("UPDATE sessions SET group_id = CASE role WHEN 'reviewer' THEN 'review' ELSE 'build' END")?;

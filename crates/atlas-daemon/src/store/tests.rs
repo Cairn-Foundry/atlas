@@ -590,6 +590,44 @@ fn gives_the_agents_of_the_single_workflow_their_own_steps() {
 }
 
 #[test]
+fn adds_what_a_pending_plan_needs_to_a_database_created_before_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    let id = {
+        let store = Store::open(&path, TestClock::new().clock()).expect("store");
+        let id = store.create_agent(&new_agent("SHOP-1", workflow())).expect("agent").id;
+        store
+            .db()
+            .execute_batch(
+                "ALTER TABLE agent_steps DROP COLUMN submitted_at;
+                 ALTER TABLE agent_steps DROP COLUMN submissions;",
+            )
+            .expect("earlier schema");
+        id
+    };
+    let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
+    let step = store.require_agent(&id).expect("agent").steps.remove(0);
+    assert_eq!((step.submitted_at.as_deref(), step.submissions), (None, 0));
+    store
+        .update_step(
+            &step.id,
+            StepPatch {
+                submitted_at: Some(Some("2026-01-01T10:00:00.000Z".to_owned())),
+                submissions: Some(1),
+                ..StepPatch::default()
+            },
+        )
+        .expect("submit");
+    drop(store);
+    let reopened = Store::open(&path, TestClock::new().clock()).expect("reopen");
+    let step = reopened.require_agent(&id).expect("agent").steps.remove(0);
+    assert_eq!(
+        (step.submitted_at.as_deref(), step.submissions),
+        (Some("2026-01-01T10:00:00.000Z"), 1)
+    );
+}
+
+#[test]
 fn records_each_merge_request_of_an_agent_once() {
     let (store, _) = store();
     let agent = store.create_agent(&new_agent("SHOP-1", workflow())).expect("agent");

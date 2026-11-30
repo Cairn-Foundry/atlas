@@ -63,6 +63,8 @@ pub(super) fn to_step(row: &Row<'_>) -> rusqlite::Result<StepRecord> {
         session_id: row.get("session_id")?,
         head_sha: row.get("head_sha")?,
         findings: row.get("findings")?,
+        submitted_at: row.get("submitted_at")?,
+        submissions: row.get("submissions")?,
     })
 }
 

@@ -41,6 +41,8 @@ pub(crate) fn step(id: &str, brick_id: &str, name: &str, state: StepState, model
         session_id: None,
         head_sha: None,
         findings: None,
+        submitted_at: None,
+        submissions: 0,
     }
 }
 
