@@ -11,7 +11,7 @@ afterEach(cleanup);
 describe('a language change', () => {
   it('rewrites the texts in place, without remounting the tree', () => {
     showLanguage('en');
-    render(<OrchestratorPanel messages={[]} agents={[]} projects={[]} isBusy={false} queuedMessageIds={[]} now={0} onOpenAgent={() => {}} />);
+    render(<OrchestratorPanel messages={[]} agents={[]} projects={[]} isBusy={false} queuedMessageIds={[]} stoppableRunId={null} now={0} onOpenAgent={() => {}} />);
     const panel = screen.getByRole('complementary', { name: 'Orchestrator' });
     const textarea = screen.getByRole('combobox');
     expect(textarea.getAttribute('placeholder')).toBe('Write to the orchestrator, @ for an agent or a project');

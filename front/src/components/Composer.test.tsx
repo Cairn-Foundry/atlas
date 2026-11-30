@@ -2,13 +2,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ChatMessage } from '@/lib/contract';
 import { makeAgent } from '@/test/fixtures';
 import { Composer } from './Composer';
 import { OrchestratorPanel } from './OrchestratorPanel';
 
 const sendOrchestratorMessage = vi.fn(async () => {});
-vi.mock('@/lib/api-client', () => ({ resetOrchestrator: async () => null, sendOrchestratorMessage: (...args: unknown[]) => sendOrchestratorMessage(...(args as [])) }));
+const stopOrchestratorRun = vi.fn(async (_runId: string): Promise<string | null> => null);
+const withdrawMessage = vi.fn(async (_messageId: string): Promise<string | null> => null);
+vi.mock('@/lib/api-client', () => ({
+  refusalOf: () => null,
+  resetOrchestrator: async () => null,
+  sendOrchestratorMessage: (...args: unknown[]) => sendOrchestratorMessage(...(args as [])),
+  stopOrchestratorRun: (runId: string) => stopOrchestratorRun(runId),
+  withdrawMessage: (messageId: string) => withdrawMessage(messageId),
+}));
 
 const agents = [
   makeAgent({ id: 'a1', ticketRef: 'TOY-1', title: 'Ajouter une ligne' }),
@@ -18,6 +27,9 @@ const agents = [
 afterEach(() => {
   cleanup();
   sendOrchestratorMessage.mockClear();
+  stopOrchestratorRun.mockClear();
+  withdrawMessage.mockReset();
+  withdrawMessage.mockResolvedValue(null);
 });
 
 function type(textarea: HTMLTextAreaElement, value: string): void {
@@ -28,7 +40,7 @@ function type(textarea: HTMLTextAreaElement, value: string): void {
 
 describe('Composer while the orchestrator works', () => {
   it('stays open and sends the next message once the daemon has accepted the previous one', async () => {
-    render(<OrchestratorPanel messages={[]} agents={[]} projects={[]} isBusy queuedMessageIds={[]} now={0} onOpenAgent={() => {}} />);
+    render(<OrchestratorPanel messages={[]} agents={[]} projects={[]} isBusy queuedMessageIds={[]} stoppableRunId={null} now={0} onOpenAgent={() => {}} />);
     const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
     const button = screen.getByRole('button', { name: 'Envoyer' }) as HTMLButtonElement;
     type(textarea, 'Lance PROJ-1');
@@ -44,6 +56,90 @@ describe('Composer while the orchestrator works', () => {
       expect(sendOrchestratorMessage).toHaveBeenLastCalledWith({ text: 'Puis PROJ-2', broadcast: false, mentions: [], projects: [] }),
     );
     expect(sendOrchestratorMessage).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Composer stop button', () => {
+  const composer = (stoppableRunId: string | null) => <Composer agents={agents} projects={[]} sentTexts={[]} stoppableRunId={stoppableRunId} />;
+
+  it('offers Stop while the field is empty, Send as soon as a text is typed', () => {
+    render(composer('r1'));
+    const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
+    expect(screen.queryByRole('button', { name: 'Envoyer' })).toBeNull();
+    type(textarea, 'Puis PROJ-2');
+    expect(screen.queryByRole('button', { name: 'Arrêter' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeTruthy();
+    type(textarea, '  ');
+    fireEvent.click(screen.getByRole('button', { name: 'Arrêter' }));
+    expect(stopOrchestratorRun).toHaveBeenCalledWith('r1');
+    expect(sendOrchestratorMessage).not.toHaveBeenCalled();
+  });
+
+  it('sends with Enter during a stoppable run, without stopping it', async () => {
+    render(composer('r1'));
+    const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    type(textarea, 'Puis PROJ-2');
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await vi.waitFor(() => expect(sendOrchestratorMessage).toHaveBeenCalledTimes(1));
+    expect(stopOrchestratorRun).not.toHaveBeenCalled();
+  });
+
+  it('ignores the second click of a double click that lands on Stop', () => {
+    render(composer('r1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Arrêter' }), { detail: 2 });
+    expect(stopOrchestratorRun).not.toHaveBeenCalled();
+  });
+
+  it('shows why the daemon refused to stop', async () => {
+    stopOrchestratorRun.mockResolvedValueOnce('cette requête est déjà terminée');
+    render(composer('r1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Arrêter' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('cette requête est déjà terminée');
+  });
+
+  it('offers no Stop when the orchestrator is busy with nothing stoppable, such as a validation', () => {
+    render(<OrchestratorPanel messages={[]} agents={[]} projects={[]} isBusy queuedMessageIds={[]} stoppableRunId={null} now={0} onOpenAgent={() => {}} />);
+    expect(screen.queryByRole('button', { name: 'Arrêter' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeTruthy();
+  });
+});
+
+describe('Withdrawing a queued message', () => {
+  const queued: ChatMessage = { id: 'm2', role: 'user', text: 'Puis PROJ-2', agentId: null, kind: 'text', card: null, actions: [], createdAt: '2026-11-23T00:15:00.000Z' };
+  const panel = (
+    <OrchestratorPanel messages={[queued]} agents={[]} projects={[]} isBusy queuedMessageIds={['m2']} stoppableRunId="r1" now={0} onOpenAgent={() => {}} />
+  );
+
+  it('puts its text back in an empty field', async () => {
+    render(panel);
+    fireEvent.click(screen.getByRole('button', { name: 'Retirer' }));
+    const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
+    await vi.waitFor(() => expect(textarea.value).toBe('Puis PROJ-2'));
+    expect(withdrawMessage).toHaveBeenCalledWith('m2');
+  });
+
+  it('leaves what is being typed alone', async () => {
+    render(panel);
+    const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
+    type(textarea, 'Brouillon');
+    // Waits for the daemon's answer and what it renders.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Retirer' }));
+    });
+    expect(withdrawMessage).toHaveBeenCalled();
+    expect(textarea.value).toBe('Brouillon');
+    // Emptied later, the field does not get the withdrawn text back.
+    type(textarea, '');
+    expect(textarea.value).toBe('');
+  });
+
+  it('says why a message could not be withdrawn and recalls nothing', async () => {
+    withdrawMessage.mockResolvedValueOnce('ce message ne patiente plus');
+    render(panel);
+    fireEvent.click(screen.getByRole('button', { name: 'Retirer' }));
+    await screen.findByText('ce message ne patiente plus');
+    expect((screen.getByRole('combobox') as HTMLTextAreaElement).value).toBe('');
   });
 });
 

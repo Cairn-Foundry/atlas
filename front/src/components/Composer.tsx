@@ -4,7 +4,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement } from 'react';
 import type { AgentView, ProjectSummary } from '@/lib/contract';
 import { cn } from 'cn';
-import { refusalOf, sendOrchestratorMessage } from '@/lib/api-client';
+import { refusalOf, sendOrchestratorMessage, stopOrchestratorRun } from '@/lib/api-client';
 import { mentionedAgentIds, mentionedProjectNames, type MentionTarget } from '@/lib/mentions';
 import { isCaretOnFirstLine, isCaretOnLastLine } from '@/lib/caret-line';
 import { recallNext, recallPrevious, type HistoryBrowse } from '@/lib/message-history';
@@ -14,12 +14,18 @@ import { Textarea } from '@/components/ui/textarea';
 import { StrokeIcon } from './StrokeIcon';
 
 const IME_KEY_CODE = 229;
+const ACTION_BUTTON_CLASS =
+  'flex size-11 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity disabled:opacity-30';
 
 interface ComposerProps {
   agents: readonly AgentView[];
   projects: readonly ProjectSummary[];
   /** The messages already sent, oldest first, that the arrows bring back. */
   sentTexts: readonly string[];
+  /** The orchestrator's run the master may stop. */
+  stoppableRunId?: string | null | undefined;
+  /** A withdrawn message to put back in the field, if nothing is typed; a new object each time. */
+  recalled?: { text: string } | undefined;
 }
 
 function MentionOption({ target }: { target: MentionTarget }): ReactElement {
@@ -33,7 +39,7 @@ function MentionOption({ target }: { target: MentionTarget }): ReactElement {
   );
 }
 
-export function Composer({ agents, projects, sentTexts }: ComposerProps): ReactElement {
+export function Composer({ agents, projects, sentTexts, stoppableRunId = null, recalled }: ComposerProps): ReactElement {
   const messages = useMessages();
   const textareaId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -44,6 +50,7 @@ export function Composer({ agents, projects, sentTexts }: ComposerProps): ReactE
   const [error, setError] = useState<string | null>(null);
   const [browse, setBrowse] = useState<HistoryBrowse | null>(null);
   const canSend = text.trim() !== '' && !isSending;
+  const stoppedRunId = text.trim() === '' ? stoppableRunId : null;
   const groups = (
     [
       { kind: 'agent', label: messages.composer.agentsGroupLabel },
@@ -59,6 +66,22 @@ export function Composer({ agents, projects, sentTexts }: ComposerProps): ReactE
     // Not in every DOM: jsdom has no layout, hence no scrollIntoView.
     if (activeOptionId !== undefined) document.getElementById(activeOptionId)?.scrollIntoView?.({ block: 'nearest' });
   }, [activeOptionId]);
+
+  const handledRecall = useRef(recalled);
+  useEffect(() => {
+    if (recalled === handledRecall.current) return;
+    handledRecall.current = recalled;
+    if (recalled !== undefined && textareaRef.current?.value.trim() === '') combobox.recall(recalled.text);
+  });
+
+  const stop = async (runId: string): Promise<void> => {
+    setError(null);
+    try {
+      setError(await stopOrchestratorRun(runId));
+    } catch {
+      setError(messages.composer.stopFailed);
+    }
+  };
 
   const send = async (): Promise<void> => {
     if (!canSend) return;
@@ -187,16 +210,30 @@ export function Composer({ agents, projects, sentTexts }: ComposerProps): ReactE
             </StrokeIcon>
             {messages.composer.broadcast}
           </button>
-          <button
-            type="submit"
-            aria-label={messages.composer.send}
-            disabled={!canSend}
-            className="flex size-11 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity disabled:opacity-30"
-          >
-            <StrokeIcon size={16} strokeWidth={1.6}>
-              <path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" />
-            </StrokeIcon>
-          </button>
+          {/* Two keys, two elements: a click on one never carries over to the other taking its place. */}
+          {stoppedRunId !== null ? (
+            <button
+              key="stop"
+              type="button"
+              aria-label={messages.composer.stop}
+              title={messages.composer.stop}
+              // The second click of a double click on Send lands here once the field empties.
+              onClick={(event) => {
+                if (event.detail <= 1) void stop(stoppedRunId);
+              }}
+              className={ACTION_BUTTON_CLASS}
+            >
+              <StrokeIcon size={16} strokeWidth={1.6}>
+                <path d="M4.5 4.5h7v7h-7z" fill="currentColor" />
+              </StrokeIcon>
+            </button>
+          ) : (
+            <button key="send" type="submit" aria-label={messages.composer.send} disabled={!canSend} className={ACTION_BUTTON_CLASS}>
+              <StrokeIcon size={16} strokeWidth={1.6}>
+                <path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" />
+              </StrokeIcon>
+            </button>
+          )}
         </div>
       </div>
       {error !== null && (

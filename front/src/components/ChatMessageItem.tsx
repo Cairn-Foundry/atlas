@@ -17,6 +17,8 @@ interface ChatMessageItemProps {
   message: ChatMessage;
   /** True for a message of the master whose run has not started. */
   isQueued?: boolean | undefined;
+  /** Takes the queued message back. */
+  onWithdraw?: ((message: ChatMessage) => void) | undefined;
   now: number;
   agents: readonly AgentView[];
   projects?: readonly ProjectSummary[] | undefined;
@@ -67,7 +69,7 @@ function isPlainText(message: ChatMessage): boolean {
   return message.kind === 'text' && message.actions.length === 0;
 }
 
-type MessageBodyProps = Omit<ChatMessageItemProps, 'now' | 'isQueued'>;
+type MessageBodyProps = Omit<ChatMessageItemProps, 'now' | 'isQueued' | 'onWithdraw'>;
 
 function MessageBody({ message, agents, projects, onOpenAgent }: MessageBodyProps): ReactElement {
   const { actions, agentId, card, kind } = message;
@@ -84,7 +86,7 @@ function MessageBody({ message, agents, projects, onOpenAgent }: MessageBodyProp
   return <ChatMessageCard message={message} agents={agents} projects={projects} onOpenAgent={onOpenAgent} />;
 }
 
-export function ChatMessageItem({ message, isQueued = false, now, agents, projects, onOpenAgent }: ChatMessageItemProps): ReactElement {
+export function ChatMessageItem({ message, isQueued = false, onWithdraw, now, agents, projects, onOpenAgent }: ChatMessageItemProps): ReactElement {
   const messages = useMessages();
   if (message.role === 'user') {
     return (
@@ -100,6 +102,15 @@ export function ChatMessageItem({ message, isQueued = false, now, agents, projec
         <span className="flex items-center gap-1.5 pr-1">
           <CopyButton text={message.text} />
           {isQueued && <span className="text-xs text-muted-foreground">{messages.message.queued}</span>}
+          {isQueued && onWithdraw !== undefined && (
+            <button
+              type="button"
+              onClick={() => onWithdraw(message)}
+              className="rounded-[5px] px-1 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            >
+              {messages.message.withdraw}
+            </button>
+          )}
           <MessageTime iso={message.createdAt} now={now} />
         </span>
       </div>

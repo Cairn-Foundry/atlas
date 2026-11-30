@@ -74,15 +74,30 @@ export function sendOrchestratorMessage(input: PostMessageInput): Promise<void> 
   return postJson('/api/messages', input);
 }
 
-/** Starts a new orchestrator conversation; resolves to the refusal message when it is busy (409). */
-export async function resetOrchestrator(): Promise<string | null> {
-  const response = await daemonFetch('/api/orchestrator/reset', { method: 'POST' });
+/** A POST the daemon may refuse (409); resolves to the refusal message, null when done. */
+async function postRefusable(path: string): Promise<string | null> {
+  const response = await daemonFetch(path, { method: 'POST' });
   if (response.ok) return null;
   if (response.status === 409) {
     const refusal = await readRefusal(response);
     if (refusal !== null) return refusal;
   }
-  throw new Error(`/api/orchestrator/reset answered ${response.status}`);
+  throw new Error(`${path} answered ${response.status}`);
+}
+
+/** Starts a new orchestrator conversation; refused while it is busy. */
+export function resetOrchestrator(): Promise<string | null> {
+  return postRefusable('/api/orchestrator/reset');
+}
+
+/** Gives up the orchestrator's run under way; refused once it has ended. */
+export function stopOrchestratorRun(runId: string): Promise<string | null> {
+  return postRefusable(`/api/orchestrator/runs/${encodeURIComponent(runId)}/stop`);
+}
+
+/** Takes back a message that waits its turn; refused once its run has started. */
+export function withdrawMessage(messageId: string): Promise<string | null> {
+  return postRefusable(`/api/messages/${encodeURIComponent(messageId)}/withdraw`);
 }
 
 /** Changes the language of the whole factory; the daemon then sends a fresh snapshot to every client. */

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
 import { cn } from 'cn';
 import type { AgentView, ChatMessage, ProjectSummary } from '@/lib/contract';
-import { resetOrchestrator } from '@/lib/api-client';
+import { resetOrchestrator, withdrawMessage } from '@/lib/api-client';
 import {
   MAX_ORCHESTRATOR_WIDTH,
   MIN_ORCHESTRATOR_WIDTH,
@@ -25,6 +25,7 @@ interface OrchestratorPanelProps {
   projects: readonly ProjectSummary[];
   isBusy: boolean;
   queuedMessageIds: readonly string[];
+  stoppableRunId: string | null;
   now: number;
   onOpenAgent: (agentId: string) => void;
 }
@@ -38,10 +39,12 @@ function keepDragFromSelecting(event: Event): void {
   if (element?.closest('.select-text') == null) event.preventDefault();
 }
 
-export function OrchestratorPanel({ messages, agents, projects, isBusy, queuedMessageIds, now, onOpenAgent }: OrchestratorPanelProps): ReactElement {
+export function OrchestratorPanel({ messages, agents, projects, isBusy, queuedMessageIds, stoppableRunId, now, onOpenAgent }: OrchestratorPanelProps): ReactElement {
   const text = useMessages();
   const threadRef = useRef<HTMLDivElement>(null);
-  const [resetError, setResetError] = useState<string | null>(null);
+  /** Why the last action on the conversation did not happen. */
+  const [notice, setNotice] = useState<string | null>(null);
+  const [recalled, setRecalled] = useState<{ text: string }>();
   const asideRef = useRef<HTMLElement>(null);
   /** Null while the layout's default width holds, which grows with the window. */
   const [width, setWidth] = useState<number | null>(readOrchestratorWidth);
@@ -68,11 +71,22 @@ export function OrchestratorPanel({ messages, agents, projects, isBusy, queuedMe
   }, []);
 
   const startNewConversation = async (): Promise<void> => {
-    setResetError(null);
+    setNotice(null);
     try {
-      setResetError(await resetOrchestrator());
+      setNotice(await resetOrchestrator());
     } catch {
-      setResetError(text.orchestrator.newConversationFailed);
+      setNotice(text.orchestrator.newConversationFailed);
+    }
+  };
+
+  const withdraw = async (message: ChatMessage): Promise<void> => {
+    setNotice(null);
+    try {
+      const refusal = await withdrawMessage(message.id);
+      if (refusal === null) setRecalled({ text: message.text });
+      else setNotice(refusal);
+    } catch {
+      setNotice(text.orchestrator.withdrawFailed);
     }
   };
 
@@ -161,9 +175,9 @@ export function OrchestratorPanel({ messages, agents, projects, isBusy, queuedMe
           </StrokeIcon>
         </button>
       </div>
-      {resetError && (
+      {notice && (
         <p role="status" className="m-0 border-b border-line px-5 py-2 text-xs text-muted-foreground">
-          {resetError}
+          {notice}
         </p>
       )}
       {/* Only the text of a message is selectable: a drag started between or beside them would take the whole thread. */}
@@ -180,6 +194,7 @@ export function OrchestratorPanel({ messages, agents, projects, isBusy, queuedMe
             key={message.id}
             message={message}
             isQueued={queuedMessageIds.includes(message.id)}
+            onWithdraw={(withdrawn) => void withdraw(withdrawn)}
             now={now}
             agents={agents}
             projects={projects}
@@ -188,7 +203,7 @@ export function OrchestratorPanel({ messages, agents, projects, isBusy, queuedMe
         ))}
         {isBusy && <ThinkingIndicator />}
       </div>
-      <Composer agents={agents} projects={projects} sentTexts={sentTexts} />
+      <Composer agents={agents} projects={projects} sentTexts={sentTexts} stoppableRunId={stoppableRunId} recalled={recalled} />
     </aside>
   );
 }

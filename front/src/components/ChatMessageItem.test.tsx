@@ -70,6 +70,20 @@ describe('ChatMessageItem', () => {
     expect(screen.getByText('Ensuite, PROJ-2').closest('.opacity-60')).toBeNull();
   });
 
+  it('offers to withdraw a message only while it waits its turn', () => {
+    const message = { id: 'm8', role: 'user' as const, kind: 'text' as const, text: 'Ensuite, PROJ-2', card: null, actions: [], agentId: null, createdAt: '2026-11-22T20:00:00.000Z' };
+    const onWithdraw = vi.fn();
+    const item = (isQueued: boolean) => (
+      <ChatMessageItem message={message} isQueued={isQueued} onWithdraw={onWithdraw} now={Date.parse('2026-11-22T20:05:00.000Z')} agents={[]} onOpenAgent={vi.fn()} />
+    );
+    const { rerender } = render(item(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Retirer' }));
+    expect(onWithdraw).toHaveBeenCalledWith(message);
+
+    rerender(item(false));
+    expect(screen.queryByRole('button', { name: 'Retirer' })).toBeNull();
+  });
+
   it('copies the raw text of a message, Markdown included', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { writeText } });
