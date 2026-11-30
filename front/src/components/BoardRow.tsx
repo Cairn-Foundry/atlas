@@ -8,8 +8,10 @@ import { currentStep } from '@/lib/steps';
 import { groupWorkflowLoops } from '@/lib/workflow-loops';
 import { useBricks } from '@/hooks/use-bricks';
 import { AgentCard } from './AgentCard';
+import { CanvasPopover } from './CanvasPopover';
 import { StepCell } from './StepCell';
 import { WorkflowLoop } from './WorkflowLoop';
+import { WorkflowSummary } from './WorkflowSummary';
 
 /** A column of the board: as wide as `COLUMN_WIDTH` in lib/canvas on wide screens. */
 const CELL_CLASS = 'min-w-0 md:w-[208px] md:flex-none';
@@ -31,10 +33,18 @@ export function BoardRow({ agent, filter, now, onOpenAgent }: BoardRowProps): Re
   return (
     <section aria-label={`${name}, ${agent.repoName}`} className="flex flex-col gap-2">
       <h2 className="m-0 flex h-6 min-w-0 items-center gap-2 px-0.5 text-sm font-semibold">
-        <span className="flex min-w-0 items-baseline">
-          <span className="flex-none font-mono text-xs">{agent.ticketRef}</span>
-          {hasTitle && <span className="truncate">: {agent.title}</span>}
-        </span>
+        <CanvasPopover
+          ariaLabel={name}
+          widthClassName="w-[min(22rem,calc(100vw-24px))]"
+          trigger={
+            <button type="button" className="nodrag nopan flex min-w-0 cursor-pointer items-baseline rounded-[5px] text-left underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring">
+              <span className="flex-none font-mono text-xs">{agent.ticketRef}</span>
+              {hasTitle && <span className="truncate">: {agent.title}</span>}
+            </button>
+          }
+        >
+          <WorkflowSummary agent={agent} />
+        </CanvasPopover>
         {[agent.repoName, ...agent.extraRepos].map((repoName) => (
           <span key={repoName} className="truncate rounded-[5px] bg-secondary px-1.5 py-px text-[11px] font-normal leading-4 text-subtle">
             {repoName}
