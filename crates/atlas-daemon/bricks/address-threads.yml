@@ -18,6 +18,7 @@ labels:
       Followed by a new ship.
 model: sonnet
 session: build
+cacheTtl: 5m
 # A fresh session for each pass: the feedback and the code are enough.
 freshSession: true
 thresholdMinutes: 40

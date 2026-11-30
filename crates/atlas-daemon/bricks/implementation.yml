@@ -15,6 +15,7 @@ labels:
       Writes the code and its tests from the plan, or from the qualification without a plan.
 model: sonnet
 session: build
+cacheTtl: 5m
 thresholdMinutes: 60
 requires: [qualification]
 reads: [qualification, plan]

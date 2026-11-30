@@ -16,6 +16,7 @@ labels:
       Runs the full suite and checks that the tests protect the changed code.
 model: sonnet
 session: build
+cacheTtl: 5m
 thresholdMinutes: 20
 requires: [implementation, correction]
 reads: [qualification]

@@ -16,6 +16,7 @@ labels:
       Writes the trajectory and has you validate it before any code is written.
 model: opus
 session: cadrage
+cacheTtl: 5m
 thresholdMinutes: 15
 requires: [qualification]
 reads: [qualification]

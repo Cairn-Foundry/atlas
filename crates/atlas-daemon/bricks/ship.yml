@@ -16,6 +16,7 @@ labels:
       Pushes the branch and opens the merge request, or updates the existing one.
 model: haiku
 session: ship
+cacheTtl: 1h
 thresholdMinutes: 10
 requires: [review, address-threads]
 reads: [qualification, review, address-threads]

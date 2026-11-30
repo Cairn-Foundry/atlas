@@ -17,6 +17,7 @@ labels:
 # Picked by the orchestrator at launch: opus for a judgement, sonnet for an execution.
 model: sonnet
 session: tache
+cacheTtl: 5m
 thresholdMinutes: 45
 requires: []
 reads: [note]

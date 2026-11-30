@@ -16,6 +16,7 @@ labels:
       Fixes the findings of a review, or those of an MR when you ask for it.
 model: sonnet
 session: build
+cacheTtl: 5m
 # A fresh session for each correction: resuming the build one would reread its whole history on
 # every turn. The file and the findings are enough to fix them.
 freshSession: true

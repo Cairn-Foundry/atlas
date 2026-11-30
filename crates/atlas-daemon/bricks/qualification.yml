@@ -16,6 +16,7 @@ labels:
       Reads the ticket and the code, sets the acceptance criteria and sizes the work.
 model: sonnet
 session: cadrage
+cacheTtl: 5m
 thresholdMinutes: 15
 requires: []
 reads: [note]

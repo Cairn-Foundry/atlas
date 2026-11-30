@@ -370,6 +370,7 @@ impl LiveCatalogue {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::brick::CacheTtl;
     use crate::language::Language;
 
     #[test]
@@ -442,6 +443,31 @@ pub(crate) mod tests {
             "^[a-z][A-Za-z0-9]*$"
         );
         assert_eq!(schema["properties"]["thresholdMinutes"]["minimum"], 1);
+    }
+
+    #[test]
+    fn ships_each_session_brick_with_its_cache_ttl() {
+        let ttls: Vec<(String, Option<CacheTtl>)> = shipped_catalogue()
+            .into_values()
+            .map(|brick| (brick.id, brick.cache_ttl))
+            .collect();
+        let (short, long) = (Some(CacheTtl::FiveMinutes), Some(CacheTtl::OneHour));
+        let expected = [
+            ("address-threads", short),
+            ("correction", short),
+            ("implementation", short),
+            ("mr-watch", None),
+            ("plan", short),
+            ("qualification", short),
+            ("rapport", short),
+            ("review-mr", short),
+            ("review", short),
+            ("ship", long),
+            ("tache", short),
+            ("tests", short),
+        ]
+        .map(|(id, ttl)| (id.to_owned(), ttl));
+        assert_eq!(ttls, expected);
     }
 
     const OLD: &[u8] = b"old default";

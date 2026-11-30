@@ -19,6 +19,7 @@ labels:
       a correction, then a new pass.
 model: opus
 session: review
+cacheTtl: 5m
 thresholdMinutes: 25
 requires: []
 reads: [qualification, plan, review]

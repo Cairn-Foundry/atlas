@@ -18,6 +18,7 @@ labels:
       review, result of an analysis or of a task.
 model: haiku
 session: rapport
+cacheTtl: 5m
 thresholdMinutes: 10
 requires: []
 reads: [note, qualification, plan, implementation, correction, review, review-mr, tache, ship]
