@@ -160,7 +160,8 @@ jobs:
       # is merged here, with the key that checks the updates, and only where this repository holds
       # the key that signs them. A fork without it builds an application that looks for no update,
       # rather than for these. The beta reads a feed at an address of its own, which releases/latest
-      # never names: GitHub keeps prereleases out of it.
+      # never names: GitHub keeps prereleases out of it. Releases are immutable, so that feed is a
+      # file on a branch of its own rather than an asset rewritten on a release.
       - name: Compose the configuration of the channel
         shell: bash
         env:
@@ -170,10 +171,10 @@ jobs:
         run: |
           set -euo pipefail
           OVERLAY=""
-          FEED="releases/latest/download/latest.json"
+          FEED="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/latest/download/latest.json"
           if [ "$CHANNEL" = "beta" ]; then
             OVERLAY=crates/atlas-desktop/tauri.beta.conf.json
-            FEED="releases/download/beta-feed/latest-beta.json"
+            FEED="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/beta-feed/latest-beta.json"
             # Read when the shell and the daemon compile: folder, port and names of the beta.
             echo "ATLAS_CHANNEL=beta" >> "$GITHUB_ENV"
           fi
@@ -184,7 +185,7 @@ jobs:
             echo "TAURI_SIGNING_PRIVATE_KEY and the ATLAS_UPDATE_PUBKEY variable go together: refusing half of them" >&2
             exit 1
           else
-            ENDPOINT="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/${FEED}"
+            ENDPOINT="$FEED"
             echo "Updates enabled from $ENDPOINT"
           fi
           # node rather than jq: it is set up on every runner of the matrix, the Windows ones included.
@@ -318,47 +319,75 @@ jobs:
             echo "RELEASE_FILES_EOF"
           } >> "$GITHUB_OUTPUT"
 
+      # Releases are immutable: assets can only be added before a release is published, and a
+      # prerelease the action publishes itself gets none. So it is drafted, filled, then published.
       - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: ${{ needs.verify.outputs.tag }}
           name: ${{ needs.verify.outputs.tag }}
           body: ${{ needs.verify.outputs.notes }}
           generate_release_notes: true
-          draft: false
+          draft: true
           prerelease: ${{ needs.verify.outputs.channel == 'beta' }}
           # Empty leaves GitHub its default, which is what a stable release takes.
           make_latest: ${{ needs.verify.outputs.channel == 'beta' && 'false' || '' }}
           fail_on_unmatched_files: true
           files: ${{ steps.manifest.outputs.files }}
 
-      # The installed betas all read one address, so the manifest lives on a release that stays put:
-      # its tag does not match v*, so it starts no build. Last, once the bundles it names are online.
-      # Two betas build side by side and an old one may be run again: the feed never goes back. The
-      # same version is uploaded again, since its rebuilt bundles carry new signatures.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          CHANNEL: ${{ needs.verify.outputs.channel }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANNEL" = "beta" ]; then
+            gh release edit "$TAG" --draft=false --prerelease --latest=false
+          else
+            gh release edit "$TAG" --draft=false
+          fi
+
+      # The installed betas all read one address: latest-beta.json on the branch beta-feed, which
+      # holds nothing else and is rewritten by a commit per beta, since an immutable release cannot
+      # take a new asset. Last, once the bundles it names are online. Two betas build side by side
+      # and an old one may be run again: the feed never goes back, and a push that loses the race
+      # is refused rather than forced. The same version is written again, since its rebuilt bundles
+      # carry new signatures.
       - name: Publish the update feed of the beta
         if: needs.verify.outputs.channel == 'beta' && steps.manifest.outputs.manifest != ''
         env:
-          GH_TOKEN: ${{ github.token }}
           MANIFEST: ${{ steps.manifest.outputs.manifest }}
+          VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
-          gh release view beta-feed >/dev/null 2>&1 ||
-            gh release create beta-feed --prerelease --latest=false --title 'Atlas (Beta) update feed' \
-              --notes 'Read by Atlas (Beta) to find its updates: not a release to download.'
-          # A feed that is listed but cannot be read stops here: it may be the newer one.
-          ASSETS=$(gh release view beta-feed --json assets --jq '.assets[].name')
-          if grep -qx latest-beta.json <<< "$ASSETS"; then
-            PUBLISHED=$(mktemp -d)
-            gh release download beta-feed --pattern latest-beta.json --dir "$PUBLISHED"
+          PARENT=""
+          # 2 is a branch that does not exist yet; anything else but 0 is a remote that cannot be read.
+          HEADS=0
+          git ls-remote --exit-code --heads origin beta-feed > /dev/null || HEADS=$?
+          if [ "$HEADS" = 0 ]; then
+            git fetch --quiet --depth 1 origin beta-feed
+            PARENT=$(git rev-parse FETCH_HEAD)
+            PUBLISHED=$(mktemp)
+            git show "$PARENT:latest-beta.json" > "$PUBLISHED"
             IS_OLDER=$(node -e 'const [published, next] = process.argv.slice(1).map((path) =>
               JSON.parse(require("node:fs").readFileSync(path, "utf8")).version
                 .match(/^(\d+)\.(\d+)\.(\d+)-beta\.(\d+)$/).slice(1).map(Number));
               const index = next.findIndex((part, i) => part !== published[i]);
               console.log(index !== -1 && next[index] < published[index]);' \
-              "$PUBLISHED/latest-beta.json" "$MANIFEST")
+              "$PUBLISHED" "$MANIFEST")
             if [ "$IS_OLDER" = "true" ]; then
               echo "The feed already names a newer beta: left as it is."
               exit 0
             fi
+          elif [ "$HEADS" != 2 ]; then
+            echo "The branch beta-feed cannot be read: left as it is." >&2
+            exit 1
           fi
-          gh release upload beta-feed "$MANIFEST" --clobber
+          # Plumbing rather than a checkout: the working tree stays the tag that was built.
+          BLOB=$(git hash-object -w "$MANIFEST")
+          TREE=$(printf '100644 blob %s\tlatest-beta.json\n' "$BLOB" | git mktree)
+          export GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
+          export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          COMMIT=$(git commit-tree "$TREE" ${PARENT:+-p "$PARENT"} -m "Atlas (Beta) update feed: $VERSION")
+          git push --quiet origin "$COMMIT:refs/heads/beta-feed"

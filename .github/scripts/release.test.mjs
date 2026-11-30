@@ -149,7 +149,7 @@ test('a signed beta build merges its overlay and a feed releases/latest never na
       bundle: { ...overlay.bundle, createUpdaterArtifacts: true },
       plugins: {
         updater: {
-          endpoints: ['https://github.com/owner/atlas/releases/download/beta-feed/latest-beta.json'],
+          endpoints: ['https://raw.githubusercontent.com/owner/atlas/beta-feed/latest-beta.json'],
           pubkey: 'public',
         },
       },
@@ -271,6 +271,28 @@ test('only a beta is a prerelease, kept away from the latest release', () => {
   );
 });
 
+/** Runs the publish step of `channel` against a `gh` that records its calls. */
+function publishRelease(channel) {
+  const bin = mkdtempSync(join(scratch, 'bin-'));
+  const log = join(bin, 'calls');
+  writeFileSync(log, '');
+  const gh = join(bin, 'gh');
+  writeFileSync(gh, `#!/bin/sh\necho "$@" >> "${log}"\n`);
+  chmodSync(gh, 0o755);
+  const { status, stderr } = spawnSync('bash', ['-c', script('Publish the release')], {
+    env: { PATH: `${bin}${delimiter}${process.env.PATH}`, TAG: 'v1.2.0', CHANNEL: channel },
+    encoding: 'utf8',
+  });
+  assert.equal(status, 0, stderr);
+  return readFileSync(log, 'utf8').trim().split('\n');
+}
+
+test('the release is drafted with its assets, then published, a beta still as a prerelease', () => {
+  assert.ok(workflow.includes('\n          draft: true\n'));
+  assert.deepEqual(publishRelease('stable'), ['release edit v1.2.0 --draft=false']);
+  assert.deepEqual(publishRelease('beta'), ['release edit v1.2.0 --draft=false --prerelease --latest=false']);
+});
+
 test('only a signed beta release touches the beta feed', () => {
   for (const name of ['Give the beta bundles names GitHub keeps', 'Publish the update feed of the beta']) {
     assert.match(step(name)[1], /if: needs\.verify\.outputs\.channel == 'beta'/, name);
@@ -278,49 +300,59 @@ test('only a signed beta release touches the beta feed', () => {
   assert.match(step('Publish the update feed of the beta')[1], /&& steps\.manifest\.outputs\.manifest != ''$/);
 });
 
-/**
- * Runs the feed step to publish `version` against a `gh` that records its calls. The feed release
- * may be missing, hold no manifest yet, or name the beta `published`.
- */
-function publishFeed({ hasFeed = true, published, version = '1.2.0-beta.2', canDownload = true } = {}) {
-  const bin = mkdtempSync(join(scratch, 'bin-'));
-  const log = join(bin, 'calls');
-  writeFileSync(log, '');
-  const feed = join(bin, 'published.json');
-  if (published) writeFileSync(feed, JSON.stringify({ version: published }));
-  const manifest = join(bin, 'latest-beta.json');
-  writeFileSync(manifest, JSON.stringify({ version }));
-  const gh = join(bin, 'gh');
-  writeFileSync(
-    gh,
-    `#!/bin/sh
-echo "$@" >> "${log}"
-case "$2 $4" in
-  "view --json") ${published ? 'echo latest-beta.json' : ':'} ;;
-  "view ") exit ${hasFeed ? 0 : 1} ;;
-  download*) ${canDownload ? `cp "${feed}" "$7/latest-beta.json"` : 'exit 1'} ;;
-esac
-`,
-  );
-  chmodSync(gh, 0o755);
-  const { status, stderr } = spawnSync('bash', ['-c', script('Publish the update feed of the beta')], {
-    env: { PATH: `${bin}${delimiter}${process.env.PATH}`, MANIFEST: manifest },
-    encoding: 'utf8',
-  });
-  const calls = readFileSync(log, 'utf8').trim().split('\n');
-  const isUploaded = calls.includes(`release upload beta-feed ${manifest} --clobber`);
-  return { status, stderr, calls, isUploaded };
+function git(cwd, ...args) {
+  const { status, stdout, stderr } = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  assert.equal(status, 0, `git ${args.join(' ')}: ${stderr}`);
+  return stdout.trim();
 }
 
-test('the first beta creates the feed as a prerelease whose tag starts no build', () => {
-  const { status, stderr, calls, isUploaded } = publishFeed({ hasFeed: false });
+/**
+ * Runs the feed step to publish `version` from a clone whose origin is a bare repository. Its
+ * branch beta-feed may be missing or name the beta `published`; `origin` may be unreadable.
+ */
+function publishFeed({ published, version = '1.2.0-beta.2', isReadable = true } = {}) {
+  const folder = mkdtempSync(join(scratch, 'feed-'));
+  const origin = join(folder, 'origin.git');
+  const clone = join(folder, 'clone');
+  git(folder, 'init', '--quiet', '--bare', origin);
+  git(folder, 'init', '--quiet', clone);
+  git(clone, 'remote', 'add', 'origin', isReadable ? origin : join(folder, 'missing.git'));
+  if (published) {
+    const seed = join(folder, 'seed');
+    git(folder, 'init', '--quiet', '--initial-branch', 'beta-feed', seed);
+    writeFileSync(join(seed, 'latest-beta.json'), JSON.stringify({ version: published }));
+    git(seed, 'add', '.');
+    git(seed, '-c', 'user.name=seed', '-c', 'user.email=seed@example.com', 'commit', '--quiet', '-m', 'seed');
+    git(seed, 'push', '--quiet', origin, 'beta-feed');
+  }
+  mkdirSync(join(clone, 'artifacts'));
+  writeFileSync(join(clone, 'artifacts', 'latest-beta.json'), JSON.stringify({ version }));
+  const { status, stderr } = runStep('Publish the update feed of the beta', clone, {
+    MANIFEST: 'artifacts/latest-beta.json',
+    VERSION: version,
+    HOME: folder,
+  });
+  const read = (args) => spawnSync('git', args, { cwd: origin, encoding: 'utf8' });
+  const feed = read(['show', 'beta-feed:latest-beta.json']);
+  const count = read(['rev-list', '--count', 'beta-feed']);
+  return {
+    status,
+    stderr,
+    feed: feed.status === 0 ? JSON.parse(feed.stdout).version : undefined,
+    commits: count.status === 0 ? Number(count.stdout) : 0,
+    files: read(['ls-tree', '--name-only', 'beta-feed']).stdout.trim().split('\n'),
+  };
+}
+
+test('the first beta creates the branch of the feed with the manifest alone', () => {
+  const { status, stderr, feed, commits, files } = publishFeed();
   assert.equal(status, 0, stderr);
-  assert.equal(calls[0], 'release view beta-feed');
-  assert.match(calls[1], /^release create beta-feed --prerelease --latest=false /);
-  assert.ok(isUploaded);
+  assert.equal(feed, '1.2.0-beta.2');
+  assert.equal(commits, 1);
+  assert.deepEqual(files, ['latest-beta.json']);
 });
 
-test('a later beta overwrites the manifest of the feed without creating it again', () => {
+test('a later beta commits its manifest on top of the feed', () => {
   for (const [published, version] of [
     ['1.2.0-beta.1', '1.2.0-beta.2'],
     ['1.2.0-beta.9', '1.2.0-beta.10'],
@@ -328,10 +360,9 @@ test('a later beta overwrites the manifest of the feed without creating it again
     // Run again: the rebuilt bundles carry new signatures.
     ['1.2.0-beta.2', '1.2.0-beta.2'],
   ]) {
-    const { status, stderr, calls, isUploaded } = publishFeed({ published, version });
+    const { status, stderr, feed, commits } = publishFeed({ published, version });
     assert.equal(status, 0, stderr);
-    assert.ok(!calls.some((call) => call.startsWith('release create')));
-    assert.ok(isUploaded, `${published} then ${version}`);
+    assert.deepEqual([feed, commits], [version, 2], `${published} then ${version}`);
   }
 });
 
@@ -342,14 +373,14 @@ test('a beta older than the one the feed names leaves the feed as it is', () => 
     ['1.3.0-beta.1', '1.2.0-beta.7'],
     ['2.0.0-beta.1', '1.9.9-beta.3'],
   ]) {
-    const { status, stderr, isUploaded } = publishFeed({ published, version });
+    const { status, stderr, feed, commits } = publishFeed({ published, version });
     assert.equal(status, 0, stderr);
-    assert.ok(!isUploaded, `${published} then ${version}`);
+    assert.deepEqual([feed, commits], [published, 1], `${published} then ${version}`);
   }
 });
 
 test('a feed that cannot be read is not overwritten', () => {
-  const { status, isUploaded } = publishFeed({ published: '1.2.0-beta.1', canDownload: false });
+  const { status, feed } = publishFeed({ isReadable: false });
   assert.notEqual(status, 0);
-  assert.ok(!isUploaded);
+  assert.equal(feed, undefined);
 });
