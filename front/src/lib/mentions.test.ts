@@ -63,6 +63,32 @@ describe('mentionedAgentIds', () => {
   });
 });
 
+describe('ticket refs a plain token cannot hold', () => {
+  const issue = makeAgent({ id: 'i42', ticketRef: '#42' });
+  const remote = makeAgent({ id: 'r42', ticketRef: 'owner/repo#42' });
+  const spaced = makeAgent({ id: 's1', ticketRef: 'fix login' });
+  const odd = [issue, remote, spaced];
+
+  it('sends and splits out the agents they name', () => {
+    expect(mentionedAgentIds('voir @#42, @Owner/Repo#42. Puis @fix login', odd)).toEqual(['i42', 'r42', 's1']);
+    expect(splitMentions('voir @#42 ici', odd)).toEqual([
+      { type: 'text', value: 'voir ' },
+      { type: 'mention', agent: issue, value: '@#42' },
+      { type: 'text', value: ' ici' },
+    ]);
+  });
+
+  it('does not find them inside a longer ref', () => {
+    expect(mentionedAgentIds('@#421 @#42-bis @#42.1 @fix logins mail@#42', odd)).toEqual([]);
+  });
+
+  it('wins over a project named like their start', () => {
+    const owner = [{ name: 'owner', path: '/repos/owner' }];
+    expect(mentionedProjectNames('@owner/repo#42', odd, owner)).toEqual([]);
+    expect(mentionedProjectNames('@owner', odd, owner)).toEqual(['owner']);
+  });
+});
+
 describe('splitMentions', () => {
   it('splits known mentions out of the text', () => {
     expect(splitMentions('Relance @TOY-1, merci', agents)).toEqual([

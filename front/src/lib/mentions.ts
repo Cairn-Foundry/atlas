@@ -83,10 +83,13 @@ function resolveToken<T>(token: string, resolve: (name: string) => T | undefined
   return null;
 }
 
+/** What a name or a dotted name is read as in one token; a ticket ref may hold anything else (`#42`, `owner/repo#42`). */
+const TOKEN_REF = /^[\w.-]+$/;
+
 /**
  * Splits a message into plain text and the `@REF` and `@NAME` mentions of known agents and projects.
  * A token is read whole, dots included, so `@api` is never found in `@api.v2`; where a ticket ref
- * and a project name are the same, the agent wins.
+ * and a project name are the same, the agent wins. A ref no token can hold is looked for as it is written.
  */
 export function splitMentions(
   text: string,
@@ -102,13 +105,26 @@ export function splitMentions(
     const project = projects.find((candidate) => candidate.name === name) ?? projectByName.get(key);
     return project && { kind: 'project', project };
   };
+  const oddRefAgents = agents
+    .filter((agent) => !TOKEN_REF.test(agent.ticketRef))
+    .toSorted((a, b) => b.ticketRef.length - a.ticketRef.length);
+  const readMention = (rest: string): { name: string; target: MentionTarget } | null => {
+    for (const agent of oddRefAgents) {
+      const name = rest.slice(0, agent.ticketRef.length);
+      if (name.toLowerCase() !== agent.ticketRef.toLowerCase()) continue;
+      if (!/^(?:[\w-]|\.\w)/.test(rest.slice(name.length))) return { name, target: { kind: 'agent', agent } };
+    }
+    const token = /^[\w.-]+/.exec(rest)?.[0] ?? '';
+    return resolveToken(token, resolve);
+  };
   const segments: MentionSegment[] = [];
-  const pattern = /(^|\s)@([\w.-]+)/g;
+  const pattern = /(^|\s)@/g;
   let cursor = 0;
   for (const match of text.matchAll(pattern)) {
-    const found = resolveToken(match[2] ?? '', resolve);
-    if (found === null) continue;
     const start = match.index + (match[1] ?? '').length;
+    if (start < cursor) continue;
+    const found = readMention(text.slice(start + 1));
+    if (found === null) continue;
     if (start > cursor) segments.push({ type: 'text', value: text.slice(cursor, start) });
     const { name, target } = found;
     segments.push(
