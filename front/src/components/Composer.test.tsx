@@ -5,9 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { makeAgent } from '@/test/fixtures';
 import { Composer } from './Composer';
+import { OrchestratorPanel } from './OrchestratorPanel';
 
 const sendOrchestratorMessage = vi.fn(async () => {});
-vi.mock('@/lib/api-client', () => ({ sendOrchestratorMessage: (...args: unknown[]) => sendOrchestratorMessage(...(args as [])) }));
+vi.mock('@/lib/api-client', () => ({ resetOrchestrator: async () => null, sendOrchestratorMessage: (...args: unknown[]) => sendOrchestratorMessage(...(args as [])) }));
 
 const agents = [
   makeAgent({ id: 'a1', ticketRef: 'TOY-1', title: 'Ajouter une ligne' }),
@@ -24,6 +25,27 @@ function type(textarea: HTMLTextAreaElement, value: string): void {
   // The key released after typing: without it React reports the selection late, on the next key.
   fireEvent.keyUp(textarea);
 }
+
+describe('Composer while the orchestrator works', () => {
+  it('stays open and sends the next message once the daemon has accepted the previous one', async () => {
+    render(<OrchestratorPanel messages={[]} agents={[]} projects={[]} isBusy queuedMessageIds={[]} now={0} onOpenAgent={() => {}} />);
+    const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
+    const button = screen.getByRole('button', { name: 'Envoyer' }) as HTMLButtonElement;
+    type(textarea, 'Lance PROJ-1');
+    fireEvent.click(button);
+    // The field empties once the daemon has answered.
+    await vi.waitFor(() => expect(textarea.value).toBe(''));
+
+    expect(textarea.disabled).toBe(false);
+    type(textarea, 'Puis PROJ-2');
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    await vi.waitFor(() =>
+      expect(sendOrchestratorMessage).toHaveBeenLastCalledWith({ text: 'Puis PROJ-2', broadcast: false, mentions: [], projects: [] }),
+    );
+    expect(sendOrchestratorMessage).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('Composer mentions', () => {
   it('suggests agents after @ and inserts the picked one with the keyboard', () => {

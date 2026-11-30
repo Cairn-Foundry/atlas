@@ -18,7 +18,7 @@ function message(id: string, text: string): ChatMessage {
 
 function renderPanel(messages: ChatMessage[], isBusy = false) {
   return render(
-    <OrchestratorPanel messages={messages} agents={[]} projects={[]} isBusy={isBusy} now={Date.parse('2026-11-23T00:16:00.000Z')} onOpenAgent={() => {}} />,
+    <OrchestratorPanel messages={messages} agents={[]} projects={[]} isBusy={isBusy} queuedMessageIds={[]} now={Date.parse('2026-11-23T00:16:00.000Z')} onOpenAgent={() => {}} />,
   );
 }
 
@@ -43,6 +43,7 @@ describe('OrchestratorPanel', () => {
         agents={[]}
         projects={[]}
         isBusy={false}
+        queuedMessageIds={[]}
         now={Date.parse('2026-11-23T00:16:00.000Z')}
         onOpenAgent={() => {}}
       />,
@@ -80,6 +81,22 @@ describe('OrchestratorPanel', () => {
     expect(fireEvent.mouseDown(container.querySelector('[aria-live="polite"]') as HTMLElement)).toBe(true);
   });
 
+  it('marks as queued only the messages the daemon lists', () => {
+    render(
+      <OrchestratorPanel
+        messages={[{ ...message('m1', 'Lance PROJ-1'), role: 'user' }, { ...message('m2', 'Puis PROJ-2'), role: 'user' }]}
+        agents={[]}
+        projects={[]}
+        isBusy
+        queuedMessageIds={['m2']}
+        now={Date.parse('2026-11-23T00:16:00.000Z')}
+        onOpenAgent={() => {}}
+      />,
+    );
+    expect(screen.getByText('En attente').closest('.group')?.textContent).toContain('Puis PROJ-2');
+    expect(screen.getAllByText('En attente')).toHaveLength(1);
+  });
+
   it('gives the composer what the master sent, broadcasts included, to recall with ArrowUp', () => {
     renderPanel([
       { ...message('m1', 'Lance PROJ-1'), role: 'user' },
@@ -98,7 +115,7 @@ describe('OrchestratorPanel', () => {
     const { rerender } = renderPanel([], true);
     expect(screen.getByText("L'orchestrateur réfléchit")).toBeTruthy();
     expect(screen.queryByText(/Nouvelle conversation\./)).toBeNull();
-    rerender(<OrchestratorPanel messages={[]} agents={[]} projects={[]} isBusy={false} now={0} onOpenAgent={() => {}} />);
+    rerender(<OrchestratorPanel messages={[]} agents={[]} projects={[]} isBusy={false} queuedMessageIds={[]} now={0} onOpenAgent={() => {}} />);
     expect(screen.queryByText("L'orchestrateur réfléchit")).toBeNull();
     expect(screen.getByText(/Nouvelle conversation\. Donnez un ticket/)).toBeTruthy();
   });
@@ -108,7 +125,7 @@ describe('OrchestratorPanel', () => {
     const { rerender } = renderPanel([message('m1', 'Bonjour')], true);
     const button = screen.getByRole('button', { name: 'Nouvelle conversation' });
     expect((button as HTMLButtonElement).disabled).toBe(true);
-    rerender(<OrchestratorPanel messages={[message('m1', 'Bonjour')]} agents={[]} projects={[]} isBusy={false} now={0} onOpenAgent={() => {}} />);
+    rerender(<OrchestratorPanel messages={[message('m1', 'Bonjour')]} agents={[]} projects={[]} isBusy={false} queuedMessageIds={[]} now={0} onOpenAgent={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Nouvelle conversation' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('http://daemon.test/api/orchestrator/reset', expect.objectContaining({ method: 'POST' })));
   });

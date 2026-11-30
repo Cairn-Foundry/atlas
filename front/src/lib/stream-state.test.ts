@@ -7,7 +7,7 @@ import { makeAgent, makeBrick } from '@/test/fixtures';
 import { initialStreamState, streamReducer, type StreamState } from './stream-state';
 
 const message: ChatMessage = { id: 'm1', role: 'assistant', kind: 'text', text: 'Bonjour', card: null, actions: [], agentId: null, createdAt: '2026-11-22T20:00:00.000Z' };
-const snapshot: Snapshot = { bricks: [makeBrick()], projects: [], agents: [makeAgent()], messages: [], orchestratorBusy: false, isKeepingAwake: false, language: 'fr' };
+const snapshot: Snapshot = { bricks: [makeBrick()], projects: [], agents: [makeAgent()], messages: [], orchestratorBusy: false, queuedMessageIds: [], isKeepingAwake: false, language: 'fr' };
 const loaded: StreamState = { ...initialStreamState, snapshot };
 
 describe('streamReducer', () => {
@@ -17,6 +17,14 @@ describe('streamReducer', () => {
 
   it('takes the busy flag from the snapshot, for a client that connects mid-run', () => {
     expect(streamReducer(initialStreamState, { type: 'snapshot', snapshot: { ...snapshot, orchestratorBusy: true } }).isOrchestratorBusy).toBe(true);
+  });
+
+  it('takes the queued messages from the snapshot, then from each event', () => {
+    const connected = streamReducer(initialStreamState, { type: 'snapshot', snapshot: { ...snapshot, queuedMessageIds: ['m2', 'm3'] } });
+    expect(connected.queuedMessageIds).toEqual(['m2', 'm3']);
+    const started = streamReducer(connected, { type: 'queued', messageIds: ['m3'] });
+    expect(started.queuedMessageIds).toEqual(['m3']);
+    expect(streamReducer(started, { type: 'queued', messageIds: [] }).queuedMessageIds).toEqual([]);
   });
 
   it('empties the chat thread on reset and keeps the board', () => {

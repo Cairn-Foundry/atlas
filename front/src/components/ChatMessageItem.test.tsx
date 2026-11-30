@@ -51,6 +51,25 @@ describe('ChatMessageItem', () => {
     expect(onOpenAgent).toHaveBeenCalledWith('a1');
   });
 
+  it('dims and labels a message of the master only while it waits its turn', () => {
+    const item = (isQueued: boolean) => (
+      <ChatMessageItem
+        message={{ id: 'm8', role: 'user', kind: 'text', text: 'Ensuite, PROJ-2', card: null, actions: [], agentId: null, createdAt: '2026-11-22T20:00:00.000Z' }}
+        isQueued={isQueued}
+        now={Date.parse('2026-11-22T20:05:00.000Z')}
+        agents={[]}
+        onOpenAgent={vi.fn()}
+      />
+    );
+    const { rerender } = render(item(true));
+    expect(screen.getByText('En attente')).toBeTruthy();
+    expect(screen.getByText('Ensuite, PROJ-2').closest('.opacity-60')).not.toBeNull();
+
+    rerender(item(false));
+    expect(screen.queryByText('En attente')).toBeNull();
+    expect(screen.getByText('Ensuite, PROJ-2').closest('.opacity-60')).toBeNull();
+  });
+
   it('copies the raw text of a message, Markdown included', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { writeText } });

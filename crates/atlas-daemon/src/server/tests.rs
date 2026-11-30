@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use axum::body::Body;
 use axum::http::header::CONTENT_TYPE;
 use futures_util::{SinkExt, StreamExt};
+use tokio::sync::Semaphore;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
@@ -15,8 +16,8 @@ use tower::ServiceExt;
 use super::*;
 use crate::contract::{AgentStatus, CreateAgentInput, RepoInput, ToolId, ToolState, ToolView};
 use crate::orchestrator::{ClaudeResult, ClaudeRun, ClaudeRunner};
-use crate::store::AgentRecord;
-use crate::testing::{Env, TOKEN, ids, settle};
+use crate::store::{AgentRecord, ExtraWorkspace};
+use crate::testing::{Env, TOKEN, git, ids, init_repository, settle};
 
 const HOST_HEADER: &str = "127.0.0.1:4317";
 
@@ -29,12 +30,21 @@ struct Factory {
 }
 
 fn factory() -> Factory {
+    factory_whose_runs_wait_for(None)
+}
+
+/// With a gate, a run of the orchestrator only ends once the test lets it go.
+fn factory_whose_runs_wait_for(gate: Option<Arc<Semaphore>>) -> Factory {
     let env = Env::new();
     let runs: Arc<Mutex<Vec<ClaudeRun>>> = Arc::default();
     let recorded = Arc::clone(&runs);
     let runner: ClaudeRunner = Arc::new(move |run| {
         recorded.lock().expect("runs").push(run);
-        Box::pin(async {
+        let gate = gate.clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.acquire().await.expect("gate").forget();
+            }
             Ok(ClaudeResult {
                 text: "Agent lancé.".to_owned(),
                 session_id: Some("orch-1".to_owned()),
@@ -305,13 +315,15 @@ mod rest_api {
     #[tokio::test]
     async fn refuses_requests_that_do_not_target_localhost() {
         let factory = factory();
-        let answer = factory
-            .request(Method::GET, "/api/state", "evil.example:4317", false, None)
-            .await;
-        assert_eq!(
-            (answer.status, answer.json()),
-            (StatusCode::FORBIDDEN, json!({ "error": "hôte refusé" }))
-        );
+        for path in ["/api/state", "/api/repos"] {
+            let answer = factory
+                .request(Method::GET, path, "evil.example:4317", false, None)
+                .await;
+            assert_eq!(
+                (answer.status, answer.json()),
+                (StatusCode::FORBIDDEN, json!({ "error": "hôte refusé" }))
+            );
+        }
         for host in ["localhost:4317", "[::1]:4317", "127.0.0.1"] {
             assert_eq!(
                 factory
@@ -349,6 +361,15 @@ mod rest_api {
                 StatusCode::FORBIDDEN
             );
         }
+        let read = axum::http::Request::builder()
+            .uri("/api/repos")
+            .header(HOST, HOST_HEADER)
+            .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(ORIGIN, "https://evil.example")
+            .body(Body::empty())
+            .expect("request");
+        let response = factory.router.clone().oneshot(read).await.expect("response");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
         settle().await;
         assert!(factory.prompts().is_empty());
         assert!(factory.env.agent(&agent.id).archived_at.is_none());
@@ -380,6 +401,7 @@ mod rest_api {
             (Method::POST, "/api/orchestrator/reset".to_owned()),
             (Method::POST, "/api/messages".to_owned()),
             (Method::GET, "/api/tools".to_owned()),
+            (Method::GET, "/api/repos".to_owned()),
             (Method::GET, "/ws".to_owned()),
             (Method::GET, format!("/ws/terminal/{id}")),
             // The token is read in the address of a socket only, and must be the right one.
@@ -477,6 +499,77 @@ mod rest_api {
         assert_eq!(created.status, StatusCode::CREATED);
         assert_eq!(created.json()["ticketRef"], "PROJ-9");
         assert_eq!(factory.env.terminals.count(), 1);
+    }
+
+    #[tokio::test]
+    async fn lists_the_projects_with_their_remote_and_the_agents_on_the_board() {
+        let factory = factory();
+        assert_eq!(factory.get("/api/repos").await.json(), json!([]));
+        let other = factory.env.home.join("web");
+        init_repository(&other);
+        git(
+            &factory.env.repo,
+            &["remote", "add", "origin", "https://user:token@forge.test/team/shop.git"],
+        );
+        let projects = factory.env.service.projects();
+        for (name, path, base_branch) in [
+            ("shop", factory.env.repo_path(), Some("main".to_owned())),
+            ("web", other.to_string_lossy().into_owned(), None),
+        ] {
+            let project = RepoInput {
+                name: name.to_owned(),
+                path,
+                base_branch,
+                ..RepoInput::default()
+            };
+            projects.add(project).await.expect("project");
+        }
+        let web = projects.require("web").expect("web");
+        let shop = projects.require("shop").expect("shop");
+        let agent = factory.launched().await;
+        factory
+            .env
+            .store
+            .add_workspace(
+                &agent.id,
+                &ExtraWorkspace {
+                    repo_name: web.name,
+                    repo_path: web.path.clone(),
+                    worktree_path: "/worktrees/web".to_owned(),
+                    branch: agent.branch.clone(),
+                    base_branch: "main".to_owned(),
+                },
+            )
+            .expect("workspace");
+        let archived = factory
+            .env
+            .launch(CreateAgentInput {
+                ticket_ref: "PROJ-2".to_owned(),
+                ..factory.env.launch_input()
+            })
+            .await;
+        let path = format!("/api/agents/{}/archive", archived.id);
+        assert_eq!(factory.post(&path, None).await.status, StatusCode::NO_CONTENT);
+
+        let listed = factory.get("/api/repos").await;
+        assert_eq!(listed.status, StatusCode::OK);
+        assert_eq!(
+            listed.json(),
+            json!([
+                {
+                    "name": "shop",
+                    "path": shop.path,
+                    "remoteUrl": "https://forge.test/team/shop.git",
+                    "baseBranch": "main",
+                    "agentCount": 1,
+                },
+                { "name": "web", "path": web.path, "remoteUrl": null, "baseBranch": null, "agentCount": 1 },
+            ])
+        );
+
+        // A folder gone from the disk leaves its project listed.
+        std::fs::remove_dir_all(&other).expect("removed");
+        assert_eq!(factory.get("/api/repos").await.json()[1]["name"], "web");
     }
 
     #[tokio::test]
@@ -662,6 +755,38 @@ mod rest_api {
             factory.post("/api/messages", Some(json!({ "text": " " }))).await.status,
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[tokio::test]
+    async fn snapshot_carries_the_queued_messages() {
+        let gate = Arc::new(Semaphore::new(0));
+        let factory = factory_whose_runs_wait_for(Some(Arc::clone(&gate)));
+        for text in ["un", "deux"] {
+            factory.post("/api/messages", Some(json!({ "text": text }))).await;
+        }
+        settle().await;
+        let second = factory.env.last_message();
+        assert_eq!(second.text, "deux");
+        assert_eq!(
+            factory.get("/api/state").await.json()["queuedMessageIds"],
+            json!([second.id])
+        );
+        gate.add_permits(2);
+        settle().await;
+        assert_eq!(factory.get("/api/state").await.json()["queuedMessageIds"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn a_broadcast_message_is_never_queued() {
+        let gate = Arc::new(Semaphore::new(0));
+        let factory = factory_whose_runs_wait_for(Some(gate));
+        factory.launched().await;
+        factory.post("/api/messages", Some(json!({ "text": "un" }))).await;
+        let broadcast = json!({ "text": "Ne poussez rien.", "broadcast": true });
+        factory.post("/api/messages", Some(broadcast)).await;
+        settle().await;
+        assert_eq!(factory.env.last_message().text, "Message diffusé à 1 agent.");
+        assert_eq!(factory.get("/api/state").await.json()["queuedMessageIds"], json!([]));
     }
 
     #[tokio::test]

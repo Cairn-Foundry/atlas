@@ -9,6 +9,10 @@ describe('parseServerEvent', () => {
     expect(parseServerEvent('{"type":"orchestrator","busy":true}')).toEqual({ type: 'orchestrator', busy: true });
   });
 
+  it('reads the list of queued messages', () => {
+    expect(parseServerEvent('{"type":"queued","messageIds":["m1"]}')).toEqual({ type: 'queued', messageIds: ['m1'] });
+  });
+
   it.each(['not json', '42', 'null', '{"busy":true}', '{"type":7}', '{"type":"unknown"}', '{"type":"toString"}'])(
     'drops %j',
     (frame) => {

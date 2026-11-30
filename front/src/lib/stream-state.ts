@@ -6,12 +6,14 @@ import type { AgentView, ChatMessage, ServerEvent, Snapshot } from '@/lib/contra
 export interface StreamState {
   snapshot: Snapshot | null;
   isOrchestratorBusy: boolean;
+  /** The master's messages whose run has not started. */
+  queuedMessageIds: readonly string[];
   isConnected: boolean;
 }
 
 export type StreamAction = ServerEvent | { type: 'connection'; isConnected: boolean };
 
-export const initialStreamState: StreamState = { snapshot: null, isOrchestratorBusy: false, isConnected: false };
+export const initialStreamState: StreamState = { snapshot: null, isOrchestratorBusy: false, queuedMessageIds: [], isConnected: false };
 
 function upsertAgent(agents: readonly AgentView[], agent: AgentView): AgentView[] {
   const index = agents.findIndex((existing) => existing.id === agent.id);
@@ -30,7 +32,12 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
     case 'connection':
       return { ...state, isConnected: action.isConnected };
     case 'snapshot':
-      return { ...state, snapshot: action.snapshot, isOrchestratorBusy: action.snapshot.orchestratorBusy };
+      return {
+        ...state,
+        snapshot: action.snapshot,
+        isOrchestratorBusy: action.snapshot.orchestratorBusy,
+        queuedMessageIds: action.snapshot.queuedMessageIds,
+      };
     case 'agent':
       return state.snapshot === null
         ? state
@@ -45,6 +52,8 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
         : { ...state, snapshot: { ...state.snapshot, messages: upsertMessage(state.snapshot.messages, action.message) } };
     case 'orchestrator':
       return { ...state, isOrchestratorBusy: action.busy };
+    case 'queued':
+      return { ...state, queuedMessageIds: action.messageIds };
     case 'keepingAwake':
       return state.snapshot === null ? state : { ...state, snapshot: { ...state.snapshot, isKeepingAwake: action.isKeepingAwake } };
     case 'reset':

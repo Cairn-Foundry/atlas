@@ -2,21 +2,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The LLM half of the orchestrator: woken by the master's chat messages, by anomalies and by
-//! steps waiting for its validation. Chat and anomaly runs go one at a time so the chat session is
-//! never resumed twice concurrently; a validation is a run of its own, since an agent waits on it.
+//! steps waiting for its validation. Chat and anomaly runs go one at a time, in the order they were
+//! sent, so the chat session is never resumed twice concurrently; a validation is a run of its own,
+//! since an agent waits on it.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
-use tokio::sync::mpsc;
+use tokio::sync::oneshot::error::TryRecvError;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::claude::{claude_env, process_env, write_atlas_mcp_config};
@@ -265,9 +267,18 @@ struct Inner {
     model: String,
     max_context_tokens: u64,
     now: Clock,
-    /// Chat and anomaly runs wait for one another here, in the order they came.
-    queue: tokio::sync::Mutex<()>,
+    queue: Mutex<Queue>,
     pending: AtomicUsize,
+}
+
+/// Where chat and anomaly runs wait for one another. A run takes its place when it is sent, not
+/// when its task is first polled.
+#[derive(Default)]
+struct Queue {
+    /// Closes once the last run sent has ended, its sender dropped with it.
+    tail: Option<oneshot::Receiver<()>>,
+    /// Ids of the master's messages whose run has not started, in the order they were sent.
+    waiting: Vec<String>,
 }
 
 /// Lowers the busy flag when the run it stands for ends, whichever way.
@@ -293,7 +304,7 @@ impl Orchestrator {
             model: config.orchestrator_model.clone(),
             max_context_tokens: config.orchestrator_max_context_tokens,
             now,
-            queue: tokio::sync::Mutex::new(()),
+            queue: Mutex::default(),
             pending: AtomicUsize::new(0),
         }))
     }
@@ -341,18 +352,58 @@ impl Orchestrator {
     }
 
     /// A run that waits for the ones before it. The busy flag is raised now, not when the run
-    /// starts: a queued message already shows the orchestrator busy.
-    fn enqueue<F>(&self, task: F) -> impl Future<Output = ()> + Send + 'static
+    /// starts: a queued message already shows the orchestrator busy. The master's message
+    /// `message_id` is told as queued while its run is behind another one.
+    fn enqueue<F>(&self, message_id: Option<String>, task: F) -> impl Future<Output = ()> + Send + 'static
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
         let busy = self.raise_busy();
+        let (turn, ended) = oneshot::channel();
+        let previous = {
+            let mut queue = self.queue();
+            let mut previous = queue.tail.replace(ended);
+            // An ended receiver must not be awaited again once it said it is closed.
+            let is_behind = previous
+                .as_mut()
+                .is_some_and(|run| run.try_recv() == Err(TryRecvError::Empty));
+            if let Some(id) = message_id.as_ref().filter(|_| is_behind) {
+                queue.waiting.push(id.clone());
+                self.0.service.emit(Event::Queued(queue.waiting.clone()));
+            }
+            previous.filter(|_| is_behind)
+        };
         let orchestrator = self.clone();
         async move {
             let _busy = busy;
-            let _turn = orchestrator.0.queue.lock().await;
+            // Declared after the busy guard, so dropped first: the next run starts while the flag is up.
+            let _turn = turn;
+            if let Some(previous) = previous {
+                // Nothing is ever sent: the channel closes when the run ends, fails or is given up.
+                let _ = previous.await;
+            }
+            if let Some(id) = &message_id {
+                orchestrator.stop_waiting(id);
+            }
             orchestrator.report(task.await);
         }
+    }
+
+    fn stop_waiting(&self, message_id: &str) {
+        let mut queue = self.queue();
+        if let Some(position) = queue.waiting.iter().position(|id| id == message_id) {
+            queue.waiting.remove(position);
+            self.0.service.emit(Event::Queued(queue.waiting.clone()));
+        }
+    }
+
+    /// The master's messages whose run has not started yet.
+    pub fn queued_message_ids(&self) -> Vec<String> {
+        self.queue().waiting.clone()
+    }
+
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        self.0.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn is_busy(&self) -> bool {
@@ -430,15 +481,35 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// The last exchanges before the message of the master `current_id`, for a session that
-    /// replaces an older one. Messages stored after it, such as a notice or a message queued
-    /// behind it, are not its past.
-    fn recap(&self, current_id: Option<&str>) -> Result<String> {
+    /// The ids of the last message of the master and of what was posted after it, such as the
+    /// notice that no agent could receive its broadcast.
+    fn last_posted_by_master(&self) -> Result<Vec<String>> {
         let conversation = self.conversation()?;
-        let end = current_id
-            .and_then(|id| conversation.iter().position(|message| message.id == id))
+        let start = conversation
+            .iter()
+            .rposition(|message| message.role == MessageRole::User);
+        Ok(start.map_or_else(Vec::new, |start| {
+            conversation[start..].iter().map(|message| message.id.clone()).collect()
+        }))
+    }
+
+    /// The last exchanges before a run of the master's message, for a session that replaces an
+    /// older one. `posted` is that message and what came with it, as it was sent. The replies
+    /// stored while it waited are its past; the messages the master queued behind it are not.
+    fn recap(&self, posted: &[String]) -> Result<String> {
+        let conversation = self.conversation()?;
+        let current = posted
+            .first()
+            .and_then(|id| conversation.iter().position(|message| &message.id == id))
             .unwrap_or(conversation.len());
-        let earlier = &conversation[..end];
+        let earlier: Vec<&ChatMessage> = conversation
+            .iter()
+            .enumerate()
+            .filter(|(index, message)| {
+                !posted.contains(&message.id) && (*index < current || message.role != MessageRole::User)
+            })
+            .map(|(_, message)| message)
+            .collect();
         let lines: Vec<String> = earlier[earlier.len().saturating_sub(ROTATION_RECAP_MESSAGES)..]
             .iter()
             .map(|message| {
@@ -472,19 +543,13 @@ impl Orchestrator {
         let orchestrator = self.clone();
         // Taken now, before the run waits its turn: the message of the master is the last one he
         // posted when he sent it, not when it runs.
-        let current_id = self.conversation().ok().and_then(|conversation| {
-            conversation
-                .into_iter()
-                .rev()
-                .find(|message| message.role == MessageRole::User)
-                .map(|message| message.id)
-        });
-        self.enqueue(async move {
+        let posted = self.last_posted_by_master().unwrap_or_default();
+        self.enqueue(posted.first().cloned(), async move {
             let store = &orchestrator.0.store;
             let resume_id = orchestrator.chat_session()?;
             let is_rotated = resume_id.is_none() && store.get_value(ORCHESTRATOR_SESSION_KEY)?.is_some();
             let recap = if is_rotated {
-                orchestrator.recap(current_id.as_deref())?
+                orchestrator.recap(&posted)?
             } else {
                 String::new()
             };
@@ -577,7 +642,7 @@ impl Orchestrator {
     /// An anomaly: a one-shot run that reads the state, tries to unblock and warns the master if it cannot.
     pub fn handle_anomaly(&self, anomaly: Anomaly) -> impl Future<Output = ()> + Send + 'static {
         let orchestrator = self.clone();
-        self.enqueue(async move {
+        self.enqueue(None, async move {
             let result = orchestrator.run(orchestrator.describe_anomaly(&anomaly)?, None).await?;
             orchestrator.record(OrchestratorRunKind::Anomaly, &result)?;
             if result.is_error {

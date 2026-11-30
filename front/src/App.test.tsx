@@ -23,9 +23,10 @@ const withProjects = (projects: ProjectSummary[]): StreamState => {
       { id: 'm1', role: 'user', kind: 'text', text: 'Regarde @shop', card: null, actions: [], agentId: null, createdAt: '2026-11-22T20:00:00.000Z' },
     ],
     orchestratorBusy: false,
+    queuedMessageIds: [],
     isKeepingAwake: false,
   };
-  return { snapshot, isConnected: true, isOrchestratorBusy: false };
+  return { snapshot, isConnected: true, isOrchestratorBusy: false, queuedMessageIds: [] };
 };
 
 describe('App projects', () => {
@@ -46,5 +47,17 @@ describe('App projects', () => {
     rerender(<App />);
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(screen.queryByTitle('Projet shop')).toBeNull();
+  });
+});
+
+describe('App queued messages', () => {
+  it('marks in the thread the messages the stream lists as queued, until their run starts', () => {
+    stream = { ...withProjects([]), isOrchestratorBusy: true, queuedMessageIds: ['m1'] };
+    const { rerender } = render(<App />);
+    expect(screen.getByText('En attente')).toBeTruthy();
+
+    stream = { ...stream, queuedMessageIds: [] };
+    rerender(<App />);
+    expect(screen.queryByText('En attente')).toBeNull();
   });
 });

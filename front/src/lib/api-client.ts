@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { BrickEnabledInput, CatalogueDecision, PlanDecisionInput, DaemonHealth, Language, LanguageInput, PostMessageInput, ToolView } from '@/lib/contract';
+import type { BrickEnabledInput, CatalogueDecision, PlanDecisionInput, DaemonHealth, Language, LanguageInput, PostMessageInput, ProjectView, ToolView } from '@/lib/contract';
 import { daemonFetch } from '@/lib/daemon-connection';
 
 /** A call the daemon answered with an error; `refusal` is the reason it gave, when it gave one in words. */
@@ -53,6 +53,11 @@ export async function fetchVersion(): Promise<string> {
 /** The state of the tools of the machine, checked by the daemon on each call: it may take a few seconds. */
 export function fetchTools(): Promise<ToolView[]> {
   return getJson<ToolView[]>('/api/tools');
+}
+
+/** The declared projects, with the remote of each read by the daemon on each call. */
+export function fetchProjects(): Promise<ProjectView[]> {
+  return getJson<ProjectView[]>('/api/repos');
 }
 
 export function sendOrchestratorMessage(input: PostMessageInput): Promise<void> {

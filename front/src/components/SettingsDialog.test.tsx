@@ -22,6 +22,7 @@ vi.mock('@/lib/api-client', async (importOriginal) => ({
   setLanguage: (language: Language) => setLanguage(language),
   fetchTools: () => fetchTools(),
   fetchVersion: () => fetchVersion(),
+  fetchProjects: () => Promise.resolve([]),
 }));
 
 const tools: ToolView[] = [
@@ -57,7 +58,7 @@ const bricks = [
 function openSettings(): void {
   render(
     <BricksContext value={bricks}>
-      <SettingsDialog agents={[]} />
+      <SettingsDialog agents={[]} projects={[]} />
     </BricksContext>,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Paramètres' }));
@@ -73,7 +74,7 @@ describe('SettingsDialog', () => {
     openSettings();
     expect(screen.getByRole('dialog', { name: 'Paramètres' })).toBeTruthy();
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
-    expect(tabs).toEqual(['Général', 'Briques', 'Outils']);
+    expect(tabs).toEqual(['Général', 'Projets', 'Briques', 'Outils']);
     expect(screen.getByRole('tab', { name: 'Général' }).getAttribute('aria-selected')).toBe('true');
     await waitFor(() => expect(screen.getByText('Atlas 0.4.0')).toBeTruthy());
   });
@@ -101,6 +102,12 @@ describe('SettingsDialog', () => {
     // A click on the theme in use keeps it.
     fireEvent.click(screen.getByRole('radio', { name: 'Sombre' }));
     expect(currentTheme()).toBe('dark');
+  });
+
+  it('lists the declared projects in their own tab', async () => {
+    openSettings();
+    openTab('Projets');
+    await waitFor(() => expect(screen.getByText(/^Aucun projet déclaré/)).toBeTruthy());
   });
 
   it('lists the bricks with whether each is in service', () => {

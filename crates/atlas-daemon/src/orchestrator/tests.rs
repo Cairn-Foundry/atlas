@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 
 use super::*;
-use crate::contract::MessageKind;
+use crate::contract::{CreateAgentInput, MessageKind};
 use crate::store::RepoRecord;
 use crate::testing::{Env, planned, settle};
 
@@ -95,6 +95,19 @@ fn orchestrator(env: &Env, script: &Script) -> Orchestrator {
         &env.config,
         env.clock.clock(),
     )
+}
+
+/// A message of the master as the daemon takes it: stored, then its run sent without waiting for it.
+fn post(env: &Env, orchestrator: &Orchestrator, text: &str) -> tokio::task::JoinHandle<()> {
+    env.clock.advance_ms(10);
+    env.store
+        .add_message(MessageRole::User, text, None, MessageExtras::default())
+        .expect("message");
+    tokio::spawn(orchestrator.chat(text.to_owned(), Vec::new(), Vec::new()))
+}
+
+fn prompts(script: &Script) -> Vec<String> {
+    script.runs().into_iter().map(|run| run.prompt).collect()
 }
 
 fn texts(env: &Env) -> Vec<String> {
@@ -256,8 +269,217 @@ async fn runs_one_task_at_a_time() {
     script.release(2);
     first.await.expect("first");
     second.await.expect("second");
-    let prompts: Vec<String> = script.runs().into_iter().map(|run| run.prompt).collect();
-    assert_eq!(prompts, ["un", "deux"]);
+    assert_eq!(prompts(&script), ["un", "deux"]);
+}
+
+#[tokio::test]
+async fn keeps_the_order_messages_were_sent_in_whatever_order_their_tasks_start_in() {
+    let (env, script) = (Env::new(), Script::default());
+    let orchestrator = orchestrator(&env, &script);
+    let first = orchestrator.chat("un".to_owned(), Vec::new(), Vec::new());
+    let second = orchestrator.chat("deux".to_owned(), Vec::new(), Vec::new());
+    let second = tokio::spawn(second);
+    settle().await;
+    assert!(script.runs().is_empty());
+    first.await;
+    second.await.expect("second");
+    assert_eq!(prompts(&script), ["un", "deux"]);
+}
+
+#[tokio::test]
+async fn runs_messages_sent_during_a_run_once_each_in_order() {
+    let (env, script) = (Env::new(), Script::gated());
+    for session_id in ["orch-1", "orch-2", "orch-3"] {
+        script.answer(said("Fait.", session_id));
+    }
+    let orchestrator = orchestrator(&env, &script);
+    let sent: Vec<_> = ["un", "deux", "trois"]
+        .into_iter()
+        .map(|text| post(&env, &orchestrator, text))
+        .collect();
+    for started in 1..=3 {
+        settle().await;
+        assert_eq!(script.runs().len(), started);
+        script.release(1);
+    }
+    for run in sent {
+        run.await.expect("run");
+    }
+    let runs: Vec<(String, Option<String>)> = script
+        .runs()
+        .into_iter()
+        .map(|run| (run.prompt, run.resume_id))
+        .collect();
+    let expected = [("un", None), ("deux", Some("orch-1")), ("trois", Some("orch-2"))]
+        .map(|(prompt, resume_id)| (prompt.to_owned(), resume_id.map(str::to_owned)));
+    assert_eq!(runs, expected);
+}
+
+#[tokio::test]
+async fn interleaves_anomalies_in_arrival_order_and_runs_validations_apart() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    orchestrator.listen();
+    let dying = env.launch_default().await;
+    let dying_session = env.terminals.last();
+    let validated = env
+        .launch(CreateAgentInput {
+            ticket_ref: "PROJ-225".to_owned(),
+            ..env.launch_input()
+        })
+        .await;
+
+    post(&env, &orchestrator, "un");
+    settle().await;
+    dying_session.exit(Some(1));
+    settle().await;
+    post(&env, &orchestrator, "deux");
+    let (service, agent_id, input) = (
+        env.service.clone(),
+        validated.id.clone(),
+        env.fields_for("qualification", &[]),
+    );
+    let closing = tokio::spawn(async move { service.complete_step(&agent_id, input).await });
+    settle().await;
+    // The validation does not wait: an agent does.
+    assert_eq!(script.runs().len(), 2);
+    let validation = script.runs().remove(1);
+    assert!(
+        validation.prompt.starts_with("Validation requested:"),
+        "{}",
+        validation.prompt
+    );
+    assert_eq!(validation.resume_id, None);
+
+    env.service.warn_master("Un avertissement.", None).expect("warning");
+    env.launch(CreateAgentInput {
+        ticket_ref: "PROJ-226".to_owned(),
+        mr_url: Some("https://github.com/acme/shop/pull/7".to_owned()),
+        ..env.launch_input()
+    })
+    .await;
+    assert!(
+        env.messages()
+            .iter()
+            .any(|message| message.kind == MessageKind::MergeRequest)
+    );
+    script.release(4);
+    closing.await.expect("join").expect("reply");
+    settle().await;
+
+    let runs = script.runs();
+    assert_eq!(runs.len(), 4);
+    assert_eq!((runs[0].prompt.as_str(), runs[0].resume_id.as_deref()), ("un", None));
+    assert!(
+        runs[2]
+            .prompt
+            .starts_with(&format!("Anomaly: the agent {} working on PROJ-224", dying.id)),
+        "{}",
+        runs[2].prompt
+    );
+    assert_eq!(runs[2].resume_id, None);
+    assert_eq!(
+        (runs[3].prompt.as_str(), runs[3].resume_id.as_deref()),
+        ("deux", Some("orch-1"))
+    );
+    let mine: Vec<String> = env
+        .messages()
+        .into_iter()
+        .filter(|message| message.role == MessageRole::User)
+        .map(|message| message.text)
+        .collect();
+    assert_eq!(mine, ["un", "deux"]);
+    assert!(!orchestrator.is_busy());
+}
+
+#[tokio::test]
+async fn recaps_earlier_replies_for_a_queued_message_in_a_fresh_session() {
+    let (env, script) = (Env::new(), Script::gated());
+    script.answer(said("Réponse à zéro.", "orch-1"));
+    // Past the limit: the session is rotated before the next message runs.
+    script.answer(ClaudeResult {
+        text: "Réponse à un.".to_owned(),
+        ..with_context(env.config.orchestrator_max_context_tokens + 1)
+    });
+    let orchestrator = orchestrator(&env, &script);
+    let first = post(&env, &orchestrator, "zéro");
+    script.release(1);
+    first.await.expect("first");
+    orchestrator.rotate_chat_session().expect("rotate");
+    let sent: Vec<_> = ["un", "deux", "trois"]
+        .into_iter()
+        .map(|text| post(&env, &orchestrator, text))
+        .collect();
+    settle().await;
+    env.clock.advance_ms(10);
+    script.release(3);
+    for run in sent {
+        run.await.expect("run");
+    }
+    let run = script.runs().remove(2);
+    assert_eq!(run.resume_id, None);
+    assert!(
+        run.prompt.ends_with(
+            "Master: zéro\nYou: Réponse à zéro.\nMaster: un\nYou: Réponse à un.\n\nMessage of the master:\ndeux"
+        ),
+        "{}",
+        run.prompt
+    );
+}
+
+/// The lists of queued messages the clients were told, in order.
+fn told_queued(events: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<Vec<String>> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            Event::Queued(ids) => Some(ids),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn marks_a_message_queued_until_its_run_starts() {
+    let (env, script) = (Env::new(), Script::gated());
+    script.fail("claude -p a échoué (code 1) : not logged in");
+    let orchestrator = orchestrator(&env, &script);
+    let mut events = env.service.subscribe();
+    let anomaly = env.launch_default().await;
+    let first = tokio::spawn(orchestrator.handle_anomaly(Anomaly::Threshold { agent_id: anomaly.id }));
+    let second = post(&env, &orchestrator, "deux");
+    let second_id = env.last_message().id;
+    let third = post(&env, &orchestrator, "trois");
+    let third_id = env.last_message().id;
+    settle().await;
+    assert_eq!(orchestrator.queued_message_ids(), [second_id.clone(), third_id.clone()]);
+    assert_eq!(
+        told_queued(&mut events),
+        [vec![second_id.clone()], vec![second_id, third_id.clone()]]
+    );
+
+    // The run ahead fails: the next message starts all the same, and only then.
+    script.release(1);
+    first.await.expect("first");
+    settle().await;
+    assert_eq!(script.runs().len(), 2);
+    assert_eq!(orchestrator.queued_message_ids(), std::slice::from_ref(&third_id));
+    assert_eq!(told_queued(&mut events), [vec![third_id]]);
+
+    script.release(2);
+    second.await.expect("second");
+    third.await.expect("third");
+    assert!(orchestrator.queued_message_ids().is_empty());
+    assert_eq!(told_queued(&mut events), [Vec::<String>::new()]);
+}
+
+#[tokio::test]
+async fn never_marks_a_message_that_runs_at_once_as_queued() {
+    let (env, script) = (Env::new(), Script::default());
+    let orchestrator = orchestrator(&env, &script);
+    let mut events = env.service.subscribe();
+    post(&env, &orchestrator, "un").await.expect("first");
+    // The queue held a run before: it has ended, nothing is ahead.
+    post(&env, &orchestrator, "deux").await.expect("second");
+    assert!(told_queued(&mut events).is_empty());
 }
 
 #[tokio::test]

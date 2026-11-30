@@ -152,6 +152,7 @@ export const en: Messages = {
   message: {
     copy: 'Copy',
     copied: 'Copied',
+    queued: 'Queued',
     openSessionOf: (ticketRef: string) => `Open the session of ${ticketRef}`,
     projectMention: (name: string) => `Project ${name}`,
   },
@@ -206,7 +207,7 @@ export const en: Messages = {
     title: 'Settings',
     description: 'The settings of Atlas, its bricks and the tools of the machine.',
     sections: 'Settings sections',
-    tabs: { general: 'General', bricks: 'Bricks', tools: 'Tools' },
+    tabs: { general: 'General', projects: 'Projects', bricks: 'Bricks', tools: 'Tools' },
     close: 'Close',
     general: {
       language: 'Language',
@@ -218,6 +219,19 @@ export const en: Messages = {
       version: 'Version',
       versionHint: 'The version of Atlas that runs.',
       unknownVersion: 'Unknown',
+    },
+    projects: {
+      hint: 'The declared projects, in which Atlas can launch agents.',
+      loading: 'Loading the projects...',
+      empty: 'No project declared. Ask the orchestrator to add one.',
+      failed: 'The list of projects could not be read. Is the daemon answering?',
+      retry: 'Try again',
+      path: 'Path',
+      remote: 'Remote',
+      noRemote: 'No origin remote',
+      baseBranch: 'Default branch',
+      checkedOutBranch: 'The branch checked out in the repository',
+      agents: (count: number) => (count === 0 ? 'No agent' : count === 1 ? '1 agent' : `${count} agents`),
     },
     bricks: {
       hint: 'A disabled brick joins no new workflow; the agents that already have it keep it.',
