@@ -646,6 +646,13 @@ mod rest_api {
             factory.get("/api/notes").await.json(),
             json!(["second brain", "always sign off"])
         );
+        // The settings only read the memory: nothing rewrites or removes a note over HTTP.
+        for method in [Method::PUT, Method::PATCH, Method::DELETE] {
+            let answer = factory
+                .request(method.clone(), "/api/notes", HOST_HEADER, true, None)
+                .await;
+            assert_eq!(answer.status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
+        }
     }
 
     #[tokio::test]
