@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::sessions::{PASTE_SUBMIT_DELAY, quote_argument};
+use super::sessions::{PASTE_SUBMIT_DELAY, quote_argument, session_agent_args};
 use super::steps::field_text;
 use super::*;
 use crate::contract::{CatalogueChange, CatalogueDecision, CreateAgentInput, RepoInput, StepState, StepUsage};
@@ -1340,6 +1340,114 @@ mod stopping_an_agent_and_moving_it_on {
             (message.kind, message.text.as_str()),
             (MessageKind::Workflow, "Le maître livre sans attendre la review 2.")
         );
+    }
+}
+
+mod reasoning_effort {
+    use super::*;
+
+    fn declare_effort(env: &Env, brick_id: &str, effort: &str) {
+        let path = env.home.join(format!("bricks/{brick_id}.yml"));
+        let source = std::fs::read_to_string(&path).expect("brick");
+        std::fs::write(&path, format!("{source}\neffort: {effort}\n")).expect("edit");
+    }
+
+    /// Every value the session was told for `--effort`, in either form.
+    fn efforts(session: &crate::testing::FakeSession) -> Vec<String> {
+        let args = &session.request.args;
+        args.iter()
+            .enumerate()
+            .filter_map(|(index, argument)| match argument.strip_prefix("--effort") {
+                Some("") => args.get(index + 1).cloned(),
+                rest => rest.and_then(|rest| rest.strip_prefix('=')).map(str::to_owned),
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn starts_and_resumes_a_session_with_the_effort_of_its_brick_alone() {
+        let env = Env::new();
+        declare_effort(&env, "qualification", "max");
+        let agent = env.launch_default().await;
+        assert_eq!(agent.steps[0].effort, Some(Effort::Max));
+        assert_eq!(efforts(&env.terminals.last()), ["max"]);
+
+        env.service.stop(&agent.id, "pause").expect("stop");
+        env.service.resume(&agent.id, None).expect("resume");
+        let resumed = env.terminals.last();
+        assert_eq!(resumed.arg("--resume"), agent.live_session_id.as_deref());
+        assert_eq!(efforts(&resumed), ["max"]);
+    }
+
+    #[test]
+    fn replaces_both_forms_of_the_effort_of_the_agent_args() {
+        let agent_args = ids(&["--effort=low", "--verbose", "--effort", "high", "--effort-budget=2"]);
+        assert_eq!(
+            session_agent_args(&agent_args, Some(Effort::Max)),
+            ids(&["--verbose", "--effort-budget=2", "--effort", "max"])
+        );
+        assert_eq!(session_agent_args(&agent_args, None), agent_args);
+    }
+
+    #[tokio::test]
+    async fn leaves_the_agent_args_as_they_are_for_a_brick_without_effort() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        assert!(agent.steps.iter().all(|step| step.effort.is_none()));
+        assert_eq!(efforts(&env.terminals.last()), ["high"]);
+    }
+
+    #[tokio::test]
+    async fn shares_no_session_between_bricks_of_different_efforts() {
+        let env = Env::new();
+        declare_effort(&env, "tests", "low");
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "implementation").await;
+        let sessions = env.terminals.count();
+        let reply = env.close_step(&agent.id).await;
+        assert!(reply.contains("goes to another session"), "{reply}");
+        assert_eq!(env.terminals.count(), sessions + 1);
+        let on_tests = env.terminals.last();
+        assert_eq!(on_tests.arg("--resume"), None);
+        assert_eq!(efforts(&on_tests), ["low"]);
+    }
+
+    #[tokio::test]
+    async fn gives_the_next_review_pass_the_effort_of_the_brick() {
+        let env = Env::new();
+        declare_effort(&env, "review", "xhigh");
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "review").await;
+        env.close_review_step(&agent.id, 1).await;
+        let passes: Vec<(u32, Option<Effort>)> = env
+            .agent(&agent.id)
+            .steps
+            .iter()
+            .filter(|step| step.brick_id == "review")
+            .map(|step| (step.pass, step.effort))
+            .collect();
+        assert_eq!(passes, [(1, Some(Effort::Xhigh)), (2, Some(Effort::Xhigh))]);
+    }
+
+    #[tokio::test]
+    async fn keeps_the_effort_of_a_step_dropped_from_the_workflow() {
+        let env = Env::new();
+        declare_effort(&env, "plan", "high");
+        let agent = env.launch_default().await;
+        env.service
+            .set_workflow(
+                &agent.id,
+                &ids(&["implementation", "tests", "review", "ship"]),
+                "Sans plan.",
+            )
+            .expect("set");
+        let plan = env
+            .agent(&agent.id)
+            .steps
+            .into_iter()
+            .find(|step| step.brick_id == "plan")
+            .expect("plan");
+        assert_eq!((plan.state, plan.effort), (StepState::Skipped, Some(Effort::High)));
     }
 }
 

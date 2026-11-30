@@ -109,6 +109,7 @@ impl AgentService {
                     brick_id: brick_id.clone(),
                     name: brick.name.clone(),
                     model: model.to_owned(),
+                    effort: brick.effort,
                     state: StepState::Upcoming,
                     pass: 1,
                 })
@@ -436,6 +437,7 @@ impl AgentService {
                     brick_id: step.brick_id.clone(),
                     name: step.name.clone(),
                     model: pass_model(brick, pass).to_owned(),
+                    effort: brick.effort,
                     state: StepState::Upcoming,
                     pass,
                 };
@@ -559,6 +561,7 @@ impl AgentService {
             let session = SessionTraits {
                 group: &live.group,
                 model: &live.model,
+                effort: live.effort,
                 has_subagents: live.has_subagents,
                 skills: &live.skills,
                 subagent_types: &live.subagent_types,
@@ -631,6 +634,7 @@ impl AgentService {
                 brick_id: step.brick_id.clone(),
                 name: step.name.clone(),
                 model: step.model.clone(),
+                effort: step.effort,
                 state: StepState::Skipped,
                 pass: step.pass,
             })

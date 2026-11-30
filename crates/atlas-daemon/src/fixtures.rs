@@ -31,6 +31,7 @@ pub(crate) fn step(id: &str, brick_id: &str, name: &str, state: StepState, model
         state,
         pass: 1,
         model: model.to_owned(),
+        effort: None,
         started_at: None,
         ended_at: None,
         wait_ms: 0,

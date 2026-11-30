@@ -12,7 +12,7 @@ use foundry_pty::{PtyEvent, PtySize, TerminalMirror};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::brick::Brick;
+use crate::brick::{Brick, Effort};
 use crate::catalogue::{SKILLS_DIR, SUBAGENTS_DIR};
 use crate::claude::{claude_env, write_agent_settings, write_atlas_mcp_config, write_session_plugin};
 use crate::clock::iso;
@@ -40,6 +40,30 @@ const BRACKETED_PASTE_START: &str = "\u{1b}[200~";
 const BRACKETED_PASTE_END: &str = "\u{1b}[201~";
 /// Delay between a pasted message and the Enter that sends it, so Claude Code has read the paste.
 pub(super) const PASTE_SUBMIT_DELAY: Duration = Duration::from_millis(300);
+const EFFORT_FLAG: &str = "--effort";
+
+/// The master's `agentArgs`, followed or not by the effort of the step: a declared one replaces
+/// theirs, so the session is told a single effort.
+pub(super) fn session_agent_args(agent_args: &[String], effort: Option<Effort>) -> Vec<String> {
+    let Some(effort) = effort else {
+        return agent_args.to_vec();
+    };
+    let mut kept = Vec::new();
+    let mut remaining = agent_args.iter();
+    while let Some(argument) = remaining.next() {
+        if argument == EFFORT_FLAG {
+            // Its value goes with it.
+            remaining.next();
+        } else if !argument
+            .strip_prefix(EFFORT_FLAG)
+            .is_some_and(|rest| rest.starts_with('='))
+        {
+            kept.push(argument.clone());
+        }
+    }
+    kept.extend([EFFORT_FLAG.to_owned(), effort.as_str().to_owned()]);
+    kept
+}
 
 /// An argument as a shell would need it, to show a command line that can be read and rerun.
 pub(super) fn quote_argument(argument: &str) -> String {
@@ -98,7 +122,7 @@ impl AgentService {
             None
         } else {
             self.store()
-                .find_group_session(&agent.id, &brick.session, &step.model)?
+                .find_group_session(&agent.id, &brick.session, &step.model, step.effort)?
         };
         if let Some(shared) = shared {
             return self.start_session(
@@ -191,7 +215,7 @@ impl AgentService {
         for workspace in &agent.workspaces {
             args.extend(["--add-dir".to_owned(), workspace.worktree_path.clone()]);
         }
-        args.extend(deps.config.agent_args.iter().cloned());
+        args.extend(session_agent_args(&deps.config.agent_args, step.effort));
         // --add-dir is variadic: without the separator it swallows the prompt.
         args.extend(["--".to_owned(), prompt.clone()]);
         let session_token = agent_token(&deps.token, &agent.id);
@@ -234,6 +258,7 @@ impl AgentService {
             session_id: session_id.clone(),
             group: brick.session.clone(),
             model: step.model.clone(),
+            effort: step.effort,
             has_subagents: brick.subagents,
             skills: brick.skills.clone(),
             subagent_types: brick.subagent_types.clone(),
@@ -279,6 +304,7 @@ impl AgentService {
                 agent_id: agent.id.clone(),
                 group: brick.session.clone(),
                 model: step.model.clone(),
+                effort: step.effort,
                 step_id: step.brick_id.clone(),
             })?;
         }

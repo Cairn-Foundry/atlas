@@ -6,7 +6,7 @@
 use crate::language::tr;
 use chrono::{DateTime, Utc};
 
-use crate::brick::{Brick, Severity};
+use crate::brick::{Brick, Effort, Severity};
 use crate::catalogue::Catalogue;
 use crate::clock::elapsed_ms;
 use crate::contract::StepState;
@@ -125,17 +125,20 @@ pub fn evaluate_review_pass(
 pub struct SessionTraits<'a> {
     pub group: &'a str,
     pub model: &'a str,
+    /// None for a session opened without one, which differs from any declared effort.
+    pub effort: Option<Effort>,
     pub has_subagents: bool,
     pub skills: &'a [String],
     pub subagent_types: &'a [String],
 }
 
-/// Whether the session of one step can carry on with the next: same group and model, and the next
-/// brick neither starts from a slash command, nor wants fresh eyes, nor a session of its own, nor
+/// Whether the session of one step can carry on with the next: same group, model and effort, and
+/// the next brick neither starts from a slash command, nor wants fresh eyes, nor a session of its own, nor
 /// subagents, skills or subagent types the session was opened without: a session gets them at start.
 pub fn can_share_session(current: SessionTraits<'_>, next: &Brick, next_model: &str) -> bool {
     current.group == next.session
         && current.model == next_model
+        && current.effort == next.effort
         && next.command.is_none()
         && next.max_passes.is_none()
         && next.watch.is_none()
@@ -311,6 +314,7 @@ mod tests {
         let session = SessionTraits {
             group: &tests.session,
             model: &tests.model,
+            effort: tests.effort,
             has_subagents: false,
             skills: &[],
             subagent_types: &[],
@@ -352,6 +356,36 @@ mod tests {
             &skilled,
             &tests.model
         ));
+    }
+
+    #[test]
+    fn shares_a_session_only_between_bricks_of_the_same_effort() {
+        let mut next = shipped_catalogue()["tests"].clone();
+        (next.fresh_session, next.subagents) = (false, false);
+        next.skills.clear();
+        let cases = [
+            (None, None, true),
+            (Some(Effort::High), Some(Effort::High), true),
+            (Some(Effort::High), Some(Effort::Low), false),
+            (Some(Effort::High), None, false),
+            (None, Some(Effort::High), false),
+        ];
+        for (current, wanted, is_shared) in cases {
+            next.effort = wanted;
+            let session = SessionTraits {
+                group: &next.session,
+                model: &next.model,
+                effort: current,
+                has_subagents: false,
+                skills: &[],
+                subagent_types: &[],
+            };
+            assert_eq!(
+                can_share_session(session, &next, &next.model),
+                is_shared,
+                "{current:?} then {wanted:?}"
+            );
+        }
     }
 
     #[test]

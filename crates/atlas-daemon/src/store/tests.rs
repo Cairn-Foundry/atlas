@@ -13,6 +13,7 @@ pub(crate) fn step(brick_id: &str, state: StepState) -> NewStep {
         brick_id: brick_id.to_owned(),
         name: brick_id.to_uppercase(),
         model: "sonnet".to_owned(),
+        effort: None,
         state,
         pass: 1,
     }
@@ -289,6 +290,7 @@ fn finds_the_latest_session_of_a_group_until_it_is_retired() {
         agent_id: agent.id.clone(),
         group: "build".to_owned(),
         model: model.to_owned(),
+        effort: None,
         step_id: "plan".to_owned(),
     };
     store.create_session(&session("s1", "sonnet")).expect("s1");
@@ -297,7 +299,7 @@ fn finds_the_latest_session_of_a_group_until_it_is_retired() {
     store.create_session(&session("s3", "opus")).expect("s3");
     assert_eq!(
         store
-            .find_group_session(&agent.id, "build", "sonnet")
+            .find_group_session(&agent.id, "build", "sonnet", None)
             .expect("find")
             .expect("session")
             .id,
@@ -319,11 +321,83 @@ fn finds_the_latest_session_of_a_group_until_it_is_retired() {
     store.retire_sessions(&agent.id).expect("retire");
     assert!(
         store
-            .find_group_session(&agent.id, "build", "sonnet")
+            .find_group_session(&agent.id, "build", "sonnet", None)
             .expect("find")
             .is_none()
     );
     assert_eq!(store.list_sessions(&agent.id).expect("list").len(), 3);
+}
+
+#[test]
+fn resumes_only_a_session_opened_with_the_same_effort() {
+    let (store, clock) = store();
+    let agent = store.create_agent(&new_agent("SHOP-1", workflow())).expect("agent");
+    for (id, effort) in [("none", None), ("high", Some(Effort::High)), ("low", Some(Effort::Low))] {
+        let session = NewSession {
+            id: id.to_owned(),
+            agent_id: agent.id.clone(),
+            group: "build".to_owned(),
+            model: "sonnet".to_owned(),
+            effort,
+            step_id: "plan".to_owned(),
+        };
+        store.create_session(&session).expect("session");
+        clock.advance_minutes(1);
+    }
+    let found = |effort| {
+        store
+            .find_group_session(&agent.id, "build", "sonnet", effort)
+            .expect("find")
+            .map(|session| session.id)
+    };
+    assert_eq!(found(None).as_deref(), Some("none"));
+    assert_eq!(found(Some(Effort::High)).as_deref(), Some("high"));
+    assert_eq!(found(Some(Effort::Low)).as_deref(), Some("low"));
+    assert_eq!(found(Some(Effort::Max)), None);
+}
+
+#[test]
+fn keeps_the_effort_of_a_step_across_a_reload() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    let steps = vec![NewStep {
+        effort: Some(Effort::Xhigh),
+        ..step("qualification", StepState::Current)
+    }];
+    let agent_id = {
+        let store = Store::open(&path, TestClock::new().clock()).expect("store");
+        store.create_agent(&new_agent("SHOP-1", steps)).expect("agent").id
+    };
+    let store = Store::open(&path, TestClock::new().clock()).expect("reopen");
+    let agent = store.require_agent(&agent_id).expect("agent");
+    assert_eq!(agent.steps[0].effort, Some(Effort::Xhigh));
+}
+
+#[test]
+fn opens_a_registry_created_before_the_reasoning_effort() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    let agent_id = {
+        let store = Store::open(&path, TestClock::new().clock()).expect("store");
+        store.create_agent(&new_agent("SHOP-1", workflow())).expect("agent").id
+    };
+    Connection::open(&path)
+        .expect("db")
+        .execute_batch(&format!(
+            "ALTER TABLE agent_steps DROP COLUMN effort;
+             ALTER TABLE sessions DROP COLUMN effort;
+             INSERT INTO sessions (id, agent_id, role, group_id, model, step_id, started_at)
+               VALUES ('old', '{agent_id}', '', 'build', 'sonnet', 'plan', '2026-01-01T10:00:00.000Z');"
+        ))
+        .expect("earlier schema");
+    let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
+    let agent = store.require_agent(&agent_id).expect("agent");
+    assert!(agent.steps.iter().all(|step| step.effort.is_none()));
+    let old = store
+        .find_group_session(&agent_id, "build", "sonnet", None)
+        .expect("find")
+        .expect("session");
+    assert_eq!(old.id, "old");
 }
 
 #[test]

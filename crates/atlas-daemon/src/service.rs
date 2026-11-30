@@ -21,7 +21,7 @@ use chrono::{DateTime, Utc};
 use foundry_pty::{PtyEvent, TerminalMirror};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
-use crate::brick::Brick;
+use crate::brick::{Brick, Effort};
 use crate::catalogue::{Catalogue, LiveCatalogue, Refresh, apply_change, check_change, describe_change};
 use crate::clock::Clock;
 use crate::config::AtlasConfig;
@@ -160,9 +160,10 @@ struct LiveSession {
     /// Tells this session from an earlier one of the same agent when its terminal reports.
     token: u64,
     session_id: String,
-    /// Session group and model the session was opened with: a later step may carry on in it.
+    /// Session group, model and effort the session was opened with: a later step may carry on in it.
     group: String,
     model: String,
+    effort: Option<Effort>,
     /// Whether the session was opened with the Agent tool: a later step that launches subagents needs it.
     has_subagents: bool,
     /// Skills and subagents the session was opened with: a later step that needs others opens its own.

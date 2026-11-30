@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   role TEXT NOT NULL DEFAULT '',
   group_id TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL,
+  effort TEXT,
   step_id TEXT NOT NULL,
   started_at TEXT NOT NULL,
   ended_at TEXT,
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS agent_steps (
   brick_id TEXT NOT NULL,
   name TEXT NOT NULL,
   model TEXT NOT NULL,
+  effort TEXT,
   state TEXT NOT NULL,
   pass INTEGER NOT NULL DEFAULT 1,
   started_at TEXT,
@@ -249,6 +251,7 @@ fn migrate_legacy_agents(db: &Connection) -> rusqlite::Result<()> {
                 brick_id: step.brick_id.to_owned(),
                 name: step.name.to_owned(),
                 model: step.model.to_owned(),
+                effort: None,
                 state: match index.cmp(&current_index) {
                     std::cmp::Ordering::Less => StepState::External,
                     std::cmp::Ordering::Equal if is_done => StepState::Done,
@@ -291,6 +294,8 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     add_column(db, "repos", "notes", "TEXT NOT NULL DEFAULT '[]'")?;
     add_column(db, "repos", "setup", "TEXT")?;
     add_column(db, "agent_steps", "tool_calls", "INTEGER")?;
+    add_column(db, "agent_steps", "effort", "TEXT")?;
+    add_column(db, "sessions", "effort", "TEXT")?;
     if add_column(db, "sessions", "group_id", "TEXT NOT NULL DEFAULT ''")? {
         // Sessions of the single workflow: authors kept one session, reviewers a fresh one per pass.
         db.execute_batch("UPDATE sessions SET group_id = CASE role WHEN 'reviewer' THEN 'review' ELSE 'build' END")?;

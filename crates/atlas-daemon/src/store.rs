@@ -15,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::brick::Effort;
 use crate::clock::{Clock, iso};
 use crate::contract::{
     AgentStatus, ChatMessage, FeatureView, MergeRequestState, MessageAction, MessageCard, MessageKind, MessageRole,
@@ -43,6 +44,7 @@ pub struct StepRecord {
     /// Review pass, 1 for anything that is not a repeated review.
     pub pass: u32,
     pub model: String,
+    pub effort: Option<Effort>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     pub wait_ms: i64,
@@ -198,6 +200,7 @@ pub struct NewStep {
     pub brick_id: String,
     pub name: String,
     pub model: String,
+    pub effort: Option<Effort>,
     pub state: StepState,
     pub pass: u32,
 }
@@ -266,6 +269,7 @@ pub struct NewSession {
     pub agent_id: String,
     pub group: String,
     pub model: String,
+    pub effort: Option<Effort>,
     pub step_id: String,
 }
 
@@ -297,7 +301,7 @@ fn insert_steps(
     stamp: &str,
 ) -> rusqlite::Result<()> {
     let mut insert = db.prepare(
-        "INSERT INTO agent_steps (id, agent_id, position, brick_id, name, model, state, pass, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO agent_steps (id, agent_id, position, brick_id, name, model, effort, state, pass, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )?;
     for (index, step) in steps.iter().enumerate() {
         let started_at = (step.state == StepState::Current).then_some(stamp);
@@ -308,6 +312,7 @@ fn insert_steps(
             step.brick_id,
             step.name,
             step.model,
+            step.effort.map(Effort::as_str),
             step.state.as_str(),
             step.pass,
             started_at
@@ -799,8 +804,16 @@ impl Store {
     pub fn create_session(&self, input: &NewSession) -> Result<SessionView> {
         self.db().execute(
             // `role` only exists for databases created before session groups: it has no default there.
-            "INSERT INTO sessions (id, agent_id, role, group_id, model, step_id, started_at) VALUES (?, ?, '', ?, ?, ?, ?)",
-            params![input.id, input.agent_id, input.group, input.model, input.step_id, self.stamp()],
+            "INSERT INTO sessions (id, agent_id, role, group_id, model, effort, step_id, started_at) VALUES (?, ?, '', ?, ?, ?, ?, ?)",
+            params![
+                input.id,
+                input.agent_id,
+                input.group,
+                input.model,
+                input.effort.map(Effort::as_str),
+                input.step_id,
+                self.stamp()
+            ],
         )?;
         self.get_session(&input.id)?
             .ok_or_else(|| Error::internal(tr!("session inconnue : {}", "unknown session: {}", input.id)))
@@ -815,13 +828,20 @@ impl Store {
         Ok(())
     }
 
-    /// The agent's latest session of a group and model: the one a later step of that group resumes.
-    pub fn find_group_session(&self, agent_id: &str, group: &str, model: &str) -> Result<Option<SessionView>> {
+    /// The agent's latest session of a group, model and effort: the one a later step of that group
+    /// resumes. No effort only matches a session opened without one.
+    pub fn find_group_session(
+        &self,
+        agent_id: &str,
+        group: &str,
+        model: &str,
+        effort: Option<Effort>,
+    ) -> Result<Option<SessionView>> {
         Ok(self
             .db()
             .query_row(
-                "SELECT * FROM sessions WHERE agent_id = ? AND group_id = ? AND model = ? ORDER BY started_at DESC, rowid DESC LIMIT 1",
-                params![agent_id, group, model],
+                "SELECT * FROM sessions WHERE agent_id = ? AND group_id = ? AND model = ? AND effort IS ? ORDER BY started_at DESC, rowid DESC LIMIT 1",
+                params![agent_id, group, model, effort.map(Effort::as_str)],
                 to_session,
             )
             .optional()?)
