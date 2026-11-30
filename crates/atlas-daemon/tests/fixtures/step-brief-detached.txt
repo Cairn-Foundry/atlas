@@ -17,6 +17,8 @@ To do:
 - Atomic commits in the format of the repository, with the ticket reference of the case
   file. Do not push.
 - Before closing: build, typecheck, lint, and only the tests of the files touched.
+- Several working folders: do each repository's part in its folder, with its conventions,
+  its commits and its checks; each folder ends clean.
 
 Forbidden: running the full suite (that is the Tests step), refactoring out of scope,
 leaving a TODO, disabling or weakening a test, launching a subagent.

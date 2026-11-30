@@ -2080,6 +2080,39 @@ mod work_that_spans_two_repositories {
     }
 
     #[tokio::test]
+    async fn removes_the_second_folders_already_open_when_a_later_one_fails_and_keeps_an_existing_branch() {
+        let env = Env::new();
+        let web_path = with_both_projects(&env).await;
+        git(Path::new(&web_path), &["branch", DEFAULT_BRANCH]);
+        let api = env.repo.parent().expect("repos").join("api");
+        init_repository(&api);
+        git(&api, &["checkout", "--quiet", "-b", DEFAULT_BRANCH]);
+        let input = RepoInput {
+            name: "api".to_owned(),
+            path: api.to_string_lossy().into_owned(),
+            ..RepoInput::default()
+        };
+        env.service.projects().add(input).await.expect("project");
+        let message = refusal(
+            env.service
+                .launch(CreateAgentInput {
+                    repos: Some(ids(&["shop", "web", "api"])),
+                    ..on_both(&env)
+                })
+                .await,
+        );
+        assert!(
+            message.starts_with("préparation du dossier dans api impossible : "),
+            "{message}"
+        );
+        assert!(env.store.list_agents(true).expect("agents").is_empty());
+        assert_eq!(worktrees_of(&env.repo_path()), 1);
+        assert_eq!(worktrees_of(&web_path), 1);
+        // The branch was there before the launch: it is not Atlas's to delete.
+        assert_ne!(git(Path::new(&web_path), &["branch", "--list", DEFAULT_BRANCH]), "");
+    }
+
+    #[tokio::test]
     async fn refuses_a_second_folder_another_agent_works_in_and_removes_the_ones_it_made() {
         let env = Env::new();
         let web_path = with_both_projects(&env).await;
