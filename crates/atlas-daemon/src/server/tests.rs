@@ -1025,9 +1025,12 @@ mod rest_api {
         assert!(factory.env.messages().is_empty());
     }
 
-    #[test]
-    fn tells_the_clients_the_stoppable_run_and_the_withdrawn_messages() {
-        let told = |event: Event| serde_json::to_value(to_server_event(event).expect("told")).expect("json");
+    #[tokio::test]
+    async fn tells_the_clients_the_stoppable_run_and_the_withdrawn_messages() {
+        let env = Env::new();
+        let catalogue = env.catalogue();
+        let told =
+            |event: Event| serde_json::to_value(to_server_event(event, &catalogue).expect("told")).expect("json");
         assert_eq!(
             told(Event::Running(Some("r1".to_owned()))),
             json!({ "type": "running", "runId": "r1" })
