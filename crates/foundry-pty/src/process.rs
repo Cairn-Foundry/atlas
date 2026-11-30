@@ -116,6 +116,60 @@ fn kill_tree(process_id: u32) {
         .status();
 }
 
+/// The system a locale is chosen for: each has its own UTF-8 locale that is always installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocaleTarget {
+    MacOs,
+    OtherUnix,
+    Windows,
+}
+
+impl LocaleTarget {
+    fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else {
+            Self::OtherUnix
+        }
+    }
+}
+
+/// The variables to set over `env` so a process reads and prints UTF-8. An application started
+/// from a desktop often has no locale: what runs on its terminal then breaks accented characters.
+fn utf8_locale_overrides(env: &[(String, String)], target: LocaleTarget) -> Vec<(String, String)> {
+    let locale = match target {
+        LocaleTarget::MacOs => "en_US.UTF-8",
+        LocaleTarget::OtherUnix => "C.UTF-8",
+        LocaleTarget::Windows => return Vec::new(),
+    };
+    // The last entry wins, as it does when the command is given its environment.
+    let value = |name: &str| {
+        env.iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    // The C library reads the first of these that is set and not empty.
+    let effective = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .find_map(|name| value(name).filter(|value| !value.is_empty()))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if effective.contains("utf-8") || effective.contains("utf8") {
+        return Vec::new();
+    }
+    let mut names = vec!["LANG", "LC_CTYPE"];
+    if value("LC_ALL").is_some() {
+        names.push("LC_ALL");
+    }
+    names
+        .into_iter()
+        .map(|name| (name.to_owned(), locale.to_owned()))
+        .collect()
+}
+
 /// The exit code as the system gave it. Windows reports a crash or a Ctrl+C as an NTSTATUS above
 /// `i32::MAX` (0xC000013A): bit-cast, it reads as the negative code Windows tools print, where a
 /// checked conversion would lose it.
@@ -142,6 +196,9 @@ pub fn spawn(
     command.cwd(&request.cwd);
     command.env_clear();
     for (key, value) in &request.env {
+        command.env(key, value);
+    }
+    for (key, value) in utf8_locale_overrides(&request.env, LocaleTarget::current()) {
         command.env(key, value);
     }
     command.env("TERM", "xterm-256color");
@@ -215,6 +272,60 @@ mod exit_code_tests {
     fn keeps_a_windows_status_above_the_signed_range() {
         assert_eq!(exit_code(3), 3);
         assert_eq!(exit_code(0xC000_013A), -1_073_741_510);
+    }
+}
+
+#[cfg(test)]
+mod locale_tests {
+    use super::{LocaleTarget, utf8_locale_overrides};
+
+    fn env(entries: &[(&str, &str)]) -> Vec<(String, String)> {
+        entries
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn gives_a_unix_environment_without_a_locale_a_utf8_one() {
+        for (target, locale) in [
+            (LocaleTarget::MacOs, "en_US.UTF-8"),
+            (LocaleTarget::OtherUnix, "C.UTF-8"),
+        ] {
+            assert_eq!(
+                utf8_locale_overrides(&env(&[("PATH", "/bin")]), target),
+                env(&[("LANG", locale), ("LC_CTYPE", locale)])
+            );
+        }
+    }
+
+    #[test]
+    fn leaves_an_environment_already_in_utf8_untouched() {
+        for entries in [
+            [("LANG", "fr_FR.UTF-8")].as_slice(),
+            &[("LANG", "C"), ("LC_CTYPE", "fr_FR.utf8")],
+            &[("LC_ALL", ""), ("LANG", "fr_FR.UTF-8")],
+            &[("LC_ALL", "C.UTF-8"), ("LANG", "C")],
+        ] {
+            assert_eq!(utf8_locale_overrides(&env(entries), LocaleTarget::MacOs), Vec::new());
+        }
+    }
+
+    #[test]
+    fn overrides_the_variable_that_takes_precedence_over_a_utf8_one() {
+        let overrides = utf8_locale_overrides(
+            &env(&[("LC_ALL", "C"), ("LANG", "fr_FR.UTF-8")]),
+            LocaleTarget::OtherUnix,
+        );
+        assert_eq!(
+            overrides,
+            env(&[("LANG", "C.UTF-8"), ("LC_CTYPE", "C.UTF-8"), ("LC_ALL", "C.UTF-8")])
+        );
+    }
+
+    #[test]
+    fn sets_no_locale_on_windows() {
+        assert_eq!(utf8_locale_overrides(&env(&[]), LocaleTarget::Windows), Vec::new());
     }
 }
 
