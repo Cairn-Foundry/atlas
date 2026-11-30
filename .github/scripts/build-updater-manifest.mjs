@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Composes the manifest the updater of the shell reads (latest.json) from the bundles the build
- * jobs uploaded. Run from the root of the repository:
+ * Composes the manifest the updater of the shell reads (latest.json, latest-beta.json for the beta)
+ * from the bundles the build jobs uploaded. Run from the root of the repository:
  *
  *   node .github/scripts/build-updater-manifest.mjs <version> <tag> <artifacts-dir> <out-file>
  *

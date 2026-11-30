@@ -27,6 +27,7 @@ jobs:
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       version: ${{ steps.resolve.outputs.version }}
+      channel: ${{ steps.resolve.outputs.channel }}
       notes: ${{ steps.resolve.outputs.notes }}
       matrix: ${{ steps.matrix.outputs.value }}
     steps:
@@ -35,12 +36,13 @@ jobs:
           ref: ${{ github.event.inputs.tag || github.ref }}
           fetch-depth: 0
 
-      - name: Resolve and check version
+      - name: Resolve the channel and check the version
         id: resolve
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
+          CHANNEL=$(.github/scripts/release-channel.sh "$TAG")
           VERSION="${TAG#v}"
           PKG=$(node -p "require('./front/package.json').version")
           CARGO=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/Cargo.toml | head -1)
@@ -51,6 +53,7 @@ jobs:
           {
             echo "tag=$TAG"
             echo "version=$VERSION"
+            echo "channel=$CHANNEL"
             echo "notes<<RELEASE_NOTES_EOF"
             git tag -l --format='%(contents)' "$TAG"
             echo "RELEASE_NOTES_EOF"
@@ -152,45 +155,62 @@ jobs:
             } >> "$GITHUB_ENV"
           done
 
-      # Where the updates come from is not in the sources: it is merged into the configuration here,
-      # with the key that checks them, and only where this repository holds the key that signs them.
-      # A fork without it builds an application that looks for no update, rather than for these.
-      - name: Enable updates when the signing key is present
+      # One configuration is merged over the sources: the overlay that turns a beta into an
+      # application of its own, and the source of the updates. That source is not in the sources: it
+      # is merged here, with the key that checks the updates, and only where this repository holds
+      # the key that signs them. A fork without it builds an application that looks for no update,
+      # rather than for these. The beta reads a feed at an address of its own, which releases/latest
+      # never names: GitHub keeps prereleases out of it.
+      - name: Compose the configuration of the channel
         shell: bash
         env:
+          CHANNEL: ${{ needs.verify.outputs.channel }}
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           PUBKEY: ${{ vars.ATLAS_UPDATE_PUBKEY }}
         run: |
           set -euo pipefail
+          OVERLAY=""
+          FEED="releases/latest/download/latest.json"
+          if [ "$CHANNEL" = "beta" ]; then
+            OVERLAY=crates/atlas-desktop/tauri.beta.conf.json
+            FEED="releases/download/beta-feed/latest-beta.json"
+            # Read when the shell and the daemon compile: folder, port and names of the beta.
+            echo "ATLAS_CHANNEL=beta" >> "$GITHUB_ENV"
+          fi
+          ENDPOINT=""
           if [ -z "${SIGNING_KEY:-}" ] && [ -z "${PUBKEY:-}" ]; then
             echo "No update signing key configured: this build will look for no update."
-            exit 0
-          fi
-          if [ -z "${SIGNING_KEY:-}" ] || [ -z "${PUBKEY:-}" ]; then
+          elif [ -z "${SIGNING_KEY:-}" ] || [ -z "${PUBKEY:-}" ]; then
             echo "TAURI_SIGNING_PRIVATE_KEY and the ATLAS_UPDATE_PUBKEY variable go together: refusing half of them" >&2
             exit 1
+          else
+            ENDPOINT="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/${FEED}"
+            echo "Updates enabled from $ENDPOINT"
           fi
-          ENDPOINT="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/latest/download/latest.json"
           # node rather than jq: it is set up on every runner of the matrix, the Windows ones included.
-          CONFIG=$(node -e 'const [endpoint, pubkey] = process.argv.slice(1);
-            console.log(JSON.stringify({ bundle: { createUpdaterArtifacts: true }, plugins: { updater: { endpoints: [endpoint], pubkey } } }));' \
-            "$ENDPOINT" "$PUBKEY")
+          CONFIG=$(node -e 'const [overlay, endpoint, pubkey] = process.argv.slice(1);
+            const config = overlay ? JSON.parse(require("node:fs").readFileSync(overlay, "utf8")) : {};
+            if (endpoint) {
+              config.bundle = { ...config.bundle, createUpdaterArtifacts: true };
+              config.plugins = { updater: { endpoints: [endpoint], pubkey } };
+            }
+            if (Object.keys(config).length > 0) console.log(JSON.stringify(config));' \
+            "$OVERLAY" "$ENDPOINT" "${PUBKEY:-}")
           # Handed to the CLI with --config: it reads no TAURI_CONFIG, so the bundler would build no
           # updater artifact while the application, compiled from it, would look for them.
-          echo "UPDATER_CONFIG=$CONFIG" >> "$GITHUB_ENV"
-          echo "Updates enabled from $ENDPOINT"
+          if [ -n "$CONFIG" ]; then echo "CHANNEL_CONFIG=$CONFIG" >> "$GITHUB_ENV"; fi
 
       # The build command of the shell builds the front, then the daemon for the same target, and
       # hands it over as the sidecar.
       - name: Build
         shell: bash
-        run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} ${UPDATER_CONFIG:+--config "$UPDATER_CONFIG"}
+        run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} ${CHANNEL_CONFIG:+--config "$CHANNEL_CONFIG"}
         working-directory: front
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
-      # Both macOS builds name their update archive Atlas.app.tar.gz: they would collide in the
+      # Both macOS builds name their update archive after the application alone: they would collide in the
       # release. The signature covers the content, not the name.
       - name: Name the macOS update archive after its architecture
         if: runner.os == 'macOS'
@@ -254,6 +274,17 @@ jobs:
         with:
           path: artifacts
 
+      # GitHub rewrites the spaces and parentheses of an asset name its own way: the files of the
+      # beta are renamed first, so the assets and the URLs of the manifest carry the same names.
+      - name: Give the beta bundles names GitHub keeps
+        if: needs.verify.outputs.channel == 'beta'
+        run: |
+          set -euo pipefail
+          find artifacts -type f -name 'Atlas (Beta)*' -print0 | while IFS= read -r -d '' file; do
+            name=$(basename "$file")
+            mv "$file" "$(dirname "$file")/Atlas-Beta${name#'Atlas (Beta)'}"
+          done
+
       # Signatures only exist when the builds had the signing key: without them the release ships
       # no manifest, and the applications it holds look for no update anyway.
       - name: Compose the update manifest
@@ -261,16 +292,21 @@ jobs:
         env:
           VERSION: ${{ needs.verify.outputs.version }}
           TAG: ${{ needs.verify.outputs.tag }}
+          CHANNEL: ${{ needs.verify.outputs.channel }}
         run: |
           set -euo pipefail
+          # A name per channel: no beta ever uploads the manifest the stable application reads.
+          MANIFEST=artifacts/latest.json
+          if [ "$CHANNEL" = "beta" ]; then MANIFEST=artifacts/latest-beta.json; fi
           FILES='artifacts/bundle-*/**/*.dmg
           artifacts/bundle-*/**/*-setup.exe
           artifacts/bundle-*/**/*.AppImage
           artifacts/bundle-*/**/*.deb'
           if find artifacts -name '*.sig' | grep -q .; then
-            node .github/scripts/build-updater-manifest.mjs "$VERSION" "$TAG" artifacts artifacts/latest.json
+            node .github/scripts/build-updater-manifest.mjs "$VERSION" "$TAG" artifacts "$MANIFEST"
+            echo "manifest=$MANIFEST" >> "$GITHUB_OUTPUT"
             FILES="$FILES
-          artifacts/latest.json
+          $MANIFEST
           artifacts/bundle-*/**/*.sig
           artifacts/bundle-*/**/*.app.tar.gz"
           else
@@ -289,6 +325,22 @@ jobs:
           body: ${{ needs.verify.outputs.notes }}
           generate_release_notes: true
           draft: false
-          prerelease: false
+          prerelease: ${{ needs.verify.outputs.channel == 'beta' }}
+          # Empty leaves GitHub its default, which is what a stable release takes.
+          make_latest: ${{ needs.verify.outputs.channel == 'beta' && 'false' || '' }}
           fail_on_unmatched_files: true
           files: ${{ steps.manifest.outputs.files }}
+
+      # The installed betas all read one address, so the manifest lives on a release that stays put:
+      # its tag does not match v*, so it starts no build. Last, once the bundles it names are online.
+      - name: Publish the update feed of the beta
+        if: needs.verify.outputs.channel == 'beta' && steps.manifest.outputs.manifest != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ${{ steps.manifest.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          gh release view beta-feed >/dev/null 2>&1 ||
+            gh release create beta-feed --prerelease --latest=false --title 'Atlas (Beta) update feed' \
+              --notes 'Read by Atlas (Beta) to find its updates: not a release to download.'
+          gh release upload beta-feed "$MANIFEST" --clobber
