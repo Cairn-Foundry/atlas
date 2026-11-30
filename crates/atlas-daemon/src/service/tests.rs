@@ -1367,6 +1367,7 @@ mod planned_model_and_effort {
         let orchestrator = McpServer::Orchestrator {
             service: env.service.clone(),
             store: env.store.clone(),
+            actions: None,
         };
         let call = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",

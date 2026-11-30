@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 use super::*;
 use crate::contract::{CreateAgentInput, MessageKind};
+use crate::language::Language;
+use crate::mcp::McpServer;
 use crate::store::RepoRecord;
 use crate::testing::{Env, planned, settle};
 
@@ -247,7 +249,8 @@ async fn starts_a_fresh_session_after_a_reset_and_hides_the_old_thread() {
         script.runs()[1],
         ClaudeRun {
             prompt: "Après".to_owned(),
-            resume_id: None
+            resume_id: None,
+            is_queued: true
         }
     );
     assert_eq!(orchestrator.conversation().expect("conversation").len(), 1);
@@ -375,6 +378,7 @@ async fn interleaves_anomalies_in_arrival_order_and_runs_validations_apart() {
         validation.prompt
     );
     assert_eq!(validation.resume_id, None);
+    assert!(!validation.is_queued);
 
     env.service.warn_master("Un avertissement.", None).expect("warning");
     env.launch(CreateAgentInput {
@@ -741,6 +745,7 @@ async fn gives_up_a_run_that_never_answers() {
     let outcome = runner(ClaudeRun {
         prompt: "bonjour".to_owned(),
         resume_id: None,
+        is_queued: true,
     })
     .await;
     assert_eq!(
@@ -778,6 +783,7 @@ async fn describes_to_the_orchestrator_the_bricks_as_the_master_last_edited_them
     let _ = runner(ClaudeRun {
         prompt: "bonjour".to_owned(),
         resume_id: None,
+        is_queued: true,
     })
     .await;
     assert!(prompt().contains("Cadrage du ticket et du code"));
@@ -787,6 +793,7 @@ async fn describes_to_the_orchestrator_the_bricks_as_the_master_last_edited_them
     let _ = runner(ClaudeRun {
         prompt: "hello".to_owned(),
         resume_id: None,
+        is_queued: true,
     })
     .await;
     assert!(prompt().contains("The master reads English."));
@@ -872,7 +879,7 @@ async fn stops_the_current_run_then_starts_the_next_message_and_stays_usable() {
     first.await.expect("first");
     settle().await;
     assert_eq!(script.dropped(), ["un"]);
-    assert!(texts(&env).contains(&"Requête arrêtée.".to_owned()));
+    assert!(texts(&env).contains(&"Requête arrêtée avant toute action.".to_owned()));
     assert!(
         env.messages()
             .iter()
@@ -914,7 +921,7 @@ async fn refuses_to_stop_a_run_that_has_ended_and_leaves_the_current_one_alone()
     script.release(1);
     second.await.expect("second");
     assert!(script.dropped().is_empty());
-    assert!(!texts(&env).contains(&"Requête arrêtée.".to_owned()));
+    assert!(!texts(&env).contains(&"Requête arrêtée avant toute action.".to_owned()));
 }
 
 #[tokio::test]
@@ -1043,4 +1050,95 @@ async fn wait_until(what: &str, is_done: impl Fn() -> bool) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("never happened: {what}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn hands_the_queued_runs_their_own_way_to_the_tools() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().expect("home");
+    let command = home.path().join("claude");
+    // Answers with the content of the file given to --mcp-config.
+    std::fs::write(
+        &command,
+        "#!/bin/sh\nwhile [ \"$1\" != --mcp-config ]; do shift; done\nprintf '{\"result\":\"%s\"}' \"$(grep -o 'mcp/orchestrator[a-z/]*' \"$2\")\"\n",
+    )
+    .expect("script");
+    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let config = AtlasConfig {
+        claude_command: command.to_string_lossy().into_owned(),
+        ..AtlasConfig::default()
+    };
+    let catalogue = LiveCatalogue::load(home.path()).expect("catalogue");
+    let runner = create_claude_runner(&config, home.path(), "http://127.0.0.1:1", "token", &catalogue).expect("runner");
+    for (is_queued, path) in [(true, "mcp/orchestrator/queue"), (false, "mcp/orchestrator")] {
+        let run = ClaudeRun {
+            prompt: "bonjour".to_owned(),
+            resume_id: None,
+            is_queued,
+        };
+        assert_eq!(runner(run).await.expect("result").text, path);
+    }
+}
+
+/// Calls a tool of the orchestrator, as the run whose actions are `actions` does.
+async fn use_tool(env: &Env, actions: Option<RunActions>, tool: &str, arguments: serde_json::Value) {
+    let server = McpServer::Orchestrator {
+        service: env.service.clone(),
+        store: env.store.clone(),
+        actions,
+    };
+    let call = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": tool, "arguments": arguments },
+    });
+    server.handle(call).await.expect("answer");
+}
+
+#[tokio::test]
+async fn says_what_a_stopped_run_had_already_done_and_keeps_it() {
+    for (language, expected) in [
+        (
+            Language::Fr,
+            "Requête arrêtée. Déjà fait :\n\n- Avertissement posté dans le fil\n- Agent PROJ-224 arrêté",
+        ),
+        (
+            Language::En,
+            "Request stopped. Already done:\n\n- Warning posted in the thread\n- Agent PROJ-224 stopped",
+        ),
+    ] {
+        crate::language::speak(language);
+        let (env, script) = (Env::new(), Script::gated());
+        let orchestrator = orchestrator(&env, &script);
+        let agent = env.launch_default().await;
+        let run = post(&env, &orchestrator, "un");
+        settle().await;
+        let actions = orchestrator.run_actions();
+        let warning = serde_json::json!({ "text": "Attention." });
+        use_tool(&env, actions.clone(), "notify_master", warning.clone()).await;
+        // Neither a tool that only reads, nor one that fails, nor a validation's is its doing.
+        use_tool(&env, actions.clone(), "list_agents", serde_json::json!({})).await;
+        use_tool(
+            &env,
+            actions.clone(),
+            "archive_agent",
+            serde_json::json!({ "agentId": "ghost" }),
+        )
+        .await;
+        use_tool(&env, None, "create_feature", serde_json::json!({ "title": "Panier" })).await;
+        let stop = serde_json::json!({ "agentId": agent.id, "reason": "Demandé." });
+        use_tool(&env, actions.clone(), "stop_agent", stop).await;
+
+        stop_current(&orchestrator);
+        assert!(orchestrator.run_actions().is_none());
+        run.await.expect("run");
+        assert_eq!(env.last_message().text, expected);
+        assert!(texts(&env).contains(&"Attention.".to_owned()));
+        assert!(
+            env.messages()
+                .iter()
+                .all(|message| message.kind != MessageKind::OrchestratorError)
+        );
+    }
 }

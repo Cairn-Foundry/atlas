@@ -36,7 +36,7 @@ use crate::contract::{
 };
 use crate::error::{Error, Result};
 use crate::mcp::McpServer;
-use crate::orchestrator::Orchestrator;
+use crate::orchestrator::{Orchestrator, RunActions};
 use crate::service::{AgentService, Event, TerminalEvent};
 use crate::store::{MessageExtras, Store, to_agent_view};
 use crate::tools::ToolsProbe;
@@ -627,15 +627,25 @@ async fn agent_mcp(
     }
 }
 
-async fn orchestrator_mcp(State(state): State<AppState>, body: Bytes) -> Response {
+async fn serve_orchestrator_mcp(state: &ServerDeps, actions: Option<RunActions>, body: &Bytes) -> Response {
     serve_mcp(
         McpServer::Orchestrator {
             service: state.service.clone(),
             store: state.store.clone(),
+            actions,
         },
-        &body,
+        body,
     )
     .await
+}
+
+async fn orchestrator_mcp(State(state): State<AppState>, body: Bytes) -> Response {
+    serve_orchestrator_mcp(&state, None, &body).await
+}
+
+/// The tools as the chat and anomaly runs call them: what they do is noted for the current one.
+async fn queued_orchestrator_mcp(State(state): State<AppState>, body: Bytes) -> Response {
+    serve_orchestrator_mcp(&state, state.orchestrator.run_actions(), &body).await
 }
 
 /// Stateless Streamable HTTP: no stream to open with GET, no session to end with DELETE.
@@ -836,6 +846,12 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route(
             "/mcp/orchestrator",
             post(orchestrator_mcp)
+                .get(mcp_method_not_allowed)
+                .delete(mcp_method_not_allowed),
+        )
+        .route(
+            "/mcp/orchestrator/queue",
+            post(queued_orchestrator_mcp)
                 .get(mcp_method_not_allowed)
                 .delete(mcp_method_not_allowed),
         )

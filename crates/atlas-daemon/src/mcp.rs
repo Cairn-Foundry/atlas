@@ -6,7 +6,7 @@
 //!
 //! The tools and their input schemas are the published contract in `assets/*-tools.json`.
 
-use std::sync::LazyLock;
+use std::sync::{LazyLock, PoisonError};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -17,6 +17,7 @@ use crate::contract::{
 };
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
+use crate::orchestrator::RunActions;
 use crate::service::{AgentService, CompleteStepInput};
 use crate::store::{AgentRecord, Store, to_agent_view};
 
@@ -47,7 +48,12 @@ pub enum McpServer {
         session_id: Option<String>,
     },
     /// Everything the orchestrator may do to the factory.
-    Orchestrator { service: AgentService, store: Store },
+    Orchestrator {
+        service: AgentService,
+        store: Store,
+        /// Where what the tools do is noted, for the queued run the master may stop.
+        actions: Option<RunActions>,
+    },
 }
 
 /// The arguments of a tool call, read as the tool expects them; a mismatch is a refusal the model can read.
@@ -509,6 +515,70 @@ async fn call_orchestrator_tool(service: &AgentService, store: &Store, tool: &st
     }
 }
 
+/// What a tool of the orchestrator that succeeded has done, as the master reads it; none for one
+/// that only reads.
+fn describe_action(tool: &str, input: &Value, store: &Store) -> Result<Option<String>> {
+    let text = |field: &str| input.get(field).and_then(Value::as_str).unwrap_or_default();
+    let ticket = || -> Result<String> {
+        let agent = store.get_agent(text("agentId"))?;
+        Ok(agent.map_or_else(|| text("agentId").to_owned(), |agent| agent.ticket_ref))
+    };
+    let repo = text("repo");
+    Ok(Some(match tool {
+        "add_repo_note" if repo.is_empty() => tr!(
+            "Note ajoutée à la mémoire de tous les projets",
+            "Note added to the memory of all the projects"
+        ),
+        "add_repo_note" => tr!(
+            "Note ajoutée à la mémoire du projet {repo}",
+            "Note added to the memory of the project {repo}"
+        ),
+        "set_repo_notes" if repo.is_empty() => tr!(
+            "Mémoire de tous les projets réécrite",
+            "Memory of all the projects rewritten"
+        ),
+        "set_repo_notes" => tr!(
+            "Mémoire du projet {repo} réécrite",
+            "Memory of the project {repo} rewritten"
+        ),
+        "set_repo_setup" => tr!(
+            "Commande d'installation du projet {repo} modifiée",
+            "Setup command of the project {repo} changed"
+        ),
+        "add_repo" => tr!("Projet {} déclaré", "Project {} declared", text("name")),
+        "remove_repo" => tr!("Projet {} retiré", "Project {} removed", text("name")),
+        "launch_agent" => tr!("Agent lancé sur {}", "Agent launched on {}", text("ticketRef")),
+        "create_feature" => tr!("Feature {} créée", "Feature {} created", text("title")),
+        "set_agent_feature" => tr!("Feature de {} modifiée", "Feature of {} changed", ticket()?),
+        "approve_step" if input.get("approved").and_then(Value::as_bool) == Some(false) => {
+            tr!(
+                "Étape de {} renvoyée à l'agent",
+                "Step of {} sent back to the agent",
+                ticket()?
+            )
+        }
+        "approve_step" => tr!("Étape de {} validée", "Step of {} approved", ticket()?),
+        "set_workflow" => tr!("Parcours de {} modifié", "Workflow of {} changed", ticket()?),
+        "stop_agent" => tr!("Agent {} arrêté", "Agent {} stopped", ticket()?),
+        "jump_to_step" => tr!(
+            "Agent {} déplacé à une autre étape",
+            "Agent {} moved to another step",
+            ticket()?
+        ),
+        "archive_agent" => tr!("Agent {} archivé", "Agent {} archived", ticket()?),
+        "resume_agent" => tr!("Session de {} rouverte", "Session of {} reopened", ticket()?),
+        "restart_agent" => tr!("Nouvelle session pour {}", "New session for {}", ticket()?),
+        "send_to_agent" => tr!("Message envoyé à {}", "Message sent to {}", ticket()?),
+        "propose_catalogue_change" => tr!("Changement du catalogue proposé", "Change to the catalogue proposed"),
+        "notify_master" => tr!("Avertissement posté dans le fil", "Warning posted in the thread"),
+        "broadcast" => tr!(
+            "Message diffusé aux agents actifs",
+            "Message broadcast to the active agents"
+        ),
+        _ => return Ok(None),
+    }))
+}
+
 impl McpServer {
     fn tools(&self) -> &'static Value {
         match self {
@@ -534,7 +604,22 @@ impl McpServer {
                 }
                 call_agent_tool(service, agent_id, tool, input).await
             }
-            Self::Orchestrator { service, store } => call_orchestrator_tool(service, store, tool, input).await,
+            Self::Orchestrator {
+                service,
+                store,
+                actions: None,
+            } => call_orchestrator_tool(service, store, tool, input).await,
+            Self::Orchestrator {
+                service,
+                store,
+                actions: Some(actions),
+            } => {
+                let answer = call_orchestrator_tool(service, store, tool, input.clone()).await?;
+                if let Some(action) = describe_action(tool, &input, store)? {
+                    actions.lock().unwrap_or_else(PoisonError::into_inner).push(action);
+                }
+                Ok(answer)
+            }
         }
     }
 
@@ -684,6 +769,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn words_what_every_tool_that_acts_has_done_and_nothing_for_one_that_reads() {
+        const READ_ONLY: [&str; 4] = ["list_repos", "list_agents", "get_agent", "read_agent_terminal"];
+        let env = crate::testing::Env::new();
+        let agent = env.launch_default().await;
+        let input =
+            json!({ "agentId": agent.id, "ticketRef": "PROJ-9", "repo": "shop", "name": "shop", "title": "Panier" });
+        let describe = |tool: &str| describe_action(tool, &input, &env.store).expect("description");
+        for tool in ORCHESTRATOR_TOOLS.as_array().expect("tools") {
+            let name = tool["name"].as_str().expect("name");
+            assert_eq!(describe(name).is_none(), READ_ONLY.contains(&name), "{name}");
+        }
+        assert_eq!(describe("launch_agent").as_deref(), Some("Agent lancé sur PROJ-9"));
+        assert_eq!(describe("stop_agent").as_deref(), Some("Agent PROJ-224 arrêté"));
+        assert_eq!(describe("remove_repo").as_deref(), Some("Projet shop retiré"));
+        assert_eq!(
+            describe("add_repo_note").as_deref(),
+            Some("Note ajoutée à la mémoire du projet shop")
+        );
+        let sent_back = json!({ "agentId": agent.id, "approved": false });
+        assert_eq!(
+            describe_action("approve_step", &sent_back, &env.store)
+                .expect("description")
+                .as_deref(),
+            Some("Étape de PROJ-224 renvoyée à l'agent")
+        );
+        crate::language::speak(crate::language::Language::En);
+        assert_eq!(describe("launch_agent").as_deref(), Some("Agent launched on PROJ-9"));
+        assert_eq!(describe("add_repo").as_deref(), Some("Project shop declared"));
+    }
+
+    #[tokio::test]
     async fn answers_every_tool_it_publishes() {
         let env = crate::testing::Env::new();
         let agent = env.launch_default().await;
@@ -695,6 +811,7 @@ mod tests {
         let for_orchestrator = McpServer::Orchestrator {
             service: env.service.clone(),
             store: env.store.clone(),
+            actions: None,
         };
         assert_eq!(unknown_tools(for_agent).await, Vec::<String>::new());
         assert_eq!(unknown_tools(for_orchestrator).await, Vec::<String>::new());

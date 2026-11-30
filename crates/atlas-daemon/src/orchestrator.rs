@@ -45,7 +45,12 @@ const MS_PER_MINUTE: f64 = 60_000.0;
 pub struct ClaudeRun {
     pub prompt: String,
     pub resume_id: Option<String>,
+    /// True for a chat or anomaly run, whose tool calls come in apart from those of a validation.
+    pub is_queued: bool,
 }
+
+/// What the tools of one queued run have done so far, as the master reads it.
+pub type RunActions = Arc<Mutex<Vec<String>>>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClaudeResult {
@@ -102,6 +107,7 @@ fn parse_claude_output(stdout: &str, has_succeeded: bool) -> Option<ClaudeResult
 struct RunnerFiles {
     dir: PathBuf,
     mcp_config: String,
+    queue_mcp_config: String,
     system_prompt: String,
 }
 
@@ -119,6 +125,11 @@ async fn run_claude(
     // The prompt goes through stdin and the system prompt through a file: no free text in the
     // command line for cmd.exe to reinterpret when Windows runs `claude` through its shim.
     let mut claude = Command::new(&resolved.file);
+    let mcp_config = if run.is_queued {
+        &files.queue_mcp_config
+    } else {
+        &files.mcp_config
+    };
     let mut child = in_own_group(&mut claude)
         .args(&resolved.prefix)
         .args([
@@ -128,7 +139,7 @@ async fn run_claude(
             "--model",
             model,
             "--mcp-config",
-            &files.mcp_config,
+            mcp_config,
         ])
         .args(["--system-prompt-file", &files.system_prompt, "--disable-slash-commands"])
         // Built-in tools to explore the machine for context, and the search that loads the MCP tools,
@@ -203,6 +214,7 @@ pub fn create_claude_runner(
     let dir = home.join("orchestrator");
     std::fs::create_dir_all(&dir)?;
     let mcp_config = dir.join("mcp.json");
+    let queue_mcp_config = dir.join("mcp-queue.json");
     let system_prompt = dir.join("system-prompt.md");
     let described = catalogue.current();
     std::fs::write(&system_prompt, build_orchestrator_prompt(described.values()))?;
@@ -211,9 +223,12 @@ pub fn create_claude_runner(
     let described = Arc::new(Mutex::new((described, language::current())));
     let catalogue = catalogue.clone();
     write_atlas_mcp_config(&mcp_config, &format!("{daemon_url}/mcp/orchestrator"), token)?;
+    let queue_url = format!("{daemon_url}/mcp/orchestrator/queue");
+    write_atlas_mcp_config(&queue_mcp_config, &queue_url, token)?;
     let files = Arc::new(RunnerFiles {
         dir,
         mcp_config: mcp_config.to_string_lossy().into_owned(),
+        queue_mcp_config: queue_mcp_config.to_string_lossy().into_owned(),
         system_prompt: system_prompt.to_string_lossy().into_owned(),
     });
     let command = config.claude_command.clone();
@@ -289,6 +304,7 @@ struct Queue {
 struct CurrentRun {
     id: String,
     cancel: oneshot::Sender<()>,
+    actions: RunActions,
 }
 
 /// Lowers the busy flag when the run it stands for ends, whichever way.
@@ -400,7 +416,7 @@ impl Orchestrator {
             if let Some(id) = &message_id {
                 orchestrator.stop_waiting(id);
             }
-            let (run_id, mut stopped) = orchestrator.start_run();
+            let (run_id, actions, mut stopped) = orchestrator.start_run();
             let outcome = tokio::select! {
                 // First: a stop that was accepted wins over a run that ends at the same moment.
                 biased;
@@ -411,17 +427,28 @@ impl Orchestrator {
             orchestrator.end_run(&run_id);
             match outcome {
                 Some(outcome) => orchestrator.report(outcome),
-                None => orchestrator.report(orchestrator.close_stopped_run(kind)),
+                None => orchestrator.report(orchestrator.close_stopped_run(kind, &actions)),
             }
         }
     }
 
-    fn start_run(&self) -> (String, oneshot::Receiver<()>) {
+    fn start_run(&self) -> (String, RunActions, oneshot::Receiver<()>) {
         let id = uuid::Uuid::new_v4().to_string();
         let (cancel, stopped) = oneshot::channel();
-        self.queue().current = Some(CurrentRun { id: id.clone(), cancel });
+        let actions = RunActions::default();
+        self.queue().current = Some(CurrentRun {
+            id: id.clone(),
+            cancel,
+            actions: Arc::clone(&actions),
+        });
         self.0.service.emit(Event::Running(Some(id.clone())));
-        (id, stopped)
+        (id, actions, stopped)
+    }
+
+    /// Where the tool calls of the queued run are noted; none once it has ended or been stopped, so
+    /// what is still under way then is not told as its doing.
+    pub fn run_actions(&self) -> Option<RunActions> {
+        self.queue().current.as_ref().map(|run| Arc::clone(&run.actions))
     }
 
     /// Nothing to do for a run the master stopped: it left its place when he did.
@@ -453,15 +480,33 @@ impl Orchestrator {
         self.queue().current.as_ref().map(|run| run.id.clone())
     }
 
-    /// Tells the master his stop took effect.
-    fn close_stopped_run(&self, kind: OrchestratorRunKind) -> Result<()> {
+    /// Tells the master his stop took effect, and what the run had done by then, which is kept.
+    fn close_stopped_run(&self, kind: OrchestratorRunKind, actions: &RunActions) -> Result<()> {
         // The killed session told neither its size nor whether it can be resumed: the next message
         // opens a fresh one, which reads the thread again. The size is kept even without a session,
         // so a first message stopped is recapped too.
         if kind == OrchestratorRunKind::Chat {
             self.0.store.set_value(CONTEXT_TOKENS_KEY, &u64::MAX.to_string())?;
         }
-        self.reply(&tr!("Requête arrêtée.", "Request stopped."))
+        let done: Vec<String> = actions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|action| format!("- {action}"))
+            .collect();
+        let text = if done.is_empty() {
+            tr!(
+                "Requête arrêtée avant toute action.",
+                "Request stopped before any action."
+            )
+        } else {
+            tr!(
+                "Requête arrêtée. Déjà fait :\n\n{}",
+                "Request stopped. Already done:\n\n{}",
+                done.join("\n")
+            )
+        };
+        self.reply(&text)
     }
 
     /// Posts what the orchestrator answers in the thread.
@@ -495,10 +540,14 @@ impl Orchestrator {
         self.0.pending.load(Ordering::SeqCst) > 0
     }
 
-    async fn run(&self, prompt: String, resume_id: Option<String>) -> Result<ClaudeResult> {
-        (self.0.run)(ClaudeRun { prompt, resume_id })
-            .await
-            .map_err(Error::Internal)
+    async fn run(&self, prompt: String, resume_id: Option<String>, is_queued: bool) -> Result<ClaudeResult> {
+        (self.0.run)(ClaudeRun {
+            prompt,
+            resume_id,
+            is_queued,
+        })
+        .await
+        .map_err(Error::Internal)
     }
 
     /// Keeps what a run cost, and returns the context size it ended with (tokens of one turn);
@@ -642,7 +691,7 @@ impl Orchestrator {
             };
             let prompt = format!("{recap}{}", orchestrator.with_mentions(&text, &mentions, &projects)?);
             let is_resumed = resume_id.is_some();
-            let result = match orchestrator.run(prompt, resume_id).await {
+            let result = match orchestrator.run(prompt, resume_id, true).await {
                 Ok(result) => result,
                 Err(error) => {
                     // A session that cannot be resumed would fail every later message the same way:
@@ -728,7 +777,8 @@ impl Orchestrator {
     pub fn handle_anomaly(&self, anomaly: Anomaly) -> impl Future<Output = ()> + Send + 'static {
         let orchestrator = self.clone();
         self.enqueue(OrchestratorRunKind::Anomaly, None, async move {
-            let result = orchestrator.run(orchestrator.describe_anomaly(&anomaly)?, None).await?;
+            let prompt = orchestrator.describe_anomaly(&anomaly)?;
+            let result = orchestrator.run(prompt, None, true).await?;
             orchestrator.record(OrchestratorRunKind::Anomaly, &result)?;
             if result.is_error {
                 let reason = if result.text.is_empty() {
@@ -812,7 +862,7 @@ impl Orchestrator {
             let _busy = busy;
             let decide = async {
                 let result = orchestrator
-                    .run(orchestrator.describe_approval(&request)?, None)
+                    .run(orchestrator.describe_approval(&request)?, None, false)
                     .await?;
                 orchestrator.record(OrchestratorRunKind::Approval, &result)?;
                 if result.is_error {
