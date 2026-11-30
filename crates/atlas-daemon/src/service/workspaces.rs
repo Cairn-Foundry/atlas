@@ -7,7 +7,7 @@ use foundry_git::{Workspace, WorkspaceError, WorkspaceRequest};
 use uuid::Uuid;
 
 use crate::claude::trust_repository;
-use crate::contract::{AgentStatus, MessageKind, StepState};
+use crate::contract::{AgentStatus, MessageKind, RepoView, StepState};
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
 use crate::store::{AgentPatch, AgentRecord, ExtraWorkspace, StepPatch};
@@ -257,6 +257,59 @@ impl AgentService {
         ))
     }
 
+    /// The folder of an agent's work in another project, on the branch of that work: taken over when
+    /// it exists there, else started from the project's base. An empty branch gives a folder without one.
+    pub(super) async fn prepare_extra_workspace(
+        &self,
+        ticket_ref: &str,
+        branch: &str,
+        repo: &RepoView,
+        agent_id: Option<&str>,
+    ) -> Result<Workspace> {
+        let is_detached = branch.is_empty();
+        let request = WorkspaceRequest {
+            repo_path: repo.path.clone(),
+            base_branch: repo.base_branch.clone(),
+            new_worktree_path: self.new_worktree_path(&[ticket_ref, &repo.name])?,
+            new_branch: branch.to_owned(),
+            branch: (!is_detached).then(|| branch.to_owned()),
+            create_missing_branch: true,
+            is_detached,
+            ..WorkspaceRequest::default()
+        };
+        let workspace = self
+            .prepare_workspace(request, |failure| {
+                tr!(
+                    "préparation du dossier dans {} impossible : {failure}",
+                    "the folder in {} could not be prepared: {failure}",
+                    repo.name
+                )
+            })
+            .await?;
+        if let Err(error) = self.assert_folder_free(&workspace.path, agent_id) {
+            if workspace.is_created {
+                discard_workspace(repo.path.clone(), workspace.path.clone(), workspace.branch.clone()).await?;
+            }
+            return Err(error);
+        }
+        Ok(workspace)
+    }
+
+    /// Attaches a folder in another project to an agent; its dependencies are left to the caller.
+    pub(super) fn record_extra_workspace(&self, agent_id: &str, repo: &RepoView, workspace: &Workspace) -> Result<()> {
+        self.trust(&workspace.repo_root);
+        self.store().add_workspace(
+            agent_id,
+            &ExtraWorkspace {
+                repo_name: repo.name.clone(),
+                repo_path: repo.path.clone(),
+                worktree_path: workspace.path.clone(),
+                branch: workspace.branch.clone(),
+                base_branch: workspace.base_branch.clone(),
+            },
+        )
+    }
+
     /// Opens a second project to an agent whose work spans two repositories: a worktree on the same
     /// branch name, so the review reads both and the ship opens one merge request per project.
     pub async fn request_repo(&self, agent_id: &str, repo_name: &str, reason: &str) -> Result<String> {
@@ -304,34 +357,10 @@ impl AgentService {
             return Ok(format!("You already work in this project: {known}."));
         }
 
-        let request = WorkspaceRequest {
-            repo_path: repo.path.clone(),
-            base_branch: repo.base_branch.clone(),
-            new_worktree_path: self.new_worktree_path(&[&agent.ticket_ref, &repo.name])?,
-            new_branch: agent.branch.clone(),
-            ..WorkspaceRequest::default()
-        };
         let workspace = self
-            .prepare_workspace(request, |failure| {
-                tr!(
-                    "préparation du dossier dans {} impossible : {failure}",
-                    "the folder in {} could not be prepared: {failure}",
-                    repo.name
-                )
-            })
+            .prepare_extra_workspace(&agent.ticket_ref, &agent.branch, &repo, Some(agent_id))
             .await?;
-        self.assert_folder_free(&workspace.path, Some(agent_id))?;
-        self.trust(&workspace.repo_root);
-        self.store().add_workspace(
-            agent_id,
-            &ExtraWorkspace {
-                repo_name: repo.name.clone(),
-                repo_path: repo.path.clone(),
-                worktree_path: workspace.path.clone(),
-                branch: workspace.branch.clone(),
-                base_branch: workspace.base_branch.clone(),
-            },
-        )?;
+        self.record_extra_workspace(agent_id, &repo, &workspace)?;
         let updated = self.update(agent_id, AgentPatch::default())?;
         self.post_card(
             MessageKind::Decision,
