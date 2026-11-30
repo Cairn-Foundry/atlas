@@ -135,10 +135,16 @@ pub struct SessionTraits<'a> {
 /// Whether the session of one step can carry on with the next: same group, model and effort, and
 /// the next brick neither starts from a slash command, nor wants fresh eyes, nor a session of its own, nor
 /// subagents, skills or subagent types the session was opened without: a session gets them at start.
-pub fn can_share_session(current: SessionTraits<'_>, next: &Brick, next_model: &str) -> bool {
+/// The model and effort are those of the step, which an edit of its brick leaves as they were.
+pub fn can_share_session(
+    current: SessionTraits<'_>,
+    next: &Brick,
+    next_model: &str,
+    next_effort: Option<Effort>,
+) -> bool {
     current.group == next.session
         && current.model == next_model
-        && current.effort == next.effort
+        && current.effort == next_effort
         && next.command.is_none()
         && next.max_passes.is_none()
         && next.watch.is_none()
@@ -320,7 +326,7 @@ mod tests {
             subagent_types: &[],
         };
         assert_eq!(
-            can_share_session(session, tests, &tests.model),
+            can_share_session(session, tests, &tests.model, tests.effort),
             !tests.fresh_session && !tests.subagents
         );
         assert!(!can_share_session(
@@ -329,7 +335,8 @@ mod tests {
                 ..session
             },
             tests,
-            &tests.model
+            &tests.model,
+            tests.effort
         ));
         // A review starts from a slash command and loops: always a session of its own.
         let review = &catalogue["review"];
@@ -341,12 +348,13 @@ mod tests {
                 ..session
             },
             review,
-            &review.model
+            &review.model,
+            review.effort
         ));
         // A brick that needs a skill the session was opened without starts again with it.
         let mut skilled = tests.clone();
         skilled.skills = vec!["deep-review".to_owned()];
-        assert!(!can_share_session(session, &skilled, &tests.model));
+        assert!(!can_share_session(session, &skilled, &tests.model, skilled.effort));
         let skills = ["deep-review".to_owned(), "other".to_owned()];
         assert!(can_share_session(
             SessionTraits {
@@ -354,7 +362,8 @@ mod tests {
                 ..session
             },
             &skilled,
-            &tests.model
+            &tests.model,
+            skilled.effort
         ));
     }
 
@@ -371,7 +380,6 @@ mod tests {
             (None, Some(Effort::High), false),
         ];
         for (current, wanted, is_shared) in cases {
-            next.effort = wanted;
             let session = SessionTraits {
                 group: &next.session,
                 model: &next.model,
@@ -381,7 +389,7 @@ mod tests {
                 subagent_types: &[],
             };
             assert_eq!(
-                can_share_session(session, &next, &next.model),
+                can_share_session(session, &next, &next.model, wanted),
                 is_shared,
                 "{current:?} then {wanted:?}"
             );

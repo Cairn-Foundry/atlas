@@ -1432,6 +1432,26 @@ mod reasoning_effort {
     }
 
     #[tokio::test]
+    async fn shares_a_session_by_the_effort_of_the_step_not_of_the_brick_edited_since() {
+        for (at_launch, edited, is_shared) in [(Some("low"), None, false), (None, Some("low"), true)] {
+            let env = Env::new();
+            let path = env.home.join("bricks/tests.yml");
+            let shipped = std::fs::read_to_string(&path).expect("brick");
+            if let Some(effort) = at_launch {
+                declare_effort(&env, "tests", effort);
+            }
+            let agent = env.launch_default().await;
+            env.walk_to(&agent.id, "implementation").await;
+            std::fs::write(&path, &shipped).expect("edit");
+            if let Some(effort) = edited {
+                declare_effort(&env, "tests", effort);
+            }
+            let reply = env.close_step(&agent.id).await;
+            assert_eq!(reply.contains("in this session"), is_shared, "{at_launch:?}: {reply}");
+        }
+    }
+
+    #[tokio::test]
     async fn gives_the_next_review_pass_the_effort_of_the_brick() {
         let env = Env::new();
         declare_effort(&env, "review", "xhigh");

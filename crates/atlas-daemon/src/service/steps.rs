@@ -566,7 +566,7 @@ impl AgentService {
                 skills: &live.skills,
                 subagent_types: &live.subagent_types,
             };
-            can_share_session(session, next_brick, &next.model)
+            can_share_session(session, next_brick, &next.model, next.effort)
         });
         self.update(agent_id, on_next_step)?;
         if let Some(live) = shared {
