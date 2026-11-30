@@ -40,6 +40,27 @@ describe('AgentCard', () => {
     expect(screen.getByRole('button').className).toContain('p-3');
   });
 
+  it('truncates a long step name rather than the pass or the status glyph', () => {
+    const name = 'Vérification complète des critères';
+    const { container } = render(<AgentCard agent={makeAgent({ steps: [makeStep({ name, pass: 3 })] })} now={now} isDimmed={false} onOpen={vi.fn()} />);
+    const classesOf = (element: Element | null) => element?.getAttribute('class')?.split(' ') ?? [];
+    expect(classesOf(screen.getByText(name))).toContain('truncate');
+    expect(classesOf(screen.getByText(name).parentElement)).toContain('min-w-0');
+    expect(classesOf(screen.getByText('passe 3'))).toContain('flex-none');
+    expect(classesOf(container.querySelector('canvas'))).toContain('shrink-0');
+  });
+
+  it('opens the title with the ticket ref, off the line of the step name', () => {
+    for (const agent of [makeAgent(), makeAgent({ status: 'done', steps: [makeStep({ state: 'done' })] })]) {
+      render(<AgentCard agent={agent} now={now} isDimmed={false} onOpen={vi.fn()} />);
+      const ref = screen.getByText('PROJ-1');
+      expect(ref.parentElement).toBe(screen.getByText('Export CSV'));
+      expect(ref.parentElement?.firstElementChild).toBe(ref);
+      expect(ref.parentElement?.textContent).toBe('PROJ-1 Export CSV');
+      cleanup();
+    }
+  });
+
   it('leaves the project tag to the row heading', () => {
     render(<AgentCard agent={makeAgent()} now={now} isDimmed={false} onOpen={vi.fn()} />);
     expect(screen.queryByText('proj')).toBeNull();
@@ -58,7 +79,6 @@ describe('AgentCard', () => {
         expect(screen.getByText('21 min')).toBeTruthy();
       } else {
         expect(screen.queryByText('Qualification')).toBeNull();
-        expect(screen.getByText('PROJ-1').parentElement?.firstElementChild).toBe(screen.getByText('PROJ-1'));
       }
       cleanup();
     }

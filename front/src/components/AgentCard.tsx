@@ -65,11 +65,13 @@ export function AgentCard({ agent, now, isDimmed, onOpen }: AgentCardProps): Rea
             {pass !== null && <span className="flex-none text-xs text-muted-foreground">{pass}</span>}
           </span>
         )}
-        <span className={cn('truncate font-mono text-xs text-muted-foreground', step === undefined ? 'min-w-0' : 'ml-auto max-w-[45%] flex-none')}>{agent.ticketRef}</span>
         {/* Taller than the text: the negative margins keep it from pushing the step name down. */}
-        <StatusGlyph status={agent.status} className={cn('-my-1 size-6 self-center', step === undefined && 'ml-auto')} />
+        <StatusGlyph status={agent.status} className="-my-1 ml-auto size-6 self-center" />
       </span>
-      <span className="relative line-clamp-2 text-[13px] leading-[18px]">{agent.title}</span>
+      {/* The ticket ref opens the title: on the top line, it left no room for the step name. */}
+      <span className="relative line-clamp-2 text-[13px] leading-[18px]">
+        <span className="mr-0.5 whitespace-nowrap font-mono text-xs text-muted-foreground">{agent.ticketRef}</span> {agent.title}
+      </span>
       <span className="relative flex min-w-0 items-baseline gap-1.5 whitespace-nowrap text-xs">
         {look.note !== null && <span className={cn('truncate font-medium', tone.text)}>{look.note}</span>}
         {/* The elapsed time gives way first: the status note and the merge requests say more. */}
