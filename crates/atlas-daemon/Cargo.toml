@@ -33,7 +33,7 @@ tracing-subscriber = "0.3"
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
 
-[target.'cfg(not(target_os = "linux"))'.dependencies]
+[target.'cfg(windows)'.dependencies]
 notify-rust = "4"
 
 [dev-dependencies]
