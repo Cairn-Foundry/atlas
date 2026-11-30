@@ -2,21 +2,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The LLM half of the orchestrator: woken by the master's chat messages, by anomalies and by
-//! steps waiting for its validation. Chat and anomaly runs go one at a time so the chat session is
-//! never resumed twice concurrently; a validation is a run of its own, since an agent waits on it.
+//! steps waiting for its validation. Chat and anomaly runs go one at a time, in the order they were
+//! sent, so the chat session is never resumed twice concurrently; a validation is a run of its own,
+//! since an agent waits on it.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::claude::{claude_env, process_env, write_atlas_mcp_config};
@@ -265,9 +266,16 @@ struct Inner {
     model: String,
     max_context_tokens: u64,
     now: Clock,
-    /// Chat and anomaly runs wait for one another here, in the order they came.
-    queue: tokio::sync::Mutex<()>,
+    queue: Mutex<Queue>,
     pending: AtomicUsize,
+}
+
+/// Where chat and anomaly runs wait for one another. A run takes its place when it is sent, not
+/// when its task is first polled.
+#[derive(Default)]
+struct Queue {
+    /// Closes once the last run sent has ended, its sender dropped with it.
+    tail: Option<oneshot::Receiver<()>>,
 }
 
 /// Lowers the busy flag when the run it stands for ends, whichever way.
@@ -293,7 +301,7 @@ impl Orchestrator {
             model: config.orchestrator_model.clone(),
             max_context_tokens: config.orchestrator_max_context_tokens,
             now,
-            queue: tokio::sync::Mutex::new(()),
+            queue: Mutex::default(),
             pending: AtomicUsize::new(0),
         }))
     }
@@ -349,12 +357,23 @@ impl Orchestrator {
         F: Future<Output = Result<()>> + Send + 'static,
     {
         let busy = self.raise_busy();
+        let (turn, ended) = oneshot::channel();
+        let previous = self.queue().tail.replace(ended);
         let orchestrator = self.clone();
         async move {
             let _busy = busy;
-            let _turn = orchestrator.0.queue.lock().await;
+            // Declared after the busy guard, so dropped first: the next run starts while the flag is up.
+            let _turn = turn;
+            if let Some(previous) = previous {
+                // Nothing is ever sent: the channel closes when the run ends, fails or is given up.
+                let _ = previous.await;
+            }
             orchestrator.report(task.await);
         }
+    }
+
+    fn queue(&self) -> MutexGuard<'_, Queue> {
+        self.0.queue.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn is_busy(&self) -> bool {

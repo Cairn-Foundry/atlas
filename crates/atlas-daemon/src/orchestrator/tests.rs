@@ -269,8 +269,21 @@ async fn runs_one_task_at_a_time() {
     script.release(2);
     first.await.expect("first");
     second.await.expect("second");
-    let prompts: Vec<String> = script.runs().into_iter().map(|run| run.prompt).collect();
-    assert_eq!(prompts, ["un", "deux"]);
+    assert_eq!(prompts(&script), ["un", "deux"]);
+}
+
+#[tokio::test]
+async fn keeps_the_order_messages_were_sent_in_whatever_order_their_tasks_start_in() {
+    let (env, script) = (Env::new(), Script::default());
+    let orchestrator = orchestrator(&env, &script);
+    let first = orchestrator.chat("un".to_owned(), Vec::new(), Vec::new());
+    let second = orchestrator.chat("deux".to_owned(), Vec::new(), Vec::new());
+    let second = tokio::spawn(second);
+    settle().await;
+    assert!(script.runs().is_empty());
+    first.await;
+    second.await.expect("second");
+    assert_eq!(prompts(&script), ["un", "deux"]);
 }
 
 #[tokio::test]
@@ -331,7 +344,11 @@ async fn interleaves_anomalies_in_arrival_order_and_runs_validations_apart() {
     // The validation does not wait: an agent does.
     assert_eq!(script.runs().len(), 2);
     let validation = script.runs().remove(1);
-    assert!(validation.prompt.starts_with("Validation requested:"), "{}", validation.prompt);
+    assert!(
+        validation.prompt.starts_with("Validation requested:"),
+        "{}",
+        validation.prompt
+    );
     assert_eq!(validation.resume_id, None);
 
     env.service.warn_master("Un avertissement.", None).expect("warning");
