@@ -40,6 +40,11 @@ impl Channel {
         }
     }
 
+    /// The folder as the texts of Atlas name it.
+    pub fn home_path(self) -> String {
+        format!("~/{}", self.home_dir_name())
+    }
+
     pub const fn default_port(self) -> u16 {
         match self {
             Self::Stable => 4317,

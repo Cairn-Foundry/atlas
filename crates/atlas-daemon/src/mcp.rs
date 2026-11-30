@@ -19,6 +19,7 @@ use crate::error::{Error, Result, refuse};
 use crate::language::tr;
 use crate::service::{AgentService, CompleteStepInput};
 use crate::store::{AgentRecord, Store, to_agent_view};
+use atlas_link::Channel;
 
 const SERVER_NAME: &str = "atlas";
 /// Protocol revision answered to a client that names none.
@@ -29,13 +30,17 @@ const INTERNAL_ERROR: i32 = -32603;
 const DEFAULT_TERMINAL_LINES: usize = 40;
 const TERMINAL_LINES: std::ops::RangeInclusive<usize> = 5..=200;
 
-fn parse_tools(source: &str) -> Value {
-    serde_json::from_str(source).expect("the tool definitions shipped with the daemon are valid JSON")
+fn parse_tools(source: &str, channel: Channel) -> Value {
+    serde_json::from_str(&source.replace("{home}", &channel.home_path()))
+        .expect("the tool definitions shipped with the daemon are valid JSON")
 }
 
-static AGENT_TOOLS: LazyLock<Value> = LazyLock::new(|| parse_tools(include_str!("../assets/agent-tools.json")));
+const ORCHESTRATOR_TOOLS_SOURCE: &str = include_str!("../assets/orchestrator-tools.json");
+
+static AGENT_TOOLS: LazyLock<Value> =
+    LazyLock::new(|| parse_tools(include_str!("../assets/agent-tools.json"), atlas_link::CHANNEL));
 static ORCHESTRATOR_TOOLS: LazyLock<Value> =
-    LazyLock::new(|| parse_tools(include_str!("../assets/orchestrator-tools.json")));
+    LazyLock::new(|| parse_tools(ORCHESTRATOR_TOOLS_SOURCE, atlas_link::CHANNEL));
 
 #[derive(Clone)]
 pub enum McpServer {
@@ -611,6 +616,15 @@ mod tests {
             ..review_agent()
         };
         assert_fixture(&describe_agent_line(&agent, false), "agent-line.txt");
+    }
+
+    #[test]
+    fn the_orchestrator_places_the_catalogue_in_the_folder_of_its_channel() {
+        for (channel, folder) in [(Channel::Stable, "(~/.atlas)"), (Channel::Beta, "(~/.atlas-beta)")] {
+            let tools = parse_tools(ORCHESTRATOR_TOOLS_SOURCE, channel).to_string();
+            assert!(tools.contains(folder), "{tools}");
+            assert!(!tools.contains("{home}"), "{tools}");
+        }
     }
 
     #[test]

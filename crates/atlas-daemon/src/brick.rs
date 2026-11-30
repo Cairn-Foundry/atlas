@@ -118,11 +118,11 @@ pub struct Brick {
     /// Whether the brick may launch subagents.
     #[serde(default)]
     pub subagents: bool,
-    /// Skills of `~/.atlas/skills` the brick's session is given, on top of those of Claude Code.
+    /// Skills of the `skills` folder of Atlas the brick's session is given, on top of those of Claude Code.
     #[serde(default)]
     #[schemars(inner(regex(pattern = "^[a-z][a-z0-9-]*$")))]
     pub skills: Vec<String>,
-    /// Subagents of `~/.atlas/subagents` the brick's session is given; asks for `subagents`.
+    /// Subagents of the `subagents` folder of Atlas the brick's session is given; asks for `subagents`.
     #[serde(default)]
     #[schemars(inner(regex(pattern = "^[a-z][a-z0-9-]*$")))]
     pub subagent_types: Vec<String>,

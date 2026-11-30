@@ -24,7 +24,7 @@ requires: []
 reads: [qualification, plan, review]
 approval: none
 # deep-review launches minos agents by itself past 400 changed lines. Both ship with Atlas,
-# in ~/.atlas/skills and ~/.atlas/subagents.
+# in the skills and subagents folders of its home.
 subagents: true
 skills: [deep-review]
 subagentTypes: [minos]

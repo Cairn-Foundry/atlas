@@ -4,6 +4,8 @@
 //! What Atlas tells an agent session: its first prompt, the context its hooks inject and the brief
 //! of each step. Pure text built from the agent's record, so it can be read and tested on its own.
 
+use atlas_link::Channel;
+
 use crate::brick::{Brick, NOTE_SECTION};
 use crate::contract::{RepoView, StepState};
 use crate::language;
@@ -21,6 +23,12 @@ pub const RESUME_PROMPT: &str = "Your session was reopened. Call next_step of th
 
 /// Standing rules handed to every session at its start: how an agent works inside Atlas, whatever the step.
 const WORKING_RULES: &str = include_str!("../assets/working-rules.txt");
+
+/// The standing rules, naming the folder of the channel: an agent must keep out of the one its own
+/// Atlas writes to.
+fn working_rules(channel: Channel) -> String {
+    WORKING_RULES.trim_end().replace("{home}", &channel.home_path())
+}
 
 /// The briefs are in English whatever the master speaks: this line is what makes the agent write
 /// to him in his language. Given at the start of a session and again with each step, since the
@@ -350,7 +358,7 @@ pub fn session_start_brief(
             );
         }
     }
-    lines.push(WORKING_RULES.trim_end().to_owned());
+    lines.push(working_rules(atlas_link::CHANNEL));
     lines.push(language_rule());
     lines.join("\n")
 }
@@ -358,6 +366,15 @@ pub fn session_start_brief(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_working_rules_keep_an_agent_out_of_the_folder_of_its_channel() {
+        for (channel, folder) in [(Channel::Stable, "(~/.atlas)"), (Channel::Beta, "(~/.atlas-beta)")] {
+            let rules = working_rules(channel);
+            assert!(rules.contains(folder), "{rules}");
+            assert!(!rules.contains("{home}"), "{rules}");
+        }
+    }
     use crate::catalogue::tests::shipped_catalogue;
     use crate::fixtures::{assert_fixture, detached_agent, review_agent, sample_repos, step};
     use crate::text::COMMAND_LINE_TEXT_CHARS;

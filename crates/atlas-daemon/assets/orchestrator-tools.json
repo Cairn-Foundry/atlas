@@ -609,7 +609,7 @@
   },
   {
     "name": "propose_catalogue_change",
-    "description": "Proposes to the master a change of his catalogue (~/.atlas): adding or replacing a brick, installing a skill or a subagent, disabling or enabling a brick again. Atlas checks the change, shows it to the master in a card and only applies it if he validates it. One proposal per item; a brick is never deleted, it is disabled.",
+    "description": "Proposes to the master a change of his catalogue ({home}): adding or replacing a brick, installing a skill or a subagent, disabling or enabling a brick again. Atlas checks the change, shows it to the master in a card and only applies it if he validates it. One proposal per item; a brick is never deleted, it is disabled.",
     "inputSchema": {
       "type": "object",
       "properties": {

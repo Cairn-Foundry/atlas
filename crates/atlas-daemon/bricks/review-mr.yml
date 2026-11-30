@@ -24,7 +24,7 @@ requires: []
 reads: [note]
 approval: none
 subagents: true
-# The skill and the subagent it launches ship with Atlas, in ~/.atlas/skills and ~/.atlas/subagents.
+# The skill and the subagent it launches ship with Atlas, in the skills and subagents folders of its home.
 skills: [deep-review]
 subagentTypes: [minos]
 maxPasses: 1
