@@ -62,7 +62,12 @@ The shipped catalogue holds twelve bricks: `qualification`, `plan`, `implementat
 `review`, `correction`, `ship`, `review-mr` (reviewing someone else's merge request), `tache` (free
 task), `rapport` (report), `mr-watch` (run by Atlas after each ship: waits for the pipelines and the
 feedback of the merge requests) and `address-threads` (fixes that feedback and answers each
-thread). An agent launched without a specific workflow follows `defaultSteps`.
+thread). The feedback loop stops after five passes: an agent that still has feedback is blocked,
+even when nothing else remains in its workflow, and hands the master the pending threads, the
+failed jobs and what each pass tried. Resuming it grants one more pass; to stop there, ask the
+orchestrator to remove the remaining steps. A file hit by threads in two passes in a row is not
+patched again: its new threads are declined with a proposed follow-up ticket, or the master is
+asked for a redesign. An agent launched without a specific workflow follows `defaultSteps`.
 
 A brick added or edited in `bricks/` is taken into account without restarting Atlas, from the next
 step on. If the edited catalogue is invalid, Atlas says so in the chat and keeps the previous one.
