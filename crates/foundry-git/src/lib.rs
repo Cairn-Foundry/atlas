@@ -408,6 +408,13 @@ pub fn repository_root(path: &str) -> Option<String> {
     git(path, &["rev-parse", "--show-toplevel"]).ok()
 }
 
+/// URL of `remote` in the repository at `repo_path`, none when it has no such remote or git cannot tell.
+pub fn remote_url(repo_path: &str, remote: &str) -> Option<String> {
+    git(repo_path, &["remote", "get-url", remote])
+        .ok()
+        .filter(|url| !url.is_empty())
+}
+
 /// Commit the folder is at, none when git cannot tell.
 pub fn head_commit(path: &str) -> Option<String> {
     git(path, &["rev-parse", "HEAD"]).ok()
@@ -603,6 +610,19 @@ mod tests {
             &["push", "--quiet", "origin", "main:refs/heads/fix/remote-only"],
         );
         (dir, root, ahead)
+    }
+
+    #[test]
+    fn reads_the_url_of_a_remote_and_none_without_it() {
+        let (_dir, root) = repository();
+        let repo = root.to_string_lossy().into_owned();
+        assert_eq!(remote_url(&repo, "origin"), None);
+        run(&root, &["remote", "add", "origin", "https://example.test/shop.git"]);
+        assert_eq!(
+            remote_url(&repo, "origin").as_deref(),
+            Some("https://example.test/shop.git")
+        );
+        assert_eq!(remote_url(&root.join("gone").to_string_lossy(), "origin"), None);
     }
 
     #[test]
