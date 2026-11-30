@@ -6,13 +6,14 @@
 use crate::language::tr;
 use foundry_git::{Workspace, WorkspaceRequest};
 
-use crate::contract::{CreateAgentInput, MessageKind, RepoView, StepState};
+use crate::contract::{CreateAgentInput, MessageKind, PlannedStep, RepoView, StepState};
 use crate::error::{Result, refuse};
 use crate::store::{AgentRecord, NewAgent};
 use crate::text::to_camel_case;
 use crate::workflow::{command_placeholders, workflow_issues};
 
 use super::AgentService;
+use super::steps::brick_ids;
 use super::workspaces::discard_new_folders;
 
 const DEFAULT_BRANCH_TYPE: &str = "feat";
@@ -49,10 +50,11 @@ impl AgentService {
         if let Some(feature_id) = &input.feature_id {
             self.require_feature(feature_id)?;
         }
-        let brick_ids = input
-            .steps
-            .clone()
-            .unwrap_or_else(|| self.0.deps.config.default_steps.clone());
+        let planned: Vec<PlannedStep> = input.steps.clone().unwrap_or_else(|| {
+            let defaults = self.0.deps.config.default_steps.iter();
+            defaults.cloned().map(PlannedStep::from).collect()
+        });
+        let brick_ids = brick_ids(&planned);
         let issues = workflow_issues(&self.catalogue(), &brick_ids, &[]);
         if !issues.is_empty() {
             refuse!("parcours refusé : {}", "workflow refused: {}", issues.join(" ; "));
@@ -135,7 +137,7 @@ impl AgentService {
         }
 
         // Two review passes asked for at launch are the first and the second, not twice the first.
-        let mut steps = self.continue_passes(&[], self.new_steps(&brick_ids, input.task_model.as_deref())?)?;
+        let mut steps = self.plan_steps(&[], &planned)?;
         for (index, step) in steps.iter_mut().enumerate() {
             match index.cmp(&start_index) {
                 std::cmp::Ordering::Less => step.state = StepState::External,

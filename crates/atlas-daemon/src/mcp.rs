@@ -12,7 +12,9 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::contract::{CatalogueChange, CreateAgentInput, DAEMON_VERSION, RepoInput, StepState, inline_issues};
+use crate::contract::{
+    CatalogueChange, CreateAgentInput, DAEMON_VERSION, PlannedStep, RepoInput, StepState, inline_issues,
+};
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
 use crate::service::{AgentService, CompleteStepInput};
@@ -238,14 +240,14 @@ struct ApproveStep {
     #[serde(default = "approved_by_default")]
     approved: bool,
     reason: String,
-    steps: Option<Vec<String>>,
+    steps: Option<Vec<PlannedStep>>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ChangeWorkflow {
     agent_id: String,
-    steps: Vec<String>,
+    steps: Vec<PlannedStep>,
     reason: String,
 }
 
@@ -598,6 +600,7 @@ impl McpServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brick::Effort;
     use crate::fixtures::{assert_fixture, review_agent};
 
     #[test]
@@ -620,6 +623,31 @@ mod tests {
             (&json!("array"), &json!("string"))
         );
         assert!(properties.get("repo").is_none());
+    }
+
+    #[test]
+    fn takes_each_planned_step_as_a_brick_id_or_with_its_model_and_effort() {
+        let efforts = serde_json::to_value(schemars::schema_for!(Effort)).expect("schema");
+        let tools = ORCHESTRATOR_TOOLS.as_array().expect("array");
+        for name in ["launch_agent", "approve_step", "set_workflow", "jump_to_step"] {
+            let tool = tools.iter().find(|tool| tool["name"] == name).expect("tool");
+            let properties = &tool["inputSchema"]["properties"];
+            let [id, object] = [0, 1].map(|index| &properties["steps"]["items"]["anyOf"][index]);
+            assert_eq!(id["type"], "string", "{name}");
+            assert_eq!(
+                (&object["type"], &object["required"], &object["additionalProperties"]),
+                (&json!("object"), &json!(["brick"]), &json!(false)),
+                "{name}"
+            );
+            let fields = &object["properties"];
+            assert_eq!(
+                (&fields["brick"]["type"], &fields["model"]["type"]),
+                (&json!("string"), &json!("string")),
+                "{name}"
+            );
+            assert_eq!(fields["effort"]["enum"], efforts["enum"], "{name}");
+            assert!(properties.get("taskModel").is_none(), "{name}");
+        }
     }
 
     #[test]

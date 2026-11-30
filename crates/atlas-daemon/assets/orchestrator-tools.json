@@ -165,9 +165,41 @@
           "minItems": 1,
           "type": "array",
           "items": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "brick": {
+                    "type": "string",
+                    "description": "Id of the brick."
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Model of this step, instead of the brick's."
+                  },
+                  "effort": {
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "description": "Reasoning effort of this step, instead of the brick's."
+                  }
+                },
+                "required": [
+                  "brick"
+                ],
+                "additionalProperties": false
+              }
+            ]
           },
-          "description": "The workflow: ids of bricks of the catalogue, in order."
+          "description": "The workflow: bricks of the catalogue, in order. Each one is its id, or an object that also sets the model or effort of that step."
         },
         "reason": {
           "type": "string",
@@ -218,10 +250,6 @@
         "inPlace": {
           "description": "Work in the main folder of the project. Only if the master explicitly asks for it.",
           "type": "boolean"
-        },
-        "taskModel": {
-          "description": "Model of the tache brick: opus or sonnet.",
-          "type": "string"
         },
         "mrUrl": {
           "description": "Link of the merge request to review.",
@@ -299,10 +327,42 @@
           "description": "The reason, in one sentence: shown to the master. When sending back, what is missing."
         },
         "steps": {
-          "description": "The bricks that remain after this step, in order. Absent: workflow unchanged.",
+          "description": "The bricks that remain after this step, in order, each an id or an object with its model or effort. They replace the steps to come, with their model and effort. Absent: workflow unchanged.",
           "type": "array",
           "items": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "brick": {
+                    "type": "string",
+                    "description": "Id of the brick."
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Model of this step, instead of the brick's."
+                  },
+                  "effort": {
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "description": "Reasoning effort of this step, instead of the brick's."
+                  }
+                },
+                "required": [
+                  "brick"
+                ],
+                "additionalProperties": false
+              }
+            ]
           }
         }
       },
@@ -324,9 +384,41 @@
         "steps": {
           "type": "array",
           "items": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "brick": {
+                    "type": "string",
+                    "description": "Id of the brick."
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Model of this step, instead of the brick's."
+                  },
+                  "effort": {
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "description": "Reasoning effort of this step, instead of the brick's."
+                  }
+                },
+                "required": [
+                  "brick"
+                ],
+                "additionalProperties": false
+              }
+            ]
           },
-          "description": "The bricks that remain, in order."
+          "description": "The bricks that remain, in order, each an id or an object with its model or effort. They replace the steps to come, with their model and effort."
         },
         "reason": {
           "type": "string",
@@ -375,7 +467,39 @@
           "minItems": 1,
           "type": "array",
           "items": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "brick": {
+                    "type": "string",
+                    "description": "Id of the brick."
+                  },
+                  "model": {
+                    "type": "string",
+                    "description": "Model of this step, instead of the brick's."
+                  },
+                  "effort": {
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh",
+                      "max"
+                    ],
+                    "description": "Reasoning effort of this step, instead of the brick's."
+                  }
+                },
+                "required": [
+                  "brick"
+                ],
+                "additionalProperties": false
+              }
+            ]
           },
           "description": "The bricks that remain, in order, from now on."
         },

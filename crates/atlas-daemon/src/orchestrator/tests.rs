@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use super::*;
 use crate::contract::MessageKind;
-use crate::testing::{Env, ids, settle};
+use crate::testing::{Env, planned, settle};
 
 /// A runner that records what it is asked and answers what the test scripted.
 #[derive(Clone, Default)]
@@ -354,7 +354,7 @@ async fn decides_on_a_qualification_in_a_run_of_its_own_from_the_fields_the_agen
     assert!(prompt.contains("Steps that remain: plan, implementation, tests, review, correction, ship."));
 
     // The model decides through its tool while its run is still going.
-    let remaining = ids(&["implementation", "tests", "review", "correction", "ship"]);
+    let remaining = planned(&["implementation", "tests", "review", "correction", "ship"]);
     env.service
         .approve_step(&agent.id, "Plan retiré : petit.", Some(&remaining))
         .expect("approve");
