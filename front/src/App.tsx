@@ -22,7 +22,7 @@ const NO_BRICKS: readonly BrickSummary[] = [];
 const NO_PROJECTS: readonly ProjectSummary[] = [];
 
 export function App(): ReactElement {
-  const { snapshot, isConnected, isOrchestratorBusy } = useAtlasStream();
+  const { snapshot, isConnected, isOrchestratorBusy, queuedMessageIds } = useAtlasStream();
   const messages = useMessages();
   const route = useHashRoute();
   const now = useNow();
@@ -60,7 +60,7 @@ export function App(): ReactElement {
           <SessionView key={openedAgent.id} agent={openedAgent} agents={agents} now={now} onBack={backToBoard} onOpenAgent={openAgent} />
         )}
       </div>
-      <OrchestratorPanel messages={snapshot?.messages ?? []} agents={agents} projects={snapshot?.projects ?? NO_PROJECTS} isBusy={isOrchestratorBusy} now={now} onOpenAgent={openAgent} />
+      <OrchestratorPanel messages={snapshot?.messages ?? []} agents={agents} projects={snapshot?.projects ?? NO_PROJECTS} isBusy={isOrchestratorBusy} queuedMessageIds={queuedMessageIds} now={now} onOpenAgent={openAgent} />
     </div>
     </BricksContext>
   );

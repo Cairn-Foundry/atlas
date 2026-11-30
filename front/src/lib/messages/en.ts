@@ -152,6 +152,7 @@ export const en: Messages = {
   message: {
     copy: 'Copy',
     copied: 'Copied',
+    queued: 'Queued',
     openSessionOf: (ticketRef: string) => `Open the session of ${ticketRef}`,
     projectMention: (name: string) => `Project ${name}`,
     cardKind: { launch: 'Launch', decision: 'Decision', workflow: 'Workflow changed', 'merge-request': 'Merge request' },

@@ -24,11 +24,12 @@ interface OrchestratorPanelProps {
   agents: readonly AgentView[];
   projects: readonly ProjectSummary[];
   isBusy: boolean;
+  queuedMessageIds: readonly string[];
   now: number;
   onOpenAgent: (agentId: string) => void;
 }
 
-export function OrchestratorPanel({ messages, agents, projects, isBusy, now, onOpenAgent }: OrchestratorPanelProps): ReactElement {
+export function OrchestratorPanel({ messages, agents, projects, isBusy, queuedMessageIds, now, onOpenAgent }: OrchestratorPanelProps): ReactElement {
   const text = useMessages();
   const threadRef = useRef<HTMLDivElement>(null);
   const [resetError, setResetError] = useState<string | null>(null);
@@ -157,6 +158,7 @@ export function OrchestratorPanel({ messages, agents, projects, isBusy, now, onO
           <ChatMessageItem
             key={message.id}
             message={message}
+            isQueued={queuedMessageIds.includes(message.id)}
             now={now}
             agents={agents}
             projects={projects}
