@@ -56,7 +56,8 @@ instructions: |
   - A thread listed under "Files hit by two passes in a row": the patches on that file do not
     converge, so do not patch it again for this thread. Either decline it, answering with
     reply_to_thread the reason and a follow-up ticket you propose (propose it, do not create
-    it), or ask_user the master for a redesign.
+    it), or ask_user the master for a redesign. A thread that only accepts the fix is not a new
+    hit: answer it, there is nothing to decline.
 
   Several working folders: handle the merge request of each repository, its jobs and its
   threads, in the folder of that repository, and run its checks there.

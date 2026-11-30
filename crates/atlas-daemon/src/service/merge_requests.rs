@@ -666,6 +666,8 @@ mod tests {
         let catalogue = crate::catalogue::tests::shipped_catalogue();
         let instructions = &catalogue["address-threads"].instructions;
         assert!(instructions.contains(REPEATED_FILES_HEADING.trim_end_matches(':')));
+        // An acknowledgement keeps its thread pending, and calls for no follow-up nor redesign.
+        assert!(instructions.contains("A thread that only accepts the fix"));
     }
 
     #[test]
