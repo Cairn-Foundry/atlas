@@ -1081,9 +1081,13 @@ pub struct PostMessageInput {
     /// Ids of the agents mentioned with @ in the message; the orchestrator gets their context.
     #[serde(default)]
     pub mentions: Vec<String>,
+    /// Names of the projects mentioned with @ in the message.
+    #[serde(default)]
+    pub projects: Vec<String>,
 }
 
 const MAX_MENTIONS: usize = 20;
+const MAX_PROJECT_MENTIONS: usize = 20;
 
 impl PostMessageInput {
     pub fn validated(mut self) -> Result<Self, Vec<Issue>> {
@@ -1098,6 +1102,15 @@ impl PostMessageInput {
                 &tr!(
                     "vingt agents au plus, identifiants non vides",
                     "twenty agents at most, non-empty ids"
+                ),
+            ));
+        }
+        if self.projects.len() > MAX_PROJECT_MENTIONS || self.projects.iter().any(String::is_empty) {
+            issues.push(Issue::new(
+                "projects",
+                &tr!(
+                    "vingt projets au plus, noms non vides",
+                    "twenty projects at most, non-empty names"
                 ),
             ));
         }
@@ -1187,6 +1200,26 @@ mod tests {
         assert!(parse_repo_note("two\nlines").is_err());
         assert!(parse_repo_note(&"x".repeat(301)).is_err());
         assert!(parse_repo_note("   ").is_err());
+    }
+
+    #[test]
+    fn bounds_the_projects_a_message_mentions_and_reads_a_body_without_them() {
+        let older: PostMessageInput = serde_json::from_value(json!({ "text": "Bonjour" })).expect("body");
+        assert!(older.projects.is_empty());
+        let with = |projects: Vec<String>| PostMessageInput {
+            projects,
+            ..older.clone()
+        };
+        assert!(with(vec!["shop".into(); MAX_PROJECT_MENTIONS]).validated().is_ok());
+        let refusal = |projects| inline_issues(&with(projects).validated().expect_err("refused"), true);
+        for projects in [vec![String::new()], vec!["shop".into(); MAX_PROJECT_MENTIONS + 1]] {
+            assert_eq!(refusal(projects), "projects : vingt projets au plus, noms non vides");
+        }
+        let _english = atlas_i18n::scoped(Language::En);
+        assert_eq!(
+            refusal(vec![String::new()]),
+            "projects : twenty projects at most, non-empty names"
+        );
     }
 
     #[test]

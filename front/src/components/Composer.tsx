@@ -39,7 +39,7 @@ export function Composer({ agents, sentTexts }: ComposerProps): ReactElement {
     setError(null);
     try {
       const message = text.trim();
-      await sendOrchestratorMessage({ text: message, broadcast: isBroadcast, mentions: mentionedAgentIds(message, agents) });
+      await sendOrchestratorMessage({ text: message, broadcast: isBroadcast, mentions: mentionedAgentIds(message, agents), projects: [] });
       // What was typed while the message was leaving stays in the field.
       if (textareaRef.current?.value.trim() === message) combobox.clear();
       setBrowse(null);

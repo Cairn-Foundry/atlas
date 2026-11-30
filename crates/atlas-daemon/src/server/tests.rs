@@ -664,6 +664,35 @@ mod rest_api {
     }
 
     #[tokio::test]
+    async fn gives_the_orchestrator_the_projects_a_message_mentions() {
+        let factory = factory();
+        let project = RepoInput {
+            name: "shop".into(),
+            path: factory.env.repo_path(),
+            ..RepoInput::default()
+        };
+        let declared = factory.env.service.projects().add(project).await.expect("project");
+        let chat = json!({ "text": "Regarde @shop", "projects": ["shop"] });
+        assert_eq!(
+            factory.post("/api/messages", Some(chat)).await.status,
+            StatusCode::ACCEPTED
+        );
+        settle().await;
+        assert_eq!(
+            factory.prompts(),
+            [format!(
+                "Regarde @shop\n\nProjects mentioned:\n- shop: {}, no ticket prefix",
+                declared.path
+            )]
+        );
+        let unnamed = json!({ "text": "Bonjour", "projects": [""] });
+        assert_eq!(
+            factory.post("/api/messages", Some(unnamed)).await.status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[tokio::test]
     async fn sends_to_the_orchestrator_a_broadcast_no_active_agent_would_receive() {
         let factory = factory();
         let broadcast = json!({ "text": "Oui, lance-le.", "broadcast": true });

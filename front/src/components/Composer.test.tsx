@@ -47,7 +47,7 @@ describe('Composer mentions', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
     fireEvent.keyDown(textarea, { key: 'Enter' });
     await vi.waitFor(() =>
-      expect(sendOrchestratorMessage).toHaveBeenCalledWith({ text: '@TOY-1 et @TO', broadcast: false, mentions: ['a1'] }),
+      expect(sendOrchestratorMessage).toHaveBeenCalledWith({ text: '@TOY-1 et @TO', broadcast: false, mentions: ['a1'], projects: [] }),
     );
   });
 });

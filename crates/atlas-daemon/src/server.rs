@@ -457,7 +457,7 @@ fn post_message_to_factory(state: &ServerDeps, input: PostMessageInput) -> Resul
             ),
         )?;
     }
-    tokio::spawn(state.orchestrator.chat(input.text, input.mentions));
+    tokio::spawn(state.orchestrator.chat(input.text, input.mentions, input.projects));
     Ok(())
 }
 

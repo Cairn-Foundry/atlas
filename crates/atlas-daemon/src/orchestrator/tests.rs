@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 use super::*;
 use crate::contract::MessageKind;
+use crate::store::RepoRecord;
 use crate::testing::{Env, planned, settle};
 
 /// A runner that records what it is asked and answers what the test scripted.
@@ -104,8 +105,12 @@ fn texts(env: &Env) -> Vec<String> {
 async fn keeps_one_chat_session_across_messages_and_posts_its_replies() {
     let (env, script) = (Env::new(), Script::default());
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("Lance PROJ-1".to_owned(), Vec::new()).await;
-    orchestrator.chat("Et PROJ-2 ?".to_owned(), Vec::new()).await;
+    orchestrator
+        .chat("Lance PROJ-1".to_owned(), Vec::new(), Vec::new())
+        .await;
+    orchestrator
+        .chat("Et PROJ-2 ?".to_owned(), Vec::new(), Vec::new())
+        .await;
     let runs = script.runs();
     assert_eq!(
         (runs[0].prompt.as_str(), runs[0].resume_id.as_deref()),
@@ -128,8 +133,8 @@ async fn answers_in_its_own_words_when_the_run_says_nothing() {
         ..said("", "orch-1")
     });
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("a".to_owned(), Vec::new()).await;
-    orchestrator.chat("b".to_owned(), Vec::new()).await;
+    orchestrator.chat("a".to_owned(), Vec::new(), Vec::new()).await;
+    orchestrator.chat("b".to_owned(), Vec::new(), Vec::new()).await;
     assert_eq!(texts(&env), ["C'est fait.", "Je n'ai pas pu traiter ce message."]);
 }
 
@@ -139,7 +144,9 @@ async fn gives_the_orchestrator_the_context_of_the_agents_mentioned_with_at() {
     let agent = env.launch_default().await;
     let orchestrator = orchestrator(&env, &script);
     let mentions = vec![agent.id.clone(), "ghost".to_owned(), agent.id.clone()];
-    orchestrator.chat("Où en est-il ?".to_owned(), mentions).await;
+    orchestrator
+        .chat("Où en est-il ?".to_owned(), mentions, Vec::new())
+        .await;
     assert_eq!(
         script.runs()[0].prompt,
         format!(
@@ -150,16 +157,54 @@ async fn gives_the_orchestrator_the_context_of_the_agents_mentioned_with_at() {
 }
 
 #[tokio::test]
+async fn gives_the_orchestrator_the_projects_mentioned_with_at_after_the_agents() {
+    let (env, script) = (Env::new(), Script::default());
+    let agent = env.launch_default().await;
+    for (name, prefixes) in [
+        ("shop.api", vec!["SHOP".to_owned(), "API".to_owned()]),
+        ("libre", Vec::new()),
+    ] {
+        let repo = RepoRecord {
+            name: name.into(),
+            path: format!("/repos/{name}"),
+            ticket_prefixes: prefixes,
+            base_branch: None,
+        };
+        env.store.save_repo(&repo).expect("repo");
+    }
+    let orchestrator = orchestrator(&env, &script);
+    let projects = ["shop.api", "ghost", "libre", "shop.api"].map(str::to_owned).to_vec();
+    let blocks = "Projects mentioned:\n- shop.api: /repos/shop.api, ticket prefixes SHOP, API\n- libre: /repos/libre, no ticket prefix";
+    assert_eq!(
+        orchestrator
+            .with_mentions("Go", std::slice::from_ref(&agent.id), &projects)
+            .expect("both"),
+        format!(
+            "Go\n\nAgents mentioned:\n- PROJ-224 (Relances par e-mail): agentId {}, step Qualification, status working\n\n{blocks}",
+            agent.id
+        )
+    );
+    assert_eq!(
+        orchestrator
+            .with_mentions("Go", &[], &["ghost".to_owned()])
+            .expect("unknown"),
+        "Go"
+    );
+    orchestrator.chat("Go".to_owned(), Vec::new(), projects).await;
+    assert_eq!(script.runs()[0].prompt, format!("Go\n\n{blocks}"));
+}
+
+#[tokio::test]
 async fn starts_a_fresh_session_after_a_reset_and_hides_the_old_thread() {
     let (env, script) = (Env::new(), Script::default());
     let orchestrator = orchestrator(&env, &script);
     let mut events = env.service.subscribe();
-    orchestrator.chat("Avant".to_owned(), Vec::new()).await;
+    orchestrator.chat("Avant".to_owned(), Vec::new(), Vec::new()).await;
     env.clock.advance_minutes(1);
     orchestrator.reset().expect("reset");
     env.clock.advance_minutes(1);
     assert!(orchestrator.conversation().expect("conversation").is_empty());
-    orchestrator.chat("Après".to_owned(), Vec::new()).await;
+    orchestrator.chat("Après".to_owned(), Vec::new(), Vec::new()).await;
     assert_eq!(
         script.runs()[1],
         ClaudeRun {
@@ -182,7 +227,7 @@ async fn refuses_to_reset_while_it_is_thinking_and_tells_the_clients_when_it_sta
     let (env, script) = (Env::new(), Script::gated());
     let orchestrator = orchestrator(&env, &script);
     let mut events = env.service.subscribe();
-    let thinking = tokio::spawn(orchestrator.chat("Longue demande".to_owned(), Vec::new()));
+    let thinking = tokio::spawn(orchestrator.chat("Longue demande".to_owned(), Vec::new(), Vec::new()));
     assert!(orchestrator.is_busy());
     let Err(Error::Refusal(message)) = orchestrator.reset() else {
         panic!("reset accepted while busy");
@@ -204,8 +249,8 @@ async fn refuses_to_reset_while_it_is_thinking_and_tells_the_clients_when_it_sta
 async fn runs_one_task_at_a_time() {
     let (env, script) = (Env::new(), Script::gated());
     let orchestrator = orchestrator(&env, &script);
-    let first = tokio::spawn(orchestrator.chat("un".to_owned(), Vec::new()));
-    let second = tokio::spawn(orchestrator.chat("deux".to_owned(), Vec::new()));
+    let first = tokio::spawn(orchestrator.chat("un".to_owned(), Vec::new(), Vec::new()));
+    let second = tokio::spawn(orchestrator.chat("deux".to_owned(), Vec::new(), Vec::new()));
     settle().await;
     assert_eq!(script.runs().len(), 1);
     script.release(2);
@@ -220,7 +265,7 @@ async fn warns_the_master_when_a_run_fails_instead_of_crashing() {
     let (env, script) = (Env::new(), Script::default());
     script.fail("claude -p a échoué (code 1) : not logged in");
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("Bonjour".to_owned(), Vec::new()).await;
+    orchestrator.chat("Bonjour".to_owned(), Vec::new(), Vec::new()).await;
     assert_eq!(
         texts(&env),
         ["L'orchestrateur a rencontré une erreur : claude -p a échoué (code 1) : not logged in"]
@@ -234,7 +279,7 @@ async fn describes_a_threshold_anomaly_with_what_it_may_do_in_a_one_shot_run() {
     let (env, script) = (Env::new(), Script::default());
     let agent = env.launch_default().await;
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("Bonjour".to_owned(), Vec::new()).await;
+    orchestrator.chat("Bonjour".to_owned(), Vec::new(), Vec::new()).await;
     env.clock.advance_minutes(31);
     orchestrator
         .handle_anomaly(Anomaly::Threshold {
@@ -295,7 +340,7 @@ async fn moves_the_chat_to_a_fresh_session_once_its_context_has_grown_too_large_
         env.store
             .add_message(MessageRole::User, text, None, MessageExtras::default())
             .expect("message");
-        orchestrator.chat(text.to_owned(), Vec::new())
+        orchestrator.chat(text.to_owned(), Vec::new(), Vec::new())
     };
     say("Lance PROJ-1").await;
     say("Et maintenant ?").await;
@@ -322,13 +367,15 @@ async fn moves_the_chat_to_a_fresh_session_once_its_context_has_grown_too_large_
 async fn opens_a_fresh_chat_session_after_a_daemon_restart_the_thread_kept() {
     let (env, script) = (Env::new(), Script::default());
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("Avant le redémarrage".to_owned(), Vec::new()).await;
+    orchestrator
+        .chat("Avant le redémarrage".to_owned(), Vec::new(), Vec::new())
+        .await;
     orchestrator.rotate_chat_session().expect("rotate");
-    orchestrator.chat("Après".to_owned(), Vec::new()).await;
+    orchestrator.chat("Après".to_owned(), Vec::new(), Vec::new()).await;
     assert_eq!(script.runs()[1].resume_id, None);
     assert_eq!(orchestrator.conversation().expect("conversation").len(), 2);
     // The session that answered is the one resumed from then on.
-    orchestrator.chat("Encore".to_owned(), Vec::new()).await;
+    orchestrator.chat("Encore".to_owned(), Vec::new(), Vec::new()).await;
     assert_eq!(script.runs()[2].resume_id.as_deref(), Some("orch-1"));
 }
 
@@ -502,10 +549,12 @@ async fn describes_to_the_orchestrator_the_bricks_as_the_master_last_edited_them
 async fn opens_a_fresh_chat_session_when_the_one_it_resumes_fails() {
     let (env, script) = (Env::new(), Script::default());
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("Bonjour".to_owned(), Vec::new()).await;
+    orchestrator.chat("Bonjour".to_owned(), Vec::new(), Vec::new()).await;
     script.fail("No conversation found with session ID: orch-1");
-    orchestrator.chat("Tu es là ?".to_owned(), Vec::new()).await;
-    orchestrator.chat("Et maintenant ?".to_owned(), Vec::new()).await;
+    orchestrator.chat("Tu es là ?".to_owned(), Vec::new(), Vec::new()).await;
+    orchestrator
+        .chat("Et maintenant ?".to_owned(), Vec::new(), Vec::new())
+        .await;
     let runs = script.runs();
     assert_eq!(runs[1].resume_id.as_deref(), Some("orch-1"));
     assert_eq!(runs[2].resume_id, None);
@@ -520,8 +569,8 @@ async fn keeps_the_context_size_of_a_resumed_session_that_does_not_tell_it() {
         ..said("", "orch-1")
     });
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("Bonjour".to_owned(), Vec::new()).await;
-    orchestrator.chat("Encore".to_owned(), Vec::new()).await;
+    orchestrator.chat("Bonjour".to_owned(), Vec::new(), Vec::new()).await;
+    orchestrator.chat("Encore".to_owned(), Vec::new(), Vec::new()).await;
     assert_eq!(
         env.store.get_value(CONTEXT_TOKENS_KEY).expect("value").as_deref(),
         Some("1000")
@@ -540,10 +589,14 @@ async fn recaps_only_what_came_before_the_message_it_answers() {
             .expect("message");
     };
     store(MessageRole::User, "Lance PROJ-1");
-    orchestrator.chat("Lance PROJ-1".to_owned(), Vec::new()).await;
+    orchestrator
+        .chat("Lance PROJ-1".to_owned(), Vec::new(), Vec::new())
+        .await;
     store(MessageRole::User, "Diffuse ceci");
     store(MessageRole::Assistant, "Aucun agent actif à qui diffuser.");
-    orchestrator.chat("Diffuse ceci".to_owned(), Vec::new()).await;
+    orchestrator
+        .chat("Diffuse ceci".to_owned(), Vec::new(), Vec::new())
+        .await;
     let rotated = script.runs().remove(1);
     assert!(
         rotated

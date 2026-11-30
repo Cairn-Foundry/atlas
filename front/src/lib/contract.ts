@@ -375,7 +375,11 @@ export type PostMessageInput = { text: string, broadcast: boolean,
 /**
  * Ids of the agents mentioned with @ in the message; the orchestrator gets their context.
  */
-mentions: Array<string>, };
+mentions: Array<string>, 
+/**
+ * Names of the projects mentioned with @ in the message.
+ */
+projects: Array<string>, };
 
 /** Lines of history the daemon keeps for a session's terminal. */
 export const TERMINAL_SCROLLBACK_LINES = 5000;
