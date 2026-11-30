@@ -21,6 +21,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use chrono::Local;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -30,7 +31,7 @@ use tokio::sync::broadcast::error::RecvError;
 use crate::contract::{
     BrickEnabledInput, BrickSummary, CatalogueDecisionInput, CreateAgentInput, DAEMON_NAME, DAEMON_VERSION,
     DaemonHealth, Issue, LanguageInput, MessageKind, MessageRole, PlanDecisionInput, PostMessageInput, ProjectSummary,
-    ServerEvent, Snapshot, TerminalClientEvent, TerminalServerEvent, ToolView, parse_repo_note,
+    ServerEvent, Snapshot, TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport, parse_repo_note,
 };
 use crate::error::{Error, Result};
 use crate::mcp::McpServer;
@@ -38,6 +39,7 @@ use crate::orchestrator::Orchestrator;
 use crate::service::{AgentService, Event, TerminalEvent};
 use crate::store::{MessageExtras, Store, to_agent_view};
 use crate::tools::ToolsProbe;
+use crate::usage;
 
 pub struct ServerDeps {
     pub store: Store,
@@ -282,6 +284,34 @@ async fn get_health() -> axum::Json<DaemonHealth> {
 
 async fn check_tools(State(state): State<AppState>) -> axum::Json<Vec<ToolView>> {
     axum::Json(state.tools.check().await)
+}
+
+/// The periods the usage report covers, in days; without one it covers all time.
+const USAGE_PERIOD_DAYS: [u32; 3] = [7, 30, 90];
+
+#[derive(Deserialize)]
+struct UsageQuery {
+    days: Option<u32>,
+}
+
+async fn get_usage(State(state): State<AppState>, Query(query): Query<UsageQuery>) -> Response {
+    if query.days.is_some_and(|days| !USAGE_PERIOD_DAYS.contains(&days)) {
+        let refusal = tr!(
+            "période refusée : 7, 30 ou 90 jours, ou aucune pour tout",
+            "period refused: 7, 30 or 90 days, or none for all time"
+        );
+        return error_response(StatusCode::BAD_REQUEST, &refusal);
+    }
+    let since = query
+        .days
+        .map(|days| usage::period_start(days, state.store.now(), &Local));
+    usage_report(&state.store, since).map_or_else(internal, |report| axum::Json(report).into_response())
+}
+
+fn usage_report(store: &Store, since: Option<String>) -> Result<UsageReport> {
+    let steps = store.usage_steps(since.as_deref())?;
+    let runs = store.usage_orchestrator_runs(since.as_deref())?;
+    Ok(usage::build_report(since, &steps, &runs, &Local))
 }
 
 async fn list_projects(State(state): State<AppState>) -> Response {
@@ -774,6 +804,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
     let protected = Router::new()
         .route("/api/state", get(get_state))
         .route("/api/tools", get(check_tools))
+        .route("/api/usage", get(get_usage))
         .route("/api/daemon/stop", post(stop_daemon))
         .route("/api/agents", post(create_agent))
         .route("/api/agents/{id}/sessions", get(list_sessions))

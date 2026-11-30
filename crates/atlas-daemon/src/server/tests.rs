@@ -14,9 +14,9 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
 use super::*;
-use crate::contract::{AgentStatus, CreateAgentInput, RepoInput, ToolId, ToolState, ToolView};
+use crate::contract::{AgentStatus, CreateAgentInput, RepoInput, StepUsage, ToolId, ToolState, ToolView};
 use crate::orchestrator::{ClaudeResult, ClaudeRun, ClaudeRunner};
-use crate::store::{AgentRecord, ExtraWorkspace};
+use crate::store::{AgentRecord, ExtraWorkspace, OrchestratorRun, OrchestratorRunKind};
 use crate::testing::{Env, TOKEN, git, ids, init_repository, settle};
 
 const HOST_HEADER: &str = "127.0.0.1:4317";
@@ -203,6 +203,39 @@ impl Factory {
 
 mod rest_api {
     use super::*;
+
+    #[tokio::test]
+    async fn reports_the_usage_of_the_period_asked_for_and_refuses_any_other() {
+        let factory = factory();
+        let empty = factory.get("/api/usage").await;
+        assert_eq!(empty.status, StatusCode::OK, "{}", empty.body);
+        assert_eq!(empty.json()["since"], Value::Null);
+        assert_eq!(empty.json()["days"], json!([]));
+        let run = OrchestratorRun {
+            kind: OrchestratorRunKind::Chat,
+            model: "haiku".to_owned(),
+            usage: StepUsage {
+                input_tokens: 5,
+                ..StepUsage::default()
+            },
+            turns: 1,
+            duration_ms: 500,
+        };
+        factory.env.store.add_orchestrator_run(&run).expect("run");
+        factory.env.clock.advance_minutes(10 * 24 * 60);
+        let runs = async |path: &str| {
+            let answer = factory.get(path).await;
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+            answer.json()["orchestrator"]["runCount"].clone()
+        };
+        assert_eq!(runs("/api/usage").await, 1);
+        assert_eq!(runs("/api/usage?days=7").await, 0);
+        assert_eq!(runs("/api/usage?days=30").await, 1);
+        assert_eq!(runs("/api/usage?days=90").await, 1);
+        for path in ["/api/usage?days=0", "/api/usage?days=8", "/api/usage?days=week"] {
+            assert_eq!(factory.get(path).await.status, StatusCode::BAD_REQUEST, "{path}");
+        }
+    }
 
     #[tokio::test]
     async fn returns_the_snapshot_of_bricks_agents_and_messages() {
@@ -410,6 +443,7 @@ mod rest_api {
             (Method::POST, "/api/orchestrator/reset".to_owned()),
             (Method::POST, "/api/messages".to_owned()),
             (Method::GET, "/api/tools".to_owned()),
+            (Method::GET, "/api/usage".to_owned()),
             (Method::GET, "/api/repos".to_owned()),
             (Method::GET, "/ws".to_owned()),
             (Method::GET, format!("/ws/terminal/{id}")),
