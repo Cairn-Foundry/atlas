@@ -611,6 +611,18 @@ mod tests {
     }
 
     #[test]
+    fn lets_the_orchestrator_launch_on_several_repositories() {
+        let tools = ORCHESTRATOR_TOOLS.as_array().expect("array");
+        let launch = tools.iter().find(|tool| tool["name"] == "launch_agent").expect("tool");
+        let properties = &launch["inputSchema"]["properties"];
+        assert_eq!(
+            (&properties["repos"]["type"], &properties["repos"]["items"]["type"]),
+            (&json!("array"), &json!("string"))
+        );
+        assert!(properties.get("repo").is_none());
+    }
+
+    #[test]
     fn ships_every_tool_with_a_description_and_an_object_schema() {
         for (tools, count) in [(&*AGENT_TOOLS, 8), (&*ORCHESTRATOR_TOOLS, 23)] {
             let tools = tools.as_array().expect("array");

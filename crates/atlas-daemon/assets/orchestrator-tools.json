@@ -152,7 +152,7 @@
   },
   {
     "name": "launch_agent",
-    "description": "Launches an agent with the workflow you compose. The project is found by the prefix of the ticket; give repo when no prefix matches. Without branch, worktreePath or inPlace, the agent works on a new branch in a new worktree.",
+    "description": "Launches an agent with the workflow you compose. The project is found by the prefix of the ticket; give repos when no prefix matches or when the work spans several repositories. Without branch, worktreePath or inPlace, the agent works on a new branch in a new worktree.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -178,9 +178,13 @@
           "description": "Brick where the agent starts; the ones before are marked done outside Atlas.",
           "type": "string"
         },
-        "repo": {
-          "description": "Name of the project, taken from list_repos, if the prefix is not enough.",
-          "type": "string"
+        "repos": {
+          "description": "Names of the projects, taken from list_repos, if the prefix is not enough or the work spans several repositories. The first is the main one; each gets a working folder on the same branch.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
         },
         "title": {
           "type": "string",
