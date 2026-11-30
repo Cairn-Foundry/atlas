@@ -123,12 +123,15 @@ fn is_pending(thread: &ForgeThread, answer: Option<&ThreadAnswer>) -> bool {
     !(is_acknowledged && last.is_before_push)
 }
 
-/// The agent's answer in a thread: the comment it posted, and when.
+/// The agent's answer in a thread: the comment it posted, or the one it left unanswered, and when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadAnswer {
     pub note_id: String,
     pub answered_at: String,
+    /// Nothing was posted: `note_id` is the last comment the agent judged to await no answer.
+    #[serde(default)]
+    pub is_silent: bool,
 }
 
 /// What goes with the text of a chat message.
@@ -635,11 +638,19 @@ impl Store {
         Ok(())
     }
 
-    /// Remembers that the agent answered a thread with the comment `note_id`, now.
-    pub fn record_answer(&self, agent_id: &str, url: &str, thread_id: &str, note_id: &str) -> Result<()> {
+    /// Remembers that the agent settled a thread at the comment `note_id`, now.
+    pub fn record_answer(
+        &self,
+        agent_id: &str,
+        url: &str,
+        thread_id: &str,
+        note_id: &str,
+        is_silent: bool,
+    ) -> Result<()> {
         let answer = ThreadAnswer {
             note_id: note_id.to_owned(),
             answered_at: self.stamp(),
+            is_silent,
         };
         let db = self.db();
         let answers: String = db.query_row(

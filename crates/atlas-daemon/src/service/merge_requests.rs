@@ -342,33 +342,41 @@ impl AgentService {
         lines.join("\n")
     }
 
-    /// The agent answers a thread of one of its merge requests.
-    pub async fn reply_to_thread(&self, agent_id: &str, thread_id: &str, body: &str) -> Result<String> {
+    /// The agent answers a thread of one of its merge requests; without `body`, nothing is posted
+    /// and the thread waits for nobody until someone writes in it again.
+    pub async fn reply_to_thread(&self, agent_id: &str, thread_id: &str, body: Option<&str>) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
         let found = agent.merge_requests.iter().find_map(|merge_request| {
             let thread = merge_request.threads.iter().find(|thread| thread.id == thread_id)?;
             Some((merge_request, thread, parse_merge_request_url(&merge_request.url)?))
         });
-        let Some((merge_request, _, reference)) = found else {
+        let Some((merge_request, thread, reference)) = found else {
             refuse!(
                 "thread inconnu : {thread_id}. Les ids des threads ouverts sont dans la section feedback du dossier.",
                 "unknown thread: {thread_id}. The ids of the open threads are in the feedback section of the file."
             );
         };
         let url = merge_request.url.clone();
-        let note_id = match self
-            .0
-            .deps
-            .forge
-            .reply(reference, thread_id.to_owned(), body.to_owned())
-            .await
-        {
-            Ok(note_id) => note_id,
-            Err(error) => refuse!("réponse non publiée : {error}", "answer not posted: {error}"),
+        let (note_id, outcome) = match body {
+            None => (
+                thread.last_note_id.clone(),
+                "Thread closed without an answer: nothing was posted.",
+            ),
+            Some(body) => match self
+                .0
+                .deps
+                .forge
+                .reply(reference, thread_id.to_owned(), body.to_owned())
+                .await
+            {
+                Ok(note_id) => (note_id, "Answer posted in the thread."),
+                Err(error) => refuse!("réponse non publiée : {error}", "answer not posted: {error}"),
+            },
         };
-        self.store().record_answer(agent_id, &url, thread_id, &note_id)?;
+        self.store()
+            .record_answer(agent_id, &url, thread_id, &note_id, body.is_none())?;
         self.emit(Event::Agent(Box::new(self.store().require_agent(agent_id)?)));
-        Ok("Answer posted in the thread.".to_owned())
+        Ok(outcome.to_owned())
     }
 
     /// The threads the feedback of the last watch pass handed over that are still open and that

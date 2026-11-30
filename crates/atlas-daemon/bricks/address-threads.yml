@@ -51,6 +51,8 @@ instructions: |
   - Right: fix it. Wrong, already handled or out of the scope of the work: leave it.
   - Either way, answer it with reply_to_thread: what you fixed and in which commit, or why you
     leave it. Never resolve a thread: its author does.
+  - A thread that awaits no answer (a command to a bot, an acknowledgement): call reply_to_thread
+    without body, which posts nothing.
   - A thread that only closes with a decision of the master (choice of approach, trade-off on
     the need): ask_user right away, with the options and your recommendation.
   - A thread listed under "Files hit by two passes in a row": the patches on that file do not

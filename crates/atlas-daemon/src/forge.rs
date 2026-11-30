@@ -813,6 +813,7 @@ mod tests {
                 let answer = ThreadAnswer {
                     note_id: note_id.to_owned(),
                     answered_at: BEFORE.to_owned(),
+                    is_silent: false,
                 };
                 merge_request.answers.insert("T1".to_owned(), answer);
             }

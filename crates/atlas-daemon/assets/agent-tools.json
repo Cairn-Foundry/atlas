@@ -137,7 +137,7 @@
   },
   {
     "name": "reply_to_thread",
-    "description": "Answers a thread of one of your merge requests, as a comment in that thread: what you fixed and in which commit, or why you leave it as it is. Every thread the feedback section hands over gets its answer, through this tool only.",
+    "description": "Answers a thread of one of your merge requests, as a comment in that thread: what you fixed and in which commit, or why you leave it as it is. Every thread the feedback section hands over gets its answer, through this tool only. Without body, nothing is posted: for a thread that awaits no answer, such as a command to a bot or an acknowledgement; it comes back as soon as someone writes in it again.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -149,12 +149,11 @@
         "body": {
           "type": "string",
           "minLength": 1,
-          "description": "The answer, in Markdown, in the language of the thread."
+          "description": "The answer, in Markdown, in the language of the thread. Left out when the thread awaits no answer."
         }
       },
       "required": [
-        "threadId",
-        "body"
+        "threadId"
       ]
     }
   },

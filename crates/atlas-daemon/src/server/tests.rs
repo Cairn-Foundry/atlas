@@ -1332,6 +1332,16 @@ mod mcp_servers {
             ("MCP error -32602: Tool launch_agent not found", true)
         );
 
+        // Without a body, the call gets past the arguments and only misses the thread.
+        let (silent, _) = factory
+            .call_tool(&path, "reply_to_thread", json!({ "threadId": "ghost" }))
+            .await;
+        assert!(silent.starts_with("thread inconnu : ghost"), "{silent}");
+        let (empty, is_error) = factory
+            .call_tool(&path, "reply_to_thread", json!({ "threadId": "ghost", "body": "" }))
+            .await;
+        assert!(empty.starts_with("body : texte vide") && is_error, "{empty}");
+
         let (asked, _) = factory
             .call_tool(&path, "ask_user", json!({ "question": "Quel délai ?" }))
             .await;

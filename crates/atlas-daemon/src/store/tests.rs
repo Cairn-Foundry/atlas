@@ -786,4 +786,6 @@ fn reads_the_threads_and_answers_saved_by_an_earlier_version() {
         ..MergeRequestRecord::default()
     };
     assert_eq!(merge_request.pending_threads().count(), 1);
+    let answer: ThreadAnswer = serde_json::from_str(r#"{"noteId":"n1","answeredAt":""}"#).expect("answer");
+    assert!(!answer.is_silent);
 }

@@ -158,7 +158,7 @@ struct Reason {
 #[serde(rename_all = "camelCase")]
 struct ReplyToThread {
     thread_id: String,
-    body: String,
+    body: Option<String>,
 }
 
 async fn call_agent_tool(service: &AgentService, agent_id: &str, tool: &str, input: Value) -> Result<String> {
@@ -204,8 +204,12 @@ async fn call_agent_tool(service: &AgentService, agent_id: &str, tool: &str, inp
         "reply_to_thread" => {
             let input: ReplyToThread = arguments(tool, input)?;
             required("threadId", &input.thread_id)?;
-            required("body", &input.body)?;
-            service.reply_to_thread(agent_id, &input.thread_id, &input.body).await
+            if let Some(body) = &input.body {
+                required("body", body)?;
+            }
+            service
+                .reply_to_thread(agent_id, &input.thread_id, input.body.as_deref())
+                .await
         }
         _ => Err(Error::refusal(format!("MCP error -32602: Tool {tool} not found"))),
     }
