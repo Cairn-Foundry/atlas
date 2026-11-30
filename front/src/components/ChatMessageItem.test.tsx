@@ -282,6 +282,44 @@ describe('ChatMessageItem', () => {
       vi.unstubAllGlobals();
     });
 
+    const everyAction: ChatMessage['actions'] = [
+      { type: 'session' },
+      { type: 'link', label: 'Voir la MR', url: 'https://git.example/mr/1' },
+      { type: 'resume' },
+      { type: 'archive' },
+      { type: 'save-note', repo: null, note: 'Note' },
+      { type: 'apply-catalogue-change', change: { type: 'disable', id: 'rapport' }, decision: null },
+    ];
+    const actionElements = (): HTMLElement[] => [
+      screen.getByRole('link', { name: 'Voir la MR' }),
+      ...['Ouvrir la session', 'Rouvrir la session', 'Archiver', 'Retenir pour tous les projets', 'Valider'].map((name) => screen.getByRole('button', { name })),
+    ];
+
+    it.each(['launch', 'decision', 'workflow', 'merge-request'] as const)('keeps every action inside the frame of a %s card, above the time line', (kind) => {
+      const { container } = render(
+        <ChatMessageItem
+          message={{ ...base, kind, card: { ticketRef: 'TOY-1', steps: [], mergeRequests: [] }, actions: everyAction }}
+          now={0}
+          agents={[agent]}
+          onOpenAgent={vi.fn()}
+        />,
+      );
+      const frame = screen.getByText('TOY-1').closest('.bg-card');
+      for (const element of actionElements()) expect(frame?.contains(element)).toBe(true);
+      expect(frame?.contains(screen.getByRole('button', { name: 'Copier' }))).toBe(false);
+      expect(frame?.contains(container.querySelector('time'))).toBe(false);
+    });
+
+    it('puts the actions of a plain message between its text and the time line', () => {
+      const { container } = renderActions(everyAction);
+      const time = container.querySelector('time') as HTMLElement;
+      for (const element of actionElements()) {
+        expect(screen.getByText('Fini.').compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(element.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+      expect(time.parentElement?.nextElementSibling).toBeNull();
+    });
+
     it('applies to plain messages and cards alike', () => {
       renderActions([{ type: 'resume' }]);
       expect(screen.getByRole('button', { name: 'Rouvrir la session' })).toBeTruthy();

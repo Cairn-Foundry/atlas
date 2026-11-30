@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import type { AgentView, MessageCard } from '@/lib/contract';
 import { mergeRequestLoop } from '@/lib/merge-requests';
 import { useBricks } from '@/hooks/use-bricks';
@@ -12,10 +12,12 @@ interface ChatMergeRequestCardProps {
   card: MessageCard;
   /** The agent the card follows; gone once archived, then only the links stay. */
   agent: AgentView | undefined;
+  /** The actions of the message, at the bottom of the card. */
+  children?: ReactNode;
 }
 
 /** The merge requests an agent opened, followed live in the thread: pipeline, threads, loop. */
-export function ChatMergeRequestCard({ card, agent }: ChatMergeRequestCardProps): ReactElement {
+export function ChatMergeRequestCard({ card, agent, children }: ChatMergeRequestCardProps): ReactElement {
   const messages = useMessages();
   const bricks = useBricks();
   const loop = agent === undefined ? null : mergeRequestLoop(agent, bricks);
@@ -49,6 +51,8 @@ export function ChatMergeRequestCard({ card, agent }: ChatMergeRequestCardProps)
           <MergeRequestLoopLine loop={loop} />
         </div>
       )}
+      {/* Hidden when the message has no action, so no empty strip closes the card. */}
+      <div className="border-t border-line px-3 pb-3 pt-2 empty:hidden">{children}</div>
     </section>
   );
 }

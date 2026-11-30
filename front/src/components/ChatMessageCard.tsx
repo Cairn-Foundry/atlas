@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import type { StepState, MessageKind, AgentView, MessageCard } from '@/lib/contract';
 import { cn } from 'cn';
 import { useMessages } from '@/hooks/use-messages';
@@ -24,10 +24,12 @@ interface ChatMessageCardProps {
   text: string;
   agents: readonly AgentView[];
   onOpenAgent: (agentId: string) => void;
+  /** The actions of the message, at the bottom of the card. */
+  children?: ReactNode;
 }
 
 /** A launch, decision or workflow change of the orchestrator: what it did, for which ticket, why. */
-export function ChatMessageCard({ kind, card, text, agents, onOpenAgent }: ChatMessageCardProps): ReactElement {
+export function ChatMessageCard({ kind, card, text, agents, onOpenAgent, children }: ChatMessageCardProps): ReactElement {
   const messages = useMessages();
   return (
     <div className="flex min-w-0 flex-col gap-2 rounded-[10px] border bg-card p-3 text-card-foreground">
@@ -44,6 +46,7 @@ export function ChatMessageCard({ kind, card, text, agents, onOpenAgent }: ChatM
           </li>
         ))}
       </ul>
+      {children}
     </div>
   );
 }

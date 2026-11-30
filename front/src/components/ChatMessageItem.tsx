@@ -73,22 +73,27 @@ export function ChatMessageItem({ message, now, agents, onOpenAgent }: ChatMessa
     );
   }
   const { actions, agentId, card, kind } = message;
+  const buttons = <MessageActions actions={actions} messageId={message.id} agentId={agentId} onOpenAgent={onOpenAgent} />;
   return (
-    <div className="flex flex-col items-start gap-2.5 text-sm leading-[22px] animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none">
-      <div className="group flex min-w-0 max-w-full flex-col gap-1">
-        {card !== null && kind === 'merge-request' ? (
-          <ChatMergeRequestCard card={card} agent={agents.find((agent) => agent.id === agentId)} />
-        ) : card !== null && kind !== 'text' && kind !== 'merge-request' ? (
-          <ChatMessageCard kind={kind} card={card} text={message.text} agents={agents} onOpenAgent={onOpenAgent} />
-        ) : (
+    <div className="group flex min-w-0 max-w-full flex-col gap-1 self-start text-sm leading-[22px] animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none">
+      {card !== null && kind === 'merge-request' ? (
+        <ChatMergeRequestCard card={card} agent={agents.find((agent) => agent.id === agentId)}>
+          {buttons}
+        </ChatMergeRequestCard>
+      ) : card !== null && kind !== 'text' && kind !== 'merge-request' ? (
+        <ChatMessageCard kind={kind} card={card} text={message.text} agents={agents} onOpenAgent={onOpenAgent}>
+          {buttons}
+        </ChatMessageCard>
+      ) : (
+        <div className="flex min-w-0 flex-col gap-2.5">
           <MarkdownMessage text={message.text} agents={agents} onOpenAgent={onOpenAgent} />
-        )}
-        <span className="flex items-center gap-1.5">
-          <MessageTime iso={message.createdAt} now={now} />
-          <CopyButton text={message.text} />
-        </span>
-      </div>
-      <MessageActions actions={actions} messageId={message.id} agentId={agentId} onOpenAgent={onOpenAgent} />
+          {buttons}
+        </div>
+      )}
+      <span className="flex items-center gap-1.5">
+        <MessageTime iso={message.createdAt} now={now} />
+        <CopyButton text={message.text} />
+      </span>
     </div>
   );
 }
