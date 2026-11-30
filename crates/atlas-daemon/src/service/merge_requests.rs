@@ -575,6 +575,7 @@ mod tests {
             line: None,
             last_note_id: "1".to_owned(),
             last_note_at: "2026-01-01T10:00:00.000Z".to_owned(),
+            notes: Vec::new(),
         }];
         // front/src/lib/workflow-loops.ts looks for these two headings: change them there too.
         let (text, _) = feedback(&[&merge_request], None);

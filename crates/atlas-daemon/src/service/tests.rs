@@ -3826,7 +3826,7 @@ mod grouping_agents_into_features {
 
 mod following_merge_requests {
     use super::*;
-    use crate::forge::{FailedJob, ForgeThread};
+    use crate::forge::{FailedJob, ForgeThread, ThreadNote};
     use crate::testing::thread;
 
     const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
@@ -4144,6 +4144,41 @@ mod following_merge_requests {
             "La MR de PROJ-224 est ouverte et attend votre relecture."
         );
         assert_eq!(env.card_of(MessageKind::Delivered).detail, None);
+    }
+
+    #[tokio::test]
+    async fn leaves_a_thread_that_waits_for_no_answer_out_of_the_feedback_and_of_the_board() {
+        let env = Env::new();
+        let agent = ship_the_merge_request(&env).await;
+        let note = |id: &str, is_viewer| ThreadNote {
+            id: id.to_owned(),
+            is_viewer,
+            is_bot: false,
+            is_before_push: false,
+        };
+        let answered_outside = ForgeThread {
+            notes: vec![note("n1", false), note("n2", true)],
+            ..thread("done", "n2")
+        };
+        env.forge.set(
+            MR,
+            Ok(ForgeReading {
+                threads: vec![thread("d1", "n3"), answered_outside],
+                ..reading()
+            }),
+        );
+        poll_past_the_quiet(&env).await;
+        let watch = &env.agent(&agent.id).steps[7];
+        assert_eq!(watch.findings, Some(1));
+        let brief = env.service.next_step(&agent.id).expect("brief");
+        assert!(
+            brief.contains("thread `d1`") && !brief.contains("thread `done`"),
+            "{brief}"
+        );
+        assert_eq!(
+            env.service.views().expect("views")[0].merge_requests[0].pending_threads,
+            1
+        );
     }
 
     #[tokio::test]

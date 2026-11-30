@@ -237,6 +237,7 @@ pub(crate) fn thread(id: &str, last_note_id: &str) -> ForgeThread {
         line: Some(12),
         last_note_id: last_note_id.to_owned(),
         last_note_at: "2026-01-01T10:00:00.000Z".to_owned(),
+        notes: Vec::new(),
     }
 }
 

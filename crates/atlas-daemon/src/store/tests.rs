@@ -774,3 +774,16 @@ fn reads_for_the_usage_report_the_steps_closed_and_the_runs_made_since_a_date() 
     store.save_repo(&repo).expect("repo");
     assert_eq!(store.usage_steps(None).expect("steps")[0].repo_name, "boutique");
 }
+
+#[test]
+fn reads_the_threads_and_answers_saved_by_an_earlier_version() {
+    let threads: Vec<ForgeThread> = serde_json::from_str(
+        r#"[{"id":"d1","url":"u","author":"bob","excerpt":"e","path":null,"line":null,"lastNoteId":"n1","lastNoteAt":""}]"#,
+    )
+    .expect("threads");
+    let merge_request = MergeRequestRecord {
+        threads,
+        ..MergeRequestRecord::default()
+    };
+    assert_eq!(merge_request.pending_threads().count(), 1);
+}
