@@ -143,7 +143,8 @@ export function OrchestratorPanel({ messages, agents, isBusy, now, onOpenAgent }
           {resetError}
         </p>
       )}
-      <div ref={threadRef} className="relative flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-5 py-6" aria-live="polite">
+      {/* Only the text of a message is selectable: a drag started between or beside them would take the whole thread. */}
+      <div ref={threadRef} className="relative flex min-h-0 flex-1 select-none flex-col gap-6 overflow-y-auto px-5 py-6" aria-live="polite">
         {messages.length === 0 && !isBusy && (
           <p className="m-0 text-sm text-muted-foreground">{text.orchestrator.emptyThread}</p>
         )}

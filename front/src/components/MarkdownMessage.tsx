@@ -21,7 +21,7 @@ interface MarkdownMessageProps {
 export function MarkdownMessage({ text, agents, onOpenAgent }: MarkdownMessageProps): ReactElement {
   const mentionable = useMemo(() => ({ agents, onOpenAgent }), [agents, onOpenAgent]);
   return (
-    <div className="atlas-markdown">
+    <div className="atlas-markdown select-text">
       <MentionableAgents value={mentionable}>
         <Markdown remarkPlugins={REMARK_PLUGINS} skipHtml components={COMPONENTS}>
           {text}

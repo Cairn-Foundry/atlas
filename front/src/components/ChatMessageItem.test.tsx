@@ -336,6 +336,39 @@ describe('ChatMessageItem', () => {
     });
   });
 
+  describe('selection', () => {
+    const base: ChatMessage = { id: 's1', role: 'assistant', kind: 'text', text: 'Fini.', card: null, actions: [], agentId: 'a1', createdAt: '2026-11-22T20:00:00.000Z' };
+    const renderMessage = (message: ChatMessage) => render(<ChatMessageItem message={message} now={0} agents={[agent]} onOpenAgent={() => {}} />).container;
+
+    it('lets only the bubble of a user message be selected', () => {
+      const root = renderMessage({ ...base, role: 'user' }).firstElementChild;
+      expect(root?.classList).toContain('select-none');
+      expect(screen.getByText('Fini.').closest('.select-text')).not.toBeNull();
+      expect(root?.querySelectorAll('.select-text')).toHaveLength(1);
+    });
+
+    it.each(['text', 'decision'] as const)('lets the text of a %s message be selected, not the space around it', (kind) => {
+      const card = kind === 'text' ? null : { ticketRef: 'TOY-1', steps: [], mergeRequests: [] };
+      const root = renderMessage({ ...base, kind, card }).firstElementChild;
+      expect(root?.classList).toContain('select-none');
+      expect(screen.getByText('Fini.').closest('.atlas-markdown')?.classList).toContain('select-text');
+    });
+
+    it('lets the files of a catalogue change be selected', () => {
+      const change = { type: 'brick' as const, id: 'rapport', content: 'name: Rapport' };
+      renderMessage({ ...base, actions: [{ type: 'apply-catalogue-change', change, decision: null }] });
+      expect(screen.getByText('name: Rapport').classList).toContain('select-text');
+    });
+
+    it('keeps a whole merge request card out of the selection', () => {
+      const url = 'https://gitlab.com/team/proj/-/merge_requests/12';
+      const card = { ticketRef: 'TOY-1', steps: [], mergeRequests: [url] };
+      const root = renderMessage({ ...base, kind: 'merge-request', card, actions: [{ type: 'session' }] }).firstElementChild;
+      expect(root?.classList).toContain('select-none');
+      expect(root?.querySelector('.select-text')).toBeNull();
+    });
+  });
+
   it('follows the merge requests of its card live, and keeps the link once the agent is gone', () => {
     const url = 'https://gitlab.com/team/proj/-/merge_requests/12';
     const message: ChatMessage = {

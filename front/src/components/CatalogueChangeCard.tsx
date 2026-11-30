@@ -58,7 +58,7 @@ function FileView({ path, content }: { path: string; content: string }): ReactEl
   return (
     <details className="min-w-0 rounded-[8px] border bg-background">
       <summary className="cursor-pointer px-2.5 py-1.5 font-mono text-xs text-muted-foreground">{path}</summary>
-      <pre className="m-0 max-h-80 overflow-auto border-t px-2.5 py-2 font-mono text-xs leading-[18px] whitespace-pre-wrap [overflow-wrap:anywhere]">
+      <pre className="m-0 max-h-80 select-text overflow-auto border-t px-2.5 py-2 font-mono text-xs leading-[18px] whitespace-pre-wrap [overflow-wrap:anywhere]">
         {content}
       </pre>
     </details>

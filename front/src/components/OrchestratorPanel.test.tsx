@@ -48,6 +48,11 @@ describe('OrchestratorPanel', () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
+  it('keeps the space between and around the messages out of the selection', () => {
+    const { container } = renderPanel([message('m1', 'Bonjour')]);
+    expect(container.querySelector('[aria-live="polite"]')?.classList).toContain('select-none');
+  });
+
   it('shows the thinking indicator while busy, and the empty state otherwise', () => {
     const { rerender } = renderPanel([], true);
     expect(screen.getByText("L'orchestrateur réfléchit")).toBeTruthy();

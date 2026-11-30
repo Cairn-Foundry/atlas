@@ -61,8 +61,8 @@ function CopyButton({ text }: { text: string }): ReactElement {
 export function ChatMessageItem({ message, now, agents, onOpenAgent }: ChatMessageItemProps): ReactElement {
   if (message.role === 'user') {
     return (
-      <div className="group flex min-w-0 max-w-[85%] flex-col items-end gap-1 self-end animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none">
-        <div className="max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[18px] bg-secondary px-3.5 py-2.5 text-sm leading-[21px]">
+      <div className="group flex min-w-0 max-w-[85%] select-none flex-col items-end gap-1 self-end animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none">
+        <div className="max-w-full select-text whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[18px] bg-secondary px-3.5 py-2.5 text-sm leading-[21px]">
           <MessageText text={message.text} agents={agents} onOpenAgent={onOpenAgent} />
         </div>
         <span className="flex items-center gap-1.5 pr-1">
@@ -75,7 +75,7 @@ export function ChatMessageItem({ message, now, agents, onOpenAgent }: ChatMessa
   const { actions, agentId, card, kind } = message;
   const buttons = <MessageActions actions={actions} messageId={message.id} agentId={agentId} onOpenAgent={onOpenAgent} />;
   return (
-    <div className="group flex min-w-0 max-w-full flex-col gap-1 self-start text-sm leading-[22px] animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none">
+    <div className="group flex min-w-0 max-w-full select-none flex-col gap-1 self-start text-sm leading-[22px] animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none">
       {card !== null && kind === 'merge-request' ? (
         <ChatMergeRequestCard card={card} agent={agents.find((agent) => agent.id === agentId)}>
           {buttons}
