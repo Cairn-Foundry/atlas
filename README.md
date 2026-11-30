@@ -88,6 +88,12 @@ that do not declare the same effort, or of which only one declares it, share no 
 The orchestrator can also give a single step it plans its own model and effort, which replace those
 of the brick for that step: sessions are then shared according to the values of the steps.
 
+A brick may set `cacheTtl`, how long Claude Code keeps the prompt cache its sessions write: `5m` or
+`1h`; without it, `1h`. Atlas starts each step session with `CLAUDE_CODE_PROMPT_CACHE_TTL` set to
+that value, whatever the daemon inherited, and without `FORCE_PROMPT_CACHING_5M`. A 5 minute write
+costs less than a one hour one, but a pause of more than 5 minutes loses it. Two bricks whose
+sessions do not run with the same TTL share none. The orchestrator is not concerned.
+
 A brick names the skills and subagents its sessions need in `skills` and `subagentTypes`; they
 are read from `skills/` and `subagents/` and handed to that session only, as a plugin, on top of
 what Claude Code already loads from `~/.claude`. In the session, a subagent is called

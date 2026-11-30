@@ -77,6 +77,17 @@ impl Effort {
     }
 }
 
+/// How long Claude Code keeps the prompt cache a session writes: a 5 minute write costs less, and
+/// is lost after a longer pause between two turns.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum CacheTtl {
+    #[serde(rename = "5m")]
+    FiveMinutes,
+    #[serde(rename = "1h")]
+    OneHour,
+}
+
 /// Strict, so a misspelled key is refused instead of silently ignored.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -99,6 +110,9 @@ pub struct Brick {
     /// applies, else the default of Claude Code.
     #[serde(default)]
     pub effort: Option<Effort>,
+    /// Prompt cache TTL of the brick's sessions; without it, one hour.
+    #[serde(default)]
+    pub cache_ttl: Option<CacheTtl>,
     /// Session group: consecutive bricks of the same group, model and effort share one Claude Code session.
     #[schemars(regex(pattern = "^[a-z][a-z0-9-]*$"))]
     pub session: String,
@@ -549,6 +563,19 @@ pub(crate) mod tests {
             schema["$defs"]["Effort"]["enum"],
             serde_json::json!(efforts.map(|(name, _)| name))
         );
+    }
+
+    #[test]
+    fn takes_a_cache_ttl_of_five_minutes_or_one_hour_and_lists_them_in_the_schema() {
+        assert_eq!(brick(MINIMAL).expect("brick").cache_ttl, None);
+        for (name, ttl) in [("5m", CacheTtl::FiveMinutes), ("1h", CacheTtl::OneHour)] {
+            let parsed = brick(&format!("{MINIMAL}cacheTtl: {name}\n")).expect(name).cache_ttl;
+            assert_eq!(parsed, Some(ttl));
+        }
+        let error = serde_yaml_ng::from_str::<Brick>(&format!("{MINIMAL}cacheTtl: 30m\n")).expect_err("cacheTtl");
+        assert!(error.to_string().contains("30m"), "{error}");
+        let schema = serde_json::to_value(schemars::schema_for!(Brick)).expect("schema");
+        assert_eq!(schema["$defs"]["CacheTtl"]["enum"], serde_json::json!(["5m", "1h"]));
     }
 
     #[test]
