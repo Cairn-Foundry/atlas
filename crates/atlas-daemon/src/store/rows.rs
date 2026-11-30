@@ -186,6 +186,7 @@ fn to_step_view(step: &StepRecord) -> AgentStepView {
         state: step.state,
         pass: step.pass,
         model: step.model.clone(),
+        effort: step.effort,
         started_at: step.started_at.clone(),
         ended_at: step.ended_at.clone(),
         wait_ms: step.wait_ms,

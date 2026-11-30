@@ -244,6 +244,7 @@ fn snapshot(state: &ServerDeps) -> Result<Snapshot> {
                 id: brick.id.clone(),
                 name: brick.label_name(language).to_owned(),
                 description: brick.label_description(language).to_owned(),
+                effort: brick.effort,
                 is_disabled: brick.is_disabled,
                 is_watch: brick.watch.is_some(),
                 max_passes: brick.max_passes,

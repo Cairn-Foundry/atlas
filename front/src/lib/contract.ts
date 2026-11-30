@@ -16,6 +16,11 @@ export type AgentStatus = "working" | "waiting" | "blocked" | "done";
 export type StepState = "upcoming" | "current" | "done" | "skipped" | "external";
 
 /**
+ * How hard the model of a session reasons, the values Claude Code takes after `--effort`.
+ */
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/**
  * Tokens a step consumed, read from the Claude Code transcripts of its sessions.
  */
 export type StepUsage = { inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, };
@@ -36,7 +41,11 @@ export type AgentStepView = { id: string, brickId: string, name: string, state: 
 /**
  * Review pass, 1 for anything that is not a repeated review.
  */
-pass: number, model: string, startedAt: string | null, endedAt: string | null, 
+pass: number, model: string, 
+/**
+ * Reasoning effort the step's brick declares; none leaves it to the daemon's configuration.
+ */
+effort: Effort | null, startedAt: string | null, endedAt: string | null, 
 /**
  * Milliseconds spent waiting for the master during the step.
  */
@@ -217,6 +226,10 @@ text: string, card: MessageCard | null,
 actions: Array<MessageAction>, agentId: string | null, createdAt: string, };
 
 export type BrickSummary = { id: string, name: string, description: string, 
+/**
+ * Reasoning effort the brick declares, if it declares one.
+ */
+effort: Effort | null, 
 /**
  * Out of service: offered to no new workflow, nor added by the daemon.
  */

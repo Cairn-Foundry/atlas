@@ -7,6 +7,7 @@
 //! `front/src/lib/contract.ts`, and one of everything the daemon sends as
 //! `front/src/lib/contract-sample.ts`, which the front's compiler checks against those types.
 
+use crate::brick::Effort;
 use crate::language::tr;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -107,6 +108,8 @@ pub struct AgentStepView {
     /// Review pass, 1 for anything that is not a repeated review.
     pub pass: u32,
     pub model: String,
+    /// Reasoning effort the step's brick declares; none leaves it to the daemon's configuration.
+    pub effort: Option<Effort>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     /// Milliseconds spent waiting for the master during the step.
@@ -477,6 +480,8 @@ pub struct BrickSummary {
     pub id: String,
     pub name: String,
     pub description: String,
+    /// Reasoning effort the brick declares, if it declares one.
+    pub effort: Option<Effort>,
     /// Out of service: offered to no new workflow, nor added by the daemon.
     pub is_disabled: bool,
     /// Run by the daemon itself: the watch of the merge requests.
@@ -1064,6 +1069,7 @@ mod tests {
             cache_write_tokens: 78,
         });
         record.steps[0].tool_calls = Some(42);
+        record.steps[0].effort = Some(Effort::High);
         record.steps[0]
             .output
             .get_or_insert_default()
@@ -1118,6 +1124,7 @@ mod tests {
                 id: "review".into(),
                 name: "Review".into(),
                 description: "Relit le travail.".into(),
+                effort: Some(Effort::High),
                 is_disabled: false,
                 is_watch: false,
                 max_passes: Some(3),
@@ -1221,6 +1228,7 @@ mod tests {
             declare::<LanguageInput>(&config),
             declare::<AgentStatus>(&config),
             declare::<StepState>(&config),
+            declare::<Effort>(&config),
             declare::<StepUsage>(&config),
             declare::<StepField>(&config),
             declare::<AgentStepView>(&config),
