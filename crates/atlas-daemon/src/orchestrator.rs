@@ -467,8 +467,8 @@ impl Orchestrator {
         (id, actions, stopped)
     }
 
-    /// Where the tool calls of the queued run are noted; none once it has ended or been stopped, so
-    /// what is still under way then is not told as its doing.
+    /// Where the tool calls of the queued run are noted; none once it has ended or been stopped,
+    /// when it may call no tool any more.
     pub fn run_actions(&self) -> Option<RunActions> {
         self.queue().current.as_ref().map(|run| Arc::clone(&run.actions))
     }

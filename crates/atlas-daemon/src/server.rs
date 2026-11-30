@@ -661,8 +661,16 @@ async fn orchestrator_mcp(State(state): State<AppState>, body: Bytes) -> Respons
 }
 
 /// The tools as the chat and anomaly runs call them: what they do is noted for the current one.
+/// Refused once no run holds its place: what still calls then is being killed.
 async fn queued_orchestrator_mcp(State(state): State<AppState>, body: Bytes) -> Response {
-    serve_orchestrator_mcp(&state, state.orchestrator.run_actions(), &body).await
+    let Some(actions) = state.orchestrator.run_actions() else {
+        return StatusCode::CONFLICT.into_response();
+    };
+    // Stopping the run kills its client, and the handler is dropped with the connection: a call
+    // under way, such as a launch, is finished apart instead of being left halfway.
+    let call = tokio::spawn(async move { serve_orchestrator_mcp(&state, Some(actions), &body).await });
+    call.await
+        .unwrap_or_else(|error| internal(Error::internal(error.to_string())))
 }
 
 /// Stateless Streamable HTTP: no stream to open with GET, no session to end with DELETE.

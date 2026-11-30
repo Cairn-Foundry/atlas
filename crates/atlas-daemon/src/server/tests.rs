@@ -4,6 +4,7 @@
 //! The HTTP API and the WebSockets, as a client meets them.
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::header::CONTENT_TYPE;
@@ -988,6 +989,40 @@ mod rest_api {
             (&Value::Null, &json!(false))
         );
         assert_eq!(factory.prompts(), ["un"]);
+    }
+
+    #[tokio::test]
+    async fn finishes_a_tool_call_whose_connection_is_cut_by_the_stop_of_its_run() {
+        let factory = factory_whose_runs_wait_for(Some(Arc::new(Semaphore::new(0))));
+        factory.post("/api/messages", Some(json!({ "text": "un" }))).await;
+        settle().await;
+        let launch = json!({
+            "ticketRef": "PROJ-12", "repoPath": factory.env.repo_path(),
+            "steps": ["qualification", "implementation"], "reason": "Demandé.",
+        });
+        let call = factory.call_tool("/mcp/orchestrator/queue", "launch_agent", launch);
+        // Polled once, then dropped, as hyper does with the handler of a connection that closes.
+        let early = tokio::time::timeout(Duration::ZERO, call).await;
+        assert!(early.is_err(), "{early:?}");
+        for _ in 0..500 {
+            if !factory.env.store.list_agents(false).expect("agents").is_empty() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the launch was cut halfway");
+    }
+
+    #[tokio::test]
+    async fn refuses_the_tools_of_the_queued_route_once_no_run_holds_it() {
+        let factory = factory();
+        let call = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "notify_master", "arguments": { "text": "Attention." } },
+        });
+        let answer = factory.post("/mcp/orchestrator/queue", Some(call)).await;
+        assert_eq!(answer.status, StatusCode::CONFLICT);
+        assert!(factory.env.messages().is_empty());
     }
 
     #[test]
