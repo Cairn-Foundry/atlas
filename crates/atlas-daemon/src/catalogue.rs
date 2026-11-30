@@ -646,6 +646,11 @@ pub(crate) mod tests {
         assert_eq!(live.current()["plan"].cache_ttl, Some(CacheTtl::OneHour));
         assert_eq!(live.current()["tests"].cache_ttl, Some(CacheTtl::FiveMinutes));
         assert_eq!(std::fs::read(&plan).expect("brick"), written);
+        // A later pick, for another brick, keeps the earlier one.
+        set_cache_ttl(home.path(), &live.current(), "tests", CacheTtl::OneHour).expect("set");
+        assert_eq!(live.refresh(), Refresh::Reloaded);
+        let picked = ["plan", "tests"].map(|id| live.current()[id].cache_ttl);
+        assert_eq!(picked, [Some(CacheTtl::OneHour); 2]);
         // It holds across a restart of the daemon, which brings the shipped bricks up to date.
         let restarted = load_catalogue(home.path()).expect("catalogue");
         assert_eq!(restarted["plan"].cache_ttl, Some(CacheTtl::OneHour));
@@ -655,6 +660,11 @@ pub(crate) mod tests {
             panic!("an unknown TTL was taken");
         };
         assert!(reason.contains("TTL de cache (5m ou 1h)"), "{reason}");
+        // A file Atlas cannot read is not written over: what the master has in it stays.
+        let refused = set_cache_ttl(home.path(), &live.current(), "plan", CacheTtl::FiveMinutes).expect_err("refused");
+        assert!(refused.to_string().contains("TTL de cache (5m ou 1h)"), "{refused}");
+        let kept = std::fs::read_to_string(home.path().join("bricks").join(CACHE_TTL_FILE)).expect("file");
+        assert_eq!(kept, r#"{"plan": "30m"}"#);
     }
 
     fn edit(path: &Path, from: &str, to: &str) {
