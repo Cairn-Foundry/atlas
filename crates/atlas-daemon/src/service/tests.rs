@@ -2163,6 +2163,78 @@ mod work_that_spans_two_repositories {
         );
     }
 
+    /// A review of a merge request on both projects, then a committing step added along the way.
+    async fn reviewing_both_then_asked_to_fix(env: &Env) -> AgentRecord {
+        let agent = env
+            .launch(CreateAgentInput {
+                steps: Some(ids(&["review-mr"])),
+                mr_url: Some("https://gitlab.example/mr/9".to_owned()),
+                ..on_both(env)
+            })
+            .await;
+        env.service
+            .set_workflow(
+                &agent.id,
+                &ids(&["review-mr", "qualification", "implementation"]),
+                "fix it",
+            )
+            .expect("workflow");
+        env.agent(&agent.id)
+    }
+
+    #[tokio::test]
+    async fn moves_every_folder_of_an_agent_without_a_branch_onto_the_one_it_found() {
+        let env = Env::new();
+        let web_path = with_both_projects(&env).await;
+        git(&env.repo, &["branch", "fix/mr-branch"]);
+        let before = reviewing_both_then_asked_to_fix(&env).await;
+        env.service
+            .work_on_branch(&before.id, "fix/mr-branch", None)
+            .await
+            .expect("moved");
+        let agent = env.agent(&before.id);
+        let [web] = agent.workspaces.as_slice() else {
+            panic!("one second folder: {:?}", agent.workspaces);
+        };
+        for (folder, left) in [
+            (&agent.worktree_path, &before.worktree_path),
+            (&web.worktree_path, &before.workspaces[0].worktree_path),
+        ] {
+            assert_eq!(
+                git(Path::new(folder), &["rev-parse", "--abbrev-ref", "HEAD"]),
+                "fix/mr-branch"
+            );
+            assert!(!Path::new(left).exists(), "{left}");
+        }
+        assert_eq!(
+            (agent.branch.as_str(), web.branch.as_str()),
+            ("fix/mr-branch", "fix/mr-branch")
+        );
+        assert_eq!(worktrees_of(&env.repo_path()), 2);
+        assert_eq!(worktrees_of(&web_path), 2);
+    }
+
+    #[tokio::test]
+    async fn keeps_every_folder_of_an_agent_when_one_repository_cannot_follow_it() {
+        let env = Env::new();
+        let web_path = with_both_projects(&env).await;
+        git(&env.repo, &["branch", "fix/mr-branch"]);
+        git(Path::new(&web_path), &["checkout", "-b", "fix/mr-branch"]);
+        let before = reviewing_both_then_asked_to_fix(&env).await;
+        let message = refusal(env.service.work_on_branch(&before.id, "fix/mr-branch", None).await);
+        assert!(
+            message.starts_with("préparation du dossier dans web impossible : "),
+            "{message}"
+        );
+        let agent = env.agent(&before.id);
+        assert_eq!(
+            (agent.branch, agent.worktree_path, agent.workspaces),
+            (before.branch, before.worktree_path, before.workspaces)
+        );
+        assert_eq!(worktrees_of(&env.repo_path()), 2);
+        assert_eq!(worktrees_of(&web_path), 2);
+    }
+
     #[tokio::test]
     async fn carries_a_front_and_back_ticket_from_its_launch_to_two_followed_merge_requests() {
         const FRONT_MR: &str = "https://gitlab.com/team/front/-/merge_requests/1";

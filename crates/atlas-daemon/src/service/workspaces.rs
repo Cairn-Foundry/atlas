@@ -95,6 +95,32 @@ pub(super) async fn discard_workspace(repo_path: String, path: String, branch: S
     Ok(())
 }
 
+/// Removes the folders just made for an agent that will not use them: nobody would ever find them.
+pub(super) async fn discard_new_folders(
+    main_path: &str,
+    main: &Workspace,
+    secondaries: &[(&RepoView, Workspace)],
+) -> Result<()> {
+    let folders =
+        std::iter::once((main_path, main)).chain(secondaries.iter().map(|(repo, extra)| (repo.path.as_str(), extra)));
+    for (repo_path, folder) in folders {
+        if folder.is_created {
+            discard_workspace(repo_path.to_owned(), folder.path.clone(), folder.branch.clone()).await?;
+        }
+    }
+    Ok(())
+}
+
+fn extra_workspace(repo: &RepoView, workspace: &Workspace) -> ExtraWorkspace {
+    ExtraWorkspace {
+        repo_name: repo.name.clone(),
+        repo_path: repo.path.clone(),
+        worktree_path: workspace.path.clone(),
+        branch: workspace.branch.clone(),
+        base_branch: workspace.base_branch.clone(),
+    }
+}
+
 impl AgentService {
     pub(super) fn new_worktree_path(&self, name_parts: &[&str]) -> Result<String> {
         let dir = self.0.deps.home.join("worktrees");
@@ -181,7 +207,9 @@ impl AgentService {
         if agent.branch == branch {
             return Ok(format!("You are already on {branch}, in {}.", agent.worktree_path));
         }
-        if !agent.workspaces.is_empty() {
+        // Without a branch every folder is detached and they all move together; on a branch, the
+        // second repositories already hold work under its name.
+        if !agent.branch.is_empty() && !agent.workspaces.is_empty() {
             refuse!(
                 "impossible de changer de branche une fois un second dépôt ouvert",
                 "the branch cannot change once a second repository is open"
@@ -203,7 +231,26 @@ impl AgentService {
                 tr!("impossible de s'installer sur {branch} : {reason}. work_on_branch ne prend qu'une branche qui existe déjà.", "could not settle on {branch}: {reason}. work_on_branch only takes a branch that already exists.")
             })
             .await?;
-        self.assert_folder_free(&workspace.path, Some(agent_id))?;
+        let others: Vec<RepoView> = agent
+            .workspaces
+            .iter()
+            .map(|extra| self.project_of(extra))
+            .collect::<Result<_>>()?;
+        let mut secondaries: Vec<(&RepoView, Workspace)> = Vec::new();
+        let mut opened = self.assert_folder_free(&workspace.path, Some(agent_id));
+        for other in &others {
+            if opened.is_err() {
+                break;
+            }
+            opened = self
+                .prepare_extra_workspace(&agent.ticket_ref, &workspace.branch, other, Some(agent_id))
+                .await
+                .map(|extra| secondaries.push((other, extra)));
+        }
+        if let Err(error) = opened {
+            discard_new_folders(&agent.repo_path, &workspace, &secondaries).await?;
+            return Err(error);
+        }
         // Read again past the fetch: a workflow change meanwhile may have made another step current.
         let agent = self.store().require_agent(agent_id)?;
 
@@ -214,6 +261,14 @@ impl AgentService {
                 agent.branch.clone(),
             )
             .await?;
+        }
+        // Atlas made each of them: a folder without a branch is always a new one.
+        for left in &agent.workspaces {
+            discard_workspace(left.repo_path.clone(), left.worktree_path.clone(), left.branch.clone()).await?;
+        }
+        for (other, extra) in &secondaries {
+            self.trust(&extra.repo_root);
+            self.store().move_workspace(agent_id, &extra_workspace(other, extra))?;
         }
         // The sessions of the folder it leaves cannot be resumed from another one.
         self.store().retire_sessions(agent_id)?;
@@ -250,6 +305,9 @@ impl AgentService {
             ),
         )?;
         self.start_setup(agent_id, project.as_ref(), &workspace)?;
+        for (other, extra) in &secondaries {
+            self.start_setup(agent_id, Some(other), extra)?;
+        }
         self.move_to_new_session(agent_id, &format!("moved to {branch}"))?;
         Ok(format!(
             "Atlas settles you in {}, on {branch}. This session is about to close and the step resumes there in a new session: end without any other action.",
@@ -298,16 +356,22 @@ impl AgentService {
     /// Attaches a folder in another project to an agent; its dependencies are left to the caller.
     pub(super) fn record_extra_workspace(&self, agent_id: &str, repo: &RepoView, workspace: &Workspace) -> Result<()> {
         self.trust(&workspace.repo_root);
-        self.store().add_workspace(
-            agent_id,
-            &ExtraWorkspace {
-                repo_name: repo.name.clone(),
-                repo_path: repo.path.clone(),
-                worktree_path: workspace.path.clone(),
-                branch: workspace.branch.clone(),
-                base_branch: workspace.base_branch.clone(),
-            },
-        )
+        self.store().add_workspace(agent_id, &extra_workspace(repo, workspace))
+    }
+
+    /// The project of a second folder, as that folder tells it when the master has removed it since.
+    fn project_of(&self, extra: &ExtraWorkspace) -> Result<RepoView> {
+        Ok(self
+            .projects()
+            .find_by_path(&extra.repo_path)?
+            .unwrap_or_else(|| RepoView {
+                name: extra.repo_name.clone(),
+                path: extra.repo_path.clone(),
+                ticket_prefixes: Vec::new(),
+                base_branch: Some(extra.base_branch.clone()),
+                notes: Vec::new(),
+                setup: None,
+            }))
     }
 
     /// Opens a second project to an agent whose work spans two repositories: a worktree on the same

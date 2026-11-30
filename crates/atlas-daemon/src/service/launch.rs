@@ -13,25 +13,9 @@ use crate::text::to_camel_case;
 use crate::workflow::{command_placeholders, workflow_issues};
 
 use super::AgentService;
-use super::workspaces::discard_workspace;
+use super::workspaces::discard_new_folders;
 
 const DEFAULT_BRANCH_TYPE: &str = "feat";
-
-/// Removes the folders a launch made for an agent that will not exist: nobody would ever find them.
-async fn discard_launch_folders(
-    main_path: &str,
-    main: &Workspace,
-    secondaries: &[(&RepoView, Workspace)],
-) -> Result<()> {
-    let folders =
-        std::iter::once((main_path, main)).chain(secondaries.iter().map(|(repo, extra)| (repo.path.as_str(), extra)));
-    for (repo_path, folder) in folders {
-        if folder.is_created {
-            discard_workspace(repo_path.to_owned(), folder.path.clone(), folder.branch.clone()).await?;
-        }
-    }
-    Ok(())
-}
 
 impl AgentService {
     fn new_branch_name(&self, input: &CreateAgentInput) -> String {
@@ -116,8 +100,8 @@ impl AgentService {
                 && !in_place
                 && (!has_committing_step || input.mr_url.is_some()),
         };
-        // A branch is the only way back to a second repository once the agent runs: work_on_branch
-        // refuses to move an agent that has one open.
+        // Work on several repositories that commits starts on its branch: left to find it, the agent
+        // could read every repository at its base and miss the code of the merge request.
         if request.is_detached && has_committing_step && !repo.secondaries.is_empty() {
             refuse!(
                 "ce parcours committe sur plusieurs dépôts : donne la branche de la merge request dans branch",
@@ -144,7 +128,7 @@ impl AgentService {
             match prepared {
                 Ok(extra) => secondaries.push((secondary, extra)),
                 Err(error) => {
-                    discard_launch_folders(&repo.path, &workspace, &secondaries).await?;
+                    discard_new_folders(&repo.path, &workspace, &secondaries).await?;
                     return Err(error);
                 }
             }
@@ -175,7 +159,7 @@ impl AgentService {
         let agent = match created {
             Ok(agent) => agent,
             Err(error) => {
-                discard_launch_folders(&repo.path, &workspace, &secondaries).await?;
+                discard_new_folders(&repo.path, &workspace, &secondaries).await?;
                 return Err(error);
             }
         };

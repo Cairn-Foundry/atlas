@@ -508,6 +508,21 @@ impl Store {
         Ok(())
     }
 
+    /// Settles the second folder of an agent in a project elsewhere, keeping its rank among them.
+    pub fn move_workspace(&self, agent_id: &str, workspace: &ExtraWorkspace) -> Result<()> {
+        self.db().execute(
+            "UPDATE agent_workspaces SET worktree_path = ?, branch = ?, base_branch = ? WHERE agent_id = ? AND repo_path = ?",
+            params![
+                workspace.worktree_path,
+                workspace.branch,
+                workspace.base_branch,
+                agent_id,
+                workspace.repo_path
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Records the merge requests of an agent it does not know yet; returns the new ones, in order.
     pub fn add_merge_requests(&self, agent_id: &str, urls: &[String]) -> Result<Vec<String>> {
         let stamp = self.stamp();
