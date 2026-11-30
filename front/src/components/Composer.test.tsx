@@ -25,7 +25,7 @@ function type(textarea: HTMLTextAreaElement, value: string): void {
 
 describe('Composer mentions', () => {
   it('suggests agents after @ and inserts the picked one with the keyboard', () => {
-    render(<Composer agents={agents} />);
+    render(<Composer agents={agents} sentTexts={[]} />);
     const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
     type(textarea, 'Relance @TO');
     expect(textarea.getAttribute('aria-expanded')).toBe('true');
@@ -40,7 +40,7 @@ describe('Composer mentions', () => {
   });
 
   it('closes the list on Escape and sends the mentioned agent ids', async () => {
-    render(<Composer agents={agents} />);
+    render(<Composer agents={agents} sentTexts={[]} />);
     const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
     type(textarea, '@TOY-1 et @TO');
     fireEvent.keyDown(textarea, { key: 'Escape' });
@@ -49,5 +49,144 @@ describe('Composer mentions', () => {
     await vi.waitFor(() =>
       expect(sendOrchestratorMessage).toHaveBeenCalledWith({ text: '@TOY-1 et @TO', broadcast: false, mentions: ['a1'] }),
     );
+  });
+});
+
+describe('Composer history', () => {
+  function renderComposer(sentTexts: readonly string[]) {
+    const view = render(<Composer agents={agents} sentTexts={sentTexts} />);
+    return { ...view, textarea: screen.getByRole('combobox') as HTMLTextAreaElement };
+  }
+
+  /** False when the composer took the key, true when the field keeps its native behaviour. */
+  function press(textarea: HTMLTextAreaElement, key: 'ArrowUp' | 'ArrowDown', init: KeyboardEventInit = {}): boolean {
+    return fireEvent.keyDown(textarea, { key, ...init });
+  }
+
+  it('recalls the sent messages with ArrowUp, newest first, caret at the end', () => {
+    const { textarea } = renderComposer(['one', 'two']);
+    expect(press(textarea, 'ArrowUp')).toBe(false);
+    expect(textarea.value).toBe('two');
+    textarea.setSelectionRange(0, 0);
+    press(textarea, 'ArrowUp');
+    expect(textarea.value).toBe('one');
+    expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 3]);
+    expect(press(textarea, 'ArrowUp')).toBe(true);
+    expect(textarea.value).toBe('one');
+  });
+
+  it('comes back with ArrowDown to the newer message, then to the draft', () => {
+    const { textarea } = renderComposer(['one', 'two']);
+    type(textarea, 'draft');
+    press(textarea, 'ArrowUp');
+    press(textarea, 'ArrowUp');
+    press(textarea, 'ArrowDown');
+    expect(textarea.value).toBe('two');
+    press(textarea, 'ArrowDown');
+    expect(textarea.value).toBe('draft');
+    expect(press(textarea, 'ArrowDown')).toBe(true);
+    expect(textarea.value).toBe('draft');
+  });
+
+  it('restores an empty draft', () => {
+    const { textarea } = renderComposer(['one']);
+    press(textarea, 'ArrowUp');
+    press(textarea, 'ArrowDown');
+    expect(textarea.value).toBe('');
+  });
+
+  it('leaves the arrows to the caret off the first and last lines', () => {
+    const { textarea } = renderComposer(['one']);
+    type(textarea, 'a\nb\nc');
+    textarea.setSelectionRange(2, 2);
+    expect(press(textarea, 'ArrowUp')).toBe(true);
+    expect(press(textarea, 'ArrowDown')).toBe(true);
+    expect(textarea.value).toBe('a\nb\nc');
+  });
+
+  it('changes message only from the first line going up, and from the last going down', () => {
+    const { textarea } = renderComposer(['old', 'a\nb']);
+    press(textarea, 'ArrowUp');
+    expect(press(textarea, 'ArrowUp')).toBe(true);
+    textarea.setSelectionRange(0, 0);
+    expect(press(textarea, 'ArrowDown')).toBe(true);
+    expect(press(textarea, 'ArrowUp')).toBe(false);
+    expect(textarea.value).toBe('old');
+  });
+
+  it.each([{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }, { isComposing: true }, { keyCode: 229 }])(
+    'keeps the native arrows with %o',
+    (init) => {
+      const { textarea } = renderComposer(['one']);
+      expect(press(textarea, 'ArrowUp', init)).toBe(true);
+      expect(textarea.value).toBe('');
+    },
+  );
+
+  it('keeps the native arrows over a selection', () => {
+    const { textarea } = renderComposer(['one']);
+    type(textarea, 'draft');
+    textarea.setSelectionRange(0, 5);
+    expect(press(textarea, 'ArrowUp')).toBe(true);
+    expect(textarea.value).toBe('draft');
+  });
+
+  it('only moves the highlight while the mention list is open', () => {
+    const { textarea } = renderComposer(['one']);
+    type(textarea, '@TO');
+    press(textarea, 'ArrowDown');
+    expect(screen.getAllByRole('option')[1]?.getAttribute('aria-selected')).toBe('true');
+    press(textarea, 'ArrowUp');
+    expect(screen.getAllByRole('option')[0]?.getAttribute('aria-selected')).toBe('true');
+    expect(textarea.value).toBe('@TO');
+  });
+
+  it('keeps the list closed on a recalled mention, so the arrows browse on', () => {
+    const { textarea } = renderComposer(['one', 'ping @TOY-1']);
+    press(textarea, 'ArrowUp');
+    expect(textarea.value).toBe('ping @TOY-1');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    press(textarea, 'ArrowUp');
+    expect(textarea.value).toBe('one');
+  });
+
+  it('ends browsing on an edit, whose text becomes the draft', () => {
+    const { textarea } = renderComposer(['one', 'two']);
+    press(textarea, 'ArrowUp');
+    type(textarea, 'two, edited');
+    expect(press(textarea, 'ArrowDown')).toBe(true);
+    expect(textarea.value).toBe('two, edited');
+    press(textarea, 'ArrowUp');
+    expect(textarea.value).toBe('two');
+    press(textarea, 'ArrowDown');
+    expect(textarea.value).toBe('two, edited');
+  });
+
+  it('sends an edited recall as a new message, then starts again from the newest', async () => {
+    const { textarea, rerender } = renderComposer(['one', 'two']);
+    press(textarea, 'ArrowUp');
+    press(textarea, 'ArrowUp');
+    type(textarea, 'one again');
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await vi.waitFor(() => expect(textarea.value).toBe(''));
+    expect(sendOrchestratorMessage).toHaveBeenCalledWith({ text: 'one again', broadcast: false, mentions: [] });
+    rerender(<Composer agents={agents} sentTexts={['one', 'two', 'one again']} />);
+    press(textarea, 'ArrowUp');
+    expect(textarea.value).toBe('one again');
+    press(textarea, 'ArrowUp');
+    expect(textarea.value).toBe('two');
+  });
+
+  it('starts again from the newest after a recalled message is sent as it is', async () => {
+    const { textarea, rerender } = renderComposer(['one', 'two']);
+    press(textarea, 'ArrowUp');
+    press(textarea, 'ArrowUp');
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await vi.waitFor(() => expect(textarea.value).toBe(''));
+    rerender(<Composer agents={agents} sentTexts={['one', 'two', 'one']} />);
+    press(textarea, 'ArrowUp');
+    expect(textarea.value).toBe('one');
+    press(textarea, 'ArrowUp');
+    expect(textarea.value).toBe('two');
   });
 });

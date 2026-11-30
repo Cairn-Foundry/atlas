@@ -16,6 +16,8 @@ export interface MentionCombobox {
   pick: (agent: AgentView) => void;
   /** Empties the field, once its text has been sent. */
   clear: () => void;
+  /** Puts an already written text in the field, caret at the end, without suggesting for it. */
+  recall: (text: string) => void;
   /** Moves through, picks from or closes the list; true when the key was used for that. */
   handleListKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   handleChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
@@ -41,7 +43,7 @@ export function useMentionCombobox(agents: readonly AgentView[], textareaRef: Re
   const isListOpen = suggestions.length > 0;
   const highlightedIndex = Math.min(activeIndex, Math.max(suggestions.length - 1, 0));
 
-  // A picked mention moves the caret after it, once the new text is in the field.
+  // A picked mention or a recalled text moves the caret, once the new text is in the field.
   useLayoutEffect(() => {
     if (pendingCaret.current === null || textareaRef.current === null) return;
     textareaRef.current.setSelectionRange(pendingCaret.current, pendingCaret.current);
@@ -60,6 +62,15 @@ export function useMentionCombobox(agents: readonly AgentView[], textareaRef: Re
     setActiveIndex(0);
     pendingCaret.current = next.caret;
     textareaRef.current?.focus();
+  };
+
+  const recall = (recalled: string): void => {
+    setText(recalled);
+    setCaret(recalled.length);
+    setActiveIndex(0);
+    // An open list would take the arrows that browse on.
+    setDismissedAt(activeMentionQuery(recalled, recalled.length)?.start ?? null);
+    pendingCaret.current = recalled.length;
   };
 
   const handleListKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
@@ -97,6 +108,7 @@ export function useMentionCombobox(agents: readonly AgentView[], textareaRef: Re
       setText('');
       setCaret(0);
     },
+    recall,
     handleListKeyDown,
     handleChange: (event) => {
       setText(event.target.value);

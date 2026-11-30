@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
 import { cn } from 'cn';
 import type { AgentView, ChatMessage } from '@/lib/contract';
 import { resetOrchestrator } from '@/lib/api-client';
@@ -34,6 +34,11 @@ export function OrchestratorPanel({ messages, agents, isBusy, now, onOpenAgent }
   const asideRef = useRef<HTMLElement>(null);
   /** Null while the layout's default width holds, which grows with the window. */
   const [width, setWidth] = useState<number | null>(readOrchestratorWidth);
+
+  const sentTexts = useMemo(
+    () => messages.filter((message) => message.role === 'user').map((message) => message.text),
+    [messages],
+  );
 
   // The thread is `relative` so that visually hidden text (sr-only is absolutely positioned) scrolls
   // with it: anchored to the page instead, it stretched the document below the viewport.
@@ -152,7 +157,7 @@ export function OrchestratorPanel({ messages, agents, isBusy, now, onOpenAgent }
         ))}
         {isBusy && <ThinkingIndicator />}
       </div>
-      <Composer agents={agents} />
+      <Composer agents={agents} sentTexts={sentTexts} />
     </aside>
   );
 }

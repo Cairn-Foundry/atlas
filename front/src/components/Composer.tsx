@@ -6,6 +6,8 @@ import type { AgentView } from '@/lib/contract';
 import { cn } from 'cn';
 import { refusalOf, sendOrchestratorMessage } from '@/lib/api-client';
 import { mentionedAgentIds } from '@/lib/mentions';
+import { isCaretOnFirstLine, isCaretOnLastLine } from '@/lib/caret-line';
+import { recallNext, recallPrevious, type HistoryBrowse } from '@/lib/message-history';
 import { useMentionCombobox } from '@/hooks/use-mention-combobox';
 import { useMessages } from '@/hooks/use-messages';
 import { Textarea } from '@/components/ui/textarea';
@@ -15,9 +17,11 @@ const IME_KEY_CODE = 229;
 
 interface ComposerProps {
   agents: readonly AgentView[];
+  /** The messages already sent, oldest first, that the arrows bring back. */
+  sentTexts: readonly string[];
 }
 
-export function Composer({ agents }: ComposerProps): ReactElement {
+export function Composer({ agents, sentTexts }: ComposerProps): ReactElement {
   const messages = useMessages();
   const textareaId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -26,6 +30,7 @@ export function Composer({ agents }: ComposerProps): ReactElement {
   const [isBroadcast, setIsBroadcast] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [browse, setBrowse] = useState<HistoryBrowse | null>(null);
   const canSend = text.trim() !== '' && !isSending;
 
   const send = async (): Promise<void> => {
@@ -37,6 +42,7 @@ export function Composer({ agents }: ComposerProps): ReactElement {
       await sendOrchestratorMessage({ text: message, broadcast: isBroadcast, mentions: mentionedAgentIds(message, agents) });
       // What was typed while the message was leaving stays in the field.
       if (textareaRef.current?.value.trim() === message) combobox.clear();
+      setBrowse(null);
       setIsBroadcast(false);
     } catch (cause) {
       const refusal = refusalOf(cause);
@@ -51,11 +57,30 @@ export function Composer({ agents }: ComposerProps): ReactElement {
     void send();
   };
 
+  /** Shell-like history on the arrows; true when the key was used for that. */
+  const handleHistoryKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return false;
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
+    const textarea = event.currentTarget;
+    if (textarea.selectionStart !== textarea.selectionEnd) return false;
+    const isUp = event.key === 'ArrowUp';
+    if (!(isUp ? isCaretOnFirstLine(textarea) : isCaretOnLastLine(textarea))) return false;
+    // An edit, a picked mention or a cleared field all end browsing: the text is no longer the recalled one.
+    const activeBrowse = browse?.recalled === text ? browse : null;
+    const result = isUp ? recallPrevious(sentTexts, activeBrowse, text) : recallNext(sentTexts, activeBrowse);
+    if (result === null) return false;
+    event.preventDefault();
+    combobox.recall(result.text);
+    setBrowse(result.browse);
+    return true;
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     // A key that serves an input method (it commits a composition) is not ours: WebKit reports the
     // committing Enter as not composing, and only its key code 229 tells.
     if (event.nativeEvent.isComposing || event.keyCode === IME_KEY_CODE) return;
     if (combobox.handleListKeyDown(event)) return;
+    if (handleHistoryKeyDown(event)) return;
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       void send();
