@@ -3,7 +3,15 @@
 
 import { describe, expect, it } from 'vitest';
 import { makeAgent } from '@/test/fixtures';
-import { activeMentionQuery, insertMention, mentionCandidates, mentionedAgentIds, splitMentions } from './mentions';
+import {
+  activeMentionQuery,
+  insertMention,
+  mentionCandidates,
+  mentionProjectCandidates,
+  mentionedAgentIds,
+  mentionedProjectNames,
+  splitMentions,
+} from './mentions';
 
 const toy1 = makeAgent({ id: 'a1', ticketRef: 'TOY-1', title: 'Ajouter une ligne au README' });
 const toy12 = makeAgent({ id: 'a12', ticketRef: 'TOY-12', title: 'Export CSV' });
@@ -67,5 +75,43 @@ describe('splitMentions', () => {
   it('leaves unknown mentions and plain text alone', () => {
     expect(splitMentions('@INCONNU-3 et rien', agents)).toEqual([{ type: 'text', value: '@INCONNU-3 et rien' }]);
     expect(splitMentions('', agents)).toEqual([]);
+  });
+});
+
+const project = (name: string) => ({ name, path: `/repos/${name}` });
+const projects = ['web-api', 'api', 'api.v2', 'my_lib', 'toy-1', 'tools_'].map(project);
+
+describe('mentionProjectCandidates', () => {
+  it('matches the name, case-insensitive, prefixes first, within the limit', () => {
+    expect(mentionProjectCandidates(projects, 'API').map((found) => found.name)).toEqual(['api', 'api.v2', 'web-api']);
+    expect(mentionProjectCandidates(projects, 'repos')).toEqual([]);
+    expect(mentionProjectCandidates([...projects, project('zed')], '')).toHaveLength(6);
+  });
+});
+
+describe('project mentions', () => {
+  const names = (text: string): string[] => mentionedProjectNames(text, agents, projects);
+
+  it('reads a dotted, dashed or underscored name whole', () => {
+    expect(names('Voir @api.v2')).toEqual(['api.v2']);
+    expect(names('@api.v3 et @web-api-bis, @my_lib2')).toEqual([]);
+    expect(names('@Web-API puis @my_lib puis @tools_')).toEqual(['web-api', 'my_lib', 'tools_']);
+  });
+
+  it('leaves trailing punctuation as text', () => {
+    expect(splitMentions('Dans @api. Puis (@api.v2) @my_lib_', agents, projects).map((segment) => segment.value)).toEqual([
+      'Dans ',
+      '@api',
+      '. Puis (@api.v2) ',
+      '@my_lib',
+      '_',
+    ]);
+    expect(names('@api.v2... et @api, @my_lib!')).toEqual(['api', 'api.v2', 'my_lib']);
+  });
+
+  it('gives the agent the name a ticket ref and a project share', () => {
+    expect(splitMentions('@toy-1', agents, projects)).toEqual([{ type: 'mention', agent: toy1, value: '@toy-1' }]);
+    expect(mentionedAgentIds('@toy-1', agents)).toEqual(['a1']);
+    expect(names('@toy-1')).toEqual([]);
   });
 });

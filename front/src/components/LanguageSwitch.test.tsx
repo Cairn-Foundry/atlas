@@ -11,17 +11,17 @@ afterEach(cleanup);
 describe('a language change', () => {
   it('rewrites the texts in place, without remounting the tree', () => {
     showLanguage('en');
-    render(<OrchestratorPanel messages={[]} agents={[]} isBusy={false} now={0} onOpenAgent={() => {}} />);
+    render(<OrchestratorPanel messages={[]} agents={[]} projects={[]} isBusy={false} now={0} onOpenAgent={() => {}} />);
     const panel = screen.getByRole('complementary', { name: 'Orchestrator' });
     const textarea = screen.getByRole('combobox');
-    expect(textarea.getAttribute('placeholder')).toBe('Write to the orchestrator, @ for an agent');
+    expect(textarea.getAttribute('placeholder')).toBe('Write to the orchestrator, @ for an agent or a project');
     expect(screen.getByText(/New conversation\. Give a ticket/)).toBeTruthy();
 
     act(() => showLanguage('fr'));
 
     expect(screen.getByRole('complementary', { name: 'Orchestrateur' })).toBe(panel);
     expect(screen.getByRole('combobox')).toBe(textarea);
-    expect(textarea.getAttribute('placeholder')).toBe("Écrire à l'orchestrateur, @ pour un agent");
+    expect(textarea.getAttribute('placeholder')).toBe("Écrire à l'orchestrateur, @ pour un agent ou un projet");
     expect(screen.getByText(/Nouvelle conversation\. Donnez un ticket/)).toBeTruthy();
   });
 });

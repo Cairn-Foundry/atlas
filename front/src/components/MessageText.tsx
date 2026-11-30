@@ -16,7 +16,7 @@ interface MessageTextProps {
 export function MessageText({ text, agents, onOpenAgent }: MessageTextProps): ReactNode {
   const messages = useMessages();
   return splitMentions(text, agents).map((segment, index) =>
-    segment.type === 'text' ? (
+    segment.type !== 'mention' ? (
       segment.value
     ) : (
       <button

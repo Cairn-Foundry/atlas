@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
 import { cn } from 'cn';
-import type { AgentView, ChatMessage } from '@/lib/contract';
+import type { AgentView, ChatMessage, ProjectSummary } from '@/lib/contract';
 import { resetOrchestrator } from '@/lib/api-client';
 import {
   MAX_ORCHESTRATOR_WIDTH,
@@ -22,12 +22,13 @@ import { ThinkingIndicator } from './ThinkingIndicator';
 interface OrchestratorPanelProps {
   messages: readonly ChatMessage[];
   agents: readonly AgentView[];
+  projects: readonly ProjectSummary[];
   isBusy: boolean;
   now: number;
   onOpenAgent: (agentId: string) => void;
 }
 
-export function OrchestratorPanel({ messages, agents, isBusy, now, onOpenAgent }: OrchestratorPanelProps): ReactElement {
+export function OrchestratorPanel({ messages, agents, projects, isBusy, now, onOpenAgent }: OrchestratorPanelProps): ReactElement {
   const text = useMessages();
   const threadRef = useRef<HTMLDivElement>(null);
   const [resetError, setResetError] = useState<string | null>(null);
@@ -157,7 +158,7 @@ export function OrchestratorPanel({ messages, agents, isBusy, now, onOpenAgent }
         ))}
         {isBusy && <ThinkingIndicator />}
       </div>
-      <Composer agents={agents} sentTexts={sentTexts} />
+      <Composer agents={agents} projects={projects} sentTexts={sentTexts} />
     </aside>
   );
 }

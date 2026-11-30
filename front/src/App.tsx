@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useEffect, useState, type ReactElement } from 'react';
-import type { BrickSummary } from '@/lib/contract';
+import type { BrickSummary, ProjectSummary } from '@/lib/contract';
 import { BOARD_HASH, agentHash } from '@/lib/route';
 import { startUpdateChecks } from '@/lib/update';
 import type { FilterKey } from '@/lib/filters';
@@ -19,6 +19,7 @@ import { SessionView } from '@/components/SessionView';
 
 const OFFLINE_NOTICE_DELAY_MS = 1500;
 const NO_BRICKS: readonly BrickSummary[] = [];
+const NO_PROJECTS: readonly ProjectSummary[] = [];
 
 export function App(): ReactElement {
   const { snapshot, isConnected, isOrchestratorBusy } = useAtlasStream();
@@ -59,7 +60,7 @@ export function App(): ReactElement {
           <SessionView key={openedAgent.id} agent={openedAgent} agents={agents} now={now} onBack={backToBoard} onOpenAgent={openAgent} />
         )}
       </div>
-      <OrchestratorPanel messages={snapshot?.messages ?? []} agents={agents} isBusy={isOrchestratorBusy} now={now} onOpenAgent={openAgent} />
+      <OrchestratorPanel messages={snapshot?.messages ?? []} agents={agents} projects={snapshot?.projects ?? NO_PROJECTS} isBusy={isOrchestratorBusy} now={now} onOpenAgent={openAgent} />
     </div>
     </BricksContext>
   );

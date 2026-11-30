@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { makeAgent } from '@/test/fixtures';
 import { Composer } from './Composer';
 
@@ -21,11 +21,13 @@ afterEach(() => {
 
 function type(textarea: HTMLTextAreaElement, value: string): void {
   fireEvent.change(textarea, { target: { value, selectionStart: value.length, selectionEnd: value.length } });
+  // The key released after typing: without it React reports the selection late, on the next key.
+  fireEvent.keyUp(textarea);
 }
 
 describe('Composer mentions', () => {
   it('suggests agents after @ and inserts the picked one with the keyboard', () => {
-    render(<Composer agents={agents} sentTexts={[]} />);
+    render(<Composer agents={agents} projects={[]} sentTexts={[]} />);
     const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
     type(textarea, 'Relance @TO');
     expect(textarea.getAttribute('aria-expanded')).toBe('true');
@@ -40,7 +42,7 @@ describe('Composer mentions', () => {
   });
 
   it('closes the list on Escape and sends the mentioned agent ids', async () => {
-    render(<Composer agents={agents} sentTexts={[]} />);
+    render(<Composer agents={agents} projects={[]} sentTexts={[]} />);
     const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
     type(textarea, '@TOY-1 et @TO');
     fireEvent.keyDown(textarea, { key: 'Escape' });
@@ -54,7 +56,7 @@ describe('Composer mentions', () => {
 
 describe('Composer history', () => {
   function renderComposer(sentTexts: readonly string[]) {
-    const view = render(<Composer agents={agents} sentTexts={sentTexts} />);
+    const view = render(<Composer agents={agents} projects={[]} sentTexts={sentTexts} />);
     return { ...view, textarea: screen.getByRole('combobox') as HTMLTextAreaElement };
   }
 
@@ -185,8 +187,8 @@ describe('Composer history', () => {
     type(textarea, 'one again');
     fireEvent.keyDown(textarea, { key: 'Enter' });
     await vi.waitFor(() => expect(textarea.value).toBe(''));
-    expect(sendOrchestratorMessage).toHaveBeenCalledWith({ text: 'one again', broadcast: false, mentions: [] });
-    rerender(<Composer agents={agents} sentTexts={['one', 'two', 'one again']} />);
+    expect(sendOrchestratorMessage).toHaveBeenCalledWith({ text: 'one again', broadcast: false, mentions: [], projects: [] });
+    rerender(<Composer agents={agents} projects={[]} sentTexts={['one', 'two', 'one again']} />);
     press(textarea, 'ArrowUp');
     expect(textarea.value).toBe('one again');
     press(textarea, 'ArrowUp');
@@ -199,10 +201,97 @@ describe('Composer history', () => {
     press(textarea, 'ArrowUp');
     fireEvent.keyDown(textarea, { key: 'Enter' });
     await vi.waitFor(() => expect(textarea.value).toBe(''));
-    rerender(<Composer agents={agents} sentTexts={['one', 'two', 'one']} />);
+    rerender(<Composer agents={agents} projects={[]} sentTexts={['one', 'two', 'one']} />);
     press(textarea, 'ArrowUp');
     expect(textarea.value).toBe('one');
     press(textarea, 'ArrowUp');
     expect(textarea.value).toBe('two');
+  });
+});
+
+describe('Composer project mentions', () => {
+  const projects = [
+    { name: 'toy-shop', path: '/repos/toy-shop' },
+    { name: 'api.v2', path: '/repos/api.v2' },
+    { name: 'my-toy', path: '/repos/my-toy' },
+  ];
+  const labelledGroups = (): [string | null | undefined, (string | null)[]][] =>
+    screen.getAllByRole('group').map((group) => [
+      document.getElementById(group.getAttribute('aria-labelledby') ?? '')?.textContent,
+      within(group)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ]);
+  const selected = (): string | null | undefined => screen.getByRole('option', { selected: true }).textContent;
+
+  it('lists agents and projects in two labelled groups filtered by the typed text, prefixes first', () => {
+    render(<Composer agents={agents} projects={projects} sentTexts={[]} />);
+    const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
+    type(textarea, '@ToY');
+    expect(screen.getByRole('listbox', { name: 'Agents et projets à mentionner' })).toBeTruthy();
+    expect(labelledGroups()).toEqual([
+      ['Agents', ['TOY-1Ajouter une ligne', 'TOY-2Ajouter NOTES.md']],
+      ['Projets', ['toy-shop/repos/toy-shop', 'my-toy/repos/my-toy']],
+    ]);
+    type(textarea, '@api');
+    expect(labelledGroups()).toEqual([['Projets', ['api.v2/repos/api.v2']]]);
+  });
+
+  it('opens on projects alone, without an agent', () => {
+    render(<Composer agents={[]} projects={projects} sentTexts={[]} />);
+    type(screen.getByRole('combobox') as HTMLTextAreaElement, '@');
+    expect(screen.getAllByRole('group')).toHaveLength(1);
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+  });
+
+  it('moves through both groups with the arrows, wrapping, and keeps the highlighted option in sight', () => {
+    const scrolled: (string | null)[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.textContent);
+    };
+    render(<Composer agents={agents} projects={projects} sentTexts={[]} />);
+    const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
+    type(textarea, '@toy');
+    fireEvent.keyDown(textarea, { key: 'ArrowUp' });
+    expect(selected()).toBe('my-toy/repos/my-toy');
+    expect(textarea.getAttribute('aria-activedescendant')).toBe(screen.getByRole('option', { selected: true }).id);
+    expect(scrolled.at(-1)).toBe('my-toy/repos/my-toy');
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' });
+    expect(selected()).toBe('TOY-1Ajouter une ligne');
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' });
+    fireEvent.keyDown(textarea, { key: 'ArrowDown' });
+    fireEvent.keyDown(textarea, { key: 'Tab' });
+    expect(textarea.value).toBe('@toy-shop ');
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  });
+
+  it('inserts a clicked or entered project and sends its name with the message', async () => {
+    render(<Composer agents={agents} projects={projects} sentTexts={[]} />);
+    const textarea = screen.getByRole('combobox') as HTMLTextAreaElement;
+    type(textarea, '@api');
+    fireEvent.click(screen.getByRole('option', { name: /api\.v2/ }));
+    expect(textarea.value).toBe('@api.v2 ');
+    type(textarea, '@api.v2 et @my');
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    expect(textarea.value).toBe('@api.v2 et @my-toy ');
+    fireEvent.keyDown(textarea, { key: 'Enter' });
+    await vi.waitFor(() =>
+      expect(sendOrchestratorMessage).toHaveBeenCalledWith({
+        text: '@api.v2 et @my-toy',
+        broadcast: false,
+        mentions: [],
+        projects: ['api.v2', 'my-toy'],
+      }),
+    );
+  });
+
+  it('follows the projects it is given while the list is open', () => {
+    const { rerender } = render(<Composer agents={[]} projects={[]} sentTexts={[]} />);
+    type(screen.getByRole('combobox') as HTMLTextAreaElement, '@');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    rerender(<Composer agents={[]} projects={projects} sentTexts={[]} />);
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+    rerender(<Composer agents={[]} projects={[]} sentTexts={[]} />);
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 });
