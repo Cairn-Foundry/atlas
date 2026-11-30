@@ -8,7 +8,7 @@
  *   node --test .github/scripts/release.test.mjs
  */
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
@@ -278,31 +278,78 @@ test('only a signed beta release touches the beta feed', () => {
   assert.match(step('Publish the update feed of the beta')[1], /&& steps\.manifest\.outputs\.manifest != ''$/);
 });
 
-/** Runs the feed step against a `gh` that records its calls, with or without an existing feed. */
-function publishFeed(hasFeed) {
+/**
+ * Runs the feed step to publish `version` against a `gh` that records its calls. The feed release
+ * may be missing, hold no manifest yet, or name the beta `published`.
+ */
+function publishFeed({ hasFeed = true, published, version = '1.2.0-beta.2', canDownload = true } = {}) {
   const bin = mkdtempSync(join(scratch, 'bin-'));
   const log = join(bin, 'calls');
   writeFileSync(log, '');
+  const feed = join(bin, 'published.json');
+  if (published) writeFileSync(feed, JSON.stringify({ version: published }));
+  const manifest = join(bin, 'latest-beta.json');
+  writeFileSync(manifest, JSON.stringify({ version }));
   const gh = join(bin, 'gh');
-  writeFileSync(gh, `#!/bin/sh\necho "$@" >> "${log}"\n[ "$2" = view ] && exit ${hasFeed ? 0 : 1}\nexit 0\n`);
+  writeFileSync(
+    gh,
+    `#!/bin/sh
+echo "$@" >> "${log}"
+case "$2 $4" in
+  "view --json") ${published ? 'echo latest-beta.json' : ':'} ;;
+  "view ") exit ${hasFeed ? 0 : 1} ;;
+  download*) ${canDownload ? `cp "${feed}" "$7/latest-beta.json"` : 'exit 1'} ;;
+esac
+`,
+  );
   chmodSync(gh, 0o755);
-  const path = `${bin}${delimiter}${process.env.PATH}`;
-  execFileSync('bash', ['-c', script('Publish the update feed of the beta')], {
-    env: { PATH: path, MANIFEST: 'artifacts/latest-beta.json' },
+  const { status, stderr } = spawnSync('bash', ['-c', script('Publish the update feed of the beta')], {
+    env: { PATH: `${bin}${delimiter}${process.env.PATH}`, MANIFEST: manifest },
+    encoding: 'utf8',
   });
-  return readFileSync(log, 'utf8').trim().split('\n');
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  const isUploaded = calls.includes(`release upload beta-feed ${manifest} --clobber`);
+  return { status, stderr, calls, isUploaded };
 }
 
 test('the first beta creates the feed as a prerelease whose tag starts no build', () => {
-  const [view, create, upload] = publishFeed(false);
-  assert.equal(view, 'release view beta-feed');
-  assert.match(create, /^release create beta-feed --prerelease --latest=false /);
-  assert.equal(upload, 'release upload beta-feed artifacts/latest-beta.json --clobber');
+  const { status, stderr, calls, isUploaded } = publishFeed({ hasFeed: false });
+  assert.equal(status, 0, stderr);
+  assert.equal(calls[0], 'release view beta-feed');
+  assert.match(calls[1], /^release create beta-feed --prerelease --latest=false /);
+  assert.ok(isUploaded);
 });
 
-test('a later beta only overwrites the manifest of the feed', () => {
-  assert.deepEqual(publishFeed(true), [
-    'release view beta-feed',
-    'release upload beta-feed artifacts/latest-beta.json --clobber',
-  ]);
+test('a later beta overwrites the manifest of the feed without creating it again', () => {
+  for (const [published, version] of [
+    ['1.2.0-beta.1', '1.2.0-beta.2'],
+    ['1.2.0-beta.9', '1.2.0-beta.10'],
+    ['1.2.9-beta.5', '1.10.0-beta.1'],
+    // Run again: the rebuilt bundles carry new signatures.
+    ['1.2.0-beta.2', '1.2.0-beta.2'],
+  ]) {
+    const { status, stderr, calls, isUploaded } = publishFeed({ published, version });
+    assert.equal(status, 0, stderr);
+    assert.ok(!calls.some((call) => call.startsWith('release create')));
+    assert.ok(isUploaded, `${published} then ${version}`);
+  }
+});
+
+test('a beta older than the one the feed names leaves the feed as it is', () => {
+  for (const [published, version] of [
+    ['1.2.0-beta.2', '1.2.0-beta.1'],
+    ['1.2.0-beta.10', '1.2.0-beta.9'],
+    ['1.3.0-beta.1', '1.2.0-beta.7'],
+    ['2.0.0-beta.1', '1.9.9-beta.3'],
+  ]) {
+    const { status, stderr, isUploaded } = publishFeed({ published, version });
+    assert.equal(status, 0, stderr);
+    assert.ok(!isUploaded, `${published} then ${version}`);
+  }
+});
+
+test('a feed that cannot be read is not overwritten', () => {
+  const { status, isUploaded } = publishFeed({ published: '1.2.0-beta.1', canDownload: false });
+  assert.notEqual(status, 0);
+  assert.ok(!isUploaded);
 });

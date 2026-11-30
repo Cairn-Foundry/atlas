@@ -98,8 +98,8 @@ the sources: when the repository holds the secret `TAURI_SIGNING_PRIVATE_KEY` (a
 the endpoint (`latest.json` of the latest release of this repository) and the public key into the
 configuration through `--config`, signs the bundles and publishes the manifest. The beta reads
 `latest-beta.json` instead, from the prerelease of tag `beta-feed`: each beta release overwrites it
-there, and the release job creates that prerelease the first time. A stable release never touches
-it, and a beta release uploads no `latest.json`. Without the key and the variable, as
+there, unless it already names a newer beta, and the release job creates that prerelease the first
+time. A stable release never touches it, and a beta release uploads no `latest.json`. Without the key and the variable, as
 in a fork, the build of either channel looks for no update. The manifest carries no notes: the application links to
 the page of the release.
 

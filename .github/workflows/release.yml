@@ -333,6 +333,8 @@ jobs:
 
       # The installed betas all read one address, so the manifest lives on a release that stays put:
       # its tag does not match v*, so it starts no build. Last, once the bundles it names are online.
+      # Two betas build side by side and an old one may be run again: the feed never goes back. The
+      # same version is uploaded again, since its rebuilt bundles carry new signatures.
       - name: Publish the update feed of the beta
         if: needs.verify.outputs.channel == 'beta' && steps.manifest.outputs.manifest != ''
         env:
@@ -343,4 +345,20 @@ jobs:
           gh release view beta-feed >/dev/null 2>&1 ||
             gh release create beta-feed --prerelease --latest=false --title 'Atlas (Beta) update feed' \
               --notes 'Read by Atlas (Beta) to find its updates: not a release to download.'
+          # A feed that is listed but cannot be read stops here: it may be the newer one.
+          ASSETS=$(gh release view beta-feed --json assets --jq '.assets[].name')
+          if grep -qx latest-beta.json <<< "$ASSETS"; then
+            PUBLISHED=$(mktemp -d)
+            gh release download beta-feed --pattern latest-beta.json --dir "$PUBLISHED"
+            IS_OLDER=$(node -e 'const [published, next] = process.argv.slice(1).map((path) =>
+              JSON.parse(require("node:fs").readFileSync(path, "utf8")).version
+                .match(/^(\d+)\.(\d+)\.(\d+)-beta\.(\d+)$/).slice(1).map(Number));
+              const index = next.findIndex((part, i) => part !== published[i]);
+              console.log(index !== -1 && next[index] < published[index]);' \
+              "$PUBLISHED/latest-beta.json" "$MANIFEST")
+            if [ "$IS_OLDER" = "true" ]; then
+              echo "The feed already names a newer beta: left as it is."
+              exit 0
+            fi
+          fi
           gh release upload beta-feed "$MANIFEST" --clobber
