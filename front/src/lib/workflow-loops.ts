@@ -20,13 +20,21 @@ export interface LoopItem {
 export type RowItem = { kind: 'step'; step: AgentStepView } | LoopItem;
 
 /**
+ * A watch always runs again on what it finds. A review does only with a fix or another pass right
+ * after it: alone, it merely reports its findings (`ReportOnly` of the daemon, workflow.rs).
+ */
+function canRunAgain(brick: BrickSummary, next: AgentStepView | undefined): boolean {
+  return brick.isWatch || (next !== undefined && (next.brickId === brick.id || brick.fixedBy.includes(next.brickId)));
+}
+
+/**
  * The steps of a workflow with each run of passes and fixes gathered in one loop. A step whose
  * brick left the catalogue, or no longer says what fixes it, stays an ordinary step.
  */
 export function groupWorkflowLoops(steps: readonly AgentStepView[], bricks: readonly BrickSummary[]): RowItem[] {
   const items: RowItem[] = [];
   let open: LoopItem | null = null;
-  for (const step of steps) {
+  for (const [index, step] of steps.entries()) {
     if (open !== null && step.brickId === open.brick.id) {
       // A planned recheck the daemon replaced carries the number of the pass that took its place:
       // it is no pass of its own, and a fix planned after it belongs to that one.
@@ -41,7 +49,7 @@ export function groupWorkflowLoops(steps: readonly AgentStepView[], bricks: read
       continue;
     }
     const brick = bricks.find((candidate) => candidate.id === step.brickId);
-    if (brick !== undefined && brick.maxPasses !== null && brick.fixedBy.length > 0) {
+    if (brick !== undefined && brick.maxPasses !== null && brick.fixedBy.length > 0 && canRunAgain(brick, steps[index + 1])) {
       open = { kind: 'loop', brick, iterations: [{ pass: step, fixes: [] }] };
       items.push(open);
     } else {

@@ -28,7 +28,12 @@ describe('groupWorkflowLoops', () => {
     const items = groupWorkflowLoops(makeSteps('review', 'correction', 'ship', 'mr-watch', 'address-threads'), bricks);
     expect(shape(items)).toEqual([[['s0', 's1']], 's2', [['s3', 's4']]]);
     // Back to back, the second loop opens as the first one closes.
-    expect(shape(groupWorkflowLoops(makeSteps('review', 'mr-watch'), bricks))).toEqual([[['s0']], [['s1']]]);
+    expect(shape(groupWorkflowLoops(makeSteps('review', 'correction', 'mr-watch'), bricks))).toEqual([[['s0', 's1']], [['s2']]]);
+  });
+
+  it('leaves a review that only reports an ordinary step, and loops a watch from its first pass', () => {
+    expect(shape(groupWorkflowLoops(makeSteps('review'), bricks))).toEqual(['s0']);
+    expect(shape(groupWorkflowLoops(makeSteps('review', 'ship', 'mr-watch'), bricks))).toEqual(['s0', 's1', [['s2']]]);
   });
 
   it('keeps a removed correction in its iteration, and a fix planned before the second pass', () => {
@@ -66,8 +71,8 @@ describe('loop', () => {
   it('is in progress while the agent is on a fix, and a removed pass is not done work', () => {
     const { iterations } = loopOf('review', { brickId: 'correction', state: 'current' }, { brickId: 'review', state: 'upcoming' });
     expect(iterations.map(iterationState)).toEqual(['current', 'upcoming']);
-    expect(iterationState(loopOf({ brickId: 'review', state: 'external' }).iterations[0])).toBe('done');
-    expect(iterationState(loopOf({ brickId: 'review', state: 'skipped' }).iterations[0])).toBe('skipped');
+    expect(iterationState(loopOf({ brickId: 'mr-watch', state: 'external' }).iterations[0])).toBe('done');
+    expect(iterationState(loopOf({ brickId: 'mr-watch', state: 'skipped' }).iterations[0])).toBe('skipped');
   });
 
   it('stands at the iteration in progress, else at the last that ran', () => {
@@ -83,7 +88,7 @@ describe('passReason', () => {
     loopOf({ brickId: 'mr-watch', findings, delivered: feedback === null ? [] : [{ name: 'feedback', text: feedback }] }).iterations[0];
 
   it('counts the findings of the review before', () => {
-    expect(passReason(loopOf({ brickId: 'review', findings: 4 }).iterations[0], REVIEW_BRICK)).toEqual({ kind: 'findings', count: 4 });
+    expect(passReason(loopOf({ brickId: 'review', findings: 4 }, 'correction').iterations[0], REVIEW_BRICK)).toEqual({ kind: 'findings', count: 4 });
   });
 
   it.each([

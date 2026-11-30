@@ -45,7 +45,7 @@ describe('BoardRow', () => {
     });
 
     it('draws each loop of a workflow apart, the first ship between them', () => {
-      renderWithBricks(makeSteps('review', 'ship', 'mr-watch', 'address-threads', 'ship'));
+      renderWithBricks(makeSteps('review', 'correction', 'ship', 'mr-watch', 'address-threads', 'ship'));
       const [review, watch] = screen.getAllByRole('group');
       expect(screen.getAllByRole('group')).toHaveLength(2);
       const [firstShip, secondShip] = screen.getAllByRole('button', { name: /^ship,/ }) as [HTMLElement, HTMLElement];

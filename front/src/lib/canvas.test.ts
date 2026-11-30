@@ -81,11 +81,11 @@ describe('layoutBoard', () => {
   describe('with workflow loops', () => {
     const bricks = [REVIEW_BRICK, MR_BRICK];
     const reviewed = makeSteps('plan', 'review', 'correction', 'review', 'correction', { brickId: 'review', state: 'current' });
-    const watched = makeSteps('review', 'ship', 'mr-watch', 'address-threads', 'ship', 'mr-watch');
+    const watched = makeSteps('review', 'correction', 'ship', 'mr-watch', 'address-threads', 'ship', 'mr-watch');
 
     it('counts a loop as the columns of one iteration, however many passes it ran', () => {
       expect(rowSize(makeAgent({ steps: reviewed }), bricks).columnCount).toBe(1 + 2);
-      // A review loop of one pass, the ship, the loop on the merge requests and the closing card.
+      // A review loop of one pass and its correction, the ship, the loop on the merge requests and the closing card.
       expect(rowSize(makeAgent({ steps: watched }), bricks).columnCount).toBe(2 + 1 + 3 + 1);
     });
 
