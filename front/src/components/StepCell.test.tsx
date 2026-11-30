@@ -150,6 +150,18 @@ describe('StepCell', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
 
+    it('stays open while the canvas is panned: a press that ends without a click', async () => {
+      openRecap();
+      const pane = makeCanvasPane();
+      await act(() => new Promise((resolve) => setTimeout(resolve)));
+      fireEvent.pointerDown(pane, { button: 0, pointerType: 'mouse' });
+      fireEvent.mouseDown(pane);
+      fireEvent.pointerUp(pane, { button: 0, pointerType: 'mouse' });
+      fireEvent.mouseUp(pane);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+      pane.remove();
+    });
+
     it('stays open on a click inside it', async () => {
       openRecap();
       await clickLikeAMouse(within(screen.getByRole('dialog')).getByText('Modèle'));
