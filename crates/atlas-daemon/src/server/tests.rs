@@ -214,6 +214,12 @@ mod rest_api {
         );
         let watch = bricks.iter().find(|brick| brick["id"] == "mr-watch").expect("mr-watch");
         assert_eq!(watch["isWatch"], true);
+        // What the board gathers into one loop: a brick and the bricks that fix its passes.
+        let ship = bricks.iter().find(|brick| brick["id"] == "ship").expect("ship");
+        assert_eq!(
+            (&review["fixedBy"], &watch["fixedBy"], &ship["fixedBy"]),
+            (&json!(["correction"]), &json!(["address-threads", "ship"]), &json!([]))
+        );
         let agent = &body["agents"][0];
         assert_eq!(
             (&agent["ticketRef"], &agent["title"], &agent["status"]),

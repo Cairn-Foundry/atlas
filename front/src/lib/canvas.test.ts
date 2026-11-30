@@ -102,6 +102,13 @@ describe('layoutBoard', () => {
       expect(layout.bounds.height).toBe(2 * tall + ROW_HEIGHT + 2 * ROW_GAP);
     });
 
+    it('keeps the frame of a folded feature as wide as its loops need', () => {
+      const groups = [{ feature: pay, agents: [makeAgent({ id: 'a', steps: watched })] }];
+      const folded = layoutBoard(groups, new Set(['pay']), bricks);
+      expect(folded.frames[0]?.width).toBe(layoutBoard(groups, none, bricks).frames[0]?.width);
+      expect(folded.frames[0]?.height).toBe(FRAME_HEADER_HEIGHT);
+    });
+
     it('sums the heights of its rows in the frame of a feature', () => {
       const agents = [makeAgent({ id: 'a', steps: reviewed }), makeAgent({ id: 'b' })];
       const layout = layoutBoard([{ feature: pay, agents }, { feature: null, agents: [makeAgent({ id: 'c' })] }], none, bricks);

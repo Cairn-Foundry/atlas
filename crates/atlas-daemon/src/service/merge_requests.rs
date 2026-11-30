@@ -380,6 +380,7 @@ fn feedback(open: &[&MergeRequestRecord]) -> (String, u32) {
 mod tests {
     use super::*;
     use crate::contract::{MergeRequestState, PipelineState};
+    use crate::forge::ForgeThread;
 
     fn record(
         state: Option<MergeRequestState>,
@@ -421,5 +422,28 @@ mod tests {
             true,
             now
         ));
+    }
+
+    #[test]
+    fn heads_the_feedback_with_the_lines_the_board_reads_the_reason_of_a_pass_from() {
+        let mut merge_request = record(None, Some(PipelineState::Failed), None);
+        merge_request.threads = vec![ForgeThread {
+            id: "a".to_owned(),
+            url: "https://github.com/cairn/shop/pull/1#a".to_owned(),
+            author: "reviewer".to_owned(),
+            excerpt: "Rename it".to_owned(),
+            path: None,
+            line: None,
+            last_note_id: "1".to_owned(),
+            last_note_at: "2026-01-01T10:00:00.000Z".to_owned(),
+        }];
+        // front/src/lib/workflow-loops.ts looks for these two headings: change them there too.
+        let (text, _) = feedback(&[&merge_request]);
+        assert!(text.lines().any(|line| line.starts_with("Pipeline failed.")));
+        assert!(text.lines().any(|line| line == "Threads waiting for an answer:"));
+
+        let quiet = record(None, Some(PipelineState::Success), None);
+        let (text, _) = feedback(&[&quiet]);
+        assert!(!text.contains("Pipeline failed.") && !text.contains("Threads waiting for an answer:"));
     }
 }

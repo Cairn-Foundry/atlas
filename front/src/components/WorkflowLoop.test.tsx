@@ -99,6 +99,20 @@ describe('WorkflowLoop', () => {
     expect(pip(/^passe 3, en cours$/).getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('keeps the iteration chosen while the loop stays where it is', () => {
+    const view = renderLoop(secondPass());
+    fireEvent.click(pip(/^passe 1/));
+    view.rerender(loopElement(secondPass(), REVIEW_BRICK, { updatedAt: '2026-11-22T20:05:00.000Z' }));
+    expect(pip(/^passe 1/).getAttribute('aria-pressed')).toBe('true');
+    expect(card()).toBeNull();
+  });
+
+  it('offers no further pass once the budget is spent or exceeded', () => {
+    renderLoop(makeSteps('review', { brickId: 'review', pass: 2 }, { brickId: 'review', pass: 3 }, { brickId: 'review', pass: 4, state: 'current' }));
+    expect(screen.getByText('passe 4 / 3')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /pas encore planifiée/ })).toBeNull();
+  });
+
   describe('step recaps', () => {
     const steps = () =>
       makeSteps(
@@ -133,6 +147,18 @@ describe('WorkflowLoop', () => {
     it('says nothing of the first pass', () => {
       renderLoop(secondPass());
       fireEvent.click(pip(/^passe 1/));
+      expect(reasonButton()).toBeNull();
+    });
+
+    it.each([
+      ['reported no finding', { findings: 0 }, {}],
+      ['reported nothing', { findings: null }, {}],
+      ['was done outside Atlas, with no recap to open', { findings: 3, state: 'external' as const }, {}],
+      ['is still to run', { findings: null, state: 'upcoming' as const }, { state: 'upcoming' as const }],
+      ['ran for a pass since removed', { findings: 3 }, { state: 'skipped' as const }],
+    ])('gives no reason when the pass before %s', (_case, before, after) => {
+      renderLoop(makeSteps({ brickId: 'review', ...before }, { brickId: 'review', pass: 2, ...after }));
+      fireEvent.click(pip(/^passe 2/));
       expect(reasonButton()).toBeNull();
     });
 
