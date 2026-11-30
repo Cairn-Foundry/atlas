@@ -97,9 +97,11 @@ the sources: when the repository holds the secret `TAURI_SIGNING_PRIVATE_KEY` (a
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) and the variable `ATLAS_UPDATE_PUBKEY`, the release job merges
 the endpoint (`latest.json` of the latest release of this repository) and the public key into the
 configuration through `--config`, signs the bundles and publishes the manifest. The beta reads
-`latest-beta.json` instead, from the prerelease of tag `beta-feed`: each beta release overwrites it
-there, unless it already names a newer beta, and the release job creates that prerelease the first
-time. A stable release never touches it, and a beta release uploads no `latest.json`. Without the key and the variable, as
+`latest-beta.json` instead, from the branch `beta-feed` (through `raw.githubusercontent.com`):
+releases are immutable, so each beta release commits its manifest there, unless the branch already
+names a newer beta, and creates the branch the first time. A stable release never touches it, and a
+beta release uploads no `latest.json`. Releases are drafted, filled, then published, since an
+immutable release takes no asset once it is out. Without the key and the variable, as
 in a fork, the build of either channel looks for no update. The manifest carries no notes: the application links to
 the page of the release.
 
