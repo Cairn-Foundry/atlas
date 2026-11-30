@@ -272,22 +272,21 @@ async fn read_github(
         "variables": { "owner": owner, "name": name, "number": merge_request.number },
     });
     let answer = run_github(environment, merge_request, &request).await?;
-    let activity = read_github_activity(environment, merge_request, &answer).await;
+    let activity = read_github_activity(environment, merge_request, &answer).await?;
     parse_github(&answer, &activity).ok_or_else(|| unexpected_answer("gh"))
 }
 
-/// The latest updates of the source branch, which only the REST API dates. Null when they cannot be
-/// read (deleted fork, older GitHub Enterprise): the push stays undated, the rest is still followed.
+/// The latest updates of the source branch, which only the REST API dates.
 async fn read_github_activity(
     environment: &[(String, String)],
     merge_request: &MergeRequestRef,
     answer: &Value,
-) -> Value {
+) -> Result<Value, String> {
     let pull = "/data/repository/pullRequest";
     let repository = text_at(answer, &format!("{pull}/headRepository/nameWithOwner"));
     let branch = text_at(answer, &format!("{pull}/headRefName"));
     let Some((repository, branch)) = repository.zip(branch) else {
-        return Value::Null;
+        return Ok(Value::Null);
     };
     let path = format!("repos/{repository}/activity");
     let branch = format!("ref=refs/heads/{branch}");
@@ -304,7 +303,21 @@ async fn read_github_activity(
         "-f",
         &per_page,
     ];
-    run_cli(environment, "gh", &args, None).await.unwrap_or_default()
+    activity_or_undated(merge_request, run_cli(environment, "gh", &args, None).await)
+}
+
+/// An activity GitHub does not find (deleted fork, older GitHub Enterprise) leaves the push undated and
+/// the rest still followed. Any other failure fails the reading: undated, an answered thread would wake
+/// the agent again.
+fn activity_or_undated(merge_request: &MergeRequestRef, activity: Result<Value, String>) -> Result<Value, String> {
+    match activity {
+        Err(error) if error.contains("(HTTP 404)") => {
+            let MergeRequestRef { project, number, .. } = merge_request;
+            tracing::warn!("{project}#{number}: {error}");
+            Ok(Value::Null)
+        }
+        activity => activity,
+    }
 }
 
 fn text_at(value: &Value, pointer: &str) -> Option<String> {
@@ -944,6 +957,22 @@ mod tests {
         assert_pending(&[(Human, BEFORE), (Bot, BEFORE)], Some(PUSH), Some("1"), false);
         assert_pending(&[(Human, BEFORE), (Bot, AFTER)], Some(PUSH), Some("1"), true);
         assert_pending(&[(Human, BEFORE), (Human, BEFORE)], Some(PUSH), Some("1"), true);
+    }
+
+    #[test]
+    fn leaves_the_push_undated_only_when_github_does_not_find_the_activity() {
+        let merge_request = parse_merge_request_url("https://github.com/cairn/atlas/pull/1").expect("link");
+        let read = |activity| activity_or_undated(&merge_request, activity);
+        let missing = "gh failed: gh: Not Found (HTTP 404)".to_owned();
+        assert_eq!(read(Err(missing)), Ok(Value::Null));
+        for error in [
+            "gh failed: gh: Server Error (HTTP 502)",
+            "gh failed: gh: API rate limit exceeded (HTTP 403)",
+            "gh does not answer",
+        ] {
+            assert_eq!(read(Err(error.to_owned())), Err(error.to_owned()));
+        }
+        assert_eq!(read(Ok(json!([]))), Ok(json!([])));
     }
 
     #[test]
