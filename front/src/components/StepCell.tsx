@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { Popover } from 'radix-ui';
 import type { AgentStepView, AgentView } from '@/lib/contract';
@@ -21,6 +22,35 @@ interface StepCellProps {
 
 function FinishedStep({ agent, step, onOpenAgent }: Pick<StepCellProps, 'agent' | 'step' | 'onOpenAgent'>): ReactElement {
   const messages = useMessages();
+  const [isRecapOpen, setIsRecapOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const recapRef = useRef<HTMLDivElement>(null);
+  // Radix dismisses on a click only if mousedown and mouseup reached the document, and the d3-zoom
+  // of the board canvas stops both. The capture phase gets the click whatever the target does.
+  useEffect(() => {
+    if (!isRecapOpen) {
+      return;
+    }
+    const isInRecapOrBrick = (target: EventTarget | null) =>
+      [triggerRef, recapRef].some((ref) => ref.current?.contains(target as Node));
+    // A drag that starts inside, like a text selection, may send its click to an ancestor of both ends.
+    let isPressInside = false;
+    const trackPress = ({ target }: PointerEvent) => {
+      isPressInside = isInRecapOrBrick(target);
+    };
+    const closeOnOutsideClick = ({ target }: MouseEvent) => {
+      if (!isPressInside && !isInRecapOrBrick(target)) {
+        setIsRecapOpen(false);
+      }
+      isPressInside = false;
+    };
+    document.addEventListener('pointerdown', trackPress, true);
+    document.addEventListener('click', closeOnOutsideClick, true);
+    return () => {
+      document.removeEventListener('pointerdown', trackPress, true);
+      document.removeEventListener('click', closeOnOutsideClick, true);
+    };
+  }, [isRecapOpen]);
   const isExternal = step.state === 'external';
   const duration = isExternal ? null : activeMs(step);
   const pass = passLabel(step.pass, messages);
@@ -64,9 +94,10 @@ function FinishedStep({ agent, step, onOpenAgent }: Pick<StepCellProps, 'agent' 
     return <div className={look}>{content}</div>;
   }
   return (
-    <Popover.Root>
+    <Popover.Root open={isRecapOpen} onOpenChange={setIsRecapOpen}>
       <Popover.Trigger asChild>
         <button
+          ref={triggerRef}
           type="button"
           aria-label={label}
           className={cn(
@@ -79,6 +110,7 @@ function FinishedStep({ agent, step, onOpenAgent }: Pick<StepCellProps, 'agent' 
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          ref={recapRef}
           side="bottom"
           align="start"
           sideOffset={6}

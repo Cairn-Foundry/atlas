@@ -16,7 +16,8 @@ use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::clock::tests::TestClock;
 use crate::config::{AtlasConfig, parse_config};
 use crate::contract::{
-    ChatMessage, CreateAgentInput, MergeRequestState, PipelineState, PlanDecision, PlanDecisionInput, StepState,
+    ChatMessage, CreateAgentInput, MergeRequestState, PipelineState, PlanDecision, PlanDecisionInput, PlannedStep,
+    StepState,
 };
 use crate::forge::{ForgeClient, ForgeFuture, ForgeReading, ForgeThread, MergeRequestRef, parse_merge_request_url};
 use crate::notifier::Notifier;
@@ -359,7 +360,7 @@ impl Env {
 
     pub(crate) async fn launch_with(&self, steps: &[&str]) -> AgentRecord {
         self.launch(CreateAgentInput {
-            steps: Some(ids(steps)),
+            steps: Some(planned(steps)),
             ..self.launch_input()
         })
         .await
@@ -477,6 +478,11 @@ impl Env {
             })
             .collect()
     }
+}
+
+/// Steps planned with the model and effort of their bricks.
+pub(crate) fn planned(values: &[&str]) -> Vec<PlannedStep> {
+    ids(values).into_iter().map(PlannedStep::from).collect()
 }
 
 pub(crate) fn ids(values: &[&str]) -> Vec<String> {

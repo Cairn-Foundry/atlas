@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeAgent, makeStep } from '@/test/fixtures';
 import { StepCell } from './StepCell';
@@ -107,5 +107,111 @@ describe('StepCell', () => {
   it('shows the pass of a repeated step', () => {
     renderStep(makeStep({ state: 'done', pass: 2 }));
     expect(screen.getByText('passe 2')).toBeTruthy();
+  });
+
+  describe('open recap', () => {
+    const openRecap = () => {
+      renderStep(makeStep({ state: 'done' }));
+      const brick = screen.getByRole('button', { name: /voir le récapitulatif/ });
+      fireEvent.click(brick);
+      return brick;
+    };
+
+    // Like the board canvas: d3-zoom keeps mousedown and mouseup from ever reaching the document.
+    const makeCanvasPane = () => {
+      const pane = document.body.appendChild(document.createElement('div'));
+      for (const type of ['mousedown', 'mouseup']) {
+        pane.addEventListener(type, (event) => event.stopImmediatePropagation());
+      }
+      return pane;
+    };
+
+    const clickLikeAMouse = async (target: Element) => {
+      // Radix only listens for outside presses from the next tick on.
+      await act(() => new Promise((resolve) => setTimeout(resolve)));
+      fireEvent.pointerDown(target, { button: 0, pointerType: 'mouse' });
+      fireEvent.mouseDown(target);
+      fireEvent.pointerUp(target, { button: 0, pointerType: 'mouse' });
+      fireEvent.mouseUp(target);
+      fireEvent.click(target);
+    };
+
+    it('closes on a click on the canvas pane, which swallows the mouse events', async () => {
+      openRecap();
+      const pane = makeCanvasPane();
+      await clickLikeAMouse(pane);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      pane.remove();
+    });
+
+    it('closes on a click elsewhere on the page', async () => {
+      openRecap();
+      await clickLikeAMouse(document.body);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('stays open while the canvas is panned: a press that ends without a click', async () => {
+      openRecap();
+      const pane = makeCanvasPane();
+      await act(() => new Promise((resolve) => setTimeout(resolve)));
+      fireEvent.pointerDown(pane, { button: 0, pointerType: 'mouse' });
+      fireEvent.mouseDown(pane);
+      fireEvent.pointerUp(pane, { button: 0, pointerType: 'mouse' });
+      fireEvent.mouseUp(pane);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+      pane.remove();
+    });
+
+    it('stays open on a click inside it', async () => {
+      openRecap();
+      await clickLikeAMouse(within(screen.getByRole('dialog')).getByText('Modèle'));
+      expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+
+    // A drag that ends elsewhere: the browser sends its click to the common ancestor of both ends.
+    it('stays open when a text selection started inside it ends outside', async () => {
+      openRecap();
+      await act(() => new Promise((resolve) => setTimeout(resolve)));
+      const text = within(screen.getByRole('dialog')).getByText('Modèle');
+      fireEvent.pointerDown(text, { button: 0, pointerType: 'mouse' });
+      fireEvent.mouseDown(text);
+      fireEvent.pointerUp(document.body, { button: 0, pointerType: 'mouse' });
+      fireEvent.mouseUp(document.body);
+      fireEvent.click(document.body);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+      // A click without a press, like one from the keyboard, must not inherit that press.
+      fireEvent.click(document.body);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('is toggled by its brick, including by what the brick holds', async () => {
+      const brick = openRecap();
+      await clickLikeAMouse(within(brick).getByText('Qualification'));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await clickLikeAMouse(brick);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+
+    it('closes when another brick opens its own', async () => {
+      const steps = [makeStep({ state: 'done' }), makeStep({ id: 'step-2', name: 'Relecture', state: 'done' })];
+      const agent = makeAgent({ steps });
+      render(
+        <>
+          {steps.map((step) => (
+            <StepCell key={step.id} agent={agent} step={step} now={now} isDimmed={false} onOpenAgent={vi.fn()} />
+          ))}
+        </>,
+      );
+      const [first, second] = screen.getAllByRole('button') as [HTMLElement, HTMLElement];
+      fireEvent.click(first);
+      await clickLikeAMouse(second);
+      expect(screen.getAllByRole('dialog').map((dialog) => dialog.getAttribute('aria-label'))).toEqual(['Relecture']);
+    });
+
+    it('closes on Escape', () => {
+      openRecap();
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
   });
 });

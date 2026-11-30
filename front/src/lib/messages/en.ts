@@ -138,9 +138,11 @@ export const en: Messages = {
     resizeHint: 'Drag to resize, double-click to restore the default width',
   },
   composer: {
-    mentionListLabel: 'Agents to mention',
+    mentionListLabel: 'Agents and projects to mention',
+    agentsGroupLabel: 'Agents',
+    projectsGroupLabel: 'Projects',
     messageLabel: 'Message to the orchestrator',
-    placeholder: 'Write to the orchestrator, @ for an agent',
+    placeholder: 'Write to the orchestrator, @ for an agent or a project',
     broadcastPlaceholder: 'Message for all agents',
     broadcast: 'Broadcast to all',
     send: 'Send',
@@ -151,6 +153,7 @@ export const en: Messages = {
     copy: 'Copy',
     copied: 'Copied',
     openSessionOf: (ticketRef: string) => `Open the session of ${ticketRef}`,
+    projectMention: (name: string) => `Project ${name}`,
     cardKind: { launch: 'Launch', decision: 'Decision', workflow: 'Workflow changed', 'merge-request': 'Merge request' },
   },
   settings: {

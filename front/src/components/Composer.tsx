@@ -1,11 +1,13 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement } from 'react';
-import type { AgentView } from '@/lib/contract';
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement } from 'react';
+import type { AgentView, ProjectSummary } from '@/lib/contract';
 import { cn } from 'cn';
 import { refusalOf, sendOrchestratorMessage } from '@/lib/api-client';
-import { mentionedAgentIds } from '@/lib/mentions';
+import { mentionedAgentIds, mentionedProjectNames, type MentionTarget } from '@/lib/mentions';
+import { isCaretOnFirstLine, isCaretOnLastLine } from '@/lib/caret-line';
+import { recallNext, recallPrevious, type HistoryBrowse } from '@/lib/message-history';
 import { useMentionCombobox } from '@/hooks/use-mention-combobox';
 import { useMessages } from '@/hooks/use-messages';
 import { Textarea } from '@/components/ui/textarea';
@@ -15,18 +17,48 @@ const IME_KEY_CODE = 229;
 
 interface ComposerProps {
   agents: readonly AgentView[];
+  projects: readonly ProjectSummary[];
+  /** The messages already sent, oldest first, that the arrows bring back. */
+  sentTexts: readonly string[];
 }
 
-export function Composer({ agents }: ComposerProps): ReactElement {
+function MentionOption({ target }: { target: MentionTarget }): ReactElement {
+  const [name, detail] =
+    target.kind === 'agent' ? [target.agent.ticketRef, target.agent.title] : [target.project.name, target.project.path];
+  return (
+    <>
+      <span className="font-mono text-xs">{name}</span>
+      <span className="truncate text-muted-foreground">{detail}</span>
+    </>
+  );
+}
+
+export function Composer({ agents, projects, sentTexts }: ComposerProps): ReactElement {
   const messages = useMessages();
   const textareaId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const combobox = useMentionCombobox(agents, textareaRef);
+  const combobox = useMentionCombobox(agents, projects, textareaRef);
   const { text, suggestions, isListOpen, highlightedIndex, listboxId, optionId } = combobox;
   const [isBroadcast, setIsBroadcast] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [browse, setBrowse] = useState<HistoryBrowse | null>(null);
   const canSend = text.trim() !== '' && !isSending;
+  const groups = (
+    [
+      { kind: 'agent', label: messages.composer.agentsGroupLabel },
+      { kind: 'project', label: messages.composer.projectsGroupLabel },
+    ] as const
+  )
+    .map((group) => ({ ...group, options: suggestions.flatMap((target, index) => (target.kind === group.kind ? [{ target, index }] : [])) }))
+    .filter((group) => group.options.length > 0);
+
+  // Two full groups are taller than the list: the highlighted option stays in sight.
+  const activeOptionId = isListOpen ? optionId(highlightedIndex) : undefined;
+  useEffect(() => {
+    // Not in every DOM: jsdom has no layout, hence no scrollIntoView.
+    if (activeOptionId !== undefined) document.getElementById(activeOptionId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeOptionId]);
 
   const send = async (): Promise<void> => {
     if (!canSend) return;
@@ -34,9 +66,10 @@ export function Composer({ agents }: ComposerProps): ReactElement {
     setError(null);
     try {
       const message = text.trim();
-      await sendOrchestratorMessage({ text: message, broadcast: isBroadcast, mentions: mentionedAgentIds(message, agents) });
+      await sendOrchestratorMessage({ text: message, broadcast: isBroadcast, mentions: mentionedAgentIds(message, agents), projects: mentionedProjectNames(message, agents, projects) });
       // What was typed while the message was leaving stays in the field.
       if (textareaRef.current?.value.trim() === message) combobox.clear();
+      setBrowse(null);
       setIsBroadcast(false);
     } catch (cause) {
       const refusal = refusalOf(cause);
@@ -51,11 +84,30 @@ export function Composer({ agents }: ComposerProps): ReactElement {
     void send();
   };
 
+  /** Shell-like history on the arrows; true when the key was used for that. */
+  const handleHistoryKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return false;
+    if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
+    const textarea = event.currentTarget;
+    if (textarea.selectionStart !== textarea.selectionEnd) return false;
+    const isUp = event.key === 'ArrowUp';
+    if (!(isUp ? isCaretOnFirstLine(textarea) : isCaretOnLastLine(textarea))) return false;
+    // An edit, a picked mention or a cleared field all end browsing: the text is no longer the recalled one.
+    const activeBrowse = browse?.recalled === text ? browse : null;
+    const result = isUp ? recallPrevious(sentTexts, activeBrowse, text) : recallNext(sentTexts, activeBrowse);
+    if (result === null) return false;
+    event.preventDefault();
+    combobox.recall(result.text);
+    setBrowse(result.browse);
+    return true;
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     // A key that serves an input method (it commits a composition) is not ours: WebKit reports the
     // committing Enter as not composing, and only its key code 229 tells.
     if (event.nativeEvent.isComposing || event.keyCode === IME_KEY_CODE) return;
     if (combobox.handleListKeyDown(event)) return;
+    if (handleHistoryKeyDown(event)) return;
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       void send();
@@ -65,31 +117,37 @@ export function Composer({ agents }: ComposerProps): ReactElement {
   return (
     <form onSubmit={handleSubmit} className="relative flex-none px-4 pb-5 pt-3">
       {isListOpen && (
-        <ul
+        <div
           id={listboxId}
           role="listbox"
           aria-label={messages.composer.mentionListLabel}
-          className="absolute inset-x-4 bottom-full z-10 m-0 flex list-none flex-col gap-0.5 rounded-[14px] border bg-popover p-1.5 shadow-[0_8px_24px_-12px_rgba(16,18,23,0.25)]"
+          className="absolute inset-x-4 bottom-full z-10 flex max-h-[min(320px,40vh)] flex-col gap-1.5 overflow-y-auto rounded-[14px] border bg-popover p-1.5 shadow-[0_8px_24px_-12px_rgba(16,18,23,0.25)]"
         >
-          {suggestions.map((agent, index) => (
-            <li
-              key={agent.id}
-              id={optionId(index)}
-              role="option"
-              aria-selected={index === highlightedIndex}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => combobox.pick(agent)}
-              onMouseEnter={() => combobox.highlight(index)}
-              className={cn(
-                'flex min-h-10 items-center gap-2.5 rounded-[10px] px-2.5 text-[13px]',
-                index === highlightedIndex && 'bg-secondary',
-              )}
-            >
-              <span className="font-mono text-xs">{agent.ticketRef}</span>
-              <span className="truncate text-muted-foreground">{agent.title}</span>
-            </li>
+          {groups.map((group) => (
+            <div key={group.kind} role="group" aria-labelledby={`${listboxId}-${group.kind}`} className="flex flex-col gap-0.5">
+              <div id={`${listboxId}-${group.kind}`} role="presentation" className="px-2.5 pt-1 text-xs font-medium text-subtle">
+                {group.label}
+              </div>
+              {group.options.map(({ target, index }) => (
+                <div
+                  key={index}
+                  id={optionId(index)}
+                  role="option"
+                  aria-selected={index === highlightedIndex}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => combobox.pick(target)}
+                  onMouseEnter={() => combobox.highlight(index)}
+                  className={cn(
+                    'flex min-h-10 flex-none items-center gap-2.5 rounded-[10px] px-2.5 text-[13px]',
+                    index === highlightedIndex && 'bg-secondary',
+                  )}
+                >
+                  <MentionOption target={target} />
+                </div>
+              ))}
+            </div>
           ))}
-        </ul>
+        </div>
       )}
       <div className="flex flex-col gap-1 rounded-[18px] border bg-background py-3 pl-3.5 pr-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
         <label htmlFor={textareaId} className="sr-only">

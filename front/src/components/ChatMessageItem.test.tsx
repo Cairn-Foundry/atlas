@@ -29,6 +29,28 @@ describe('ChatMessageItem', () => {
     expect(mention.parentElement?.textContent).toBe('Relance @TOY-1 et @TOY-9');
   });
 
+  it.each([
+    ['user', 'text'],
+    ['assistant', 'text'],
+    ['assistant', 'decision'],
+  ] as const)('shows project chips next to agent ones in a %s %s message', (role, kind) => {
+    const onOpenAgent = vi.fn();
+    const card = kind === 'decision' ? { ticketRef: 'TOY-1', steps: [], mergeRequests: [] } : null;
+    render(
+      <ChatMessageItem
+        message={{ id: 'm7', role, kind, text: 'Relance @TOY-1 sur @shop.', card, actions: [], agentId: null, createdAt: '2026-11-22T20:00:00.000Z' }}
+        now={Date.parse('2026-11-22T20:05:00.000Z')}
+        agents={[agent]}
+        projects={[{ name: 'shop', path: '/repos/shop' }]}
+        onOpenAgent={onOpenAgent}
+      />,
+    );
+    expect(screen.getByTitle('Projet shop').textContent).toBe('@shop');
+    expect(screen.queryByRole('button', { name: '@shop' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '@TOY-1' }));
+    expect(onOpenAgent).toHaveBeenCalledWith('a1');
+  });
+
   it('copies the raw text of a message, Markdown included', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { writeText } });

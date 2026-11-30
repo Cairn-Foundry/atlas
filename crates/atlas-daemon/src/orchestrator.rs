@@ -465,7 +465,12 @@ impl Orchestrator {
     }
 
     /// A chat message from the master: one resumed conversation, so the orchestrator keeps context.
-    pub fn chat(&self, text: String, mentions: Vec<String>) -> impl Future<Output = ()> + Send + 'static {
+    pub fn chat(
+        &self,
+        text: String,
+        mentions: Vec<String>,
+        projects: Vec<String>,
+    ) -> impl Future<Output = ()> + Send + 'static {
         let orchestrator = self.clone();
         // Taken now, before the run waits its turn: the message of the master is the last one he
         // posted when he sent it, not when it runs.
@@ -485,7 +490,7 @@ impl Orchestrator {
             } else {
                 String::new()
             };
-            let prompt = format!("{recap}{}", orchestrator.with_mentions(&text, &mentions)?);
+            let prompt = format!("{recap}{}", orchestrator.with_mentions(&text, &mentions, &projects)?);
             let is_resumed = resume_id.is_some();
             let result = match orchestrator.run(prompt, resume_id).await {
                 Ok(result) => result,
@@ -519,8 +524,8 @@ impl Orchestrator {
         })
     }
 
-    /// Appends what the orchestrator needs to act on the agents the master mentioned with @.
-    pub fn with_mentions(&self, text: &str, mentions: &[String]) -> Result<String> {
+    /// Appends what the orchestrator needs to act on the agents and projects the master mentioned with @.
+    pub fn with_mentions(&self, text: &str, mentions: &[String], projects: &[String]) -> Result<String> {
         let mut seen: Vec<&String> = Vec::new();
         let mut lines = Vec::new();
         for agent_id in mentions {
@@ -539,11 +544,36 @@ impl Orchestrator {
                 ));
             }
         }
-        Ok(if lines.is_empty() {
-            text.to_owned()
-        } else {
-            format!("{text}\n\nAgents mentioned:\n{}", lines.join("\n"))
-        })
+        let mut prompt = text.to_owned();
+        if !lines.is_empty() {
+            prompt.push_str(&format!("\n\nAgents mentioned:\n{}", lines.join("\n")));
+        }
+        let project_lines = self.mentioned_project_lines(projects)?;
+        if !project_lines.is_empty() {
+            prompt.push_str(&format!("\n\nProjects mentioned:\n{}", project_lines.join("\n")));
+        }
+        Ok(prompt)
+    }
+
+    /// One line per declared project among `names`, each once, in the order mentioned.
+    fn mentioned_project_lines(&self, names: &[String]) -> Result<Vec<String>> {
+        let mut seen: Vec<&String> = Vec::new();
+        let mut lines = Vec::new();
+        for name in names {
+            if seen.contains(&name) {
+                continue;
+            }
+            seen.push(name);
+            if let Some(repo) = self.0.store.get_repo(name)? {
+                let prefixes = if repo.ticket_prefixes.is_empty() {
+                    "no ticket prefix".to_owned()
+                } else {
+                    format!("ticket prefixes {}", repo.ticket_prefixes.join(", "))
+                };
+                lines.push(format!("- {}: {}, {prefixes}", repo.name, repo.path));
+            }
+        }
+        Ok(lines)
     }
 
     /// An anomaly: a one-shot run that reads the state, tries to unblock and warns the master if it cannot.

@@ -279,6 +279,11 @@ maxPasses: number | null, };
  */
 export type BrickEnabledInput = { isEnabled: boolean, };
 
+/**
+ * A declared project, as the snapshot lists it.
+ */
+export type ProjectSummary = { name: string, path: string, };
+
 export type Snapshot = { 
 /**
  * The language the daemon speaks, which the page speaks too.
@@ -288,6 +293,10 @@ language: Language,
  * The catalogue, for the names of the steps.
  */
 bricks: Array<BrickSummary>, 
+/**
+ * The declared projects, which the master can mention with @.
+ */
+projects: Array<ProjectSummary>, 
 /**
  * Agents on the board: archived ones are left out.
  */
@@ -366,7 +375,11 @@ export type PostMessageInput = { text: string, broadcast: boolean,
 /**
  * Ids of the agents mentioned with @ in the message; the orchestrator gets their context.
  */
-mentions: Array<string>, };
+mentions: Array<string>, 
+/**
+ * Names of the projects mentioned with @ in the message.
+ */
+projects: Array<string>, };
 
 /** Lines of history the daemon keeps for a session's terminal. */
 export const TERMINAL_SCROLLBACK_LINES = 5000;

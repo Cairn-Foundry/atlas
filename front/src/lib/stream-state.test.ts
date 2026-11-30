@@ -7,7 +7,7 @@ import { makeAgent, makeBrick } from '@/test/fixtures';
 import { initialStreamState, streamReducer, type StreamState } from './stream-state';
 
 const message: ChatMessage = { id: 'm1', role: 'assistant', kind: 'text', text: 'Bonjour', card: null, actions: [], agentId: null, createdAt: '2026-11-22T20:00:00.000Z' };
-const snapshot: Snapshot = { bricks: [makeBrick()], agents: [makeAgent()], messages: [], orchestratorBusy: false, isKeepingAwake: false, language: 'fr' };
+const snapshot: Snapshot = { bricks: [makeBrick()], projects: [], agents: [makeAgent()], messages: [], orchestratorBusy: false, isKeepingAwake: false, language: 'fr' };
 const loaded: StreamState = { ...initialStreamState, snapshot };
 
 describe('streamReducer', () => {

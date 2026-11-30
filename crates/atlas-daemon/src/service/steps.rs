@@ -12,7 +12,7 @@ use serde::Deserialize;
 use crate::brick::{Brick, BrickApproval};
 use crate::claude::read_activity;
 use crate::clock::{elapsed_ms, iso};
-use crate::contract::{AgentStatus, MessageAction, MessageKind, StepOutput, StepState};
+use crate::contract::{AgentStatus, MessageAction, MessageKind, PlannedStep, StepOutput, StepState};
 use crate::error::{Error, Result, refuse};
 use crate::forge::{merge_request_urls, parse_merge_request_url};
 use crate::language::tr;
@@ -28,8 +28,6 @@ use super::{AgentService, ApprovalDecision, SetupRun, blocking};
 
 /// Longest a step that builds waits for an install before it starts anyway.
 const SETUP_WAIT: Duration = Duration::from_secs(15 * 60);
-/// The free task brick: the only one whose model the orchestrator picks at launch.
-const TASK_BRICK_ID: &str = "tache";
 
 /// A field of `complete_step` as an agent hands it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -95,24 +93,47 @@ fn step_after<'a>(agent: &'a AgentRecord, step_id: &str) -> Option<&'a StepRecor
     agent.steps.get(index + 1)
 }
 
+pub(super) fn brick_ids(planned: &[PlannedStep]) -> Vec<String> {
+    planned.iter().map(|asked| asked.brick.clone()).collect()
+}
+
 fn plural(count: u32) -> &'static str {
     if count > 1 { "s" } else { "" }
 }
 
 impl AgentService {
-    pub(super) fn new_steps(&self, brick_ids: &[String], task_model: Option<&str>) -> Result<Vec<NewStep>> {
-        brick_ids
+    /// The steps to write for `planned`, after those of `history`. The model and effort asked for a
+    /// step replace those of its brick. Review passes are numbered after those the agent already ran:
+    /// a pass the master asks for once the reviews stopped is the next one, so it rereads only the fix
+    /// commits and the cap still holds.
+    pub(super) fn plan_steps(&self, history: &[&StepRecord], planned: &[PlannedStep]) -> Result<Vec<NewStep>> {
+        let mut last_pass: HashMap<&str, u32> = HashMap::new();
+        // A pass under way counts as run: the next one follows it.
+        for step in history
             .iter()
-            .map(|brick_id| {
-                let brick = &self.brick(brick_id)?;
-                let model = task_model.filter(|_| brick_id == TASK_BRICK_ID).unwrap_or(&brick.model);
+            .filter(|step| matches!(step.state, StepState::Done | StepState::Current))
+        {
+            let pass = last_pass.entry(&step.brick_id).or_default();
+            *pass = (*pass).max(step.pass);
+        }
+        planned
+            .iter()
+            .map(|asked| {
+                let brick = &self.brick(&asked.brick)?;
+                let (pass, brick_model) = if looping_review(brick).is_some() {
+                    let pass = last_pass.entry(&asked.brick).or_default();
+                    *pass += 1;
+                    (*pass, pass_model(brick, *pass))
+                } else {
+                    (1, brick.model.as_str())
+                };
                 Ok(NewStep {
-                    brick_id: brick_id.clone(),
+                    brick_id: asked.brick.clone(),
                     name: brick.name.clone(),
-                    model: model.to_owned(),
-                    effort: brick.effort,
+                    model: asked.model.as_deref().unwrap_or(brick_model).to_owned(),
+                    effort: asked.effort.or(brick.effort),
                     state: StepState::Upcoming,
-                    pass: 1,
+                    pass,
                 })
             })
             .collect()
@@ -350,7 +371,7 @@ impl AgentService {
                 continue;
             }
             let history: Vec<&StepRecord> = agent.steps.iter().collect();
-            for step in self.continue_passes(&history, self.new_steps(std::slice::from_ref(&follower.id), None)?)? {
+            for step in self.plan_steps(&history, &[follower.id.clone().into()])? {
                 self.store().insert_step_after(agent_id, &after, &step)?;
             }
             if let Some(inserted) = step_after(&self.store().require_agent(agent_id)?, &after) {
@@ -415,7 +436,12 @@ impl AgentService {
                 let mut last_fix_id = upcoming[..planned_fix]
                     .last()
                     .map_or_else(|| step.id.clone(), |planned| planned.id.clone());
-                for fix in self.new_steps(&review.fixed_by[planned_fix..], None)? {
+                let missing: Vec<PlannedStep> = review.fixed_by[planned_fix..]
+                    .iter()
+                    .cloned()
+                    .map(PlannedStep::from)
+                    .collect();
+                for fix in self.plan_steps(&[], &missing)? {
                     self.store().insert_step_after(agent_id, &last_fix_id, &fix)?;
                     let refreshed = self.store().require_agent(agent_id)?;
                     if let Some(inserted) = step_after(&refreshed, &last_fix_id) {
@@ -423,19 +449,23 @@ impl AgentService {
                     }
                 }
                 let refreshed = self.store().require_agent(agent_id)?;
-                // A recheck already planned after the fix gives way to the numbered next pass:
-                // kept, both would reread the same commits.
-                if let Some(recheck) = step_after(&refreshed, &last_fix_id)
-                    .filter(|recheck| recheck.state == StepState::Upcoming && recheck.brick_id == step.brick_id)
-                {
+                // A recheck already planned after the fix gives way to the numbered next pass, which
+                // takes over its model and effort: kept, both would reread the same commits.
+                let recheck = step_after(&refreshed, &last_fix_id)
+                    .filter(|recheck| recheck.state == StepState::Upcoming && recheck.brick_id == step.brick_id);
+                if let Some(recheck) = recheck {
                     self.store().update_step(&recheck.id, skipped())?;
                 }
                 let pass = step.pass + 1;
+                let (model, effort) = recheck.map_or_else(
+                    || (pass_model(brick, pass), brick.effort),
+                    |recheck| (recheck.model.as_str(), recheck.effort),
+                );
                 let next_pass = NewStep {
                     brick_id: step.brick_id.clone(),
                     name: step.name.clone(),
-                    model: pass_model(brick, pass).to_owned(),
-                    effort: brick.effort,
+                    model: model.to_owned(),
+                    effort,
                     state: StepState::Upcoming,
                     pass,
                 };
@@ -594,10 +624,10 @@ impl AgentService {
         ))
     }
 
-    /// Replaces the steps the agent has not started with `brick_ids`. A current step that has no
+    /// Replaces the steps the agent has not started with `planned`. A current step that has no
     /// session yet (the agent was held before it) counts as not started. Steps that disappear stay
     /// in the history as skipped. Returns true when a new current step needs its session opened.
-    pub(super) fn replace_upcoming(&self, agent_id: &str, brick_ids: &[String]) -> Result<bool> {
+    pub(super) fn replace_upcoming(&self, agent_id: &str, planned: &[PlannedStep]) -> Result<bool> {
         let agent = self.store().require_agent(agent_id)?;
         let current = agent.current_step();
         let is_current_started =
@@ -609,17 +639,17 @@ impl AgentService {
             .filter(|step| step.is_finished() || (is_current(step) && is_current_started))
             .collect();
         let kept_ids: Vec<String> = kept.iter().map(|step| step.brick_id.clone()).collect();
-        let issues = workflow_issues(&self.catalogue(), brick_ids, &kept_ids);
+        let issues = workflow_issues(&self.catalogue(), &brick_ids(planned), &kept_ids);
         if !issues.is_empty() {
             refuse!("parcours refusé : {}", "workflow refused: {}", issues.join(" ; "));
         }
-        let mut remaining: Vec<&String> = brick_ids.iter().collect();
+        let mut remaining: Vec<&str> = planned.iter().map(|asked| asked.brick.as_str()).collect();
         let dropped: Vec<NewStep> = agent
             .steps
             .iter()
             .filter(|step| step.state == StepState::Upcoming || (is_current(step) && !is_current_started))
             .filter(
-                |step| match remaining.iter().position(|brick_id| **brick_id == step.brick_id) {
+                |step| match remaining.iter().position(|brick_id| *brick_id == step.brick_id) {
                     Some(index) => {
                         remaining.remove(index);
                         false
@@ -637,7 +667,7 @@ impl AgentService {
             })
             .collect();
         // Built before the first write: a brick gone meanwhile refuses the change, not half of it.
-        let upcoming = self.continue_passes(&kept, self.new_steps(brick_ids, None)?)?;
+        let upcoming = self.plan_steps(&kept, planned)?;
         if let Some(current) = current.filter(|_| !is_current_started) {
             self.store().update_step(
                 &current.id,
@@ -685,35 +715,9 @@ impl AgentService {
         Ok(true)
     }
 
-    /// Numbers the review passes of `steps` after those the agent already ran: a pass the master asks
-    /// for once the reviews stopped is the next one, so it rereads only the fix commits and the cap
-    /// still holds.
-    pub(super) fn continue_passes(&self, history: &[&StepRecord], mut steps: Vec<NewStep>) -> Result<Vec<NewStep>> {
-        let mut last_pass: HashMap<String, u32> = HashMap::new();
-        // A pass under way counts as run: the next one follows it.
-        for step in history
-            .iter()
-            .filter(|step| matches!(step.state, StepState::Done | StepState::Current))
-        {
-            let pass = last_pass.entry(step.brick_id.clone()).or_default();
-            *pass = (*pass).max(step.pass);
-        }
-        for step in &mut steps {
-            let brick = &self.brick(&step.brick_id)?;
-            if looping_review(brick).is_none() {
-                continue;
-            }
-            let pass = last_pass.entry(step.brick_id.clone()).or_default();
-            *pass += 1;
-            step.pass = *pass;
-            step.model = pass_model(brick, *pass).to_owned();
-        }
-        Ok(steps)
-    }
-
     /// The orchestrator or the master changes what remains of an agent's workflow.
-    pub fn set_workflow(&self, agent_id: &str, brick_ids: &[String], reason: &str) -> Result<AgentRecord> {
-        let needs_session = self.replace_upcoming(agent_id, brick_ids)?;
+    pub fn set_workflow(&self, agent_id: &str, planned: &[PlannedStep], reason: &str) -> Result<AgentRecord> {
+        let needs_session = self.replace_upcoming(agent_id, planned)?;
         self.post_card(MessageKind::Workflow, &self.store().require_agent(agent_id)?, reason)?;
         if needs_session && !self.has_live_session(agent_id) {
             return self.open_step_session_or_block(agent_id, false, None);
@@ -781,10 +785,10 @@ impl AgentService {
         Ok("The master is told. Write in this terminal what blocks you, what you tried and what you need, then end your turn and wait for his answer here.".to_owned())
     }
 
-    /// Gives up the current step and sends the agent on with `brick_ids`, in a fresh session: the
+    /// Gives up the current step and sends the agent on with `planned`, in a fresh session: the
     /// master wants it to ship now, or to go back to a correction. The given-up step stays in the
     /// history as skipped.
-    pub fn jump_to(&self, agent_id: &str, brick_ids: &[String], reason: &str) -> Result<AgentRecord> {
+    pub fn jump_to(&self, agent_id: &str, planned: &[PlannedStep], reason: &str) -> Result<AgentRecord> {
         let agent = self.store().require_agent(agent_id)?;
         if self.has_pending_approval(agent_id) {
             refuse!(
@@ -798,13 +802,13 @@ impl AgentService {
             .filter(|step| step.is_finished())
             .map(|step| step.brick_id.clone())
             .collect();
-        let issues = workflow_issues(&self.catalogue(), brick_ids, &finished);
+        let issues = workflow_issues(&self.catalogue(), &brick_ids(planned), &finished);
         if !issues.is_empty() {
             refuse!("parcours refusé : {}", "workflow refused: {}", issues.join(" ; "));
         }
         // Every brick is found before the session closes: one gone meanwhile refuses the jump
         // instead of leaving the agent at work with no step.
-        self.new_steps(brick_ids, None)?;
+        self.plan_steps(&[], planned)?;
         self.close_session(agent_id, "moved on by the orchestrator", Duration::ZERO)?;
         if let Some(current) = agent.current_step() {
             self.store().update_step(
@@ -816,7 +820,7 @@ impl AgentService {
                 },
             )?;
         }
-        let needs_session = self.replace_upcoming(agent_id, brick_ids)?;
+        let needs_session = self.replace_upcoming(agent_id, planned)?;
         self.post_card(MessageKind::Workflow, &self.store().require_agent(agent_id)?, reason)?;
         if needs_session {
             self.open_step_session_or_block(agent_id, false, None)

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use tokio::sync::oneshot;
 
-use crate::contract::{MessageKind, StepOutput};
+use crate::contract::{MessageKind, PlannedStep, StepOutput};
 use crate::error::{Result, refuse};
 use crate::store::{AgentRecord, StepPatch, StepRecord};
 
@@ -116,7 +116,7 @@ impl AgentService {
     }
 
     /// The orchestrator validates the waiting step, optionally with new upcoming steps.
-    pub fn approve_step(&self, agent_id: &str, reason: &str, steps: Option<&[String]>) -> Result<AgentRecord> {
+    pub fn approve_step(&self, agent_id: &str, reason: &str, steps: Option<&[PlannedStep]>) -> Result<AgentRecord> {
         if !self.has_pending_approval(agent_id) {
             refuse!(
                 "aucune étape de cet agent n'attend de validation",

@@ -1,9 +1,9 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from 'react';
 import { cn } from 'cn';
-import type { AgentView, ChatMessage } from '@/lib/contract';
+import type { AgentView, ChatMessage, ProjectSummary } from '@/lib/contract';
 import { resetOrchestrator } from '@/lib/api-client';
 import {
   MAX_ORCHESTRATOR_WIDTH,
@@ -22,6 +22,7 @@ import { ThinkingIndicator } from './ThinkingIndicator';
 interface OrchestratorPanelProps {
   messages: readonly ChatMessage[];
   agents: readonly AgentView[];
+  projects: readonly ProjectSummary[];
   isBusy: boolean;
   now: number;
   onOpenAgent: (agentId: string) => void;
@@ -36,13 +37,18 @@ function keepDragFromSelecting(event: Event): void {
   if (element?.closest('.select-text') == null) event.preventDefault();
 }
 
-export function OrchestratorPanel({ messages, agents, isBusy, now, onOpenAgent }: OrchestratorPanelProps): ReactElement {
+export function OrchestratorPanel({ messages, agents, projects, isBusy, now, onOpenAgent }: OrchestratorPanelProps): ReactElement {
   const text = useMessages();
   const threadRef = useRef<HTMLDivElement>(null);
   const [resetError, setResetError] = useState<string | null>(null);
   const asideRef = useRef<HTMLElement>(null);
   /** Null while the layout's default width holds, which grows with the window. */
   const [width, setWidth] = useState<number | null>(readOrchestratorWidth);
+
+  const sentTexts = useMemo(
+    () => messages.filter((message) => message.role === 'user').map((message) => message.text),
+    [messages],
+  );
 
   // The thread is `relative` so that visually hidden text (sr-only is absolutely positioned) scrolls
   // with it: anchored to the page instead, it stretched the document below the viewport.
@@ -169,11 +175,18 @@ export function OrchestratorPanel({ messages, agents, isBusy, now, onOpenAgent }
           <p className="m-0 text-sm text-muted-foreground">{text.orchestrator.emptyThread}</p>
         )}
         {messages.map((message) => (
-          <ChatMessageItem key={message.id} message={message} now={now} agents={agents} onOpenAgent={onOpenAgent} />
+          <ChatMessageItem
+            key={message.id}
+            message={message}
+            now={now}
+            agents={agents}
+            projects={projects}
+            onOpenAgent={onOpenAgent}
+          />
         ))}
         {isBusy && <ThinkingIndicator />}
       </div>
-      <Composer agents={agents} />
+      <Composer agents={agents} projects={projects} sentTexts={sentTexts} />
     </aside>
   );
 }

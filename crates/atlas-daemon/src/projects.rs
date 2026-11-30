@@ -7,8 +7,11 @@
 use crate::language::tr;
 use std::path::Path;
 
+use tokio::sync::broadcast;
+
 use crate::contract::{CreateAgentInput, RepoInput, RepoView, inline_issues, parse_repo_note, parse_repo_setup};
 use crate::error::{Error, Result, refuse};
+use crate::service::Event;
 use crate::store::{RepoRecord, Store};
 
 const GLOBAL_NOTES_KEY: &str = "notes.global";
@@ -73,6 +76,8 @@ fn parse_notes(notes: &[String]) -> Result<Vec<String>> {
 #[derive(Clone)]
 pub struct ProjectRegistry {
     store: Store,
+    /// Tells the clients when a project is declared or removed.
+    events: broadcast::Sender<Event>,
 }
 
 /// Whether two spellings name the same folder: git writes `C:/x/repo` on Windows where the master
@@ -87,8 +92,8 @@ fn is_same_folder(left: &str, right: &str) -> bool {
 }
 
 impl ProjectRegistry {
-    pub fn new(store: Store) -> Self {
-        Self { store }
+    pub fn new(store: Store, events: broadcast::Sender<Event>) -> Self {
+        Self { store, events }
     }
 
     pub fn list(&self) -> Result<Vec<RepoView>> {
@@ -154,6 +159,9 @@ impl ProjectRegistry {
             ticket_prefixes: input.ticket_prefixes,
             base_branch: input.base_branch,
         })?;
+        // Told as soon as the project is saved: a note or a setup refused below leaves it declared.
+        // No client listening is not a failure.
+        let _ = self.events.send(Event::Projects);
         for note in &input.notes {
             self.add_note(&repo.name, note)?;
         }
@@ -167,6 +175,7 @@ impl ProjectRegistry {
         if !self.store.remove_repo(name)? {
             refuse!("projet inconnu : {name}", "unknown project: {name}");
         }
+        let _ = self.events.send(Event::Projects);
         Ok(())
     }
 
@@ -326,7 +335,7 @@ mod tests {
             };
             store.save_repo(&repo).expect("repo");
         }
-        ProjectRegistry::new(store)
+        ProjectRegistry::new(store, broadcast::channel(8).0)
     }
 
     fn launch(ticket_ref: &str) -> CreateAgentInput {
@@ -494,6 +503,25 @@ mod tests {
             "commande refusée : une seule ligne"
         );
         assert_eq!(registry.set_setup("shop", None).expect("remove").setup, None);
+    }
+
+    #[tokio::test]
+    async fn tells_the_clients_when_a_project_is_declared_or_removed() {
+        let registry = registry();
+        let mut events = registry.events.subscribe();
+        let dir = tempfile::tempdir().expect("dir");
+        git(dir.path(), &["init", "--quiet"]);
+        let input = RepoInput {
+            name: "new".into(),
+            path: dir.path().to_string_lossy().into_owned(),
+            ..RepoInput::default()
+        };
+        registry.add(input).await.expect("added");
+        assert!(matches!(events.try_recv(), Ok(Event::Projects)));
+        registry.remove("new").expect("removed");
+        assert!(matches!(events.try_recv(), Ok(Event::Projects)));
+        refusal(registry.remove("new"));
+        assert!(events.try_recv().is_err());
     }
 
     #[tokio::test]

@@ -529,6 +529,14 @@ pub struct BrickSummary {
     pub max_passes: Option<u32>,
 }
 
+/// A declared project, as the snapshot lists it.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectSummary {
+    pub name: String,
+    pub path: String,
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -537,6 +545,8 @@ pub struct Snapshot {
     pub language: Language,
     /// The catalogue, for the names of the steps.
     pub bricks: Vec<BrickSummary>,
+    /// The declared projects, which the master can mention with @.
+    pub projects: Vec<ProjectSummary>,
     /// Agents on the board: archived ones are left out.
     pub agents: Vec<AgentView>,
     /// Messages of the current conversation, since the last reset.
@@ -828,6 +838,86 @@ impl RepoInput {
     }
 }
 
+/// Longest model name a planned step takes.
+const MODEL_MAX_CHARS: usize = 100;
+
+/// A step the orchestrator plans: a brick, and the model and effort that replace the brick's.
+/// Written as the brick id alone, or as an object.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "RawPlannedStep")]
+pub struct PlannedStep {
+    pub brick: String,
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+}
+
+impl From<String> for PlannedStep {
+    fn from(brick: String) -> Self {
+        Self {
+            brick,
+            model: None,
+            effort: None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "a step is a brick id, or an object {brick, model?, effort?}")]
+enum RawPlannedStep {
+    Id(String),
+    Object(RawStepObject),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStepObject {
+    brick: String,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+impl TryFrom<RawPlannedStep> for PlannedStep {
+    type Error = String;
+
+    fn try_from(raw: RawPlannedStep) -> Result<Self, String> {
+        let object = match raw {
+            RawPlannedStep::Id(brick) => return Ok(brick.into()),
+            RawPlannedStep::Object(object) => object,
+        };
+        let model = object.model.map(|model| parse_model(&model)).transpose()?;
+        let effort = object.effort.map(|effort| parse_effort(&effort)).transpose()?;
+        Ok(Self {
+            brick: object.brick,
+            model,
+            effort,
+        })
+    }
+}
+
+/// The model goes to the command line, through `cmd.exe` on Windows: only the characters of a
+/// model name pass.
+fn parse_model(value: &str) -> Result<String, String> {
+    let model = value.trim();
+    let is_valid = !model.is_empty()
+        && model.len() <= MODEL_MAX_CHARS
+        && model
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-' | '[' | ']'));
+    if !is_valid {
+        return Err(tr!("model invalide : « {value} »", "invalid model: \"{value}\""));
+    }
+    Ok(model.to_owned())
+}
+
+fn parse_effort(value: &str) -> Result<Effort, String> {
+    Effort::parse(value.trim()).ok_or_else(|| {
+        tr!(
+            "effort inconnu : « {value} » (low, medium, high, xhigh ou max)",
+            "unknown effort: \"{value}\" (low, medium, high, xhigh or max)"
+        )
+    })
+}
+
 /// What launches an agent. Its main project is found from `repo_path`, else from the first name of
 /// `repos`, else from the prefix of `ticket_ref` (CAIRN-123 goes to the project declaring CAIRN).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -844,9 +934,9 @@ pub struct CreateAgentInput {
     pub repo_path: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
-    /// The agent's workflow, as brick ids in order; absent means the default workflow.
+    /// The agent's workflow, in order; absent means the default workflow.
     #[serde(default)]
-    pub steps: Option<Vec<String>>,
+    pub steps: Option<Vec<PlannedStep>>,
     /// Brick the agent starts at; the ones before it are recorded as done outside Atlas.
     #[serde(default)]
     pub start_at: Option<String>,
@@ -871,9 +961,6 @@ pub struct CreateAgentInput {
     pub branch_type: Option<String>,
     #[serde(default)]
     pub branch_name: Option<String>,
-    /// Model of the free task brick.
-    #[serde(default)]
-    pub task_model: Option<String>,
     /// Merge request the work is about, for a review of an existing MR.
     #[serde(default)]
     pub mr_url: Option<String>,
@@ -909,7 +996,6 @@ impl CreateAgentInput {
         self.worktree_path = trimmed(self.worktree_path);
         self.branch_type = trimmed(self.branch_type);
         self.branch_name = trimmed(self.branch_name);
-        self.task_model = trimmed(self.task_model);
         self.feature_id = trimmed(self.feature_id);
         self.repos = self
             .repos
@@ -923,7 +1009,6 @@ impl CreateAgentInput {
         non_empty("baseBranch", &self.base_branch);
         non_empty("worktreePath", &self.worktree_path);
         non_empty("branchName", &self.branch_name);
-        non_empty("taskModel", &self.task_model);
         non_empty("featureId", &self.feature_id);
         if let Some(names) = &self.repos {
             if names.is_empty() || names.iter().any(String::is_empty) {
@@ -956,7 +1041,7 @@ impl CreateAgentInput {
             if steps.is_empty() {
                 issues.push(Issue::new("steps", &tr!("au moins une brique", "at least one brick")));
             }
-            if !steps.iter().all(|step| is_brick_id(step)) {
+            if !steps.iter().all(|step| is_brick_id(&step.brick)) {
                 issues.push(Issue::new(
                     "steps",
                     &tr!("identifiant de brique invalide", "invalid brick id"),
@@ -996,9 +1081,13 @@ pub struct PostMessageInput {
     /// Ids of the agents mentioned with @ in the message; the orchestrator gets their context.
     #[serde(default)]
     pub mentions: Vec<String>,
+    /// Names of the projects mentioned with @ in the message.
+    #[serde(default)]
+    pub projects: Vec<String>,
 }
 
 const MAX_MENTIONS: usize = 20;
+const MAX_PROJECT_MENTIONS: usize = 20;
 
 impl PostMessageInput {
     pub fn validated(mut self) -> Result<Self, Vec<Issue>> {
@@ -1013,6 +1102,15 @@ impl PostMessageInput {
                 &tr!(
                     "vingt agents au plus, identifiants non vides",
                     "twenty agents at most, non-empty ids"
+                ),
+            ));
+        }
+        if self.projects.len() > MAX_PROJECT_MENTIONS || self.projects.iter().any(String::is_empty) {
+            issues.push(Issue::new(
+                "projects",
+                &tr!(
+                    "vingt projets au plus, noms non vides",
+                    "twenty projects at most, non-empty names"
                 ),
             ));
         }
@@ -1105,6 +1203,26 @@ mod tests {
     }
 
     #[test]
+    fn bounds_the_projects_a_message_mentions_and_reads_a_body_without_them() {
+        let older: PostMessageInput = serde_json::from_value(json!({ "text": "Bonjour" })).expect("body");
+        assert!(older.projects.is_empty());
+        let with = |projects: Vec<String>| PostMessageInput {
+            projects,
+            ..older.clone()
+        };
+        assert!(with(vec!["shop".into(); MAX_PROJECT_MENTIONS]).validated().is_ok());
+        let refusal = |projects| inline_issues(&with(projects).validated().expect_err("refused"), true);
+        for projects in [vec![String::new()], vec!["shop".into(); MAX_PROJECT_MENTIONS + 1]] {
+            assert_eq!(refusal(projects), "projects : vingt projets au plus, noms non vides");
+        }
+        let _english = atlas_i18n::scoped(Language::En);
+        assert_eq!(
+            refusal(vec![String::new()]),
+            "projects : twenty projects at most, non-empty names"
+        );
+    }
+
+    #[test]
     fn validates_a_launch() {
         let valid: CreateAgentInput = serde_json::from_value(
             json!({ "ticketRef": "SHOP-1", "steps": ["plan"], "mrUrl": "https://forge.test/mr/1" }),
@@ -1119,6 +1237,49 @@ mod tests {
         assert_eq!(inline_issues(&issues, true).matches(" : ").count(), 5);
         let blank: CreateAgentInput = serde_json::from_value(json!({ "ticketRef": "  " })).expect("input");
         assert_eq!(blank.validated().expect_err("issues")[0].path, "ticketRef");
+    }
+
+    #[test]
+    fn reads_a_step_as_a_brick_id_or_with_its_own_model_and_effort() {
+        let input: CreateAgentInput = serde_json::from_value(json!({
+            "ticketRef": "SHOP-1",
+            "steps": ["plan", { "brick": "tache", "model": " claude-opus-5-5[1m] ", "effort": "xhigh" }, { "brick": "ship" }],
+        }))
+        .expect("input");
+        assert_eq!(
+            input.validated().expect("valid").steps,
+            Some(vec![
+                PlannedStep::from("plan".to_owned()),
+                PlannedStep {
+                    brick: "tache".to_owned(),
+                    model: Some("claude-opus-5-5[1m]".to_owned()),
+                    effort: Some(Effort::Xhigh),
+                },
+                PlannedStep::from("ship".to_owned()),
+            ])
+        );
+    }
+
+    #[test]
+    fn refuses_a_step_with_an_unknown_effort_a_malformed_model_or_an_invalid_brick_id() {
+        let read = |step: serde_json::Value| {
+            serde_json::from_value::<CreateAgentInput>(json!({ "ticketRef": "SHOP-1", "steps": [step] }))
+        };
+        for refused in [
+            json!({ "brick": "plan", "effort": "ultra" }),
+            json!({ "brick": "plan", "model": "  " }),
+            json!({ "brick": "plan", "model": "opus; rm" }),
+            json!({ "brick": "plan", "model": "x".repeat(101) }),
+            json!({ "brick": "plan", "modle": "opus" }),
+            json!({ "model": "opus" }),
+        ] {
+            assert!(read(refused.clone()).is_err(), "{refused}");
+        }
+        let issues = read(json!({ "brick": "Plan", "model": "opus" }))
+            .expect("input")
+            .validated()
+            .expect_err("issues");
+        assert_eq!(issues[0].path, "steps");
     }
 
     #[test]
@@ -1223,6 +1384,10 @@ mod tests {
                 is_disabled: false,
                 is_watch: false,
                 max_passes: Some(3),
+            }],
+            projects: vec![ProjectSummary {
+                name: "shop".into(),
+                path: "/repos/shop".into(),
             }],
             agents: vec![agent.clone()],
             messages: vec![message.clone(), plain],
@@ -1361,6 +1526,7 @@ mod tests {
             declare::<ChatMessage>(&config),
             declare::<BrickSummary>(&config),
             declare::<BrickEnabledInput>(&config),
+            declare::<ProjectSummary>(&config),
             declare::<Snapshot>(&config),
             declare::<ServerEvent>(&config),
             declare::<TerminalServerEvent>(&config),

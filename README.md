@@ -85,6 +85,8 @@ A brick may set `effort`, the reasoning effort of its sessions: `low`, `medium`,
 `max`. Its sessions then start with `--effort <value>`, which replaces any `--effort` of
 `agentArgs`; without it, the one of `agentArgs` applies, else the default of Claude Code. Two bricks
 that do not declare the same effort, or of which only one declares it, share no session.
+The orchestrator can also give a single step it plans its own model and effort, which replace those
+of the brick for that step: sessions are then shared according to the values of the steps.
 
 A brick names the skills and subagents its sessions need in `skills` and `subagentTypes`; they
 are read from `skills/` and `subagents/` and handed to that session only, as a plugin, on top of

@@ -2,20 +2,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react';
-import type { AgentView } from '@/lib/contract';
-import { activeMentionQuery, insertMention, mentionCandidates } from '@/lib/mentions';
+import type { AgentView, ProjectSummary } from '@/lib/contract';
+import { activeMentionQuery, insertMention, mentionCandidates, mentionProjectCandidates, type MentionTarget } from '@/lib/mentions';
 
 export interface MentionCombobox {
   text: string;
-  suggestions: readonly AgentView[];
+  /** The agents then the projects, in the order the keys move through them. */
+  suggestions: readonly MentionTarget[];
   isListOpen: boolean;
   highlightedIndex: number;
   listboxId: string;
   optionId: (index: number) => string;
   highlight: (index: number) => void;
-  pick: (agent: AgentView) => void;
+  pick: (target: MentionTarget) => void;
   /** Empties the field, once its text has been sent. */
   clear: () => void;
+  /** Puts an already written text in the field, caret at the end, without suggesting for it. */
+  recall: (text: string) => void;
   /** Moves through, picks from or closes the list; true when the key was used for that. */
   handleListKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   handleChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
@@ -25,10 +28,14 @@ export interface MentionCombobox {
 }
 
 /**
- * The text of a field where typing `@` suggests agents to mention: the suggestion list, the
+ * The text of a field where typing `@` suggests agents and projects to mention: the suggestion list, the
  * highlighted option and the keys that drive them, following the ARIA combobox pattern.
  */
-export function useMentionCombobox(agents: readonly AgentView[], textareaRef: RefObject<HTMLTextAreaElement | null>): MentionCombobox {
+export function useMentionCombobox(
+  agents: readonly AgentView[],
+  projects: readonly ProjectSummary[],
+  textareaRef: RefObject<HTMLTextAreaElement | null>,
+): MentionCombobox {
   const listboxId = useId();
   const pendingCaret = useRef<number | null>(null);
   const [text, setText] = useState('');
@@ -37,11 +44,17 @@ export function useMentionCombobox(agents: readonly AgentView[], textareaRef: Re
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
 
   const mention = activeMentionQuery(text, caret);
-  const suggestions = mention === null || mention.start === dismissedAt ? [] : mentionCandidates(agents, mention.query);
+  const suggestions: MentionTarget[] =
+    mention === null || mention.start === dismissedAt
+      ? []
+      : [
+          ...mentionCandidates(agents, mention.query).map((agent): MentionTarget => ({ kind: 'agent', agent })),
+          ...mentionProjectCandidates(projects, mention.query).map((project): MentionTarget => ({ kind: 'project', project })),
+        ];
   const isListOpen = suggestions.length > 0;
   const highlightedIndex = Math.min(activeIndex, Math.max(suggestions.length - 1, 0));
 
-  // A picked mention moves the caret after it, once the new text is in the field.
+  // A picked mention or a recalled text moves the caret, once the new text is in the field.
   useLayoutEffect(() => {
     if (pendingCaret.current === null || textareaRef.current === null) return;
     textareaRef.current.setSelectionRange(pendingCaret.current, pendingCaret.current);
@@ -52,14 +65,24 @@ export function useMentionCombobox(agents: readonly AgentView[], textareaRef: Re
     setCaret(event.currentTarget.selectionStart);
   };
 
-  const pick = (agent: AgentView): void => {
+  const pick = (target: MentionTarget): void => {
     if (mention === null) return;
-    const next = insertMention(text, mention, caret, agent.ticketRef);
+    const name = target.kind === 'agent' ? target.agent.ticketRef : target.project.name;
+    const next = insertMention(text, mention, caret, name);
     setText(next.text);
     setCaret(next.caret);
     setActiveIndex(0);
     pendingCaret.current = next.caret;
     textareaRef.current?.focus();
+  };
+
+  const recall = (recalled: string): void => {
+    setText(recalled);
+    setCaret(recalled.length);
+    setActiveIndex(0);
+    // An open list would take the arrows that browse on.
+    setDismissedAt(activeMentionQuery(recalled, recalled.length)?.start ?? null);
+    pendingCaret.current = recalled.length;
   };
 
   const handleListKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
@@ -97,6 +120,7 @@ export function useMentionCombobox(agents: readonly AgentView[], textareaRef: Re
       setText('');
       setCaret(0);
     },
+    recall,
     handleListKeyDown,
     handleChange: (event) => {
       setText(event.target.value);

@@ -138,9 +138,11 @@ export const fr = {
     resizeHint: 'Glisser pour redimensionner, double-cliquer pour revenir à la largeur par défaut',
   },
   composer: {
-    mentionListLabel: 'Agents à mentionner',
+    mentionListLabel: 'Agents et projets à mentionner',
+    agentsGroupLabel: 'Agents',
+    projectsGroupLabel: 'Projets',
     messageLabel: "Message à l'orchestrateur",
-    placeholder: "Écrire à l'orchestrateur, @ pour un agent",
+    placeholder: "Écrire à l'orchestrateur, @ pour un agent ou un projet",
     broadcastPlaceholder: 'Message pour tous les agents',
     broadcast: 'Diffuser à tous',
     send: 'Envoyer',
@@ -151,6 +153,7 @@ export const fr = {
     copy: 'Copier',
     copied: 'Copié',
     openSessionOf: (ticketRef: string) => `Ouvrir la session de ${ticketRef}`,
+    projectMention: (name: string) => `Projet ${name}`,
     cardKind: { launch: 'Lancement', decision: 'Décision', workflow: 'Parcours modifié', 'merge-request': 'Merge request' },
   },
   settings: {

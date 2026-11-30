@@ -29,8 +29,8 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::contract::{
     BrickEnabledInput, BrickSummary, CatalogueDecisionInput, CreateAgentInput, DAEMON_NAME, DAEMON_VERSION,
-    DaemonHealth, Issue, LanguageInput, MessageRole, PlanDecisionInput, PostMessageInput, ServerEvent, Snapshot,
-    TerminalClientEvent, TerminalServerEvent, ToolView, parse_repo_note,
+    DaemonHealth, Issue, LanguageInput, MessageRole, PlanDecisionInput, PostMessageInput, ProjectSummary, ServerEvent,
+    Snapshot, TerminalClientEvent, TerminalServerEvent, ToolView, parse_repo_note,
 };
 use crate::error::{Error, Result};
 use crate::mcp::McpServer;
@@ -250,6 +250,16 @@ fn snapshot(state: &ServerDeps) -> Result<Snapshot> {
                 max_passes: brick.max_passes,
             })
             .collect(),
+        projects: state
+            .service
+            .projects()
+            .list()?
+            .into_iter()
+            .map(|repo| ProjectSummary {
+                name: repo.name,
+                path: repo.path,
+            })
+            .collect(),
         agents: state.service.views()?,
         messages: state.orchestrator.conversation()?,
         orchestrator_busy: state.orchestrator.is_busy(),
@@ -447,7 +457,7 @@ fn post_message_to_factory(state: &ServerDeps, input: PostMessageInput) -> Resul
             ),
         )?;
     }
-    tokio::spawn(state.orchestrator.chat(input.text, input.mentions));
+    tokio::spawn(state.orchestrator.chat(input.text, input.mentions, input.projects));
     Ok(())
 }
 
@@ -583,8 +593,8 @@ async fn send_json(socket: &mut WebSocket, event: &impl serde::Serialize) -> boo
 /// What a client is sent for an event; none for one it does not hear of as such.
 fn to_server_event(event: Event) -> Option<ServerEvent> {
     Some(match event {
-        // Told with a whole snapshot, which carries the language and the catalogue.
-        Event::Language | Event::Catalogue => return None,
+        // Told with a whole snapshot, which carries the language, the catalogue and the projects.
+        Event::Language | Event::Catalogue | Event::Projects => return None,
         // An archived agent left the board: its last update must not bring it back.
         Event::Agent(agent) if agent.archived_at.is_some() => return None,
         Event::Agent(agent) => ServerEvent::Agent {
@@ -631,7 +641,7 @@ async fn factory_socket(mut socket: WebSocket, state: AppState) {
         tokio::select! {
             event = events.recv() => {
                 let is_sent = match event {
-                    Ok(Event::Language | Event::Catalogue) => send_snapshot(&mut socket, &state).await,
+                    Ok(Event::Language | Event::Catalogue | Event::Projects) => send_snapshot(&mut socket, &state).await,
                     Ok(event) => match to_server_event(event) {
                         Some(event) => send_json(&mut socket, &event).await,
                         None => true,

@@ -57,17 +57,24 @@ export function AgentCard({ agent, now, isDimmed, onOpen }: AgentCardProps): Rea
       <span aria-hidden="true" className="atlas-card-beam" />
       {/* Keyed by status: the sweep plays again each time the status changes. */}
       <span key={agent.status} aria-hidden="true" className="atlas-card-flash" />
-      <span className="relative flex min-w-0 items-center gap-2">
-        <StatusGlyph status={agent.status} />
-        <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{agent.ticketRef}</span>
-        <span className="ml-auto max-w-[45%] flex-none truncate rounded-[5px] bg-secondary px-1.5 py-px text-[11px] leading-4 text-subtle">{agent.repoName}</span>
+      <span className="relative flex min-w-0 items-baseline gap-2">
+        {/* Placed and styled as on a finished brick, so the names line up along a row. */}
+        {step !== undefined && (
+          <span className="flex min-w-0 items-baseline gap-2">
+            <span className="truncate text-[13px] font-medium text-foreground">{step.name}</span>
+            {pass !== null && <span className="flex-none text-xs text-muted-foreground">{pass}</span>}
+          </span>
+        )}
+        {/* Taller than the text: the negative margins keep it from pushing the step name down. */}
+        <StatusGlyph status={agent.status} className="-my-1 ml-auto size-6 self-center" />
       </span>
-      <span className="relative line-clamp-2 text-[13px] leading-[18px]">{agent.title}</span>
+      {/* The ticket ref opens the title: on the top line, it left no room for the step name. */}
+      <span className="relative line-clamp-2 text-[13px] leading-[18px]">
+        <span className="mr-0.5 whitespace-nowrap font-mono text-xs text-muted-foreground">{agent.ticketRef}</span> {agent.title}
+      </span>
       <span className="relative flex min-w-0 items-baseline gap-1.5 whitespace-nowrap text-xs">
-        {step !== undefined && <span className="flex-none font-medium">{step.name}</span>}
-        {pass !== null && <span className="flex-none text-muted-foreground">{pass}</span>}
         {look.note !== null && <span className={cn('truncate font-medium', tone.text)}>{look.note}</span>}
-        {/* The elapsed time gives way first: the step and the merge requests say more. */}
+        {/* The elapsed time gives way first: the status note and the merge requests say more. */}
         {elapsed !== '' && <span className="min-w-0 truncate text-muted-foreground">{elapsed}</span>}
         <span className="ml-auto flex flex-none items-center gap-1 self-center pl-1">
           <MergeRequestChip mergeRequests={agent.mergeRequests} />

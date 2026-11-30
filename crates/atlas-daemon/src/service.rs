@@ -104,6 +104,8 @@ pub enum Event {
     Language,
     /// A brick was added, changed, disabled or enabled again.
     Catalogue,
+    /// A project was declared or removed.
+    Projects,
     /// The machine started or stopped being kept awake for the agents.
     KeepingAwake(bool),
 }
@@ -236,7 +238,7 @@ impl AgentService {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let (terminal, _) = broadcast::channel(TERMINAL_EVENT_CAPACITY);
         let (pty_reports, mut reports) = mpsc::unbounded_channel::<PtyReport>();
-        let projects = ProjectRegistry::new(deps.store.clone());
+        let projects = ProjectRegistry::new(deps.store.clone(), events.clone());
         let service = Self(Arc::new(Inner {
             deps,
             projects,

@@ -18,7 +18,7 @@ use crate::contract::{
 use crate::forge::ForgeReading;
 use crate::prompts::{NO_BRANCH_NOTICE, PENDING_MESSAGE_PROMPT, RESUME_PROMPT};
 use crate::store::to_agent_view;
-use crate::testing::{DAEMON_URL, Env, git, ids, init_repository, reading, refusal, settle};
+use crate::testing::{DAEMON_URL, Env, git, ids, init_repository, planned, reading, refusal, settle};
 
 const DEFAULT_BRANCH: &str = "feat/PROJ-224/relancesParEMail";
 
@@ -135,7 +135,7 @@ mod launching_an_agent {
     async fn starts_where_the_orchestrator_says_the_earlier_bricks_recorded_as_done_outside_atlas() {
         let env = Env::new();
         let input = CreateAgentInput {
-            steps: Some(ids(&["qualification", "implementation", "tests"])),
+            steps: Some(planned(&["qualification", "implementation", "tests"])),
             start_at: Some("implementation".to_owned()),
             reason: Some("Code déjà qualifié.".to_owned()),
             ..env.launch_input()
@@ -152,7 +152,7 @@ mod launching_an_agent {
     async fn refuses_a_workflow_that_breaks_a_dependency_names_an_unknown_brick_or_starts_off_the_list() {
         let env = Env::new();
         let with = |steps: &[&str], start_at: Option<&str>| CreateAgentInput {
-            steps: Some(ids(steps)),
+            steps: Some(planned(steps)),
             start_at: start_at.map(str::to_owned),
             ..env.launch_input()
         };
@@ -276,7 +276,7 @@ mod launching_an_agent {
     async fn reviews_a_merge_request_from_its_link_and_asks_for_it_when_it_is_missing() {
         let env = Env::new();
         let review = |mr_url: Option<&str>| CreateAgentInput {
-            steps: Some(ids(&["review-mr"])),
+            steps: Some(planned(&["review-mr"])),
             mr_url: mr_url.map(str::to_owned),
             ..env.launch_input()
         };
@@ -304,19 +304,6 @@ mod launching_an_agent {
                 .expect("withheld")
                 .contains("Agent,")
         );
-    }
-
-    #[tokio::test]
-    async fn runs_the_free_task_on_the_model_the_orchestrator_picked() {
-        let env = Env::new();
-        let input = CreateAgentInput {
-            steps: Some(ids(&["tache"])),
-            task_model: Some("opus".to_owned()),
-            ..env.launch_input()
-        };
-        let agent = env.launch(input).await;
-        assert_eq!(agent.steps[0].model, "opus");
-        assert_eq!(env.terminals.last().arg("--model"), Some("opus"));
     }
 
     #[tokio::test]
@@ -898,7 +885,7 @@ mod validation_by_the_orchestrator {
             "size de qualification"
         );
         assert!(!closing.is_finished());
-        let remaining = ids(&["implementation", "tests", "review", "correction", "ship"]);
+        let remaining = planned(&["implementation", "tests", "review", "correction", "ship"]);
         env.service
             .approve_step(&agent.id, "Plan retiré : petit correctif.", Some(&remaining))
             .expect("approve");
@@ -912,6 +899,25 @@ mod validation_by_the_orchestrator {
         assert_eq!(
             (decision.kind, decision.text.as_str()),
             (MessageKind::Decision, "Plan retiré : petit correctif.")
+        );
+    }
+
+    #[tokio::test]
+    async fn gives_the_next_session_the_model_and_effort_set_by_the_validation() {
+        let env = Env::new();
+        let (agent, _wakeups, closing) = handed_over(&env).await;
+        let mut remaining = planned(&["implementation", "tests", "review", "correction", "ship"]);
+        remaining[0].model = Some("opus".to_owned());
+        remaining[0].effort = Some(Effort::Xhigh);
+        env.service
+            .approve_step(&agent.id, "Implémentation lourde.", Some(&remaining))
+            .expect("approve");
+        closing.await.expect("join").expect("reply");
+        settle().await;
+        let session = env.terminals.last();
+        assert_eq!(
+            (session.arg("--model"), session.arg("--effort")),
+            (Some("opus"), Some("xhigh"))
         );
     }
 
@@ -941,7 +947,7 @@ mod validation_by_the_orchestrator {
         let (agent, _wakeups, closing) = handed_over(&env).await;
         let message = refusal(
             env.service
-                .approve_step(&agent.id, "Livrer tout de suite.", Some(&ids(&["ship"]))),
+                .approve_step(&agent.id, "Livrer tout de suite.", Some(&planned(&["ship"]))),
         );
         assert_eq!(message, "parcours refusé : ship doit venir après review");
         assert!(env.service.has_pending_approval(&agent.id) && !closing.is_finished());
@@ -1079,7 +1085,7 @@ mod review_passes {
         env.service
             .set_workflow(
                 &agent.id,
-                &ids(&["correction", "review", "ship"]),
+                &planned(&["correction", "review", "ship"]),
                 "revoir après correction",
             )
             .expect("workflow");
@@ -1308,11 +1314,15 @@ mod stopping_an_agent_and_moving_it_on {
         env.close_step(&agent.id).await;
         assert_eq!(env.path(&agent.id)[6..], ["review#2:current", "ship:upcoming"]);
 
-        assert!(refusal(env.service.jump_to(&agent.id, &ids(&["inconnue"]), "x")).starts_with("parcours refusé"));
+        assert!(refusal(env.service.jump_to(&agent.id, &planned(&["inconnue"]), "x")).starts_with("parcours refusé"));
         assert_eq!(env.agent(&agent.id).step_id, "review");
         let review_session = env.terminals.last();
         env.service
-            .jump_to(&agent.id, &ids(&["ship"]), "Le maître livre sans attendre la review 2.")
+            .jump_to(
+                &agent.id,
+                &planned(&["ship"]),
+                "Le maître livre sans attendre la review 2.",
+            )
             .expect("jump");
         assert!(review_session.is_killed());
         assert_eq!(
@@ -1327,6 +1337,289 @@ mod stopping_an_agent_and_moving_it_on {
             (message.kind, message.text.as_str()),
             (MessageKind::Workflow, "Le maître livre sans attendre la review 2.")
         );
+    }
+}
+
+mod planned_model_and_effort {
+    use super::*;
+    use crate::contract::PlannedStep;
+    use crate::mcp::McpServer;
+    use crate::workflow::pass_model;
+
+    fn step(brick: &str, model: Option<&str>, effort: Option<Effort>) -> PlannedStep {
+        PlannedStep {
+            brick: brick.to_owned(),
+            model: model.map(str::to_owned),
+            effort,
+        }
+    }
+
+    /// What the orchestrator reads back from one of its tools.
+    async fn answer_of(env: &Env, tool: &str, input: Value) -> Value {
+        let orchestrator = McpServer::Orchestrator {
+            service: env.service.clone(),
+            store: env.store.clone(),
+        };
+        let call = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": tool, "arguments": input },
+        });
+        orchestrator.handle(call).await.expect("answer")["result"].clone()
+    }
+
+    async fn call_tool(env: &Env, tool: &str, input: Value) {
+        let answer = answer_of(env, tool, input).await;
+        assert!(answer["isError"].is_null(), "{tool}: {answer}");
+    }
+
+    fn models_and_efforts(agent: &AgentRecord) -> Vec<(&str, &str, Option<Effort>)> {
+        agent
+            .steps
+            .iter()
+            .filter(|step| step.state != StepState::Skipped)
+            .map(|step| (step.brick_id.as_str(), step.model.as_str(), step.effort))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn records_them_on_the_step_and_starts_its_session_with_them() {
+        for (steps, start_at) in [
+            (vec![step("tache", Some("opus"), Some(Effort::High))], None),
+            (
+                vec![
+                    step("qualification", None, None),
+                    step("tache", Some("opus"), Some(Effort::High)),
+                ],
+                Some("tache"),
+            ),
+        ] {
+            let env = Env::new();
+            let input = CreateAgentInput {
+                steps: Some(steps),
+                start_at: start_at.map(str::to_owned),
+                ..env.launch_input()
+            };
+            let agent = env.launch(input).await;
+            assert_eq!(
+                models_and_efforts(&agent).last(),
+                Some(&("tache", "opus", Some(Effort::High)))
+            );
+            let session = env.terminals.last();
+            assert_eq!(
+                (session.arg("--model"), session.arg("--effort")),
+                (Some("opus"), Some("high"))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn keeps_the_values_of_the_brick_for_whatever_a_step_leaves_out() {
+        let env = Env::new();
+        let catalogue = env.catalogue();
+        let review = &catalogue["review"];
+        let steps: Vec<PlannedStep> = serde_json::from_value(json!([
+            "qualification",
+            { "brick": "tache" },
+            "review",
+            "review",
+        ]))
+        .expect("steps");
+        let input = CreateAgentInput {
+            steps: Some(steps),
+            ..env.launch_input()
+        };
+        let agent = env.launch(input).await;
+        let of_brick = |id: &'static str| (id, catalogue[id].model.as_str(), catalogue[id].effort);
+        assert_eq!(
+            models_and_efforts(&agent),
+            [
+                of_brick("qualification"),
+                of_brick("tache"),
+                ("review", pass_model(review, 1), review.effort),
+                ("review", pass_model(review, 2), review.effort),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn gives_each_entry_of_a_brick_its_own_and_never_renumbers_an_asked_model_away() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "review").await;
+        let steps = [
+            step("correction", None, None),
+            step("review", Some("fable"), Some(Effort::Max)),
+            step("tache", Some("opus"), None),
+            step("tache", None, Some(Effort::Low)),
+        ];
+        env.service
+            .set_workflow(&agent.id, &steps, "Relire avec un autre modèle.")
+            .expect("workflow");
+        let agent = env.agent(&agent.id);
+        let tache = &env.catalogue()["tache"];
+        assert_eq!(
+            models_and_efforts(&agent)[6..],
+            [
+                ("review", "fable", Some(Effort::Max)),
+                ("tache", "opus", tache.effort),
+                ("tache", tache.model.as_str(), Some(Effort::Low)),
+            ]
+        );
+        let second_pass = agent
+            .steps
+            .iter()
+            .rfind(|step| step.brick_id == "review")
+            .expect("review");
+        assert_eq!(second_pass.pass, 2);
+    }
+
+    #[tokio::test]
+    async fn keeps_those_of_a_planned_recheck_when_the_findings_call_for_the_next_pass() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "review").await;
+        let steps = [
+            step("correction", None, None),
+            step("review", Some("fable"), Some(Effort::Max)),
+        ];
+        env.service
+            .set_workflow(&agent.id, &steps, "Relire avec un autre modèle.")
+            .expect("workflow");
+        env.close_review_step(&agent.id, 2).await;
+        let agent = env.agent(&agent.id);
+        let second_pass = agent
+            .steps
+            .iter()
+            .find(|step| step.state == StepState::Upcoming && step.brick_id == "review")
+            .expect("review");
+        assert_eq!(
+            (second_pass.pass, second_pass.model.as_str(), second_pass.effort),
+            (2, "fable", Some(Effort::Max))
+        );
+    }
+
+    #[tokio::test]
+    async fn shares_a_session_by_the_model_and_effort_asked_for_the_step() {
+        for (second, is_shared) in [
+            (step("tache", Some("opus"), Some(Effort::Low)), true),
+            (step("tache", Some("opus"), Some(Effort::High)), false),
+            (step("tache", Some("sonnet"), Some(Effort::Low)), false),
+        ] {
+            let env = Env::new();
+            let input = CreateAgentInput {
+                steps: Some(vec![step("tache", Some("opus"), Some(Effort::Low)), second]),
+                ..env.launch_input()
+            };
+            let agent = env.launch(input).await;
+            let reply = env.close_step(&agent.id).await;
+            assert_eq!(reply.contains("in this session"), is_shared, "{reply}");
+        }
+    }
+
+    #[tokio::test]
+    async fn resumes_the_session_of_the_group_that_has_the_model_and_effort_of_the_step() {
+        let env = Env::new();
+        let asked = || step("tache", Some("opus"), Some(Effort::Low));
+        let input = CreateAgentInput {
+            steps: Some(vec![asked(), step("tache", Some("sonnet"), None), asked()]),
+            ..env.launch_input()
+        };
+        let agent = env.launch(input).await;
+        env.close_step(&agent.id).await;
+        env.close_step(&agent.id).await;
+        let first = env.agent(&agent.id).steps[0].session_id.clone();
+        let last = env.terminals.last();
+        assert_eq!(last.arg("--resume"), first.as_deref());
+        assert_eq!((last.arg("--model"), last.arg("--effort")), (Some("opus"), Some("low")));
+    }
+
+    #[tokio::test]
+    async fn applies_them_when_the_agent_jumps_to_a_step() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.service
+            .jump_to(
+                &agent.id,
+                &[step("tache", Some("opus"), Some(Effort::Max))],
+                "Reprendre en tâche libre.",
+            )
+            .expect("jump");
+        let session = env.terminals.last();
+        assert_eq!(
+            (session.arg("--model"), session.arg("--effort")),
+            (Some("opus"), Some("max"))
+        );
+    }
+
+    #[tokio::test]
+    async fn takes_ids_and_objects_mixed_through_every_tool_that_plans_steps() {
+        let env = Env::new();
+        let mut wakeups = env.wakeups();
+        let mixed = |first: &str| json!([first, { "brick": "tache", "model": "opus", "effort": "max" }]);
+        let launch = json!({
+            "ticketRef": "PROJ-224", "title": "Relances", "repoPath": env.repo_path(),
+            "steps": mixed("qualification"), "reason": "x",
+        });
+        call_tool(&env, "launch_agent", launch).await;
+        let agent = env.store.list_agents(false).expect("agents").remove(0);
+        let asserts_the_override = |tool: &str| {
+            let agent = env.agent(&agent.id);
+            let step = agent.steps.iter().rfind(|step| step.state != StepState::Skipped);
+            let step = step.expect("step");
+            assert_eq!(
+                (step.brick_id.as_str(), step.model.as_str(), step.effort),
+                ("tache", "opus", Some(Effort::Max)),
+                "{tool}"
+            );
+        };
+        asserts_the_override("launch_agent");
+
+        let (service, agent_id, input) = (
+            env.service.clone(),
+            agent.id.clone(),
+            env.fields_for("qualification", &[]),
+        );
+        let closing = tokio::spawn(async move { service.complete_step(&agent_id, input).await });
+        wakeups.recv().await.expect("approval request");
+        let approval = json!({ "agentId": agent.id, "steps": mixed("implementation"), "reason": "x" });
+        call_tool(&env, "approve_step", approval).await;
+        closing.await.expect("join").expect("reply");
+        asserts_the_override("approve_step");
+
+        for tool in ["set_workflow", "jump_to_step"] {
+            let input = json!({ "agentId": agent.id, "steps": mixed("implementation"), "reason": "x" });
+            call_tool(&env, tool, input).await;
+            asserts_the_override(tool);
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_an_invalid_step_before_closing_the_session_or_writing_anything() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        let before = env.agent(&agent.id).steps;
+        let session = env.terminals.last();
+        let invalid = [step("tache", Some("opus"), None), step("Not a brick", None, None)];
+        let jumped = env.service.jump_to(&agent.id, &invalid, "x");
+        assert!(refusal(jumped).starts_with("parcours refusé"));
+        let changed = env.service.set_workflow(&agent.id, &invalid, "x");
+        assert!(refusal(changed).starts_with("parcours refusé"));
+        assert!(!session.is_killed());
+        assert_eq!(env.agent(&agent.id).steps, before);
+
+        for tool in ["set_workflow", "jump_to_step"] {
+            for refused in [
+                json!({ "brick": "tache", "effort": "ultra" }),
+                json!({ "brick": "tache", "model": "" }),
+                json!({ "brick": "tache", "model": "opus & calc" }),
+            ] {
+                let input = json!({ "agentId": agent.id, "steps": [refused], "reason": "x" });
+                let answer = answer_of(&env, tool, input).await;
+                assert_eq!(answer["isError"], true, "{answer}");
+            }
+        }
+        assert!(!session.is_killed());
+        assert_eq!(env.agent(&agent.id).steps, before);
     }
 }
 
@@ -1463,7 +1756,7 @@ mod reasoning_effort {
         env.service
             .set_workflow(
                 &agent.id,
-                &ids(&["implementation", "tests", "review", "ship"]),
+                &planned(&["implementation", "tests", "review", "ship"]),
                 "Sans plan.",
             )
             .expect("set");
@@ -1487,7 +1780,7 @@ mod changing_a_workflow_in_flight {
         env.service
             .set_workflow(
                 &agent.id,
-                &ids(&["implementation", "tests", "review", "ship"]),
+                &planned(&["implementation", "tests", "review", "ship"]),
                 "Petit correctif : sans plan.",
             )
             .expect("set");
@@ -1510,7 +1803,7 @@ mod changing_a_workflow_in_flight {
         );
         assert_eq!(env.terminals.count(), 1);
         assert_eq!(
-            refusal(env.service.set_workflow(&agent.id, &ids(&["tests"]), "x")),
+            refusal(env.service.set_workflow(&agent.id, &planned(&["tests"]), "x")),
             "parcours refusé : tests doit venir après implementation ou correction"
         );
     }
@@ -1526,7 +1819,7 @@ mod changing_a_workflow_in_flight {
         env.service
             .set_workflow(
                 &agent.id,
-                &ids(&["implementation", "tests", "review", "ship"]),
+                &planned(&["implementation", "tests", "review", "ship"]),
                 "Sans plan.",
             )
             .expect("set");
@@ -1545,7 +1838,7 @@ mod changing_a_workflow_in_flight {
         let env = Env::new();
         git(&env.repo, &["branch", "fix/PROJ-224/mrBranch"]);
         let input = CreateAgentInput {
-            steps: Some(ids(&["review-mr"])),
+            steps: Some(planned(&["review-mr"])),
             mr_url: Some("https://gitlab.example/mr/9".to_owned()),
             branch: Some("fix/PROJ-224/mrBranch".to_owned()),
             ..env.launch_input()
@@ -1558,7 +1851,7 @@ mod changing_a_workflow_in_flight {
             env.last_message().text,
             "PROJ-224 est terminé et attend votre relecture."
         );
-        let steps = ids(&["correction", "tests", "review", "ship"]);
+        let steps = planned(&["correction", "tests", "review", "ship"]);
         env.service
             .set_workflow(&agent.id, &steps, "Le maître demande de corriger les retours.")
             .expect("set");
@@ -1580,7 +1873,7 @@ mod changing_a_workflow_in_flight {
             .expect("resume");
         let talking = env.terminals.count();
         env.service
-            .set_workflow(&agent.id, &ids(&["rapport"]), "Écrire le rapport.")
+            .set_workflow(&agent.id, &planned(&["rapport"]), "Écrire le rapport.")
             .expect("set");
         tokio::time::sleep(Duration::from_millis(500)).await;
         settle().await;
@@ -1915,7 +2208,7 @@ mod validating_a_plan {
                 }
                 _ => {
                     env.service
-                        .jump_to(&agent.id, &ids(&["implementation"]), "Sans plan.")
+                        .jump_to(&agent.id, &planned(&["implementation"]), "Sans plan.")
                         .expect("jump");
                     "aucun plan de PROJ-224 n'attend de décision"
                 }
@@ -2718,7 +3011,7 @@ mod work_that_spans_two_repositories {
         let env = Env::new();
         with_both_projects(&env).await;
         let committing = CreateAgentInput {
-            steps: Some(ids(&["qualification", "implementation"])),
+            steps: Some(planned(&["qualification", "implementation"])),
             mr_url: Some("https://gitlab.example/mr/9".to_owned()),
             ..on_both(&env)
         };
@@ -2728,7 +3021,7 @@ mod work_that_spans_two_repositories {
         );
         assert_eq!(worktrees_of(&env.repo_path()), 1);
         let reading_only = CreateAgentInput {
-            steps: Some(ids(&["review-mr"])),
+            steps: Some(planned(&["review-mr"])),
             mr_url: Some("https://gitlab.example/mr/9".to_owned()),
             ..on_both(&env)
         };
@@ -2747,7 +3040,7 @@ mod work_that_spans_two_repositories {
     async fn reviewing_both_then_asked_to_fix(env: &Env) -> AgentRecord {
         let agent = env
             .launch(CreateAgentInput {
-                steps: Some(ids(&["review-mr"])),
+                steps: Some(planned(&["review-mr"])),
                 mr_url: Some("https://gitlab.example/mr/9".to_owned()),
                 ..on_both(env)
             })
@@ -2755,7 +3048,7 @@ mod work_that_spans_two_repositories {
         env.service
             .set_workflow(
                 &agent.id,
-                &ids(&["review-mr", "qualification", "implementation"]),
+                &planned(&["review-mr", "qualification", "implementation"]),
                 "fix it",
             )
             .expect("workflow");
@@ -2956,7 +3249,7 @@ mod work_on_a_merge_request_whose_branch_nobody_named {
     async fn on_a_merge_request(env: &Env) -> AgentRecord {
         git(&env.repo, &["branch", "fix/mr-branch"]);
         let input = CreateAgentInput {
-            steps: Some(ids(&["qualification", "implementation"])),
+            steps: Some(planned(&["qualification", "implementation"])),
             start_at: Some("implementation".to_owned()),
             mr_url: Some("https://gitlab.example/mr/9".to_owned()),
             ..env.launch_input()
@@ -3141,7 +3434,7 @@ mod installing_the_dependencies_of_a_new_worktree {
 
     fn building(env: &Env) -> CreateAgentInput {
         CreateAgentInput {
-            steps: Some(ids(&["qualification", "implementation"])),
+            steps: Some(planned(&["qualification", "implementation"])),
             start_at: Some("implementation".to_owned()),
             ..env.launch_input()
         }
@@ -3458,7 +3751,7 @@ mod following_merge_requests {
     async fn launch_on_merge_request(env: &Env) -> AgentRecord {
         env.launch(CreateAgentInput {
             mr_url: Some(MR.to_owned()),
-            steps: Some(ids(&["tache"])),
+            steps: Some(planned(&["tache"])),
             ..env.launch_input()
         })
         .await
@@ -3535,7 +3828,7 @@ mod following_merge_requests {
         let env = Env::new();
         env.launch(CreateAgentInput {
             mr_url: Some("https://forge.test/mr/4".to_owned()),
-            steps: Some(ids(&["tache"])),
+            steps: Some(planned(&["tache"])),
             ..env.launch_input()
         })
         .await;
