@@ -320,6 +320,15 @@ describe('ChatMessageItem', () => {
       expect(time.parentElement?.nextElementSibling).toBeNull();
     });
 
+    it('closes a merge request card on no empty strip when its message has no action', () => {
+      render(
+        <ChatMessageItem message={{ ...base, kind: 'merge-request', card: { ticketRef: 'TOY-1', steps: [], mergeRequests: [] } }} now={0} agents={[agent]} onOpenAgent={vi.fn()} />,
+      );
+      const strip = screen.getByRole('region', { name: 'Merge request TOY-1' }).lastElementChild;
+      expect(strip?.childNodes).toHaveLength(0);
+      expect(strip?.classList).toContain('empty:hidden');
+    });
+
     it('applies to plain messages and cards alike', () => {
       renderActions([{ type: 'resume' }]);
       expect(screen.getByRole('button', { name: 'Rouvrir la session' })).toBeTruthy();
