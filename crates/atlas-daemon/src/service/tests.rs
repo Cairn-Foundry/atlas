@@ -4134,8 +4134,8 @@ mod following_merge_requests {
             .reply_to_thread(agent_id, thread_id, "ok")
             .await
             .expect("reply");
-        let fixed = format!("fix of {thread_id}");
-        let input = env.fields_for("address-threads", &[("fixed", &fixed)]);
+        let (fixed, declined) = (format!("fix of {thread_id}"), format!("nothing of {thread_id}"));
+        let input = env.fields_for("address-threads", &[("fixed", &fixed), ("declined", &declined)]);
         env.service.complete_step(agent_id, input).await.expect("fix");
         settle().await;
         env.service
@@ -4222,7 +4222,7 @@ mod following_merge_requests {
         let pending = format!("- src/lib.rs:12, par reviewer : {}", thread("d5", "n1").url);
         assert!(detail.contains(&pending), "{detail}");
         for pass in 1..5 {
-            let attempt = format!("Passe {pass}\nCorrigé : fix of d{pass}\nDécliné : ");
+            let attempt = format!("Passe {pass}\nCorrigé : fix of d{pass}\nDécliné : nothing of d{pass}");
             assert!(detail.contains(&attempt), "{detail}");
         }
         assert!(!detail.contains("Jobs en échec"), "{detail}");
@@ -4268,6 +4268,67 @@ mod following_merge_requests {
             "{detail}"
         );
         assert!(!detail.contains("Threads en attente"), "{detail}");
+    }
+
+    #[tokio::test]
+    async fn holds_before_the_steps_left_and_hands_over_in_the_language_of_the_master() {
+        let env = Env::new();
+        env.service
+            .set_language(crate::language::Language::En)
+            .expect("language");
+        let agent = ship_the_merge_request(&env).await;
+        let max_passes = env.catalogue()["mr-watch"].max_passes.expect("max passes");
+        hand_over_a_thread(&env, "d1").await;
+        // A report is left to write once the feedback is handled.
+        env.service
+            .set_workflow(&agent.id, &planned(&["ship", "mr-watch", "rapport"]), "Add a report.")
+            .expect("workflow");
+        fix_and_ship(&env, &agent.id, "d1").await;
+        for pass in 2..max_passes {
+            hand_over_a_thread(&env, &format!("d{pass}")).await;
+            fix_and_ship(&env, &agent.id, &format!("d{pass}")).await;
+        }
+        env.forge.set(
+            MR,
+            Ok(ForgeReading {
+                threads: vec![ForgeThread {
+                    path: None,
+                    line: None,
+                    ..thread("general", "n1")
+                }],
+                ..reading()
+            }),
+        );
+        env.clock.advance_ms(31_000);
+        poll_past_the_quiet(&env).await;
+
+        let held = env.agent(&agent.id);
+        assert_eq!(
+            (held.status, held.step_id.as_str()),
+            (AgentStatus::Blocked, "address-threads")
+        );
+        let path = env.path(&agent.id);
+        assert_eq!(
+            path[path.len() - 4..],
+            [
+                "address-threads:current",
+                "ship:upcoming",
+                "mr-watch#6:upcoming",
+                "rapport:upcoming"
+            ]
+        );
+        let detail = env.card_of(MessageKind::Hold).detail.expect("hand-over");
+        for expected in [
+            "5 passes on the feedback of the MRs without converging: 1 left".to_owned(),
+            format!(
+                "Pending threads:\n- general, by reviewer: {}",
+                thread("general", "n1").url
+            ),
+            "Attempts:\nPass 1\nFixed: fix of d1\nDeclined: ".to_owned(),
+            "Resuming the agent grants one more pass.".to_owned(),
+        ] {
+            assert!(detail.contains(&expected), "{expected}: {detail}");
+        }
     }
 
     #[tokio::test]

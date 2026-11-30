@@ -649,6 +649,22 @@ mod tests {
     }
 
     #[test]
+    fn flags_a_file_whether_or_not_its_threads_name_a_line() {
+        let mut before = commented(SHOP, &[("a", Some("src/a.rs"))]);
+        before.threads[0].line = None;
+        let after = commented(SHOP, &[("b", Some("src/a.rs"))]);
+        assert!(repeated_files(&[&before], &[&after]).is_some());
+        assert!(repeated_files(&[&after], &[&before]).is_some());
+    }
+
+    #[test]
+    fn tells_the_fix_what_to_do_with_the_files_the_feedback_flags() {
+        let catalogue = crate::catalogue::tests::shipped_catalogue();
+        let instructions = &catalogue["address-threads"].instructions;
+        assert!(instructions.contains(REPEATED_FILES_HEADING.trim_end_matches(':')));
+    }
+
+    #[test]
     fn counts_no_failed_job_as_a_hit_on_a_file() {
         let mut failing = commented(SHOP, &[]);
         failing.pipeline = Some(PipelineState::Failed);
