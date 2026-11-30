@@ -44,9 +44,15 @@ const BRACKETED_PASTE_END: &str = "\u{1b}[201~";
 /// Delay between a pasted message and the Enter that sends it, so Claude Code has read the paste.
 pub(super) const PASTE_SUBMIT_DELAY: Duration = Duration::from_millis(300);
 const EFFORT_FLAG: &str = "--effort";
-const CACHE_TTL_VARIABLE: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
-/// Wins over the TTL asked for: no step session inherits it.
-const FORCE_SHORT_CACHE_VARIABLE: &str = "FORCE_PROMPT_CACHING_5M";
+/// Claude Code reads the first for the main conversation and the second for everything else,
+/// subagents included: a step session gets the TTL of its brick in both.
+const CACHE_TTL_VARIABLES: [&str; 2] = ["CLAUDE_CODE_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL"];
+/// Each can give some requests another TTL than the one asked for: no step session inherits them.
+const OVERRIDING_CACHE_VARIABLES: [&str; 3] = [
+    "FORCE_PROMPT_CACHING_5M",
+    "CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL",
+    "ENABLE_PROMPT_CACHING_1H",
+];
 
 /// The master's `agentArgs`, followed or not by the effort of the step: a declared one replaces
 /// theirs, so the session is told a single effort.
@@ -241,11 +247,12 @@ impl AgentService {
         );
         // Windows reads variable names in any case: no inherited spelling may stay next to ours.
         env.retain(|(key, _)| {
-            ![CACHE_TTL_VARIABLE, FORCE_SHORT_CACHE_VARIABLE]
+            !CACHE_TTL_VARIABLES
                 .iter()
+                .chain(&OVERRIDING_CACHE_VARIABLES)
                 .any(|name| key.eq_ignore_ascii_case(name))
         });
-        env.push((CACHE_TTL_VARIABLE.to_owned(), cache_ttl.as_str().to_owned()));
+        env.extend(CACHE_TTL_VARIABLES.map(|name| (name.to_owned(), cache_ttl.as_str().to_owned())));
 
         let token = self.0.next_token.fetch_add(1, Ordering::Relaxed);
         let reports = self.0.pty_reports.clone();

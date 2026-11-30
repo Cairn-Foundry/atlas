@@ -409,6 +409,7 @@ mod the_prompt_cache_ttl_of_a_session {
     use crate::brick::CacheTtl;
 
     const VARIABLE: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
+    const SUBAGENT_VARIABLE: &str = "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL";
 
     /// Replaces the `cacheTtl` line of the master's copy of a shipped brick.
     fn rewrite_cache_ttl(env: &Env, brick_id: &str, line: &str) {
@@ -423,8 +424,10 @@ mod the_prompt_cache_ttl_of_a_session {
         let env = Env::new();
         let agent = env.launch_default().await;
         assert_eq!(env.terminals.last().env(VARIABLE), Some("5m"));
+        assert_eq!(env.terminals.last().env(SUBAGENT_VARIABLE), Some("5m"));
         env.walk_to(&agent.id, "ship").await;
         assert_eq!(env.terminals.last().env(VARIABLE), Some("1h"));
+        assert_eq!(env.terminals.last().env(SUBAGENT_VARIABLE), Some("1h"));
     }
 
     #[tokio::test]
@@ -442,6 +445,10 @@ mod the_prompt_cache_ttl_of_a_session {
             ("claude_code_prompt_cache_ttl", "5m"),
             ("FORCE_PROMPT_CACHING_5M", "1"),
             ("Force_Prompt_Caching_5m", "1"),
+            (SUBAGENT_VARIABLE, "5m"),
+            ("claude_code_subagent_prompt_cache_ttl", "5m"),
+            ("CLAUDE_CODE_MESSAGES_PROMPT_CACHE_TTL", "5m"),
+            ("ENABLE_PROMPT_CACHING_1H", "1"),
         ]);
         rewrite_cache_ttl(&env, "qualification", "cacheTtl: 1h\n");
         env.launch_default().await;
@@ -453,7 +460,7 @@ mod the_prompt_cache_ttl_of_a_session {
             .filter(|(key, _)| key.to_ascii_uppercase().contains("PROMPT_CACH"))
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect();
-        assert_eq!(cache_variables, [(VARIABLE, "1h")]);
+        assert_eq!(cache_variables, [(VARIABLE, "1h"), (SUBAGENT_VARIABLE, "1h")]);
     }
 
     #[tokio::test]
