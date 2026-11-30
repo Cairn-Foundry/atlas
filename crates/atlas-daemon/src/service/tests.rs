@@ -953,7 +953,10 @@ mod validation_by_the_orchestrator {
             env.service
                 .approve_step(&agent.id, "Livrer tout de suite.", Some(&planned(&["ship"]))),
         );
-        assert_eq!(message, "parcours refusé : ship doit venir après review");
+        assert_eq!(
+            message,
+            "parcours refusé : ship doit venir après review ou address-threads"
+        );
         assert!(env.service.has_pending_approval(&agent.id) && !closing.is_finished());
         env.service
             .approve_step(&agent.id, "Parcours inchangé.", None)

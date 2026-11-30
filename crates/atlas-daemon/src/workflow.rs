@@ -276,6 +276,21 @@ mod tests {
     }
 
     #[test]
+    fn ships_after_a_review_or_the_handling_of_the_feedback() {
+        let catalogue = shipped_catalogue();
+        for steps in [["address-threads", "ship", "mr-watch"], ["review", "ship", "mr-watch"]] {
+            assert!(workflow_issues(&catalogue, &ids(&steps), &[]).is_empty(), "{steps:?}");
+        }
+        for steps in [["implementation", "ship"], ["ship", "address-threads"]] {
+            assert_eq!(
+                workflow_issues(&catalogue, &ids(&steps), &ids(&["qualification"])),
+                ["ship doit venir après review ou address-threads"],
+                "{steps:?}"
+            );
+        }
+    }
+
+    #[test]
     fn counts_the_bricks_already_done_for_the_dependencies() {
         let catalogue = shipped_catalogue();
         assert!(workflow_issues(&catalogue, &ids(&["correction"]), &catalogue["correction"].requires).is_empty());
