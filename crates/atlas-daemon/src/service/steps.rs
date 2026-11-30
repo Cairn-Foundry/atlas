@@ -449,19 +449,23 @@ impl AgentService {
                     }
                 }
                 let refreshed = self.store().require_agent(agent_id)?;
-                // A recheck already planned after the fix gives way to the numbered next pass:
-                // kept, both would reread the same commits.
-                if let Some(recheck) = step_after(&refreshed, &last_fix_id)
-                    .filter(|recheck| recheck.state == StepState::Upcoming && recheck.brick_id == step.brick_id)
-                {
+                // A recheck already planned after the fix gives way to the numbered next pass, which
+                // takes over its model and effort: kept, both would reread the same commits.
+                let recheck = step_after(&refreshed, &last_fix_id)
+                    .filter(|recheck| recheck.state == StepState::Upcoming && recheck.brick_id == step.brick_id);
+                if let Some(recheck) = recheck {
                     self.store().update_step(&recheck.id, skipped())?;
                 }
                 let pass = step.pass + 1;
+                let (model, effort) = recheck.map_or_else(
+                    || (pass_model(brick, pass), brick.effort),
+                    |recheck| (recheck.model.as_str(), recheck.effort),
+                );
                 let next_pass = NewStep {
                     brick_id: step.brick_id.clone(),
                     name: step.name.clone(),
-                    model: pass_model(brick, pass).to_owned(),
-                    effort: brick.effort,
+                    model: model.to_owned(),
+                    effort,
                     state: StepState::Upcoming,
                     pass,
                 };

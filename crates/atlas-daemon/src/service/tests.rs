@@ -1474,6 +1474,31 @@ mod planned_model_and_effort {
     }
 
     #[tokio::test]
+    async fn keeps_those_of_a_planned_recheck_when_the_findings_call_for_the_next_pass() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "review").await;
+        let steps = [
+            step("correction", None, None),
+            step("review", Some("fable"), Some(Effort::Max)),
+        ];
+        env.service
+            .set_workflow(&agent.id, &steps, "Relire avec un autre modèle.")
+            .expect("workflow");
+        env.close_review_step(&agent.id, 2).await;
+        let agent = env.agent(&agent.id);
+        let second_pass = agent
+            .steps
+            .iter()
+            .find(|step| step.state == StepState::Upcoming && step.brick_id == "review")
+            .expect("review");
+        assert_eq!(
+            (second_pass.pass, second_pass.model.as_str(), second_pass.effort),
+            (2, "fable", Some(Effort::Max))
+        );
+    }
+
+    #[tokio::test]
     async fn shares_a_session_by_the_model_and_effort_asked_for_the_step() {
         for (second, is_shared) in [
             (step("tache", Some("opus"), Some(Effort::Low)), true),
