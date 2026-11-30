@@ -71,6 +71,12 @@ export const contractSample = {
             "maxPasses": 3
           }
         ],
+        "projects": [
+          {
+            "name": "shop",
+            "path": "/repos/shop"
+          }
+        ],
         "agents": [
           {
             "id": "agent-1",

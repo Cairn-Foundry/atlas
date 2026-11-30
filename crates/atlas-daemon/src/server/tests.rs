@@ -1290,6 +1290,30 @@ mod websockets {
     }
 
     #[tokio::test]
+    async fn sends_the_projects_again_when_one_is_declared_or_removed() {
+        let factory = factory();
+        let port = served(&factory).await;
+        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?token={TOKEN}"))
+            .await
+            .expect("connect");
+        assert_eq!(next_event(&mut socket).await["snapshot"]["projects"], json!([]));
+
+        let project = json!({ "name": "shop", "path": factory.env.repo_path() });
+        let (added, is_error) = factory.call_tool("/mcp/orchestrator", "add_repo", project).await;
+        assert!(!is_error, "{added}");
+        let declared = factory.env.service.projects().require("shop").expect("project");
+        assert_eq!(
+            next_event(&mut socket).await["snapshot"]["projects"],
+            json!([{ "name": "shop", "path": declared.path }])
+        );
+
+        factory
+            .call_tool("/mcp/orchestrator", "remove_repo", json!({ "name": "shop" }))
+            .await;
+        assert_eq!(next_event(&mut socket).await["snapshot"]["projects"], json!([]));
+    }
+
+    #[tokio::test]
     async fn refuses_a_socket_opened_from_another_website() {
         let factory = factory();
         let agent = factory.launched().await;

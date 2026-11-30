@@ -529,6 +529,14 @@ pub struct BrickSummary {
     pub max_passes: Option<u32>,
 }
 
+/// A declared project, as the snapshot lists it.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectSummary {
+    pub name: String,
+    pub path: String,
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -537,6 +545,8 @@ pub struct Snapshot {
     pub language: Language,
     /// The catalogue, for the names of the steps.
     pub bricks: Vec<BrickSummary>,
+    /// The declared projects, which the master can mention with @.
+    pub projects: Vec<ProjectSummary>,
     /// Agents on the board: archived ones are left out.
     pub agents: Vec<AgentView>,
     /// Messages of the current conversation, since the last reset.
@@ -1342,6 +1352,10 @@ mod tests {
                 is_watch: false,
                 max_passes: Some(3),
             }],
+            projects: vec![ProjectSummary {
+                name: "shop".into(),
+                path: "/repos/shop".into(),
+            }],
             agents: vec![agent.clone()],
             messages: vec![message.clone(), plain],
             orchestrator_busy: true,
@@ -1479,6 +1493,7 @@ mod tests {
             declare::<ChatMessage>(&config),
             declare::<BrickSummary>(&config),
             declare::<BrickEnabledInput>(&config),
+            declare::<ProjectSummary>(&config),
             declare::<Snapshot>(&config),
             declare::<ServerEvent>(&config),
             declare::<TerminalServerEvent>(&config),

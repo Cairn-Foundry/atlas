@@ -279,6 +279,11 @@ maxPasses: number | null, };
  */
 export type BrickEnabledInput = { isEnabled: boolean, };
 
+/**
+ * A declared project, as the snapshot lists it.
+ */
+export type ProjectSummary = { name: string, path: string, };
+
 export type Snapshot = { 
 /**
  * The language the daemon speaks, which the page speaks too.
@@ -288,6 +293,10 @@ language: Language,
  * The catalogue, for the names of the steps.
  */
 bricks: Array<BrickSummary>, 
+/**
+ * The declared projects, which the master can mention with @.
+ */
+projects: Array<ProjectSummary>, 
 /**
  * Agents on the board: archived ones are left out.
  */
