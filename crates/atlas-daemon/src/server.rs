@@ -282,6 +282,15 @@ async fn check_tools(State(state): State<AppState>) -> axum::Json<Vec<ToolView>>
     axum::Json(state.tools.check().await)
 }
 
+async fn list_projects(State(state): State<AppState>) -> Response {
+    state
+        .service
+        .projects()
+        .views()
+        .await
+        .map_or_else(internal, |projects| axum::Json(projects).into_response())
+}
+
 async fn stop_daemon(State(state): State<AppState>) -> Response {
     state.stop.notify_one();
     StatusCode::ACCEPTED.into_response()
@@ -755,6 +764,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/agents/{id}/close", post(close_agent))
         .route("/api/agents/{id}/archive", post(archive_agent))
         .route("/api/agents/{id}/plan-decision", post(decide_plan))
+        .route("/api/repos", get(list_projects))
         .route("/api/repos/{name}/notes", post(add_repo_note))
         .route("/api/notes", post(add_global_note))
         .route("/api/messages/{id}/catalogue-change", post(decide_catalogue_change))

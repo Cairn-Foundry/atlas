@@ -9,7 +9,9 @@ use std::path::Path;
 
 use tokio::sync::broadcast;
 
-use crate::contract::{CreateAgentInput, RepoInput, RepoView, inline_issues, parse_repo_note, parse_repo_setup};
+use crate::contract::{
+    CreateAgentInput, ProjectView, RepoInput, RepoView, inline_issues, parse_repo_note, parse_repo_setup,
+};
 use crate::error::{Error, Result, refuse};
 use crate::service::Event;
 use crate::store::{RepoRecord, Store};
@@ -73,6 +75,17 @@ fn parse_notes(notes: &[String]) -> Result<Vec<String>> {
     Ok(parsed)
 }
 
+/// A remote URL fit to be shown: `https://user:token@host` loses what stands before the host. The
+/// short ssh form `git@host:path` carries no secret and is kept as it is.
+fn without_credentials(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    format!("{scheme}://{host}{path}")
+}
+
 #[derive(Clone)]
 pub struct ProjectRegistry {
     store: Store,
@@ -98,6 +111,44 @@ impl ProjectRegistry {
 
     pub fn list(&self) -> Result<Vec<RepoView>> {
         self.store.list_repos()
+    }
+
+    /// Every project with what the settings show of it. A project whose folder is gone stays listed.
+    pub async fn views(&self) -> Result<Vec<ProjectView>> {
+        let repos = self.list()?;
+        let agents = self.store.list_agents(false)?;
+        let paths: Vec<String> = repos.iter().map(|repo| repo.path.clone()).collect();
+        let remote_urls = tokio::task::spawn_blocking(move || {
+            paths
+                .iter()
+                .map(|path| foundry_git::remote_url(path, "origin").map(|url| without_credentials(&url)))
+                .collect::<Vec<_>>()
+        })
+        .await
+        .map_err(|error| Error::internal(error.to_string()))?;
+        Ok(repos
+            .into_iter()
+            .zip(remote_urls)
+            .map(|(repo, remote_url)| {
+                let agent_count = agents
+                    .iter()
+                    .filter(|agent| {
+                        is_same_folder(&agent.repo_path, &repo.path)
+                            || agent
+                                .workspaces
+                                .iter()
+                                .any(|workspace| is_same_folder(&workspace.repo_path, &repo.path))
+                    })
+                    .count();
+                ProjectView {
+                    name: repo.name,
+                    path: repo.path,
+                    remote_url,
+                    base_branch: repo.base_branch,
+                    agent_count: u32::try_from(agent_count).unwrap_or(u32::MAX),
+                }
+            })
+            .collect())
     }
 
     pub fn find_by_path(&self, path: &str) -> Result<Option<RepoView>> {
@@ -319,6 +370,23 @@ mod tests {
         assert!(is_same_folder("C:/x/repo", "C:\\x\\repo\\"));
         assert!(is_same_folder("/repos/shop/", "/repos/shop"));
         assert!(!is_same_folder("/repos/shop", "/repos/shop-web"));
+    }
+
+    #[test]
+    fn hides_the_credentials_of_a_remote_url_and_nothing_else() {
+        for (url, shown) in [
+            (
+                "https://user:token@forge.test/team/shop.git",
+                "https://forge.test/team/shop.git",
+            ),
+            ("https://token@forge.test:8443", "https://forge.test:8443"),
+            ("https://user:p@ss@forge.test/shop", "https://forge.test/shop"),
+            ("https://forge.test/team/@shop", "https://forge.test/team/@shop"),
+            ("git@forge.test:team/shop.git", "git@forge.test:team/shop.git"),
+            ("/repos/shop.git", "/repos/shop.git"),
+        ] {
+            assert_eq!(without_credentials(url), shown);
+        }
     }
 
     fn registry() -> ProjectRegistry {

@@ -369,6 +369,23 @@ notes: Array<string>,
 setup: string | null, };
 
 /**
+ * A declared project, as the settings list it.
+ */
+export type ProjectView = { name: string, path: string, 
+/**
+ * URL of the `origin` remote, without the credentials it may carry; none when there is none.
+ */
+remoteUrl: string | null, 
+/**
+ * Branch new work starts from; none means the branch checked out.
+ */
+baseBranch: string | null, 
+/**
+ * Agents on the board that work in the project, as their main repository or another one.
+ */
+agentCount: number, };
+
+/**
  * What a client posts on `POST /api/messages`.
  */
 export type PostMessageInput = { text: string, broadcast: boolean, 
