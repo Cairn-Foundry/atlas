@@ -11,10 +11,13 @@ use serde_json::{Value, json};
 use super::sessions::{PASTE_SUBMIT_DELAY, quote_argument};
 use super::steps::field_text;
 use super::*;
-use crate::contract::{CatalogueChange, CatalogueDecision, CreateAgentInput, RepoInput, StepState, StepUsage};
+use crate::contract::{
+    CatalogueChange, CatalogueDecision, CreateAgentInput, MergeRequestState, PipelineState, RepoInput, StepState,
+    StepUsage,
+};
 use crate::forge::ForgeReading;
 use crate::prompts::{NO_BRANCH_NOTICE, PENDING_MESSAGE_PROMPT, RESUME_PROMPT};
-use crate::testing::{DAEMON_URL, Env, git, ids, init_repository, refusal, settle};
+use crate::testing::{DAEMON_URL, Env, git, ids, init_repository, reading, refusal, settle};
 
 const DEFAULT_BRANCH: &str = "feat/PROJ-224/relancesParEMail";
 
@@ -2128,6 +2131,99 @@ mod work_that_spans_two_repositories {
     }
 
     #[tokio::test]
+    async fn carries_a_front_and_back_ticket_from_its_launch_to_two_followed_merge_requests() {
+        const FRONT_MR: &str = "https://gitlab.com/team/front/-/merge_requests/1";
+        const BACK_MR: &str = "https://gitlab.com/team/back/-/merge_requests/2";
+        let env = Env::new();
+        for name in ["front", "back"] {
+            let path = env.repo.parent().expect("repos").join(name);
+            init_repository(&path);
+            let input = RepoInput {
+                name: name.to_owned(),
+                path: path.to_string_lossy().into_owned(),
+                ..RepoInput::default()
+            };
+            env.service.projects().add(input).await.expect("project");
+        }
+        let agent = env
+            .launch(CreateAgentInput {
+                repo_path: None,
+                repos: Some(ids(&["front", "back"])),
+                ..env.launch_input()
+            })
+            .await;
+        let folders = [agent.worktree_path.clone(), agent.workspaces[0].worktree_path.clone()];
+        let listed = [
+            format!(
+                "Working folder (project front, main): {}, branch {DEFAULT_BRANCH} (base main)",
+                folders[0]
+            ),
+            format!(
+                "Working folder (project back): {}, branch {DEFAULT_BRANCH} (base main)",
+                folders[1]
+            ),
+        ];
+        let start = env.service.on_session_start(&agent.id).expect("session start");
+        let brief = env.service.next_step(&agent.id).expect("brief");
+        for line in &listed {
+            assert!(start.contains(line) && brief.contains(line), "{start}\n{brief}");
+        }
+
+        env.walk_to(&agent.id, "implementation").await;
+        for folder in &folders {
+            let draft = Path::new(folder).join("change.txt");
+            std::fs::write(&draft, "work").expect("draft");
+            let message = refusal(
+                env.service
+                    .complete_step(&agent.id, env.fields_for("implementation", &[]))
+                    .await,
+            );
+            assert!(
+                message.starts_with(&format!("git status n'est pas propre dans {folder} :")),
+                "{message}"
+            );
+            git(Path::new(folder), &["add", "change.txt"]);
+            git(Path::new(folder), &["commit", "--quiet", "-m", "change"]);
+        }
+
+        env.walk_to(&agent.id, "review").await;
+        let command = env.terminals.last().prompt().to_owned();
+        assert!(folders.iter().all(|folder| command.contains(folder)), "{command}");
+
+        env.walk_to(&agent.id, "ship").await;
+        let input = env.fields_for("ship", &[("mrUrl", FRONT_MR), ("otherMrs", BACK_MR)]);
+        env.service.complete_step(&agent.id, input).await.expect("ship");
+        settle().await;
+        let followed: Vec<String> = env
+            .agent(&agent.id)
+            .merge_requests
+            .into_iter()
+            .map(|merge_request| merge_request.url)
+            .collect();
+        assert_eq!(followed, [FRONT_MR, BACK_MR]);
+
+        let merged = || ForgeReading {
+            state: MergeRequestState::Merged,
+            ..reading()
+        };
+        env.forge.set(FRONT_MR, Ok(merged()));
+        env.forge.set(
+            BACK_MR,
+            Ok(ForgeReading {
+                pipeline: PipelineState::Running,
+                ..reading()
+            }),
+        );
+        env.service.poll_merge_requests().await.expect("poll");
+        assert_eq!(env.agent(&agent.id).step_id, "mr-watch");
+        env.forge.set(BACK_MR, Ok(merged()));
+        env.clock.advance_ms(31_000);
+        env.service.poll_merge_requests().await.expect("poll");
+        settle().await;
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Done);
+    }
+
+    #[tokio::test]
     async fn warns_the_master_about_a_project_that_is_not_declared() {
         let env = Env::new();
         let agent = env.launch_default().await;
@@ -2669,9 +2765,8 @@ mod grouping_agents_into_features {
 
 mod following_merge_requests {
     use super::*;
-    use crate::contract::{MergeRequestState, PipelineState};
     use crate::forge::FailedJob;
-    use crate::testing::{reading, thread};
+    use crate::testing::thread;
 
     const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
 
@@ -2782,6 +2877,85 @@ mod following_merge_requests {
         env.clock.advance_minutes(6);
         env.service.poll_merge_requests().await.expect("poll");
         settle().await;
+    }
+
+    const OTHER_MR: &str = "https://github.com/cairn/web/pull/3";
+
+    /// Walks an agent to its ship, which opens one merge request in each of two repositories.
+    async fn ship_two_merge_requests(env: &Env) -> AgentRecord {
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "ship").await;
+        let input = env.fields_for("ship", &[("mrUrl", MR), ("otherMrs", OTHER_MR)]);
+        env.service.complete_step(&agent.id, input).await.expect("ship");
+        settle().await;
+        env.agent(&agent.id)
+    }
+
+    #[tokio::test]
+    async fn waits_for_every_pipeline_then_hands_over_the_failure_of_a_second_merge_request() {
+        let env = Env::new();
+        let agent = ship_two_merge_requests(&env).await;
+        env.forge.set(MR, Ok(reading()));
+        env.forge.set(
+            OTHER_MR,
+            Ok(ForgeReading {
+                pipeline: PipelineState::Running,
+                ..reading()
+            }),
+        );
+        poll_past_the_quiet(&env).await;
+        let watching = env.agent(&agent.id);
+        assert_eq!(
+            (watching.step_id.as_str(), watching.status_reason.as_deref()),
+            ("mr-watch", Some("pipeline en cours"))
+        );
+
+        env.forge.set(
+            OTHER_MR,
+            Ok(ForgeReading {
+                pipeline: PipelineState::Failed,
+                failed_jobs: vec![FailedJob {
+                    name: "web-build".to_owned(),
+                    url: None,
+                }],
+                ..reading()
+            }),
+        );
+        env.clock.advance_ms(31_000);
+        env.service.poll_merge_requests().await.expect("poll");
+        settle().await;
+        assert_eq!(env.agent(&agent.id).step_id, "address-threads");
+        let brief = env.service.next_step(&agent.id).expect("brief");
+        assert!(brief.contains(&format!("({OTHER_MR})")), "{brief}");
+        assert!(brief.contains("- web-build"), "{brief}");
+    }
+
+    #[tokio::test]
+    async fn hands_over_the_thread_of_a_second_merge_request_and_posts_the_answer_there() {
+        let env = Env::new();
+        let agent = ship_two_merge_requests(&env).await;
+        env.forge.set(MR, Ok(reading()));
+        env.forge.set(
+            OTHER_MR,
+            Ok(ForgeReading {
+                threads: vec![thread("w1", "n1")],
+                ..reading()
+            }),
+        );
+        poll_past_the_quiet(&env).await;
+        assert_eq!(env.agent(&agent.id).step_id, "address-threads");
+        assert!(env.service.next_step(&agent.id).expect("brief").contains("thread `w1`"));
+        assert!(refusal(env.service.complete_step(&agent.id, fix_fields(&env)).await).contains("w1"));
+        env.service
+            .reply_to_thread(&agent.id, "w1", "Corrigé.")
+            .await
+            .expect("reply");
+        let answered = env.agent(&agent.id).merge_requests;
+        assert!(answered[0].answers.is_empty() && answered[1].answers.contains_key("w1"));
+        env.service
+            .complete_step(&agent.id, fix_fields(&env))
+            .await
+            .expect("fix");
     }
 
     fn fix_fields(env: &Env) -> CompleteStepInput {
