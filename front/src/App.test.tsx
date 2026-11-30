@@ -24,9 +24,10 @@ const withProjects = (projects: ProjectSummary[]): StreamState => {
     ],
     orchestratorBusy: false,
     queuedMessageIds: [],
+    stoppableRunId: null,
     isKeepingAwake: false,
   };
-  return { snapshot, isConnected: true, isOrchestratorBusy: false, queuedMessageIds: [] };
+  return { snapshot, isConnected: true, isOrchestratorBusy: false, queuedMessageIds: [], stoppableRunId: null };
 };
 
 describe('App projects', () => {

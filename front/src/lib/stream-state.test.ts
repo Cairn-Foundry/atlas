@@ -7,7 +7,7 @@ import { makeAgent, makeBrick } from '@/test/fixtures';
 import { initialStreamState, streamReducer, type StreamState } from './stream-state';
 
 const message: ChatMessage = { id: 'm1', role: 'assistant', kind: 'text', text: 'Bonjour', card: null, actions: [], agentId: null, createdAt: '2026-11-22T20:00:00.000Z' };
-const snapshot: Snapshot = { bricks: [makeBrick()], projects: [], agents: [makeAgent()], messages: [], orchestratorBusy: false, queuedMessageIds: [], isKeepingAwake: false, language: 'fr' };
+const snapshot: Snapshot = { bricks: [makeBrick()], projects: [], agents: [makeAgent()], messages: [], orchestratorBusy: false, queuedMessageIds: [], stoppableRunId: null, isKeepingAwake: false, language: 'fr' };
 const loaded: StreamState = { ...initialStreamState, snapshot };
 
 describe('streamReducer', () => {
@@ -25,6 +25,16 @@ describe('streamReducer', () => {
     const started = streamReducer(connected, { type: 'queued', messageIds: ['m3'] });
     expect(started.queuedMessageIds).toEqual(['m3']);
     expect(streamReducer(started, { type: 'queued', messageIds: [] }).queuedMessageIds).toEqual([]);
+  });
+
+  it('follows the run the master may stop and removes the messages he withdrew', () => {
+    const connected = streamReducer(initialStreamState, { type: 'snapshot', snapshot: { ...snapshot, stoppableRunId: 'r1' } });
+    expect(connected.stoppableRunId).toBe('r1');
+    expect(streamReducer(connected, { type: 'running', runId: null }).stoppableRunId).toBeNull();
+    const withMessage = streamReducer(loaded, { type: 'message', message });
+    expect(streamReducer(withMessage, { type: 'messagesRemoved', messageIds: ['other'] }).snapshot?.messages).toEqual([message]);
+    expect(streamReducer(withMessage, { type: 'messagesRemoved', messageIds: [message.id] }).snapshot?.messages).toEqual([]);
+    expect(streamReducer(initialStreamState, { type: 'messagesRemoved', messageIds: [message.id] })).toBe(initialStreamState);
   });
 
   it('empties the chat thread on reset and keeps the board', () => {

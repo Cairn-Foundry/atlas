@@ -13,6 +13,8 @@ const SERVER_EVENT_TYPES: EventTypes<ServerEvent> = {
   message: true,
   orchestrator: true,
   queued: true,
+  running: true,
+  messagesRemoved: true,
   keepingAwake: true,
   reset: true,
 };

@@ -369,6 +369,7 @@ export const contractSample = {
         "queuedMessageIds": [
           "message-2"
         ],
+        "stoppableRunId": "run-1",
         "isKeepingAwake": true
       }
     },
@@ -850,6 +851,16 @@ export const contractSample = {
     },
     {
       "type": "queued",
+      "messageIds": [
+        "message-2"
+      ]
+    },
+    {
+      "type": "running",
+      "runId": "run-1"
+    },
+    {
+      "type": "messagesRemoved",
       "messageIds": [
         "message-2"
       ]

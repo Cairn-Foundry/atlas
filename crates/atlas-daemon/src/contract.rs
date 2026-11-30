@@ -711,6 +711,8 @@ pub struct Snapshot {
     pub orchestrator_busy: bool,
     /// Ids of the master's messages whose run has not started, in the order they will run.
     pub queued_message_ids: Vec<String>,
+    /// The run the master may stop; null when the orchestrator is idle or only validates steps.
+    pub stoppable_run_id: Option<String>,
     /// True while `caffeinate` keeps the machine awake for the agents still in their workflow.
     pub is_keeping_awake: bool,
 }
@@ -754,6 +756,17 @@ pub enum ServerEvent {
     },
     /// The master's messages that wait their turn changed: the whole list.
     Queued {
+        #[serde(rename = "messageIds")]
+        message_ids: Vec<String>,
+    },
+    /// The run the master may stop changed.
+    Running {
+        #[serde(rename = "runId")]
+        run_id: Option<String>,
+    },
+    /// Messages left the thread, withdrawn by the master.
+    #[serde(rename = "messagesRemoved")]
+    MessagesRemoved {
         #[serde(rename = "messageIds")]
         message_ids: Vec<String>,
     },
@@ -1577,6 +1590,7 @@ mod tests {
             messages: vec![message.clone(), plain],
             orchestrator_busy: true,
             queued_message_ids: vec!["message-2".into()],
+            stoppable_run_id: Some("run-1".into()),
             is_keeping_awake: true,
         };
         let mut planning_record = review_agent();
@@ -1669,6 +1683,8 @@ mod tests {
                 ServerEvent::Message { message: Box::new(message) },
                 ServerEvent::Orchestrator { busy: false },
                 ServerEvent::Queued { message_ids: vec!["message-2".into()] },
+                ServerEvent::Running { run_id: Some("run-1".into()) },
+                ServerEvent::MessagesRemoved { message_ids: vec!["message-2".into()] },
                 ServerEvent::KeepingAwake { is_keeping_awake: true },
                 ServerEvent::Reset,
             ],

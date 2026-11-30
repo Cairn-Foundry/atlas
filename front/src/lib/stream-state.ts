@@ -8,12 +8,14 @@ export interface StreamState {
   isOrchestratorBusy: boolean;
   /** The master's messages whose run has not started. */
   queuedMessageIds: readonly string[];
+  /** The orchestrator's run the master may stop. */
+  stoppableRunId: string | null;
   isConnected: boolean;
 }
 
 export type StreamAction = ServerEvent | { type: 'connection'; isConnected: boolean };
 
-export const initialStreamState: StreamState = { snapshot: null, isOrchestratorBusy: false, queuedMessageIds: [], isConnected: false };
+export const initialStreamState: StreamState = { snapshot: null, isOrchestratorBusy: false, queuedMessageIds: [], stoppableRunId: null, isConnected: false };
 
 function upsertAgent(agents: readonly AgentView[], agent: AgentView): AgentView[] {
   const index = agents.findIndex((existing) => existing.id === agent.id);
@@ -37,6 +39,7 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
         snapshot: action.snapshot,
         isOrchestratorBusy: action.snapshot.orchestratorBusy,
         queuedMessageIds: action.snapshot.queuedMessageIds,
+        stoppableRunId: action.snapshot.stoppableRunId,
       };
     case 'agent':
       return state.snapshot === null
@@ -54,6 +57,12 @@ export function streamReducer(state: StreamState, action: StreamAction): StreamS
       return { ...state, isOrchestratorBusy: action.busy };
     case 'queued':
       return { ...state, queuedMessageIds: action.messageIds };
+    case 'running':
+      return { ...state, stoppableRunId: action.runId };
+    case 'messagesRemoved':
+      return state.snapshot === null
+        ? state
+        : { ...state, snapshot: { ...state.snapshot, messages: state.snapshot.messages.filter((message) => !action.messageIds.includes(message.id)) } };
     case 'keepingAwake':
       return state.snapshot === null ? state : { ...state, snapshot: { ...state.snapshot, isKeepingAwake: action.isKeepingAwake } };
     case 'reset':

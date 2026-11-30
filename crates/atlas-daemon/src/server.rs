@@ -268,6 +268,7 @@ fn snapshot(state: &ServerDeps) -> Result<Snapshot> {
         messages: state.orchestrator.conversation()?,
         orchestrator_busy: state.orchestrator.is_busy(),
         queued_message_ids: state.orchestrator.queued_message_ids(),
+        stoppable_run_id: state.orchestrator.stoppable_run_id(),
         is_keeping_awake: state.service.is_keeping_awake(),
     })
 }
@@ -479,6 +480,22 @@ async fn reset_orchestrator(State(state): State<AppState>) -> Response {
     }
 }
 
+/// The master gives up the request under way.
+async fn stop_orchestrator_run(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.orchestrator.stop_run(&id) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => failure(error, StatusCode::CONFLICT),
+    }
+}
+
+/// The master takes back a message that waits its turn.
+async fn withdraw_message(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.orchestrator.withdraw(&id) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => failure(error, StatusCode::CONFLICT),
+    }
+}
+
 /// Stores a chat message and tells the clients.
 fn say(state: &ServerDeps, role: MessageRole, kind: MessageKind, text: &str) -> Result<()> {
     let extras = MessageExtras {
@@ -665,7 +682,6 @@ fn to_server_event(event: Event, catalogue: &Catalogue) -> Option<ServerEvent> {
     Some(match event {
         // Told with a whole snapshot, which carries the language, the catalogue and the projects.
         Event::Language | Event::Catalogue | Event::Projects => return None,
-        Event::Running(_) | Event::Withdrawn(_) => return None,
         // An archived agent left the board: its last update must not bring it back.
         Event::Agent(agent) if agent.archived_at.is_some() => return None,
         Event::Agent(agent) => ServerEvent::Agent {
@@ -675,6 +691,8 @@ fn to_server_event(event: Event, catalogue: &Catalogue) -> Option<ServerEvent> {
         Event::Message(message) => ServerEvent::Message { message },
         Event::Busy(busy) => ServerEvent::Orchestrator { busy },
         Event::Queued(message_ids) => ServerEvent::Queued { message_ids },
+        Event::Running(run_id) => ServerEvent::Running { run_id },
+        Event::Withdrawn(message_ids) => ServerEvent::MessagesRemoved { message_ids },
         Event::KeepingAwake(is_keeping_awake) => ServerEvent::KeepingAwake { is_keeping_awake },
         Event::Reset => ServerEvent::Reset,
     })
@@ -833,6 +851,8 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/notes", get(list_global_notes).post(add_global_note))
         .route("/api/messages/{id}/catalogue-change", post(decide_catalogue_change))
         .route("/api/orchestrator/reset", post(reset_orchestrator))
+        .route("/api/orchestrator/runs/{id}/stop", post(stop_orchestrator_run))
+        .route("/api/messages/{id}/withdraw", post(withdraw_message))
         .route("/api/language", post(set_language))
         .route("/api/bricks/{id}/enabled", post(set_brick_enabled))
         .route("/api/messages", post(post_message))

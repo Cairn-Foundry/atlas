@@ -421,6 +421,10 @@ orchestratorBusy: boolean,
  */
 queuedMessageIds: Array<string>, 
 /**
+ * The run the master may stop; null when the orchestrator is idle or only validates steps.
+ */
+stoppableRunId: string | null, 
+/**
  * True while `caffeinate` keeps the machine awake for the agents still in their workflow.
  */
 isKeepingAwake: boolean, };
@@ -428,7 +432,7 @@ isKeepingAwake: boolean, };
 /**
  * Messages pushed on `GET /ws`.
  */
-export type ServerEvent = { "type": "snapshot", snapshot: Snapshot, } | { "type": "agent", agent: AgentView, } | { "type": "archived", agentId: string, } | { "type": "message", message: ChatMessage, } | { "type": "orchestrator", busy: boolean, } | { "type": "queued", messageIds: Array<string>, } | { "type": "keepingAwake", isKeepingAwake: boolean, } | { "type": "reset" };
+export type ServerEvent = { "type": "snapshot", snapshot: Snapshot, } | { "type": "agent", agent: AgentView, } | { "type": "archived", agentId: string, } | { "type": "message", message: ChatMessage, } | { "type": "orchestrator", busy: boolean, } | { "type": "queued", messageIds: Array<string>, } | { "type": "running", runId: string | null, } | { "type": "messagesRemoved", messageIds: Array<string>, } | { "type": "keepingAwake", isKeepingAwake: boolean, } | { "type": "reset" };
 
 /**
  * Messages pushed on `GET /ws/terminal/:agentId`.
