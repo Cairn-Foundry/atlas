@@ -420,6 +420,12 @@ pub fn head_commit(path: &str) -> Option<String> {
     git(path, &["rev-parse", "HEAD"]).ok()
 }
 
+/// Whether the history of `HEAD` still holds `commit`. A failure of git, as with an unknown commit,
+/// reads as no: a caller then trusts nothing that started from it.
+pub fn is_ancestor(path: &str, commit: &str) -> bool {
+    git(path, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,6 +466,27 @@ mod tests {
             new_branch: "feat/T-1/work".into(),
             ..WorkspaceRequest::default()
         }
+    }
+
+    #[test]
+    fn is_ancestor_follows_the_history() {
+        let (_dir, root) = repository();
+        let repo = root.to_string_lossy().into_owned();
+        let first = run(&root, &["rev-parse", "HEAD"]);
+        run(&root, &["commit", "--quiet", "--allow-empty", "-m", "second"]);
+        let second = run(&root, &["rev-parse", "HEAD"]);
+        assert!(is_ancestor(&repo, &first));
+        assert!(is_ancestor(&repo, &second));
+
+        run(
+            &root,
+            &["commit", "--quiet", "--amend", "--allow-empty", "-m", "rewritten"],
+        );
+        assert!(!is_ancestor(&repo, &second));
+        assert!(is_ancestor(&repo, &first));
+
+        assert!(!is_ancestor(&repo, "0123456789012345678901234567890123456789"));
+        assert!(!is_ancestor(&root.join("gone").to_string_lossy(), &first));
     }
 
     #[test]

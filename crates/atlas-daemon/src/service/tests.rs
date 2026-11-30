@@ -953,7 +953,10 @@ mod validation_by_the_orchestrator {
             env.service
                 .approve_step(&agent.id, "Livrer tout de suite.", Some(&planned(&["ship"]))),
         );
-        assert_eq!(message, "parcours refusé : ship doit venir après review");
+        assert_eq!(
+            message,
+            "parcours refusé : ship doit venir après review ou address-threads"
+        );
         assert!(env.service.has_pending_approval(&agent.id) && !closing.is_finished());
         env.service
             .approve_step(&agent.id, "Parcours inchangé.", None)
@@ -1414,6 +1417,36 @@ mod planned_model_and_effort {
                 (session.arg("--model"), session.arg("--effort")),
                 (Some("opus"), Some("high"))
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn bounds_a_later_review_pass_to_the_fixes_unless_the_history_was_rewritten() {
+        for is_rewritten in [false, true] {
+            let env = Env::new();
+            let agent = env.launch_default().await;
+            env.walk_to(&agent.id, "review").await;
+            let worktree = Path::new(&agent.worktree_path);
+            let reviewed = git(worktree, &["rev-parse", "HEAD"]);
+            env.close_review_step(&agent.id, 2).await;
+            let mut commit = vec!["-c", "user.email=a@b.test", "-c", "user.name=A"];
+            commit.extend(["commit", "--quiet", "--allow-empty", "-m", "fix: finding"]);
+            if is_rewritten {
+                commit.push("--amend");
+            }
+            git(worktree, &commit);
+            env.close_step(&agent.id).await;
+
+            assert_eq!(env.agent(&agent.id).step_id, "review");
+            let session = env.terminals.last();
+            let prompt = session.prompt();
+            if is_rewritten {
+                let whole = format!("the branch {}", agent.branch);
+                assert!(prompt.contains(&whole) && !prompt.contains(&reviewed), "{prompt}");
+            } else {
+                let fixes = format!("the commits {reviewed}..HEAD");
+                assert!(prompt.contains(&fixes), "{prompt}");
+            }
         }
     }
 
@@ -1924,7 +1957,7 @@ mod validating_a_plan {
     }
 
     fn pending_plan(env: &Env, agent_id: &str) -> Option<PendingPlanView> {
-        to_agent_view(&env.agent(agent_id)).pending_plan
+        to_agent_view(&env.agent(agent_id), &env.catalogue()).pending_plan
     }
 
     /// What was typed into the agent's latest session.
@@ -3729,6 +3762,29 @@ mod grouping_agents_into_features {
             .await;
         assert_eq!(agent.feature, Some(feature.clone()));
         assert_eq!(env.service.views().expect("views")[0].feature, Some(feature));
+    }
+
+    #[tokio::test]
+    async fn sends_each_agent_of_the_board_with_the_sums_of_its_workflow() {
+        let env = Env::new();
+        let agent = env
+            .launch_with(&["qualification", "implementation", "review", "correction"])
+            .await;
+        let patch = crate::store::StepPatch {
+            state: Some(StepState::Done),
+            tool_calls: Some(Some(7)),
+            ..crate::store::StepPatch::default()
+        };
+        for step in &agent.steps[..3] {
+            env.store.update_step(&step.id, patch.clone()).expect("patch");
+        }
+        let summary = env.service.views().expect("views").remove(0).summary;
+        // The review loops on its correction: only the catalogue in service says so.
+        assert_eq!(
+            (summary.done_step_count, summary.step_count, summary.loop_pass_count),
+            (3, 4, 1)
+        );
+        assert_eq!(summary.tool_calls, Some(21));
     }
 
     #[tokio::test]

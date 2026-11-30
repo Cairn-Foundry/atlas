@@ -5,28 +5,10 @@ import type { ReactElement } from 'react';
 import type { AgentStepView, AgentView } from '@/lib/contract';
 import { activeMs, passLabel, weightedTokens } from '@/lib/steps';
 import { formatDuration } from '@/lib/time';
+import { formatCount } from '@/lib/usage';
 import { useMessages } from '@/hooks/use-messages';
 import { MarkdownMessage } from './MarkdownMessage';
-
-const numberFormatsByLocale = new Map<string, Intl.NumberFormat>();
-
-function formatCount(count: number, locale: string): string {
-  let format = numberFormatsByLocale.get(locale);
-  if (format === undefined) {
-    format = new Intl.NumberFormat(locale);
-    numberFormatsByLocale.set(locale, format);
-  }
-  return format.format(count);
-}
-
-function Row({ term, value }: { term: string; value: string }): ReactElement {
-  return (
-    <div className="flex items-baseline justify-between gap-4">
-      <dt className="text-muted-foreground">{term}</dt>
-      <dd className="m-0 text-right tabular-nums">{value}</dd>
-    </div>
-  );
-}
+import { RecapRow } from './RecapRow';
 
 interface StepRecapProps {
   agent: AgentView;
@@ -62,24 +44,24 @@ export function StepRecap({ agent, step, onOpenAgent }: StepRecapProps): ReactEl
         </section>
       )}
       <dl className="m-0 flex flex-col gap-1">
-        <Row term={recap.activeTime} value={duration === null ? recap.notMeasured : formatDuration(duration)} />
-        {step.waitMs > 0 && <Row term={recap.wait} value={formatDuration(step.waitMs)} />}
-        <Row term={recap.model} value={step.model} />
-        {step.effort !== null && <Row term={recap.effort} value={step.effort} />}
-        <Row term={recap.toolCalls} value={step.toolCalls === null ? recap.notMeasured : count(step.toolCalls)} />
-        {step.findings !== null && <Row term={recap.findings} value={count(step.findings)} />}
+        <RecapRow term={recap.activeTime} value={duration === null ? recap.notMeasured : formatDuration(duration)} />
+        {step.waitMs > 0 && <RecapRow term={recap.wait} value={formatDuration(step.waitMs)} />}
+        <RecapRow term={recap.model} value={step.model} />
+        {step.effort !== null && <RecapRow term={recap.effort} value={step.effort} />}
+        <RecapRow term={recap.toolCalls} value={step.toolCalls === null ? recap.notMeasured : count(step.toolCalls)} />
+        {step.findings !== null && <RecapRow term={recap.findings} value={count(step.findings)} />}
       </dl>
       <dl className="m-0 flex flex-col gap-1 border-t pt-3">
         {usage === null ? (
-          <Row term={recap.tokens} value={recap.notMeasured} />
+          <RecapRow term={recap.tokens} value={recap.notMeasured} />
         ) : (
           <>
-            <Row term={recap.input} value={count(usage.inputTokens)} />
-            <Row term={recap.output} value={count(usage.outputTokens)} />
-            <Row term={recap.cacheRead} value={count(usage.cacheReadTokens)} />
-            <Row term={recap.cacheWrite} value={count(usage.cacheWriteTokens)} />
+            <RecapRow term={recap.input} value={count(usage.inputTokens)} />
+            <RecapRow term={recap.output} value={count(usage.outputTokens)} />
+            <RecapRow term={recap.cacheRead} value={count(usage.cacheReadTokens)} />
+            <RecapRow term={recap.cacheWrite} value={count(usage.cacheWriteTokens)} />
             <div title={messages.steps.tokensTitle}>
-              <Row term={recap.weighted} value={count(weightedTokens(usage))} />
+              <RecapRow term={recap.weighted} value={count(weightedTokens(usage))} />
             </div>
           </>
         )}

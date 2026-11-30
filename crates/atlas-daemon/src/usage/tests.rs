@@ -6,6 +6,7 @@
 use chrono::FixedOffset;
 
 use super::*;
+use crate::catalogue::tests::shipped_catalogue;
 
 fn tokens(count: u64) -> StepUsage {
     StepUsage {
@@ -201,4 +202,99 @@ fn counts_the_time_of_a_step_without_usage_and_says_how_many_there_are() {
 #[test]
 fn reports_nothing_for_an_empty_registry() {
     assert_eq!(utc_report(&[], &[]), UsageReport::default());
+}
+
+/// A closed step of an agent, ten minutes long with two of them spent waiting.
+fn record(brick_id: &str, state: StepState) -> StepRecord {
+    StepRecord {
+        id: brick_id.to_owned(),
+        brick_id: brick_id.to_owned(),
+        name: brick_id.to_owned(),
+        state,
+        pass: 1,
+        model: "sonnet".to_owned(),
+        effort: None,
+        started_at: Some("2026-01-01T10:00:00.000Z".to_owned()),
+        ended_at: Some("2026-01-01T10:10:00.000Z".to_owned()),
+        wait_ms: 120_000,
+        usage: Some(tokens(1)),
+        tool_calls: Some(5),
+        output: None,
+        session_id: None,
+        head_sha: None,
+        findings: None,
+        submitted_at: None,
+        submissions: 0,
+    }
+}
+
+#[test]
+fn sums_up_the_closed_steps_of_a_workflow_only() {
+    // The current, skipped and upcoming ones carry measures to show none of them is read.
+    let steps = [
+        record("plan", StepState::Done),
+        record("implementation", StepState::Done),
+        record("tests", StepState::External),
+        record("review", StepState::Current),
+        record("correction", StepState::Skipped),
+        record("ship", StepState::Upcoming),
+    ];
+    assert_eq!(
+        workflow_summary(&steps, &shipped_catalogue()),
+        WorkflowSummary {
+            tokens: Some(tokens(2)),
+            active_ms: Some(960_000),
+            wait_ms: Some(240_000),
+            tool_calls: Some(10),
+            done_step_count: 3,
+            step_count: 5,
+            loop_pass_count: 0,
+        }
+    );
+}
+
+#[test]
+fn measures_nothing_rather_than_zero_without_usage_dates_or_tool_calls() {
+    let unmeasured = StepRecord {
+        started_at: None,
+        usage: None,
+        tool_calls: None,
+        ..record("plan", StepState::Done)
+    };
+    let summary = workflow_summary(&[unmeasured], &shipped_catalogue());
+    assert_eq!(
+        (summary.tokens, summary.active_ms, summary.wait_ms, summary.tool_calls),
+        (None, None, None, None)
+    );
+    assert_eq!((summary.done_step_count, summary.step_count), (1, 1));
+}
+
+#[test]
+fn sums_up_what_was_measured_when_some_steps_were_not() {
+    let without_usage_or_tool_calls = StepRecord {
+        usage: None,
+        tool_calls: None,
+        ..record("plan", StepState::Done)
+    };
+    // Unreadable dates: neither its work nor its wait can be told.
+    let without_dates = StepRecord {
+        ended_at: None,
+        ..record("tests", StepState::Done)
+    };
+    let steps = [without_usage_or_tool_calls, without_dates];
+    let summary = workflow_summary(&steps, &shipped_catalogue());
+    assert_eq!(
+        (summary.tokens, summary.tool_calls, summary.active_ms, summary.wait_ms),
+        (Some(tokens(1)), Some(5), Some(480_000), Some(120_000))
+    );
+}
+
+#[test]
+fn never_sums_up_a_negative_active_time() {
+    let waited_longer_than_it_lasted = StepRecord {
+        wait_ms: 700_000,
+        ..record("plan", StepState::Done)
+    };
+    let summary = workflow_summary(&[waited_longer_than_it_lasted], &shipped_catalogue());
+    assert_eq!((summary.active_ms, summary.wait_ms), (Some(0), Some(700_000)));
 }

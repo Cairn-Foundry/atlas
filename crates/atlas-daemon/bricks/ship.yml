@@ -2,8 +2,8 @@ id: ship
 name: Ship
 description: >
   Pushes the branch and opens the merge request, or updates the one that exists. Last brick of
-  any work that delivers code. Refused by the daemon as long as an acceptance criterion is not
-  covered or a finding at the threshold stays open.
+  any work that delivers code. After a review, refused by the daemon as long as an acceptance
+  criterion is not covered or a finding at the threshold stays open.
 # What the master reads in the settings, in his language.
 labels:
   name:
@@ -17,8 +17,8 @@ labels:
 model: haiku
 session: ship
 thresholdMinutes: 10
-requires: [review]
-reads: [qualification, review]
+requires: [review, address-threads]
+reads: [qualification, review, address-threads]
 approval: none
 subagents: false
 # The ship pushes commits: nothing may be left uncommitted.
@@ -29,8 +29,8 @@ writes:
 instructions: |
   Goal: hand the master a merge request ready to review.
 
-  The work is complete and reviewed: the daemon only opened this step on that condition. You
-  do not review the code and you run nothing again.
+  The work is complete: a review or the handling of merge request feedback comes before this
+  step. You do not review the code and you run nothing again.
 
   To do, in as few calls as possible:
   1. Check that git status is clean, then push the branch. Everything is already committed:

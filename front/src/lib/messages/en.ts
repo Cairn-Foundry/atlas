@@ -349,6 +349,18 @@ export const en: Messages = {
     chipLabel: (reference: string, pipeline: string, pending: number) =>
       pending === 0 ? `${reference}, ${pipeline}` : `${reference}, ${pipeline}, ${pending} thread${pending > 1 ? 's' : ''} to handle`,
   },
+  workflowSummary: {
+    waitTime: 'Waiting time',
+    totalTime: 'Total duration',
+    stepsDone: 'Steps done',
+    loopPasses: 'Loop passes',
+    closedStepsOnly: 'Durations, tokens and tool calls count closed steps only: the current step is not counted.',
+    noMergeRequest: 'No MR',
+    confirmLabel: 'Confirm the archiving',
+    confirmArchive:
+      'The session will be closed, a pending plan or approval rejected, and the workflow will leave the board. The branch and the folder are kept.',
+    cancel: 'Cancel',
+  },
   contextMenu: {
     cut: 'Cut',
     copy: 'Copy',

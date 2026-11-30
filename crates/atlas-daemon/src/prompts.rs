@@ -126,13 +126,30 @@ fn linked_repos_line(agent: &AgentRecord, since: Option<&str>) -> String {
     )
 }
 
-/// The slash command a brick starts from, as if the master had typed it.
-pub fn command_prompt(agent: &AgentRecord, step: &StepRecord, brick: &Brick, command: &str) -> String {
-    let previous_pass =
-        agent.steps.iter().rev().find(|other| {
-            other.brick_id == step.brick_id && other.state == StepState::Done && other.head_sha.is_some()
-        });
-    let previous_head = previous_pass.and_then(|pass| pass.head_sha.as_deref());
+/// The last pass of the brick of a later pass that recorded the commit it read.
+fn previous_pass<'a>(agent: &'a AgentRecord, step: &StepRecord) -> Option<&'a StepRecord> {
+    agent
+        .steps
+        .iter()
+        .rev()
+        .find(|other| other.brick_id == step.brick_id && other.state == StepState::Done && other.head_sha.is_some())
+        .filter(|_| step.pass > 1)
+}
+
+/// The commit a later pass would start from, still to be found in the history.
+pub(crate) fn previous_review_head<'a>(agent: &'a AgentRecord, step: &StepRecord) -> Option<&'a str> {
+    previous_pass(agent, step)?.head_sha.as_deref()
+}
+
+/// The slash command a brick starts from, as if the master had typed it. `reviewed_head` is the
+/// `previous_review_head` the history still holds: without it, a later pass reads the whole work.
+pub fn command_prompt(
+    agent: &AgentRecord,
+    step: &StepRecord,
+    brick: &Brick,
+    command: &str,
+    reviewed_head: Option<&str>,
+) -> String {
     let need = agent
         .steps
         .iter()
@@ -140,8 +157,8 @@ pub fn command_prompt(agent: &AgentRecord, step: &StepRecord, brick: &Brick, com
         .find_map(|other| other.output.as_ref()?.get("need").filter(|need| !need.is_empty()));
     let is_later_pass = step.pass > 1;
     // Passes after the first only re-read what the correction changed.
-    let range = match previous_head {
-        Some(head) if is_later_pass => format!("the commits {head}..HEAD"),
+    let range = match reviewed_head {
+        Some(head) => format!("the commits {head}..HEAD"),
         _ if agent.branch.is_empty() => "the commit HEAD".to_owned(),
         _ => format!("the branch {}", agent.branch),
     };
@@ -152,16 +169,19 @@ pub fn command_prompt(agent: &AgentRecord, step: &StepRecord, brick: &Brick, com
         .flatten()
         .map(|severity| severity.as_str())
         .collect();
-    let pass_note = if is_later_pass {
-        format!(
+    let pass_note = match reviewed_head {
+        _ if !is_later_pass => String::new(),
+        Some(_) => format!(
             "Pass {}: before reviewing, call next_step of the atlas MCP server for the findings of the previous pass, check that they are closed, and review nothing outside this range.",
             step.pass
-        )
-    } else {
-        String::new()
+        ),
+        None => format!(
+            "Pass {}: the previous pass cannot be found in the history (rewritten or unknown), so this pass reviews the whole work. Before reviewing, call next_step of the atlas MCP server for the findings of the previous pass and check that they are closed.",
+            step.pass
+        ),
     };
-    let since = previous_pass
-        .filter(|_| is_later_pass)
+    let since = reviewed_head
+        .and_then(|_| previous_pass(agent, step))
         .and_then(|pass| pass.ended_at.as_deref());
     render_command(
         command,
@@ -408,6 +428,7 @@ mod tests {
             &agent.steps[5],
             &catalogue["review"],
             "/x {ticket}|{title}|{need}|",
+            None,
         );
         let fields: Vec<&str> = prompt.trim_start_matches("/x ").split('|').collect();
         let (ticket, need) = if cfg!(windows) {
@@ -445,10 +466,26 @@ mod tests {
         let (agent, catalogue) = (review_agent(), shipped_catalogue());
         let review = &catalogue["review"];
         let command = review.command.as_deref().expect("command");
+        let reviewed_head = previous_review_head(&agent, &agent.steps[5]);
+        assert_eq!(reviewed_head, Some("abc123"));
         assert_fixture(
-            &command_prompt(&agent, &agent.steps[5], review, command),
+            &command_prompt(&agent, &agent.steps[5], review, command, reviewed_head),
             "command-prompt-pass2.txt",
         );
+    }
+
+    #[test]
+    fn reviews_the_whole_work_when_the_previous_head_is_gone() {
+        let (agent, catalogue) = (review_agent(), shipped_catalogue());
+        let review = &catalogue["review"];
+        let command = review.command.as_deref().expect("command");
+        let prompt = command_prompt(&agent, &agent.steps[5], review, command, None);
+        assert!(prompt.contains("the branch fix/SHOP-12/renameShopAccount"), "{prompt}");
+        assert!(
+            !prompt.contains("abc123") && !prompt.contains("commits since"),
+            "{prompt}"
+        );
+        assert_fixture(&prompt, "command-prompt-pass2-rewritten.txt");
     }
 
     #[test]
@@ -457,8 +494,9 @@ mod tests {
         let review = &catalogue["review"];
         let first_pass = step("p1", "review", "Review", StepState::Current, "opus");
         let command = review.command.as_deref().expect("command");
+        assert_eq!(previous_review_head(&agent, &first_pass), None);
         assert_fixture(
-            &command_prompt(&agent, &first_pass, review, command),
+            &command_prompt(&agent, &first_pass, review, command, None),
             "command-prompt-pass1.txt",
         );
     }

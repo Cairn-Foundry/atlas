@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BricksContext } from '@/hooks/use-bricks';
 import { MR_BRICK, REVIEW_BRICK, makeAgent, makeMergeRequest, makeStep, makeSteps } from '@/test/fixtures';
@@ -23,7 +23,47 @@ describe('BoardRow', () => {
 
   it('draws the card once, on the current step, when there is one', () => {
     renderRow(makeAgent());
-    expect(screen.getAllByRole('button', { name: /PROJ-1/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /PROJ-1, proj/ })).toHaveLength(1);
+  });
+
+  describe('workflow summary', () => {
+    const title = () => screen.getByRole('button', { name: 'PROJ-1: Export CSV' });
+
+    it('opens from the title, a native button, and closes on Escape with the focus back on it', async () => {
+      renderRow(makeAgent());
+      // A native button is in the tab order, and the browser clicks it on Enter and Space.
+      expect([title().tagName, title().getAttribute('type'), title().tabIndex]).toEqual(['BUTTON', 'button', 0]);
+      title().focus();
+      // The summary came with the agent: opening it asks the daemon for nothing.
+      const request = vi.spyOn(globalThis, 'fetch');
+      fireEvent.click(title());
+      expect(request).not.toHaveBeenCalled();
+      request.mockRestore();
+      const dialog = screen.getByRole('dialog', { name: 'PROJ-1: Export CSV' });
+      expect(dialog.textContent).toContain('Passes de boucle');
+      fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(title()));
+    });
+
+    it('stays off the drag and pan of the canvas, and closes on a click whose mouse events the pane swallows', async () => {
+      renderRow(makeAgent());
+      expect(title().className).toContain('nodrag nopan');
+      fireEvent.click(title());
+      // Like the board canvas: d3-zoom keeps mousedown and mouseup from ever reaching the document.
+      const pane = document.body.appendChild(document.createElement('div'));
+      for (const type of ['mousedown', 'mouseup']) {
+        pane.addEventListener(type, (event) => event.stopImmediatePropagation());
+      }
+      // Radix only listens for outside presses from the next tick on.
+      await act(() => new Promise((resolve) => setTimeout(resolve)));
+      fireEvent.pointerDown(pane, { button: 0, pointerType: 'mouse' });
+      fireEvent.mouseDown(pane);
+      fireEvent.mouseUp(pane);
+      fireEvent.click(pane);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      pane.remove();
+    });
   });
 
   describe('workflow loops', () => {

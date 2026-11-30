@@ -4,6 +4,7 @@
 //! The registry on a real SQLite database, in memory or in a file; also the records other tests start from.
 
 use super::*;
+use crate::catalogue::Catalogue;
 use crate::clock::tests::TestClock;
 use crate::contract::REPORT_FIELD;
 use crate::testing::ids;
@@ -203,7 +204,7 @@ fn opens_a_registry_whose_steps_never_counted_their_tool_calls() {
 fn shows_the_report_of_the_last_finished_step_that_wrote_one() {
     let (store, _) = store();
     let agent = store.create_agent(&new_agent("SHOP-1", workflow())).expect("agent");
-    assert_eq!(to_agent_view(&agent).report, None);
+    assert_eq!(to_agent_view(&agent, &Catalogue::default()).report, None);
     let output: StepOutput = [
         ("summary".to_owned(), "Écrit".to_owned()),
         (REPORT_FIELD.to_owned(), "# Rapport".to_owned()),
@@ -216,7 +217,7 @@ fn shows_the_report_of_the_last_finished_step_that_wrote_one() {
         ..StepPatch::default()
     };
     store.update_step(&agent.steps[0].id, patch).expect("patch");
-    let view = to_agent_view(&store.require_agent(&agent.id).expect("agent"));
+    let view = to_agent_view(&store.require_agent(&agent.id).expect("agent"), &Catalogue::default());
     // The step shows what else it delivered; its report is shown apart.
     let delivered: Vec<(&str, &str)> = view.steps[0]
         .delivered

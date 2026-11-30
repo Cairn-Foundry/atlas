@@ -16,6 +16,18 @@ export function totalTokens(usage: StepUsage): number {
   return TOKEN_KINDS.reduce((sum, kind) => sum + usage[kind], 0);
 }
 
+const numberFormatsByLocale = new Map<string, Intl.NumberFormat>();
+
+/** A count written out in full, the way the language groups its digits. */
+export function formatCount(count: number, locale: string): string {
+  let format = numberFormatsByLocale.get(locale);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(locale);
+    numberFormatsByLocale.set(locale, format);
+  }
+  return format.format(count);
+}
+
 /** The width of a bar in percent of the largest one; what is not zero stays visible. */
 export function barPercent(value: number, largest: number): number {
   if (value <= 0 || largest <= 0) return 0;

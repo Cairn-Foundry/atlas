@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::catalogue::Catalogue;
 use crate::contract::{
     BrickEnabledInput, BrickSummary, CatalogueDecisionInput, CreateAgentInput, DAEMON_NAME, DAEMON_VERSION,
     DaemonHealth, Issue, LanguageInput, MessageKind, MessageRole, PlanDecisionInput, PostMessageInput, ProjectSummary,
@@ -353,7 +354,11 @@ async fn create_agent(State(state): State<AppState>, body: Bytes) -> Response {
         Err(response) => return *response,
     };
     match state.service.launch(input).await {
-        Ok(agent) => (StatusCode::CREATED, axum::Json(to_agent_view(&agent))).into_response(),
+        Ok(agent) => (
+            StatusCode::CREATED,
+            axum::Json(to_agent_view(&agent, &state.service.catalogue())),
+        )
+            .into_response(),
         Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
     }
 }
@@ -646,14 +651,14 @@ async fn send_json(socket: &mut WebSocket, event: &impl serde::Serialize) -> boo
 }
 
 /// What a client is sent for an event; none for one it does not hear of as such.
-fn to_server_event(event: Event) -> Option<ServerEvent> {
+fn to_server_event(event: Event, catalogue: &Catalogue) -> Option<ServerEvent> {
     Some(match event {
         // Told with a whole snapshot, which carries the language, the catalogue and the projects.
         Event::Language | Event::Catalogue | Event::Projects => return None,
         // An archived agent left the board: its last update must not bring it back.
         Event::Agent(agent) if agent.archived_at.is_some() => return None,
         Event::Agent(agent) => ServerEvent::Agent {
-            agent: Box::new(to_agent_view(&agent)),
+            agent: Box::new(to_agent_view(&agent, catalogue)),
         },
         Event::Archived(agent_id) => ServerEvent::Archived { agent_id },
         Event::Message(message) => ServerEvent::Message { message },
@@ -698,7 +703,7 @@ async fn factory_socket(mut socket: WebSocket, state: AppState) {
             event = events.recv() => {
                 let is_sent = match event {
                     Ok(Event::Language | Event::Catalogue | Event::Projects) => send_snapshot(&mut socket, &state).await,
-                    Ok(event) => match to_server_event(event) {
+                    Ok(event) => match to_server_event(event, &state.service.catalogue()) {
                         Some(event) => send_json(&mut socket, &event).await,
                         None => true,
                     },

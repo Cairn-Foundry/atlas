@@ -365,6 +365,25 @@ pub struct PendingPlanView {
     pub fields: Vec<StepField>,
 }
 
+/// A whole workflow added up. Its measures are those of the closed steps, none when none has them.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowSummary {
+    pub tokens: Option<StepUsage>,
+    /// Milliseconds the steps worked, their wait for the master excluded.
+    pub active_ms: Option<u64>,
+    /// Milliseconds spent waiting for the master.
+    pub wait_ms: Option<u64>,
+    pub tool_calls: Option<u64>,
+    /// Steps done, those done outside Atlas included.
+    pub done_step_count: u32,
+    /// Every step but the skipped ones.
+    pub step_count: u32,
+    /// Closed passes of the loops of the workflow.
+    pub loop_pass_count: u32,
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -383,6 +402,7 @@ pub struct AgentView {
     pub step_id: String,
     /// The agent's workflow, in order: what it went through, where it is, what remains.
     pub steps: Vec<AgentStepView>,
+    pub summary: WorkflowSummary,
     pub status: AgentStatus,
     pub status_reason: Option<String>,
     /// ISO date the agent entered its current step.
@@ -1473,6 +1493,7 @@ mod tests {
     /// rewrites it.
     #[test]
     fn contract_sample_is_what_the_front_compiles_against() {
+        use crate::catalogue::tests::shipped_catalogue;
         use crate::fixtures::review_agent;
         use crate::store::to_agent_view;
 
@@ -1490,7 +1511,8 @@ mod tests {
             .output
             .get_or_insert_default()
             .insert(REPORT_FIELD.to_owned(), "# Rapport".to_owned());
-        let agent = to_agent_view(&record);
+        let catalogue = shipped_catalogue();
+        let agent = to_agent_view(&record, &catalogue);
         let message = ChatMessage {
             id: "message-1".into(),
             role: MessageRole::Assistant,
@@ -1567,7 +1589,7 @@ mod tests {
             step.submitted_at = Some("2026-01-01T11:00:00.000Z".into());
             step.submissions = 2;
         }
-        let planning = to_agent_view(&planning_record);
+        let planning = to_agent_view(&planning_record, &catalogue);
         let usage_totals = UsageTotals {
             tokens: StepUsage {
                 input_tokens: 1,
@@ -1718,6 +1740,7 @@ mod tests {
             declare::<StepState>(&config),
             declare::<Effort>(&config),
             declare::<StepUsage>(&config),
+            declare::<WorkflowSummary>(&config),
             declare::<UsageTotals>(&config),
             declare::<UsageLine>(&config),
             declare::<UsageAgent>(&config),

@@ -26,6 +26,31 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type StepUsage = { inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, };
 
 /**
+ * A whole workflow added up. Its measures are those of the closed steps, none when none has them.
+ */
+export type WorkflowSummary = { tokens: StepUsage | null, 
+/**
+ * Milliseconds the steps worked, their wait for the master excluded.
+ */
+activeMs: number | null, 
+/**
+ * Milliseconds spent waiting for the master.
+ */
+waitMs: number | null, toolCalls: number | null, 
+/**
+ * Steps done, those done outside Atlas included.
+ */
+doneStepCount: number, 
+/**
+ * Every step but the skipped ones.
+ */
+stepCount: number, 
+/**
+ * Closed passes of the loops of the workflow.
+ */
+loopPassCount: number, };
+
+/**
  * Tokens and time added up over some closed steps.
  */
 export type UsageTotals = { tokens: StepUsage, 
@@ -229,7 +254,7 @@ stepId: string,
 /**
  * The agent's workflow, in order: what it went through, where it is, what remains.
  */
-steps: Array<AgentStepView>, status: AgentStatus, statusReason: string | null, 
+steps: Array<AgentStepView>, summary: WorkflowSummary, status: AgentStatus, statusReason: string | null, 
 /**
  * ISO date the agent entered its current step.
  */
