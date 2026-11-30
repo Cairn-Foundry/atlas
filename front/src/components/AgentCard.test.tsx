@@ -16,7 +16,6 @@ describe('AgentCard', () => {
     const agent = makeAgent({ status: 'waiting', waitingSince: '2026-11-22T20:00:00.000Z' });
     render(<AgentCard agent={agent} now={now} isDimmed={false} onOpen={vi.fn()} />);
     const card = screen.getByRole('button', { name: 'PROJ-1, proj, Export CSV, Qualification, vous attend, 21 min' });
-    expect(card.textContent).toContain('proj');
     expect(card.textContent).toContain('Vous attend');
     expect(card.textContent).toContain('21 min');
   });
@@ -25,6 +24,44 @@ describe('AgentCard', () => {
     const agent = makeAgent({ status: 'blocked', statusReason: 'Seuil dépassé' });
     render(<AgentCard agent={agent} now={now} isDimmed={false} onOpen={vi.fn()} />);
     expect(screen.getByRole('button').getAttribute('aria-label')).toBe('PROJ-1, proj, Export CSV, Qualification, bloqué, 21 min, Seuil dépassé');
+  });
+
+  it('puts the step name first on the top line, like a finished brick, with its pass after it', () => {
+    render(<AgentCard agent={makeAgent({ steps: [makeStep({ pass: 2 })] })} now={now} isDimmed={false} onOpen={vi.fn()} />);
+    const name = screen.getByText('Qualification');
+    const heading = name.parentElement as HTMLElement;
+    const topLine = heading.parentElement as HTMLElement;
+    expect(name.className).toBe('truncate text-[13px] font-medium text-foreground');
+    expect(heading.className).toContain('items-baseline');
+    expect(name.nextElementSibling?.textContent).toBe('passe 2');
+    expect(topLine.firstElementChild).toBe(heading);
+    expect(heading.firstElementChild).toBe(name);
+    expect(topLine.parentElement).toBe(screen.getByRole('button'));
+    expect(screen.getByRole('button').className).toContain('p-3');
+  });
+
+  it('leaves the project tag to the row heading', () => {
+    render(<AgentCard agent={makeAgent()} now={now} isDimmed={false} onOpen={vi.fn()} />);
+    expect(screen.queryByText('proj')).toBeNull();
+  });
+
+  it('keeps the rest of the card at the same height, with or without a current step', () => {
+    for (const agent of [makeAgent({ status: 'waiting', waitingSince: '2026-11-22T20:00:00.000Z' }), makeAgent({ status: 'done', steps: [makeStep({ state: 'done' })] })]) {
+      const { container } = render(<AgentCard agent={agent} now={now} isDimmed={false} onOpen={vi.fn()} />);
+      const card = screen.getByRole('button');
+      expect(card.className).toContain('h-[104px]');
+      expect(screen.getByText('PROJ-1')).toBeTruthy();
+      expect(screen.getByText('Export CSV')).toBeTruthy();
+      expect(container.querySelector('canvas')).not.toBeNull();
+      expect(screen.getByText(agent.status === 'done' ? 'Terminé' : 'Vous attend')).toBeTruthy();
+      if (agent.status === 'waiting') {
+        expect(screen.getByText('21 min')).toBeTruthy();
+      } else {
+        expect(screen.queryByText('Qualification')).toBeNull();
+        expect(screen.getByText('PROJ-1').parentElement?.firstElementChild).toBe(screen.getByText('PROJ-1'));
+      }
+      cleanup();
+    }
   });
 
   it('opens the agent on click', () => {
