@@ -80,3 +80,14 @@ export function makeBrick(overrides: Partial<BrickSummary> = {}): BrickSummary {
     ...overrides,
   };
 }
+
+export const REVIEW_BRICK = makeBrick({ id: 'review', name: 'Revue', maxPasses: 3, fixedBy: ['correction'] });
+export const MR_BRICK = makeBrick({ id: 'mr-watch', name: 'Retours de MR', isWatch: true, maxPasses: 5, fixedBy: ['address-threads', 'ship'] });
+
+/** Steps of a workflow from their brick ids, done unless said otherwise; the id of each is its position. */
+export function makeSteps(...steps: (string | (Partial<AgentStepView> & { brickId: string }))[]): AgentStepView[] {
+  return steps.map((step, index) => {
+    const overrides = typeof step === 'string' ? { brickId: step } : step;
+    return makeStep({ id: `s${index}`, name: overrides.brickId, state: 'done', ...overrides });
+  });
+}
