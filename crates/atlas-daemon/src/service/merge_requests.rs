@@ -321,7 +321,11 @@ impl AgentService {
                 && let Some(pass) = watch_pass
                 && let Some(output) = &step.output
             {
-                let field = |name: &str| output.get(name).map_or("none", String::as_str);
+                // "none" is what the daemon asks for an empty field, not words of the agent.
+                let field = |name: &str| match output.get(name).map(String::as_str) {
+                    None | Some("none") => tr!("aucun", "none"),
+                    Some(text) => text.to_owned(),
+                };
                 attempts.push(tr!("Passe {pass}", "Pass {pass}"));
                 attempts.push(tr!("Corrigé : {}", "Fixed: {}", field("fixed")));
                 attempts.push(tr!("Décliné : {}", "Declined: {}", field("declined")));

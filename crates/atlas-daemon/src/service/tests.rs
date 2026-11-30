@@ -4229,6 +4229,29 @@ mod following_merge_requests {
     }
 
     #[tokio::test]
+    async fn translates_an_empty_attempt_in_the_hand_over() {
+        let env = Env::new();
+        let agent = ship_the_merge_request(&env).await;
+        let max_passes = env.catalogue()["mr-watch"].max_passes.expect("max passes");
+        for pass in 1..max_passes {
+            let id = format!("d{pass}");
+            hand_over_a_thread(&env, &id).await;
+            env.service.reply_to_thread(&agent.id, &id, "ok").await.expect("reply");
+            let input = env.fields_for("address-threads", &[("declined", "none")]);
+            env.service.complete_step(&agent.id, input).await.expect("fix");
+            settle().await;
+            env.service
+                .complete_step(&agent.id, env.fields_for("ship", &[("mrUrl", MR)]))
+                .await
+                .expect("ship");
+            settle().await;
+        }
+        hand_over_a_thread(&env, "last").await;
+        let detail = env.card_of(MessageKind::Hold).detail.expect("hand-over");
+        assert!(detail.contains("Décliné : aucun"), "{detail}");
+    }
+
+    #[tokio::test]
     async fn names_the_failed_jobs_in_the_hand_over_of_a_watch_out_of_passes() {
         let env = Env::new();
         let agent = ship_the_merge_request(&env).await;
