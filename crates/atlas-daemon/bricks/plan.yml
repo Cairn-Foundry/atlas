@@ -22,7 +22,7 @@ reads: [qualification]
 approval: master
 subagents: false
 writes:
-  plan: "The validated plan in full, the master's corrections included."
+  plan: "The plan in full, the changes the master asked for included."
   commits: "The planned commits, in order, with the files of each."
   tests: "The planned tests, each tied to the number of a criterion."
 instructions: |
@@ -36,8 +36,10 @@ instructions: |
   - The tests, tied to the criteria.
   - What stays out of scope.
 
-  Write the plan in this terminal, call ask_user, end your turn. Only an answer of the master
-  here counts as a validation. He asks for changes: correct and ask again.
+  Submit the plan with complete_step, the whole of it in the fields, written for the master in
+  Markdown: he reads it in the interface of Atlas, not in this terminal. Then end your turn.
+  Only his decision counts as a validation. He asks for changes: revise the plan and call
+  complete_step again.
 
   Forbidden: writing code, running the build or the tests, launching a subagent.
 

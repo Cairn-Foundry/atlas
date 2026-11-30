@@ -1634,6 +1634,16 @@ mod validating_a_plan {
     }
 
     #[tokio::test]
+    async fn tells_the_planning_agent_to_submit_its_plan_through_complete_step() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "plan").await;
+        let brief = env.service.next_step(&agent.id).expect("brief");
+        assert!(brief.contains("Submit the plan with complete_step"), "{brief}");
+        assert!(!brief.contains("ask_user"), "{brief}");
+    }
+
+    #[tokio::test]
     async fn keeps_the_submitted_plan_for_the_master_instead_of_closing_the_step() {
         let env = Env::new();
         let agent = env.launch_default().await;

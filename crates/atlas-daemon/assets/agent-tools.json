@@ -9,7 +9,7 @@
   },
   {
     "name": "complete_step",
-    "description": "Closes the current step and moves the agent on in its workflow. To call only when the step is done in full and checked: if work remains, go on; if you lack a decision, ask_user; if you cannot move forward, block. next_step lists the fields the step expects in fields.",
+    "description": "Closes the current step and moves the agent on in its workflow. To call only when the step is done in full and checked: if work remains, go on; if you lack a decision, ask_user; if you cannot move forward, block. next_step lists the fields the step expects in fields. On a step the master validates, such as a plan, this call submits the fields to him in the interface without closing the step: end your turn, his decision comes back to you.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -120,7 +120,7 @@
   },
   {
     "name": "ask_user",
-    "description": "Tells the master you need him for a decision that is his (question, validation of the plan). He does not see this text in full: then write your complete question in the terminal, end your turn and wait for his answer.",
+    "description": "Tells the master you need him for a decision that is his (a question, a choice). He does not see this text in full: then write your complete question in the terminal, end your turn and wait for his answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
