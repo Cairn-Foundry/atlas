@@ -168,6 +168,22 @@ describe('StepCell', () => {
       expect(screen.getByRole('dialog')).toBeTruthy();
     });
 
+    // A drag that ends elsewhere: the browser sends its click to the common ancestor of both ends.
+    it('stays open when a text selection started inside it ends outside', async () => {
+      openRecap();
+      await act(() => new Promise((resolve) => setTimeout(resolve)));
+      const text = within(screen.getByRole('dialog')).getByText('Modèle');
+      fireEvent.pointerDown(text, { button: 0, pointerType: 'mouse' });
+      fireEvent.mouseDown(text);
+      fireEvent.pointerUp(document.body, { button: 0, pointerType: 'mouse' });
+      fireEvent.mouseUp(document.body);
+      fireEvent.click(document.body);
+      expect(screen.getByRole('dialog')).toBeTruthy();
+      // A click without a press, like one from the keyboard, must not inherit that press.
+      fireEvent.click(document.body);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
     it('is toggled by its brick, including by what the brick holds', async () => {
       const brick = openRecap();
       await clickLikeAMouse(within(brick).getByText('Qualification'));

@@ -31,14 +31,25 @@ function FinishedStep({ agent, step, onOpenAgent }: Pick<StepCellProps, 'agent' 
     if (!isRecapOpen) {
       return;
     }
+    const isInRecapOrBrick = (target: EventTarget | null) =>
+      [triggerRef, recapRef].some((ref) => ref.current?.contains(target as Node));
+    // A drag that starts inside, like a text selection, may send its click to an ancestor of both ends.
+    let isPressInside = false;
+    const trackPress = ({ target }: PointerEvent) => {
+      isPressInside = isInRecapOrBrick(target);
+    };
     const closeOnOutsideClick = ({ target }: MouseEvent) => {
-      const isInside = [triggerRef, recapRef].some((ref) => ref.current?.contains(target as Node));
-      if (!isInside) {
+      if (!isPressInside && !isInRecapOrBrick(target)) {
         setIsRecapOpen(false);
       }
+      isPressInside = false;
     };
+    document.addEventListener('pointerdown', trackPress, true);
     document.addEventListener('click', closeOnOutsideClick, true);
-    return () => document.removeEventListener('click', closeOnOutsideClick, true);
+    return () => {
+      document.removeEventListener('pointerdown', trackPress, true);
+      document.removeEventListener('click', closeOnOutsideClick, true);
+    };
   }, [isRecapOpen]);
   const isExternal = step.state === 'external';
   const duration = isExternal ? null : activeMs(step);
