@@ -61,6 +61,16 @@ describe('mentionedAgentIds', () => {
     expect(mentionedAgentIds('@TOY-1 et @TOY-1', agents)).toEqual(['a1']);
     expect(mentionedAgentIds('mail@TOY-1 TOY-1', agents)).toEqual([]);
   });
+
+  it('returns every agent that shares a mentioned ticket ref, the chip opening the newest', () => {
+    const shared = ['TOY-1', '#42', 'toy-1', '#42'].map((ticketRef, index) => makeAgent({ id: `s${index}`, ticketRef }));
+    expect(mentionedAgentIds('voir @Toy-1', shared)).toEqual(['s0', 's2']);
+    expect(mentionedAgentIds('voir @#42', shared)).toEqual(['s1', 's3']);
+    expect(splitMentions('@TOY-1 @#42', shared).flatMap((segment) => (segment.type === 'mention' ? [segment.agent.id] : []))).toEqual([
+      's2',
+      's3',
+    ]);
+  });
 });
 
 describe('ticket refs a plain token cannot hold', () => {

@@ -59,10 +59,12 @@ export function insertMention(text: string, mention: MentionQuery, caret: number
   return { text: `${text.slice(0, mention.start)}${inserted}${after}`, caret: mention.start + inserted.length };
 }
 
-/** Ids of the agents whose `@REF` token is present in the text, each once. */
+/** Ids of the agents whose `@REF` token is present in the text, each once: every agent that shares a mentioned ref. */
 export function mentionedAgentIds(text: string, agents: readonly AgentView[]): string[] {
-  const found = new Set(splitMentions(text, agents).flatMap((segment) => (segment.type === 'mention' ? [segment.agent.id] : [])));
-  return agents.filter((agent) => found.has(agent.id)).map((agent) => agent.id);
+  const refs = new Set(
+    splitMentions(text, agents).flatMap((segment) => (segment.type === 'mention' ? [segment.agent.ticketRef.toLowerCase()] : [])),
+  );
+  return agents.filter((agent) => refs.has(agent.ticketRef.toLowerCase())).map((agent) => agent.id);
 }
 
 /** Names of the projects whose `@NAME` token is present in the text, each once. */
@@ -105,7 +107,9 @@ export function splitMentions(
     const project = projects.find((candidate) => candidate.name === name) ?? projectByName.get(key);
     return project && { kind: 'project', project };
   };
+  // Newest first: where agents share a ref, the chip opens the same one as `agentByRef`.
   const oddRefAgents = agents
+    .toReversed()
     .filter((agent) => !TOKEN_REF.test(agent.ticketRef))
     .toSorted((a, b) => b.ticketRef.length - a.ticketRef.length);
   const readMention = (rest: string): { name: string; target: MentionTarget } | null => {
