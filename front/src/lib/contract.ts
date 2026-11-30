@@ -127,6 +127,23 @@ checkedAt: string | null,
  */
 readError: string | null, };
 
+/**
+ * A plan an agent handed to the master, waiting for his decision.
+ */
+export type PendingPlanView = { stepId: string, stepName: string, 
+/**
+ * 1 for the first submission of the step; a decision names the version it is about.
+ */
+version: number, 
+/**
+ * ISO date of the submission.
+ */
+submittedAt: string, 
+/**
+ * The fields the step hands over, in the brick's order.
+ */
+fields: Array<StepField>, };
+
 export type AgentView = { id: string, ticketRef: string, title: string, 
 /**
  * Name of the project the agent works in: the declared one, else the repository folder.
@@ -167,7 +184,11 @@ report: AgentReport | null,
 /**
  * The feature the orchestrator put the agent in, none for a work on its own.
  */
-feature: FeatureView | null, createdAt: string, updatedAt: string, };
+feature: FeatureView | null, 
+/**
+ * The plan waiting for the master's decision, none when no decision is awaited.
+ */
+pendingPlan: PendingPlanView | null, createdAt: string, updatedAt: string, };
 
 export type SessionView = { id: string, agentId: string, 
 /**
@@ -207,6 +228,16 @@ export type CatalogueDecision = "applied" | "refused";
  * Body of `POST /api/messages/:id/catalogue-change`: the master's decision on the change the message proposes.
  */
 export type CatalogueDecisionInput = { decision: CatalogueDecision, };
+
+/**
+ * What the master decides about a plan.
+ */
+export type PlanDecision = { "type": "approve" } | { "type": "request-changes", comment: string, };
+
+/**
+ * Body of `POST /api/agents/:id/plan-decision`: the master's decision on the plan he read.
+ */
+export type PlanDecisionInput = { stepId: string, version: number, decision: PlanDecision, };
 
 /**
  * What the master can do straight from a message: the buttons under it.

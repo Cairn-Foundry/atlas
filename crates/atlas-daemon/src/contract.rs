@@ -268,6 +268,21 @@ pub struct MergeRequestView {
     pub read_error: Option<String>,
 }
 
+/// A plan an agent handed to the master, waiting for his decision.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingPlanView {
+    pub step_id: String,
+    pub step_name: String,
+    /// 1 for the first submission of the step; a decision names the version it is about.
+    pub version: u32,
+    /// ISO date of the submission.
+    pub submitted_at: String,
+    /// The fields the step hands over, in the brick's order.
+    pub fields: Vec<StepField>,
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -300,6 +315,8 @@ pub struct AgentView {
     pub report: Option<AgentReport>,
     /// The feature the orchestrator put the agent in, none for a work on its own.
     pub feature: Option<FeatureView>,
+    /// The plan waiting for the master's decision, none when no decision is awaited.
+    pub pending_plan: Option<PendingPlanView>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -414,6 +431,28 @@ pub enum CatalogueDecision {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogueDecisionInput {
     pub decision: CatalogueDecision,
+}
+
+/// What the master decides about a plan.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum PlanDecision {
+    Approve,
+    /// Sends the plan back to its agent with what to change.
+    RequestChanges {
+        comment: String,
+    },
+}
+
+/// Body of `POST /api/agents/:id/plan-decision`: the master's decision on the plan he read.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanDecisionInput {
+    pub step_id: String,
+    pub version: u32,
+    pub decision: PlanDecision,
 }
 
 /// What the master can do straight from a message: the buttons under it.
@@ -1190,6 +1229,17 @@ mod tests {
             orchestrator_busy: true,
             is_keeping_awake: true,
         };
+        let mut planning_record = review_agent();
+        if let Some(step) = planning_record
+            .steps
+            .iter_mut()
+            .find(|step| step.state == StepState::Current)
+        {
+            step.output = Some(StepOutput::from([("plan".to_owned(), "## Approche".to_owned())]));
+            step.submitted_at = Some("2026-01-01T11:00:00.000Z".into());
+            step.submissions = 2;
+        }
+        let planning = to_agent_view(&planning_record);
         let sample = json!({
             "health": DaemonHealth { name: DAEMON_NAME, version: "0.1.0" },
             "repos": [
@@ -1235,6 +1285,7 @@ mod tests {
             "serverEvents": [
                 ServerEvent::Snapshot { snapshot: Box::new(snapshot) },
                 ServerEvent::Agent { agent: Box::new(agent.clone()) },
+                ServerEvent::Agent { agent: Box::new(planning) },
                 ServerEvent::Archived { agent_id: agent.id.clone() },
                 ServerEvent::Message { message: Box::new(message) },
                 ServerEvent::Orchestrator { busy: false },
@@ -1294,6 +1345,7 @@ mod tests {
             declare::<MergeRequestState>(&config),
             declare::<PipelineState>(&config),
             declare::<MergeRequestView>(&config),
+            declare::<PendingPlanView>(&config),
             declare::<AgentView>(&config),
             declare::<SessionView>(&config),
             declare::<MessageKind>(&config),
@@ -1302,6 +1354,8 @@ mod tests {
             declare::<CatalogueChange>(&config),
             declare::<CatalogueDecision>(&config),
             declare::<CatalogueDecisionInput>(&config),
+            declare::<PlanDecision>(&config),
+            declare::<PlanDecisionInput>(&config),
             declare::<MessageAction>(&config),
             declare::<MessageRole>(&config),
             declare::<ChatMessage>(&config),

@@ -43,6 +43,7 @@ export function makeAgent(overrides: Partial<AgentView> = {}): AgentView {
     liveSessionId: 'session-1',
     report: null,
     feature: null,
+    pendingPlan: null,
     createdAt: '2026-11-22T20:00:00.000Z',
     updatedAt: '2026-11-22T20:00:00.000Z',
     ...overrides,

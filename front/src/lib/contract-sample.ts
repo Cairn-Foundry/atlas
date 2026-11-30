@@ -260,6 +260,7 @@ export const contractSample = {
               "title": "Compte boutique",
               "epicRef": "SHOP-10"
             },
+            "pendingPlan": null,
             "createdAt": "2026-01-01T10:00:00.000Z",
             "updatedAt": "2026-01-01T11:30:00.000Z"
           }
@@ -513,6 +514,202 @@ export const contractSample = {
           "id": "feature-1",
           "title": "Compte boutique",
           "epicRef": "SHOP-10"
+        },
+        "pendingPlan": null,
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "updatedAt": "2026-01-01T11:30:00.000Z"
+      }
+    },
+    {
+      "type": "agent",
+      "agent": {
+        "id": "agent-1",
+        "ticketRef": "SHOP-12",
+        "title": "Renommer le \"compte\" boutique",
+        "repoName": "shop",
+        "repoPath": "/repos/shop",
+        "worktreePath": "/wt/shop-12",
+        "branch": "fix/SHOP-12/renameShopAccount",
+        "extraRepos": [
+          "web"
+        ],
+        "stepId": "review",
+        "steps": [
+          {
+            "id": "s1",
+            "brickId": "qualification",
+            "name": "Qualification",
+            "state": "done",
+            "pass": 1,
+            "model": "sonnet",
+            "startedAt": null,
+            "endedAt": "2026-01-01T10:05:00.000Z",
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": [
+              {
+                "name": "need",
+                "text": "Renommer le compte\nboutique"
+              },
+              {
+                "name": "size",
+                "text": "petit"
+              }
+            ]
+          },
+          {
+            "id": "s2",
+            "brickId": "plan",
+            "name": "Plan",
+            "state": "external",
+            "pass": 1,
+            "model": "opus",
+            "startedAt": null,
+            "endedAt": null,
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": []
+          },
+          {
+            "id": "s3",
+            "brickId": "implementation",
+            "name": "Implémentation",
+            "state": "skipped",
+            "pass": 1,
+            "model": "sonnet",
+            "startedAt": null,
+            "endedAt": null,
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": []
+          },
+          {
+            "id": "s4",
+            "brickId": "review",
+            "name": "Review",
+            "state": "done",
+            "pass": 1,
+            "model": "opus",
+            "startedAt": null,
+            "endedAt": "2026-01-01T11:00:00.000Z",
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": [
+              {
+                "name": "findings",
+                "text": "un finding"
+              },
+              {
+                "name": "criteria",
+                "text": "couverts"
+              },
+              {
+                "name": "dropped",
+                "text": "aucun"
+              }
+            ]
+          },
+          {
+            "id": "s5",
+            "brickId": "correction",
+            "name": "Correction",
+            "state": "done",
+            "pass": 1,
+            "model": "sonnet",
+            "startedAt": null,
+            "endedAt": "2026-01-01T11:30:00.000Z",
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": [
+              {
+                "name": "fixed",
+                "text": "corrigé"
+              }
+            ]
+          },
+          {
+            "id": "s6",
+            "brickId": "review",
+            "name": "Review",
+            "state": "current",
+            "pass": 2,
+            "model": "sonnet",
+            "startedAt": null,
+            "endedAt": null,
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": [
+              {
+                "name": "plan",
+                "text": "## Approche"
+              }
+            ]
+          },
+          {
+            "id": "s7",
+            "brickId": "ship",
+            "name": "Ship",
+            "state": "upcoming",
+            "pass": 1,
+            "model": "sonnet",
+            "startedAt": null,
+            "endedAt": null,
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": []
+          }
+        ],
+        "status": "working",
+        "statusReason": null,
+        "stepStartedAt": "2026-01-01T11:30:00.000Z",
+        "waitingSince": null,
+        "mergeRequests": [
+          {
+            "url": "https://forge.test/mr/4",
+            "forge": null,
+            "project": "forge.test",
+            "number": null,
+            "title": null,
+            "state": null,
+            "pipeline": null,
+            "pendingThreads": 0,
+            "answeredThreads": 0,
+            "checkedAt": null,
+            "readError": null
+          }
+        ],
+        "liveSessionId": null,
+        "report": null,
+        "feature": {
+          "id": "feature-1",
+          "title": "Compte boutique",
+          "epicRef": "SHOP-10"
+        },
+        "pendingPlan": {
+          "stepId": "s6",
+          "stepName": "Review",
+          "version": 2,
+          "submittedAt": "2026-01-01T11:00:00.000Z",
+          "fields": [
+            {
+              "name": "plan",
+              "text": "## Approche"
+            }
+          ]
         },
         "createdAt": "2026-01-01T10:00:00.000Z",
         "updatedAt": "2026-01-01T11:30:00.000Z"
