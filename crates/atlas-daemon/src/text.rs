@@ -65,15 +65,34 @@ pub fn strip_terminal_escapes(value: &str) -> String {
     value.replace(['\u{1b}', '\u{9b}'], "")
 }
 
-/// Makes free text safe as part of a command-line prompt: one line, no double quote and no
-/// percent sign, which `cmd.exe` would expand as a variable even inside quotes (Windows).
+/// The system a command line is read by: only Windows goes through `cmd.exe`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommandLineTarget {
+    Windows,
+    Unix,
+}
+
+impl CommandLineTarget {
+    fn current() -> Self {
+        if cfg!(windows) { Self::Windows } else { Self::Unix }
+    }
+}
+
+/// Makes free text safe as part of a command-line prompt: one line without control characters. On
+/// Windows, no double quote either and no percent sign, which `cmd.exe` would expand as a variable
+/// even inside quotes.
 pub fn to_command_line_text(value: &str) -> String {
-    collapse_whitespace(value)
-        .replace('"', "'")
-        .replace('%', " percent")
-        .chars()
-        .take(COMMAND_LINE_TEXT_CHARS)
-        .collect()
+    to_command_line_text_for(value, CommandLineTarget::current())
+}
+
+fn to_command_line_text_for(value: &str, target: CommandLineTarget) -> String {
+    // Collapsed first: a line break or a tab is a control character too, and must leave a space.
+    let mut line = collapse_whitespace(value);
+    line.retain(|character| !character.is_control());
+    if target == CommandLineTarget::Windows {
+        line = line.replace('"', "'").replace('%', " percent");
+    }
+    line.chars().take(COMMAND_LINE_TEXT_CHARS).collect()
 }
 
 #[cfg(test)]
@@ -102,14 +121,23 @@ mod tests {
 
     #[test]
     fn makes_text_fit_for_a_command_line() {
-        assert_eq!(to_command_line_text("  a \"quoted\"\n line "), "a 'quoted' line");
+        for target in [CommandLineTarget::Windows, CommandLineTarget::Unix] {
+            assert_eq!(to_command_line_text_for("  été\n\t line ", target), "été line");
+            assert_eq!(to_command_line_text_for("a\u{1b}b\u{7}\u{0}\u{9b}\nc", target), "ab c");
+            assert_eq!(
+                to_command_line_text_for(&"é".repeat(400), target).chars().count(),
+                COMMAND_LINE_TEXT_CHARS
+            );
+        }
+    }
+
+    #[test]
+    fn replaces_quotes_and_percent_signs_for_windows_only() {
+        let value = "a \"b\" 50% of %PATH%";
+        assert_eq!(to_command_line_text_for(value, CommandLineTarget::Unix), value);
         assert_eq!(
-            to_command_line_text("50% of %PATH%"),
-            "50 percent of  percentPATH percent"
-        );
-        assert_eq!(
-            to_command_line_text(&"é".repeat(400)).chars().count(),
-            COMMAND_LINE_TEXT_CHARS
+            to_command_line_text_for(value, CommandLineTarget::Windows),
+            "a 'b' 50 percent of  percentPATH percent"
         );
     }
 }
