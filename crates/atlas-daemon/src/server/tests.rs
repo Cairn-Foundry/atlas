@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use axum::body::Body;
 use axum::http::header::CONTENT_TYPE;
 use futures_util::{SinkExt, StreamExt};
+use tokio::sync::Semaphore;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
@@ -29,12 +30,21 @@ struct Factory {
 }
 
 fn factory() -> Factory {
+    factory_whose_runs_wait_for(None)
+}
+
+/// With a gate, a run of the orchestrator only ends once the test lets it go.
+fn factory_whose_runs_wait_for(gate: Option<Arc<Semaphore>>) -> Factory {
     let env = Env::new();
     let runs: Arc<Mutex<Vec<ClaudeRun>>> = Arc::default();
     let recorded = Arc::clone(&runs);
     let runner: ClaudeRunner = Arc::new(move |run| {
         recorded.lock().expect("runs").push(run);
-        Box::pin(async {
+        let gate = gate.clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.acquire().await.expect("gate").forget();
+            }
             Ok(ClaudeResult {
                 text: "Agent lancé.".to_owned(),
                 session_id: Some("orch-1".to_owned()),
@@ -661,6 +671,38 @@ mod rest_api {
             factory.post("/api/messages", Some(json!({ "text": " " }))).await.status,
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[tokio::test]
+    async fn snapshot_carries_the_queued_messages() {
+        let gate = Arc::new(Semaphore::new(0));
+        let factory = factory_whose_runs_wait_for(Some(Arc::clone(&gate)));
+        for text in ["un", "deux"] {
+            factory.post("/api/messages", Some(json!({ "text": text }))).await;
+        }
+        settle().await;
+        let second = factory.env.last_message();
+        assert_eq!(second.text, "deux");
+        assert_eq!(
+            factory.get("/api/state").await.json()["queuedMessageIds"],
+            json!([second.id])
+        );
+        gate.add_permits(2);
+        settle().await;
+        assert_eq!(factory.get("/api/state").await.json()["queuedMessageIds"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn a_broadcast_message_is_never_queued() {
+        let gate = Arc::new(Semaphore::new(0));
+        let factory = factory_whose_runs_wait_for(Some(gate));
+        factory.launched().await;
+        factory.post("/api/messages", Some(json!({ "text": "un" }))).await;
+        let broadcast = json!({ "text": "Ne poussez rien.", "broadcast": true });
+        factory.post("/api/messages", Some(broadcast)).await;
+        settle().await;
+        assert_eq!(factory.env.last_message().text, "Message diffusé à 1 agent.");
+        assert_eq!(factory.get("/api/state").await.json()["queuedMessageIds"], json!([]));
     }
 
     #[tokio::test]

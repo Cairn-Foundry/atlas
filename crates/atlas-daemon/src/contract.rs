@@ -553,6 +553,8 @@ pub struct Snapshot {
     pub messages: Vec<ChatMessage>,
     /// True while the orchestrator is thinking, so a client that connects mid-run shows it.
     pub orchestrator_busy: bool,
+    /// Ids of the master's messages whose run has not started, in the order they will run.
+    pub queued_message_ids: Vec<String>,
     /// True while `caffeinate` keeps the machine awake for the agents still in their workflow.
     pub is_keeping_awake: bool,
 }
@@ -593,6 +595,11 @@ pub enum ServerEvent {
     },
     Orchestrator {
         busy: bool,
+    },
+    /// The master's messages that wait their turn changed: the whole list.
+    Queued {
+        #[serde(rename = "messageIds")]
+        message_ids: Vec<String>,
     },
     /// `caffeinate` started or stopped keeping the machine awake.
     #[serde(rename = "keepingAwake")]
@@ -1392,6 +1399,7 @@ mod tests {
             agents: vec![agent.clone()],
             messages: vec![message.clone(), plain],
             orchestrator_busy: true,
+            queued_message_ids: vec!["message-2".into()],
             is_keeping_awake: true,
         };
         let mut planning_record = review_agent();
@@ -1454,6 +1462,7 @@ mod tests {
                 ServerEvent::Archived { agent_id: agent.id.clone() },
                 ServerEvent::Message { message: Box::new(message) },
                 ServerEvent::Orchestrator { busy: false },
+                ServerEvent::Queued { message_ids: vec!["message-2".into()] },
                 ServerEvent::KeepingAwake { is_keeping_awake: true },
                 ServerEvent::Reset,
             ],

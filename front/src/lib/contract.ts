@@ -310,6 +310,10 @@ messages: Array<ChatMessage>,
  */
 orchestratorBusy: boolean, 
 /**
+ * Ids of the master's messages whose run has not started, in the order they will run.
+ */
+queuedMessageIds: Array<string>, 
+/**
  * True while `caffeinate` keeps the machine awake for the agents still in their workflow.
  */
 isKeepingAwake: boolean, };
@@ -317,7 +321,7 @@ isKeepingAwake: boolean, };
 /**
  * Messages pushed on `GET /ws`.
  */
-export type ServerEvent = { "type": "snapshot", snapshot: Snapshot, } | { "type": "agent", agent: AgentView, } | { "type": "archived", agentId: string, } | { "type": "message", message: ChatMessage, } | { "type": "orchestrator", busy: boolean, } | { "type": "keepingAwake", isKeepingAwake: boolean, } | { "type": "reset" };
+export type ServerEvent = { "type": "snapshot", snapshot: Snapshot, } | { "type": "agent", agent: AgentView, } | { "type": "archived", agentId: string, } | { "type": "message", message: ChatMessage, } | { "type": "orchestrator", busy: boolean, } | { "type": "queued", messageIds: Array<string>, } | { "type": "keepingAwake", isKeepingAwake: boolean, } | { "type": "reset" };
 
 /**
  * Messages pushed on `GET /ws/terminal/:agentId`.

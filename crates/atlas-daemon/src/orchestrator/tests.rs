@@ -427,6 +427,61 @@ async fn recaps_earlier_replies_for_a_queued_message_in_a_fresh_session() {
     );
 }
 
+/// The lists of queued messages the clients were told, in order.
+fn told_queued(events: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<Vec<String>> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            Event::Queued(ids) => Some(ids),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn marks_a_message_queued_until_its_run_starts() {
+    let (env, script) = (Env::new(), Script::gated());
+    script.fail("claude -p a échoué (code 1) : not logged in");
+    let orchestrator = orchestrator(&env, &script);
+    let mut events = env.service.subscribe();
+    let anomaly = env.launch_default().await;
+    let first = tokio::spawn(orchestrator.handle_anomaly(Anomaly::Threshold { agent_id: anomaly.id }));
+    let second = post(&env, &orchestrator, "deux");
+    let second_id = env.last_message().id;
+    let third = post(&env, &orchestrator, "trois");
+    let third_id = env.last_message().id;
+    settle().await;
+    assert_eq!(orchestrator.queued_message_ids(), [second_id.clone(), third_id.clone()]);
+    assert_eq!(
+        told_queued(&mut events),
+        [vec![second_id.clone()], vec![second_id, third_id.clone()]]
+    );
+
+    // The run ahead fails: the next message starts all the same, and only then.
+    script.release(1);
+    first.await.expect("first");
+    settle().await;
+    assert_eq!(script.runs().len(), 2);
+    assert_eq!(orchestrator.queued_message_ids(), std::slice::from_ref(&third_id));
+    assert_eq!(told_queued(&mut events), [vec![third_id]]);
+
+    script.release(2);
+    second.await.expect("second");
+    third.await.expect("third");
+    assert!(orchestrator.queued_message_ids().is_empty());
+    assert_eq!(told_queued(&mut events), [Vec::<String>::new()]);
+}
+
+#[tokio::test]
+async fn never_marks_a_message_that_runs_at_once_as_queued() {
+    let (env, script) = (Env::new(), Script::default());
+    let orchestrator = orchestrator(&env, &script);
+    let mut events = env.service.subscribe();
+    post(&env, &orchestrator, "un").await.expect("first");
+    // The queue held a run before: it has ended, nothing is ahead.
+    post(&env, &orchestrator, "deux").await.expect("second");
+    assert!(told_queued(&mut events).is_empty());
+}
+
 #[tokio::test]
 async fn warns_the_master_when_a_run_fails_instead_of_crashing() {
     let (env, script) = (Env::new(), Script::default());

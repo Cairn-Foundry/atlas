@@ -23,9 +23,10 @@ const withProjects = (projects: ProjectSummary[]): StreamState => {
       { id: 'm1', role: 'user', kind: 'text', text: 'Regarde @shop', card: null, actions: [], agentId: null, createdAt: '2026-11-22T20:00:00.000Z' },
     ],
     orchestratorBusy: false,
+    queuedMessageIds: [],
     isKeepingAwake: false,
   };
-  return { snapshot, isConnected: true, isOrchestratorBusy: false };
+  return { snapshot, isConnected: true, isOrchestratorBusy: false, queuedMessageIds: [] };
 };
 
 describe('App projects', () => {

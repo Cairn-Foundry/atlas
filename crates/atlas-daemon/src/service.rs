@@ -98,6 +98,8 @@ pub enum Event {
     Message(Box<ChatMessage>),
     /// The orchestrator started or stopped thinking.
     Busy(bool),
+    /// The master's messages that wait their turn with the orchestrator changed: all of them.
+    Queued(Vec<String>),
     /// The master started a new conversation with the orchestrator.
     Reset,
     /// The factory changed language: the catalogue and every text to come are in the new one.

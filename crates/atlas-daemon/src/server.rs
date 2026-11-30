@@ -263,6 +263,7 @@ fn snapshot(state: &ServerDeps) -> Result<Snapshot> {
         agents: state.service.views()?,
         messages: state.orchestrator.conversation()?,
         orchestrator_busy: state.orchestrator.is_busy(),
+        queued_message_ids: state.orchestrator.queued_message_ids(),
         is_keeping_awake: state.service.is_keeping_awake(),
     })
 }
@@ -603,6 +604,7 @@ fn to_server_event(event: Event) -> Option<ServerEvent> {
         Event::Archived(agent_id) => ServerEvent::Archived { agent_id },
         Event::Message(message) => ServerEvent::Message { message },
         Event::Busy(busy) => ServerEvent::Orchestrator { busy },
+        Event::Queued(message_ids) => ServerEvent::Queued { message_ids },
         Event::KeepingAwake(is_keeping_awake) => ServerEvent::KeepingAwake { is_keeping_awake },
         Event::Reset => ServerEvent::Reset,
     })
