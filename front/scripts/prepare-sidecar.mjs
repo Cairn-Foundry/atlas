@@ -30,11 +30,14 @@ if (triple === 'universal-apple-darwin') {
   throw new Error('Un binaire universel n\'est pas pris en charge : construire aarch64-apple-darwin et x86_64-apple-darwin séparément');
 }
 const extension = triple.includes('windows') ? '.exe' : '';
+// Both channels may install their daemons in one folder, so each has its own name: the one the shell
+// of this build looks for (`Channel::daemon_binary_stem`). cargo refuses any other channel.
+const stem = process.env.ATLAS_CHANNEL === 'beta' ? 'atlas-beta-daemon' : 'atlas-daemon';
 
 run('cargo', ['build', '-p', 'atlas-daemon', '--target', triple, ...(isRelease ? ['--release'] : [])]);
 
 const built = join(cratesDir, 'target', triple, isRelease ? 'release' : 'debug', `atlas-daemon${extension}`);
-const sidecar = join(cratesDir, 'atlas-desktop', 'binaries', `atlas-daemon-${triple}${extension}`);
+const sidecar = join(cratesDir, 'atlas-desktop', 'binaries', `${stem}-${triple}${extension}`);
 mkdirSync(dirname(sidecar), { recursive: true });
 // Copied aside then renamed: a daemon still running from the previous copy keeps its own file.
 const staging = `${sidecar}.tmp`;

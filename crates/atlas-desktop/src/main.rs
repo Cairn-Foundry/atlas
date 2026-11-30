@@ -17,6 +17,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use atlas_i18n::{Language, tr};
+use atlas_link::CHANNEL;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -173,7 +174,7 @@ struct TrayLabels {
 }
 
 fn open_label() -> String {
-    tr!("Ouvrir Atlas", "Open Atlas")
+    tr!("Ouvrir {}", "Open {}", CHANNEL.app_name())
 }
 
 fn quit_shell_label() -> String {
@@ -184,7 +185,7 @@ fn quit_shell_label() -> String {
 }
 
 fn stop_daemon_label() -> String {
-    tr!("Arrêter Atlas et ses agents", "Stop Atlas and its agents")
+    tr!("Arrêter {} et ses agents", "Stop {} and its agents", CHANNEL.app_name())
 }
 
 /// Called by the page with the language the factory speaks, at start and each time the master
@@ -209,7 +210,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         &[&open, &PredefinedMenuItem::separator(app)?, &quit_shell, &stop_daemon],
     )?;
     let mut tray = TrayIconBuilder::with_id("atlas")
-        .tooltip("Atlas")
+        .tooltip(CHANNEL.app_name())
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN => show_factory(app),
@@ -254,7 +255,7 @@ fn main() {
         ])
         .setup(|app| {
             let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
-                .title("Atlas")
+                .title(CHANNEL.app_name())
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(960.0, 600.0)
                 // A link of the page (a merge request, a link in a report) opens in the browser of

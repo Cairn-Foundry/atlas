@@ -32,13 +32,12 @@ pub fn daemon_binary() -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os(DAEMON_BINARY_VARIABLE) {
         return Ok(PathBuf::from(path));
     }
-    let shell = std::env::current_exe()?;
-    let name = if cfg!(windows) {
-        "atlas-daemon.exe"
-    } else {
-        "atlas-daemon"
-    };
-    Ok(shell.with_file_name(name))
+    Ok(shipped_beside(&std::env::current_exe()?))
+}
+
+fn shipped_beside(shell: &Path) -> PathBuf {
+    let stem = atlas_link::CHANNEL.daemon_binary_stem();
+    shell.with_file_name(format!("{stem}{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// Starts the daemon in a session of its own, its output appended to `daemon.log`: it outlives the shell.
@@ -279,6 +278,16 @@ mod tests {
             .expect("sh");
         let output = String::from_utf8_lossy(&output.stdout);
         assert_eq!(path_between_markers(&output).as_deref(), Some("/a:/b"));
+    }
+
+    #[test]
+    fn looks_for_the_daemon_of_its_channel_next_to_the_shell() {
+        let stem = atlas_link::CHANNEL.daemon_binary_stem();
+        let expected = format!("{stem}{}", std::env::consts::EXE_SUFFIX);
+        assert_eq!(
+            shipped_beside(Path::new("/opt/app/shell")),
+            Path::new("/opt/app").join(expected)
+        );
     }
 
     #[test]
