@@ -1924,7 +1924,7 @@ mod validating_a_plan {
     }
 
     fn pending_plan(env: &Env, agent_id: &str) -> Option<PendingPlanView> {
-        to_agent_view(&env.agent(agent_id)).pending_plan
+        to_agent_view(&env.agent(agent_id), &env.catalogue()).pending_plan
     }
 
     /// What was typed into the agent's latest session.

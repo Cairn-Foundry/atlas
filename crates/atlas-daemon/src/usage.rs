@@ -1,15 +1,19 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the factory consumed over a period, in tokens and in time, added up from the registry.
+//! What the factory consumed, over a period or in one workflow, added up from the registry.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Days, NaiveTime, TimeDelta, TimeZone, Utc};
 
+use crate::catalogue::Catalogue;
 use crate::clock::{iso, parse_iso};
-use crate::contract::{StepUsage, UsageAgent, UsageLine, UsageOrchestrator, UsageReport, UsageTotals};
-use crate::store::{UsageRun, UsageStep};
+use crate::contract::{
+    StepState, StepUsage, UsageAgent, UsageLine, UsageOrchestrator, UsageReport, UsageTotals, WorkflowSummary,
+};
+use crate::store::{StepRecord, UsageRun, UsageStep};
+use crate::workflow::loop_pass_count;
 
 const TOP_AGENT_LIMIT: usize = 10;
 
@@ -31,15 +35,41 @@ fn token_count(usage: StepUsage) -> u64 {
     usage.input_tokens + usage.output_tokens + usage.cache_read_tokens + usage.cache_write_tokens
 }
 
-/// Milliseconds a step worked, the wait for the master excluded; zero when its dates are unreadable.
-fn active_ms(step: &UsageStep) -> u64 {
-    let span = step
-        .started_at
-        .as_deref()
-        .and_then(parse_iso)
-        .zip(parse_iso(&step.ended_at))
-        .map_or(0, |(start, end)| (end - start).num_milliseconds() - step.wait_ms);
-    u64::try_from(span).unwrap_or(0)
+/// Milliseconds a step worked, the wait for the master excluded; none when its dates are unreadable.
+fn active_ms(started_at: Option<&str>, ended_at: &str, wait_ms: i64) -> Option<u64> {
+    let (start, end) = started_at.and_then(parse_iso).zip(parse_iso(ended_at))?;
+    Some(u64::try_from((end - start).num_milliseconds() - wait_ms).unwrap_or(0))
+}
+
+/// The whole of one workflow. Only a closed step has its measures: the current one is not counted.
+pub fn workflow_summary(steps: &[StepRecord], catalogue: &Catalogue) -> WorkflowSummary {
+    let mut summary = WorkflowSummary {
+        loop_pass_count: loop_pass_count(steps, catalogue),
+        ..WorkflowSummary::default()
+    };
+    for step in steps {
+        if step.state != StepState::Skipped {
+            summary.step_count += 1;
+        }
+        if matches!(step.state, StepState::Done | StepState::External) {
+            summary.done_step_count += 1;
+        }
+        if step.state != StepState::Done {
+            continue;
+        }
+        if let Some(usage) = step.usage {
+            *summary.tokens.get_or_insert_default() += usage;
+        }
+        if let Some(tool_calls) = step.tool_calls {
+            *summary.tool_calls.get_or_insert_default() += u64::from(tool_calls);
+        }
+        let ended_at = step.ended_at.as_deref().unwrap_or_default();
+        if let Some(active) = active_ms(step.started_at.as_deref(), ended_at, step.wait_ms) {
+            *summary.active_ms.get_or_insert_default() += active;
+            *summary.wait_ms.get_or_insert_default() += u64::try_from(step.wait_ms).unwrap_or(0);
+        }
+    }
+    summary
 }
 
 /// The sums of one line of the report, or of the whole of it.
@@ -55,7 +85,7 @@ struct Sum<'a> {
 impl<'a> Sum<'a> {
     fn add_step(&mut self, step: &'a UsageStep) {
         self.tokens += step.usage.unwrap_or_default();
-        self.active_ms += active_ms(step);
+        self.active_ms += active_ms(step.started_at.as_deref(), &step.ended_at, step.wait_ms).unwrap_or(0);
         self.wait_ms += u64::try_from(step.wait_ms).unwrap_or(0);
         self.agent_ids.insert(&step.agent_id);
     }

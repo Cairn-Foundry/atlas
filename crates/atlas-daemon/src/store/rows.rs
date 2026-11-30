@@ -8,12 +8,14 @@ use std::path::Path;
 
 use rusqlite::Row;
 
+use crate::catalogue::Catalogue;
 use crate::contract::{
     AgentReport, AgentStatus, AgentStepView, AgentView, ChatMessage, FeatureView, MergeRequestState, MergeRequestView,
     MessageAction, MessageKind, MessageRole, PendingPlanView, PipelineState, REPORT_FIELD, RepoView, SessionView,
     StepField, StepState, StepUsage,
 };
 use crate::forge::parse_merge_request_url;
+use crate::usage::workflow_summary;
 
 use crate::brick::Effort;
 
@@ -322,7 +324,7 @@ fn to_merge_request_view(merge_request: &MergeRequestRecord) -> MergeRequestView
     }
 }
 
-pub fn to_agent_view(agent: &AgentRecord) -> AgentView {
+pub fn to_agent_view(agent: &AgentRecord, catalogue: &Catalogue) -> AgentView {
     AgentView {
         id: agent.id.clone(),
         ticket_ref: agent.ticket_ref.clone(),
@@ -338,6 +340,7 @@ pub fn to_agent_view(agent: &AgentRecord) -> AgentView {
             .collect(),
         step_id: agent.step_id.clone(),
         steps: agent.steps.iter().map(to_step_view).collect(),
+        summary: workflow_summary(&agent.steps, catalogue),
         status: agent.status,
         status_reason: agent.status_reason.clone(),
         step_started_at: agent.step_started_at.clone(),

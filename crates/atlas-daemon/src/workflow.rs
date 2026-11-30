@@ -11,7 +11,7 @@ use crate::catalogue::Catalogue;
 use crate::clock::elapsed_ms;
 use crate::contract::StepState;
 use crate::error::{Error, Result};
-use crate::store::AgentRecord;
+use crate::store::{AgentRecord, StepRecord};
 use crate::text::collapse_whitespace;
 
 const MS_PER_MINUTE: i64 = 60_000;
@@ -78,6 +78,33 @@ pub fn looping_review(brick: &Brick) -> Option<LoopingReview<'_>> {
         fixed_by: &brick.fixed_by,
         is_watch: brick.watch.is_some(),
     })
+}
+
+/// Passes the loops of a workflow have run, a loop being what the board draws as one
+/// (`groupWorkflowLoops` of front/src/lib/workflow-loops.ts, which this must agree with).
+pub fn loop_pass_count(steps: &[StepRecord], catalogue: &Catalogue) -> u32 {
+    let mut open: Option<&Brick> = None;
+    let mut count = 0;
+    for (index, step) in steps.iter().enumerate() {
+        match open {
+            Some(brick) if step.brick_id == brick.id => {}
+            Some(brick) if brick.fixed_by.contains(&step.brick_id) => continue,
+            _ => {
+                let next = steps.get(index + 1).map(|next| &next.brick_id);
+                open = catalogue.get(&step.brick_id).filter(|brick| {
+                    // A watch always runs again; a review alone merely reports its findings.
+                    brick.max_passes.is_some()
+                        && !brick.fixed_by.is_empty()
+                        && (brick.watch.is_some()
+                            || next.is_some_and(|next| *next == brick.id || brick.fixed_by.contains(next)))
+                });
+            }
+        }
+        if open.is_some() && step.state == StepState::Done {
+            count += 1;
+        }
+    }
+    count
 }
 
 /// Model of a review pass: the first reads the whole work, the later ones only the fix commits.
@@ -249,7 +276,58 @@ pub fn describe_path(agent: &AgentRecord) -> String {
 mod tests {
     use super::*;
     use crate::catalogue::tests::shipped_catalogue;
+    use crate::fixtures::review_agent;
     use crate::testing::ids;
+
+    /// Steps from their brick ids, done unless said otherwise; the review loops and `mr-watch` watches.
+    fn passes(steps: &[(&str, u32, StepState)]) -> u32 {
+        let steps: Vec<StepRecord> = steps
+            .iter()
+            .map(|&(brick_id, pass, state)| StepRecord {
+                brick_id: brick_id.to_owned(),
+                pass,
+                state,
+                ..review_agent().steps[0].clone()
+            })
+            .collect();
+        loop_pass_count(&steps, &shipped_catalogue())
+    }
+
+    #[test]
+    fn counts_the_closed_passes_of_the_loops_and_not_their_fixes() {
+        use StepState::{Current, Done, External, Skipped, Upcoming};
+        let review = |pass, state| ("review", pass, state);
+        let fix = ("correction", 1, Done);
+        assert_eq!(passes(&[("plan", 1, Done), review(1, Done), fix, review(2, Done)]), 2);
+        // The pass in progress is not closed, nor are the removed and planned ones.
+        assert_eq!(passes(&[review(1, Done), fix, review(2, Current)]), 1);
+        assert_eq!(
+            passes(&[review(1, Done), fix, review(2, Skipped), review(3, Upcoming)]),
+            1
+        );
+        assert_eq!(passes(&[review(1, External), fix]), 0);
+        // A recheck the numbered next pass replaced neither counts nor closes the loop.
+        assert_eq!(
+            passes(&[review(1, Done), fix, review(2, Done), review(2, Skipped), fix]),
+            2
+        );
+        // Two loops of one workflow add up.
+        let watch = ("mr-watch", 1, Done);
+        assert_eq!(passes(&[review(1, Done), fix, ("ship", 1, Done), watch]), 2);
+    }
+
+    #[test]
+    fn counts_no_pass_for_a_review_that_only_reports_or_a_brick_that_left_the_catalogue() {
+        use StepState::Done;
+        assert_eq!(passes(&[("review", 1, Done)]), 0);
+        assert_eq!(passes(&[("review", 1, Done), ("ship", 1, Done)]), 0);
+        // A watch loops from its first pass.
+        assert_eq!(passes(&[("mr-watch", 1, Done)]), 1);
+        assert_eq!(
+            passes(&[("ghost", 1, Done), ("correction", 1, Done), ("ghost", 2, Done)]),
+            0
+        );
+    }
 
     #[test]
     fn accepts_the_default_workflow_and_names_what_breaks_another() {

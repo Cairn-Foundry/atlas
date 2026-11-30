@@ -126,6 +126,8 @@ impl AgentService {
     }
 
     pub fn views(&self) -> Result<Vec<AgentView>> {
-        Ok(self.store().list_agents(false)?.iter().map(to_agent_view).collect())
+        let catalogue = self.catalogue();
+        let agents = self.store().list_agents(false)?;
+        Ok(agents.iter().map(|agent| to_agent_view(agent, &catalogue)).collect())
     }
 }

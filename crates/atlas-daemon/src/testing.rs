@@ -446,7 +446,9 @@ impl Env {
 
     /// The decision of the master on the plan the agent waits on, as the interface sends it.
     pub(crate) fn plan_decision(&self, agent_id: &str, decision: PlanDecision) -> PlanDecisionInput {
-        let plan = to_agent_view(&self.agent(agent_id)).pending_plan.expect("pending plan");
+        let plan = to_agent_view(&self.agent(agent_id), &self.catalogue())
+            .pending_plan
+            .expect("pending plan");
         PlanDecisionInput {
             step_id: plan.step_id,
             version: plan.version,

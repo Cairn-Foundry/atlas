@@ -353,10 +353,12 @@ async fn call_orchestrator_tool(service: &AgentService, store: &Store, tool: &st
         "get_agent" => {
             let input: AgentOnly = arguments(tool, input)?;
             let agent = require_agent(store, &input.agent_id)?;
-            let mut detail = serde_json::to_value(to_agent_view(&agent))?;
+            let mut detail = serde_json::to_value(to_agent_view(&agent, &service.catalogue()))?;
             if let Some(fields) = detail.as_object_mut() {
                 // The report is for the master: the orchestrator reads the step fields it needs elsewhere, not twice.
                 fields.remove("report");
+                // The sums are for the master's popover: the steps already tell the orchestrator.
+                fields.remove("summary");
                 fields.insert("note".to_owned(), json!(agent.note));
                 fields.insert(
                     "sessions".to_owned(),

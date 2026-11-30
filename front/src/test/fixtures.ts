@@ -35,6 +35,7 @@ export function makeAgent(overrides: Partial<AgentView> = {}): AgentView {
     extraRepos: [],
     stepId: 'qualification',
     steps: [makeStep()],
+    summary: { tokens: null, activeMs: null, waitMs: null, toolCalls: null, doneStepCount: 0, stepCount: 1, loopPassCount: 0 },
     status: 'working',
     statusReason: null,
     stepStartedAt: '2026-11-22T20:00:00.000Z',

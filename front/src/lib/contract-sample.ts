@@ -259,6 +259,20 @@ export const contractSample = {
                 "delivered": []
               }
             ],
+            "summary": {
+              "tokens": {
+                "inputTokens": 1200,
+                "outputTokens": 340,
+                "cacheReadTokens": 5600,
+                "cacheWriteTokens": 78
+              },
+              "activeMs": 3900000,
+              "waitMs": 0,
+              "toolCalls": 42,
+              "doneStepCount": 4,
+              "stepCount": 6,
+              "loopPassCount": 1
+            },
             "status": "working",
             "statusReason": null,
             "stepStartedAt": "2026-01-01T11:30:00.000Z",
@@ -518,6 +532,20 @@ export const contractSample = {
             "delivered": []
           }
         ],
+        "summary": {
+          "tokens": {
+            "inputTokens": 1200,
+            "outputTokens": 340,
+            "cacheReadTokens": 5600,
+            "cacheWriteTokens": 78
+          },
+          "activeMs": 3900000,
+          "waitMs": 0,
+          "toolCalls": 42,
+          "doneStepCount": 4,
+          "stepCount": 6,
+          "loopPassCount": 1
+        },
         "status": "working",
         "statusReason": null,
         "stepStartedAt": "2026-01-01T11:30:00.000Z",
@@ -713,6 +741,15 @@ export const contractSample = {
             "delivered": []
           }
         ],
+        "summary": {
+          "tokens": null,
+          "activeMs": null,
+          "waitMs": null,
+          "toolCalls": null,
+          "doneStepCount": 4,
+          "stepCount": 6,
+          "loopPassCount": 1
+        },
         "status": "working",
         "statusReason": null,
         "stepStartedAt": "2026-01-01T11:30:00.000Z",
