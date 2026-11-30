@@ -13,11 +13,13 @@ use crate::store::{RepoRecord, Store};
 
 const GLOBAL_NOTES_KEY: &str = "notes.global";
 
-/// Where a new agent works: the project's repository and the branch its work starts from.
+/// Where a new agent works: the main repository, the branch its work starts from, and the other
+/// projects the same work spans.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchRepo {
     pub path: String,
     pub base_branch: Option<String>,
+    pub secondaries: Vec<RepoView>,
 }
 
 /// The ticket prefix: `CAIRN-123` gives `CAIRN`.
@@ -168,22 +170,38 @@ impl ProjectRegistry {
         Ok(())
     }
 
-    /// The project a launch targets: the repository it names by path (declared or not), else the
-    /// project it names, else the one declaring the prefix of its ticket.
+    /// The projects a launch targets, the main one first: the repository it names by path (declared
+    /// or not), else the projects it names, else the one declaring the prefix of its ticket.
     pub fn resolve_for_launch(&self, input: &CreateAgentInput) -> Result<LaunchRepo> {
         if let Some(path) = &input.repo_path {
             let base_branch = self.find_by_path(path)?.and_then(|repo| repo.base_branch);
             return Ok(LaunchRepo {
                 path: path.clone(),
                 base_branch,
+                secondaries: Vec::new(),
             });
         }
-        if let Some(name) = &input.repo {
-            let repo = self.require(name)?;
-            return Ok(LaunchRepo {
-                path: repo.path,
-                base_branch: repo.base_branch,
-            });
+        if let Some(names) = &input.repos {
+            let mut repos: Vec<RepoView> = Vec::new();
+            for name in names {
+                let repo = self.require(name)?;
+                if let Some(twin) = repos.iter().find(|other| is_same_folder(&other.path, &repo.path)) {
+                    refuse!(
+                        "les projets {} et {name} désignent le même dépôt",
+                        "the projects {} and {name} name the same repository",
+                        twin.name
+                    );
+                }
+                repos.push(repo);
+            }
+            if !repos.is_empty() {
+                let main = repos.remove(0);
+                return Ok(LaunchRepo {
+                    path: main.path,
+                    base_branch: main.base_branch,
+                    secondaries: repos,
+                });
+            }
         }
         let prefix = ticket_prefix(&input.ticket_ref);
         let mut matches: Vec<RepoView> = self
@@ -201,6 +219,7 @@ impl ProjectRegistry {
                 Ok(LaunchRepo {
                     path: repo.path,
                     base_branch: repo.base_branch,
+                    secondaries: Vec::new(),
                 })
             }
             0 => refuse!(
@@ -352,11 +371,12 @@ mod tests {
             registry.resolve_for_launch(&by_path).expect("path"),
             LaunchRepo {
                 path: "/anywhere".into(),
-                base_branch: None
+                base_branch: None,
+                secondaries: Vec::new(),
             }
         );
         let by_name = CreateAgentInput {
-            repo: Some("dock-cli".into()),
+            repos: Some(vec!["dock-cli".into()]),
             ..launch("SHOP-1")
         };
         assert_eq!(
@@ -366,6 +386,37 @@ mod tests {
         assert_eq!(
             registry.resolve_for_launch(&launch("shop-12")).expect("prefix").path,
             "/repos/shop-api"
+        );
+    }
+
+    #[test]
+    fn orders_the_projects_of_a_launch_and_refuses_an_unknown_or_repeated_one() {
+        let registry = registry();
+        let named = |names: &[&str]| CreateAgentInput {
+            repos: Some(names.iter().map(|name| (*name).to_owned()).collect()),
+            ..launch("X-1")
+        };
+        let resolved = registry
+            .resolve_for_launch(&named(&["dock-cli", "shop"]))
+            .expect("both");
+        let secondaries: Vec<&str> = resolved.secondaries.iter().map(|repo| repo.name.as_str()).collect();
+        assert_eq!(
+            (resolved.path.as_str(), secondaries),
+            ("/repos/harbor-tools", vec!["shop"])
+        );
+        assert!(
+            refusal(registry.resolve_for_launch(&named(&["shop", "ghost"]))).starts_with("projet inconnu : ghost.")
+        );
+        let alias = RepoRecord {
+            name: "shop-alias".into(),
+            path: "/repos/shop-api/".into(),
+            ticket_prefixes: Vec::new(),
+            base_branch: None,
+        };
+        registry.store.save_repo(&alias).expect("alias");
+        assert_eq!(
+            refusal(registry.resolve_for_launch(&named(&["shop", "shop-alias"]))),
+            "les projets shop et shop-alias désignent le même dépôt"
         );
     }
 

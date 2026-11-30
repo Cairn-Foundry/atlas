@@ -4,9 +4,9 @@
 //! Launching an agent: its workflow, its folder and its first session.
 
 use crate::language::tr;
-use foundry_git::WorkspaceRequest;
+use foundry_git::{Workspace, WorkspaceRequest};
 
-use crate::contract::{CreateAgentInput, MessageKind, StepState};
+use crate::contract::{CreateAgentInput, MessageKind, RepoView, StepState};
 use crate::error::{Result, refuse};
 use crate::store::{AgentRecord, NewAgent};
 use crate::text::to_camel_case;
@@ -16,6 +16,22 @@ use super::AgentService;
 use super::workspaces::discard_workspace;
 
 const DEFAULT_BRANCH_TYPE: &str = "feat";
+
+/// Removes the folders a launch made for an agent that will not exist: nobody would ever find them.
+async fn discard_launch_folders(
+    main_path: &str,
+    main: &Workspace,
+    secondaries: &[(&RepoView, Workspace)],
+) -> Result<()> {
+    let folders =
+        std::iter::once((main_path, main)).chain(secondaries.iter().map(|(repo, extra)| (repo.path.as_str(), extra)));
+    for (repo_path, folder) in folders {
+        if folder.is_created {
+            discard_workspace(repo_path.to_owned(), folder.path.clone(), folder.branch.clone()).await?;
+        }
+    }
+    Ok(())
+}
 
 impl AgentService {
     fn new_branch_name(&self, input: &CreateAgentInput) -> String {
@@ -100,6 +116,14 @@ impl AgentService {
                 && !in_place
                 && (!has_committing_step || input.mr_url.is_some()),
         };
+        // A branch is the only way back to a second repository once the agent runs: work_on_branch
+        // refuses to move an agent that has one open.
+        if request.is_detached && has_committing_step && !repo.secondaries.is_empty() {
+            refuse!(
+                "ce parcours committe sur plusieurs dépôts : donne la branche de la merge request dans branch",
+                "this workflow commits in several repositories: give the branch of the merge request in branch"
+            );
+        }
         let workspace = self
             .prepare_workspace(request, |reason| {
                 tr!(
@@ -110,6 +134,21 @@ impl AgentService {
             .await?;
         self.assert_folder_free(&workspace.path, None)?;
         self.trust(&workspace.repo_root);
+
+        // Every folder opens before the agent exists: one that cannot leaves nothing behind.
+        let mut secondaries: Vec<(&RepoView, Workspace)> = Vec::new();
+        for secondary in &repo.secondaries {
+            let prepared = self
+                .prepare_extra_workspace(&input.ticket_ref, &workspace.branch, secondary, None)
+                .await;
+            match prepared {
+                Ok(extra) => secondaries.push((secondary, extra)),
+                Err(error) => {
+                    discard_launch_folders(&repo.path, &workspace, &secondaries).await?;
+                    return Err(error);
+                }
+            }
+        }
 
         // Two review passes asked for at launch are the first and the second, not twice the first.
         let mut steps = self.continue_passes(&[], self.new_steps(&brick_ids, input.task_model.as_deref())?)?;
@@ -136,23 +175,31 @@ impl AgentService {
         let agent = match created {
             Ok(agent) => agent,
             Err(error) => {
-                // Nobody would ever find the folder Atlas just made for an agent that does not exist.
-                if workspace.is_created {
-                    discard_workspace(repo.path.clone(), workspace.path.clone(), workspace.branch.clone()).await?;
-                }
+                discard_launch_folders(&repo.path, &workspace, &secondaries).await?;
                 return Err(error);
             }
         };
         // The agent exists from here on: what fails now is logged, and its session opens anyway,
         // since an agent shown at work without one would never move.
-        let announced = self.post_card(
-            MessageKind::Launch,
-            &agent,
-            input.reason.as_deref().unwrap_or(&tr!(
+        let attached: Vec<Result<()>> = secondaries
+            .iter()
+            .map(|(secondary, extra)| self.record_extra_workspace(&agent.id, secondary, extra))
+            .collect();
+        let agent = self.store().require_agent(&agent.id)?;
+        let mut announcement = input.reason.clone().unwrap_or_else(|| {
+            tr!(
                 "Lancé avec le parcours par défaut.",
                 "Launched with the default workflow."
-            )),
-        );
+            )
+        });
+        if !agent.workspaces.is_empty() {
+            let names: Vec<&str> = std::iter::once(agent.repo_name.as_str())
+                .chain(agent.workspaces.iter().map(|extra| extra.repo_name.as_str()))
+                .collect();
+            announcement.push('\n');
+            announcement.push_str(&tr!("Dépôts : {}", "Repositories: {}", names.join(", ")));
+        }
+        let announced = self.post_card(MessageKind::Launch, &agent, &announcement);
         let followed = match agent.merge_requests.first() {
             Some(merge_request) => self.post_merge_request_card(
                 &agent,
@@ -165,10 +212,16 @@ impl AgentService {
             .projects()
             .find_by_path(&repo.path)
             .and_then(|project| self.start_setup(&agent.id, project.as_ref(), &workspace));
-        for error in [announced.err(), followed.err(), installing.err()]
+        let installing_secondaries = secondaries
+            .iter()
+            .map(|(secondary, extra)| self.start_setup(&agent.id, Some(secondary), extra).map(|_| ()));
+        let failures: Vec<_> = [announced, followed, installing.map(|_| ())]
             .into_iter()
-            .flatten()
-        {
+            .chain(attached)
+            .chain(installing_secondaries)
+            .filter_map(Result::err)
+            .collect();
+        for error in failures {
             tracing::error!(
                 "{}",
                 tr!("lancement de {} : {error}", "launch of {}: {error}", agent.ticket_ref)

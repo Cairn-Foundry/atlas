@@ -784,16 +784,18 @@ impl RepoInput {
     }
 }
 
-/// What launches an agent. The project is found from `repo_path`, else from the project `repo`
-/// name, else from the prefix of `ticket_ref` (CAIRN-123 goes to the project declaring CAIRN).
+/// What launches an agent. Its main project is found from `repo_path`, else from the first name of
+/// `repos`, else from the prefix of `ticket_ref` (CAIRN-123 goes to the project declaring CAIRN).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateAgentInput {
     pub ticket_ref: String,
     #[serde(default)]
     pub title: Option<String>,
+    /// Names of the projects the agent works in, the main one first: one working folder each, on
+    /// the same branch. `base_branch`, `worktree_path` and `in_place` only concern the main one.
     #[serde(default)]
-    pub repo: Option<String>,
+    pub repos: Option<Vec<String>>,
     #[serde(default)]
     pub repo_path: Option<String>,
     #[serde(default)]
@@ -865,10 +867,12 @@ impl CreateAgentInput {
         self.branch_name = trimmed(self.branch_name);
         self.task_model = trimmed(self.task_model);
         self.feature_id = trimmed(self.feature_id);
+        self.repos = self
+            .repos
+            .map(|names| names.iter().map(|name| name.trim().to_owned()).collect());
         self.ticket_ref = self.ticket_ref.trim().to_owned();
         non_empty("ticketRef", &Some(self.ticket_ref.clone()));
         non_empty("title", &self.title);
-        non_empty("repo", &self.repo);
         non_empty("repoPath", &self.repo_path);
         non_empty("reason", &self.reason);
         non_empty("branch", &self.branch);
@@ -877,6 +881,33 @@ impl CreateAgentInput {
         non_empty("branchName", &self.branch_name);
         non_empty("taskModel", &self.task_model);
         non_empty("featureId", &self.feature_id);
+        if let Some(names) = &self.repos {
+            if names.is_empty() || names.iter().any(String::is_empty) {
+                issues.push(Issue::new(
+                    "repos",
+                    &tr!(
+                        "au moins un projet, aucun nom vide",
+                        "at least one project, no empty name"
+                    ),
+                ));
+            }
+            if names
+                .iter()
+                .enumerate()
+                .any(|(index, name)| names[..index].contains(name))
+            {
+                issues.push(Issue::new(
+                    "repos",
+                    &tr!("un projet est nommé deux fois", "a project is named twice"),
+                ));
+            }
+            if self.repo_path.is_some() {
+                issues.push(Issue::new(
+                    "repos",
+                    &tr!("repos ou repoPath, pas les deux", "repos or repoPath, not both"),
+                ));
+            }
+        }
         if let Some(steps) = &self.steps {
             if steps.is_empty() {
                 issues.push(Issue::new("steps", &tr!("au moins une brique", "at least one brick")));
@@ -1044,6 +1075,31 @@ mod tests {
         assert_eq!(inline_issues(&issues, true).matches(" : ").count(), 5);
         let blank: CreateAgentInput = serde_json::from_value(json!({ "ticketRef": "  " })).expect("input");
         assert_eq!(blank.validated().expect_err("issues")[0].path, "ticketRef");
+    }
+
+    #[test]
+    fn validates_the_projects_of_a_launch() {
+        let launch = |extra: serde_json::Value| {
+            let mut input = json!({ "ticketRef": "SHOP-1" });
+            let fields = input.as_object_mut().expect("object");
+            fields.extend(extra.as_object().expect("object").clone());
+            serde_json::from_value::<CreateAgentInput>(input)
+                .expect("input")
+                .validated()
+        };
+        assert_eq!(
+            launch(json!({ "repos": [" shop ", "web"] })).expect("valid").repos,
+            Some(vec!["shop".to_owned(), "web".to_owned()])
+        );
+        for refused in [
+            json!({ "repos": [] }),
+            json!({ "repos": ["shop", " "] }),
+            json!({ "repos": ["shop", "shop "] }),
+            json!({ "repos": ["shop"], "repoPath": "/repos/shop" }),
+        ] {
+            let issues = launch(refused.clone()).expect_err("issues");
+            assert_eq!((issues.len(), issues[0].path.as_str()), (1, "repos"), "{refused}");
+        }
     }
 
     /// One of everything the daemon sends, written as a TypeScript value the front's compiler

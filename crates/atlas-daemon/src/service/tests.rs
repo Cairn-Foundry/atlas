@@ -1993,6 +1993,140 @@ mod work_that_spans_two_repositories {
         );
     }
 
+    /// Declares the repository of the tests as the project `shop`, next to `web`.
+    async fn with_both_projects(env: &Env) -> String {
+        let input = RepoInput {
+            name: "shop".to_owned(),
+            path: env.repo_path(),
+            setup: Some(Some("echo shop".to_owned())),
+            ..RepoInput::default()
+        };
+        env.service.projects().add(input).await.expect("project");
+        with_second_project(env).await
+    }
+
+    fn on_both(env: &Env) -> CreateAgentInput {
+        CreateAgentInput {
+            repo_path: None,
+            repos: Some(ids(&["shop", "web"])),
+            ..env.launch_input()
+        }
+    }
+
+    fn worktrees_of(repo: &str) -> usize {
+        git(Path::new(repo), &["worktree", "list"]).lines().count()
+    }
+
+    #[tokio::test]
+    async fn launches_with_one_folder_per_repository_on_the_same_branch() {
+        let env = Env::new();
+        let web_path = with_both_projects(&env).await;
+        env.service
+            .projects()
+            .set_setup("web", Some("echo web"))
+            .expect("setup");
+        let agent = env.launch(on_both(&env)).await;
+        assert_eq!(agent.repo_path, env.repo_path());
+        let [web] = agent.workspaces.as_slice() else {
+            panic!("one second folder: {:?}", agent.workspaces);
+        };
+        assert_eq!(
+            (web.repo_name.as_str(), web.branch.as_str(), web.base_branch.as_str()),
+            ("web", DEFAULT_BRANCH, "main")
+        );
+        for folder in [&agent.worktree_path, &web.worktree_path] {
+            assert_eq!(
+                git(Path::new(folder), &["rev-parse", "--abbrev-ref", "HEAD"]),
+                DEFAULT_BRANCH
+            );
+        }
+        let state = read_json(&env.home.parent().expect("root").join("claude.json"));
+        assert_eq!(state["projects"][web_path.as_str()]["hasTrustDialogAccepted"], true);
+        assert_eq!(env.terminals.last().arg("--add-dir"), Some(web.worktree_path.as_str()));
+        let installs: Vec<String> = env
+            .service
+            .setup_runs(&agent)
+            .into_iter()
+            .map(|run| run.folder)
+            .collect();
+        assert_eq!(installs.len(), 2);
+        assert!(installs.contains(&agent.worktree_path) && installs.contains(&web.worktree_path));
+        let card = env
+            .messages()
+            .into_iter()
+            .find(|message| message.kind == MessageKind::Launch)
+            .expect("card");
+        assert_eq!(card.text, "Lancé avec le parcours par défaut.\nDépôts : shop, web");
+    }
+
+    #[tokio::test]
+    async fn leaves_no_agent_and_no_folder_when_a_second_repository_cannot_open() {
+        let env = Env::new();
+        let web_path = with_both_projects(&env).await;
+        // The branch of the work is the one checked out in the main folder of `web`.
+        git(Path::new(&web_path), &["checkout", "--quiet", "-b", DEFAULT_BRANCH]);
+        let message = refusal(env.service.launch(on_both(&env)).await);
+        assert!(
+            message.starts_with("préparation du dossier dans web impossible : "),
+            "{message}"
+        );
+        assert!(env.store.list_agents(true).expect("agents").is_empty());
+        assert_eq!(worktrees_of(&env.repo_path()), 1);
+        assert_eq!(git(&env.repo, &["branch", "--list", DEFAULT_BRANCH]), "");
+        assert_eq!(env.terminals.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn refuses_a_second_folder_another_agent_works_in_and_removes_the_ones_it_made() {
+        let env = Env::new();
+        let web_path = with_both_projects(&env).await;
+        let first = env
+            .launch(CreateAgentInput {
+                ticket_ref: "PROJ-1".to_owned(),
+                repo_path: Some(web_path.clone()),
+                branch: Some(DEFAULT_BRANCH.to_owned()),
+                base_branch: Some("main".to_owned()),
+                ..env.launch_input()
+            })
+            .await;
+        let message = refusal(env.service.launch(on_both(&env)).await);
+        assert!(message.starts_with("PROJ-1 travaille déjà dans "), "{message}");
+        assert_eq!(env.store.list_agents(true).expect("agents").len(), 1);
+        assert_eq!(worktrees_of(&env.repo_path()), 1);
+        assert_eq!(worktrees_of(&web_path), 2);
+        assert!(Path::new(&first.worktree_path).exists());
+    }
+
+    #[tokio::test]
+    async fn launches_without_a_branch_on_several_repositories_only_for_work_that_never_commits() {
+        let env = Env::new();
+        with_both_projects(&env).await;
+        let committing = CreateAgentInput {
+            steps: Some(ids(&["qualification", "implementation"])),
+            mr_url: Some("https://gitlab.example/mr/9".to_owned()),
+            ..on_both(&env)
+        };
+        assert_eq!(
+            refusal(env.service.launch(committing).await),
+            "ce parcours committe sur plusieurs dépôts : donne la branche de la merge request dans branch"
+        );
+        assert_eq!(worktrees_of(&env.repo_path()), 1);
+        let reading_only = CreateAgentInput {
+            steps: Some(ids(&["review-mr"])),
+            mr_url: Some("https://gitlab.example/mr/9".to_owned()),
+            ..on_both(&env)
+        };
+        let agent = env.launch(reading_only).await;
+        assert_eq!((agent.branch.as_str(), agent.workspaces[0].branch.as_str()), ("", ""));
+        assert_eq!(
+            git(
+                Path::new(&agent.workspaces[0].worktree_path),
+                &["rev-parse", "--abbrev-ref", "HEAD"]
+            ),
+            "HEAD"
+        );
+    }
+
     #[tokio::test]
     async fn warns_the_master_about_a_project_that_is_not_declared() {
         let env = Env::new();
