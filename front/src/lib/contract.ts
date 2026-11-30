@@ -272,7 +272,11 @@ isWatch: boolean,
 /**
  * Review and watch bricks: passes allowed before the master is asked.
  */
-maxPasses: number | null, };
+maxPasses: number | null, 
+/**
+ * Review and watch bricks: the bricks that alternate with their passes, in order; empty for the others.
+ */
+fixedBy: Array<string>, };
 
 /**
  * Body of `POST /api/bricks/:id/enabled`: the master puts a brick out of service or back in.

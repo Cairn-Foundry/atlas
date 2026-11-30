@@ -68,7 +68,10 @@ export const contractSample = {
             "effort": "high",
             "isDisabled": false,
             "isWatch": false,
-            "maxPasses": 3
+            "maxPasses": 3,
+            "fixedBy": [
+              "correction"
+            ]
           }
         ],
         "projects": [

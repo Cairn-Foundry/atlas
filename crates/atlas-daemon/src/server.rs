@@ -248,6 +248,7 @@ fn snapshot(state: &ServerDeps) -> Result<Snapshot> {
                 is_disabled: brick.is_disabled,
                 is_watch: brick.watch.is_some(),
                 max_passes: brick.max_passes,
+                fixed_by: brick.fixed_by.clone(),
             })
             .collect(),
         projects: state

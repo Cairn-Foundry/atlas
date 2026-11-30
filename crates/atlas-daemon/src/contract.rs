@@ -527,6 +527,8 @@ pub struct BrickSummary {
     pub is_watch: bool,
     /// Review and watch bricks: passes allowed before the master is asked.
     pub max_passes: Option<u32>,
+    /// Review and watch bricks: the bricks that alternate with their passes, in order; empty for the others.
+    pub fixed_by: Vec<String>,
 }
 
 /// A declared project, as the snapshot lists it.
@@ -1384,6 +1386,7 @@ mod tests {
                 is_disabled: false,
                 is_watch: false,
                 max_passes: Some(3),
+                fixed_by: vec!["correction".into()],
             }],
             projects: vec![ProjectSummary {
                 name: "shop".into(),

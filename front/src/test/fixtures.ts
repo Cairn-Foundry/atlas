@@ -76,6 +76,7 @@ export function makeBrick(overrides: Partial<BrickSummary> = {}): BrickSummary {
     isDisabled: false,
     isWatch: false,
     maxPasses: null,
+    fixedBy: [],
     ...overrides,
   };
 }
