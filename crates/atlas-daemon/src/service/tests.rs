@@ -3769,7 +3769,7 @@ mod grouping_agents_into_features {
 
 mod following_merge_requests {
     use super::*;
-    use crate::forge::FailedJob;
+    use crate::forge::{FailedJob, ForgeThread};
     use crate::testing::thread;
 
     const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
@@ -4143,6 +4143,51 @@ mod following_merge_requests {
             .await
             .expect("ship");
         settle().await;
+    }
+
+    /// What the latest watch pass handed over.
+    fn latest_feedback(env: &Env, agent_id: &str) -> String {
+        let agent = env.agent(agent_id);
+        let passes = agent.steps.iter().rev();
+        passes
+            .filter_map(|step| step.output.as_ref()?.get("feedback"))
+            .next()
+            .expect("feedback")
+            .clone()
+    }
+
+    #[tokio::test]
+    async fn flags_a_file_only_when_the_pass_right_before_hit_it() {
+        let env = Env::new();
+        let agent = ship_the_merge_request(&env).await;
+        let heading = "Files hit by two passes in a row:";
+        let hits = [("d1", "src/lib.rs"), ("d2", "src/other.rs"), ("d3", "src/lib.rs")];
+        for (id, path) in hits {
+            env.forge.set(
+                MR,
+                Ok(ForgeReading {
+                    threads: vec![ForgeThread {
+                        path: Some(path.to_owned()),
+                        ..thread(id, "n1")
+                    }],
+                    ..reading()
+                }),
+            );
+            env.clock.advance_ms(31_000);
+            poll_past_the_quiet(&env).await;
+            let feedback = latest_feedback(&env, &agent.id);
+            assert!(!feedback.contains(heading), "{feedback}");
+            fix_and_ship(&env, &agent.id, id).await;
+        }
+        hand_over_a_thread(&env, "d4").await;
+        let feedback = latest_feedback(&env, &agent.id);
+        assert!(
+            feedback.contains(&format!("{heading}\n- src/lib.rs: thread `d4`")),
+            "{feedback}"
+        );
+        // The brief of the fix hands the section over.
+        let brief = env.service.next_step(&agent.id).expect("brief");
+        assert!(brief.contains(heading), "{brief}");
     }
 
     /// Takes a shipped agent to the last pass of its watch, which still finds a thread.

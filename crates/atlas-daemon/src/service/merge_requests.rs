@@ -4,6 +4,7 @@
 //! Following the merge requests of the agents on their forge: their state, their pipeline and
 //! their open threads, read again as long as something may still change.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -21,6 +22,10 @@ use super::{AgentService, Alert, Event};
 
 /// Field a watch step writes: the feedback the next steps fix and answer.
 pub(super) const FEEDBACK_FIELD: &str = "feedback";
+/// How a line of the feedback that hands over a thread starts, up to the id of the thread.
+const THREAD_LINE_START: &str = "- thread `";
+/// Heads the files the agent must stop patching: the instructions of address-threads name it.
+const REPEATED_FILES_HEADING: &str = "Files hit by two passes in a row:";
 
 /// How often a merge request is read while it is awaited: a pipeline runs, or the agent waits for its feedback.
 const AWAITED_INTERVAL: Duration = Duration::from_secs(30);
@@ -157,11 +162,12 @@ impl AgentService {
             self.quiet_since().remove(agent_id);
             return self.set_watch_reason(&agent, tr!("pipeline en cours", "pipeline running"));
         }
+        let previous = self.previous_watch_feedback(&agent, step);
         if open
             .iter()
             .any(|merge_request| merge_request.pipeline == Some(PipelineState::Failed))
         {
-            let (text, findings) = feedback(&open);
+            let (text, findings) = feedback(&open, previous);
             return self.finish_watch(&agent, step, text, findings).await;
         }
         // Every pipeline is green, or there is none: the reviewers that come after it get their say.
@@ -197,8 +203,25 @@ impl AgentService {
             );
         }
         self.quiet_since().remove(agent_id);
-        let (text, findings) = feedback(&open);
+        let (text, findings) = feedback(&open, previous);
         self.finish_watch(&agent, step, text, findings).await
+    }
+
+    /// What the pass right before `step` handed over, none for a first pass.
+    fn previous_watch_feedback<'a>(&self, agent: &'a AgentRecord, step: &StepRecord) -> Option<&'a str> {
+        agent
+            .steps
+            .iter()
+            .rev()
+            .find(|candidate| {
+                candidate.state == StepState::Done
+                    && candidate.brick_id == step.brick_id
+                    && candidate.pass + 1 == step.pass
+            })?
+            .output
+            .as_ref()?
+            .get(FEEDBACK_FIELD)
+            .map(String::as_str)
     }
 
     fn set_watch_reason(&self, agent: &AgentRecord, reason: String) -> Result<()> {
@@ -400,9 +423,36 @@ fn thread_marker(thread_id: &str) -> String {
     format!("thread `{thread_id}`")
 }
 
+/// For each merge request of a feedback, the files its threads were on. Read back from the text,
+/// which is all a pass keeps of what it handed over.
+fn handed_over_paths(feedback: &str) -> HashMap<&str, HashSet<&str>> {
+    let mut paths: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut url = None;
+    for line in feedback.lines() {
+        if let Some(heading) = line.strip_prefix("### ") {
+            let titled = heading.strip_suffix(')').and_then(|heading| heading.rsplit_once(" ("));
+            url = Some(titled.map_or(heading, |(_, url)| url));
+        } else if let Some(url) = url
+            && let Some(thread) = line.strip_prefix(THREAD_LINE_START)
+            && let Some((_, rest)) = thread.split_once("`, ")
+            && let Some((place, _)) = rest.split_once(", by ")
+            && place != "general"
+        {
+            let path = match place.rsplit_once(':') {
+                Some((path, number)) if number.parse::<u64>().is_ok() => path,
+                _ => place,
+            };
+            paths.entry(url).or_default().insert(path);
+        }
+    }
+    paths
+}
+
 /// What a watch pass hands over: for each merge request, its failed jobs and its threads waiting
-/// for an answer, with the count of findings they make.
-fn feedback(open: &[&MergeRequestRecord]) -> (String, u32) {
+/// for an answer, with the count of findings they make. The files a thread was already on in
+/// `previous`, the feedback of the pass before, are named apart.
+fn feedback(open: &[&MergeRequestRecord], previous: Option<&str>) -> (String, u32) {
+    let previous_paths = previous.map(handed_over_paths).unwrap_or_default();
     let mut lines = Vec::new();
     let mut findings = 0u32;
     for merge_request in open {
@@ -433,15 +483,29 @@ fn feedback(open: &[&MergeRequestRecord]) -> (String, u32) {
         } else {
             findings += u32::try_from(pending.len()).unwrap_or(u32::MAX);
             lines.push("Threads waiting for an answer:".to_owned());
-            for thread in pending {
+            for thread in &pending {
                 let place = thread_place(thread).unwrap_or_else(|| "general".to_owned());
                 lines.push(format!(
-                    "- {}, {place}, by {}, {}",
-                    thread_marker(&thread.id),
-                    thread.author,
-                    thread.url
+                    "{THREAD_LINE_START}{}`, {place}, by {}, {}",
+                    thread.id, thread.author, thread.url
                 ));
                 lines.extend(thread.excerpt.lines().map(|line| format!("  > {line}")));
+            }
+        }
+        if let Some(hit_before) = previous_paths.get(merge_request.url.as_str()) {
+            let mut repeated: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+            for thread in &pending {
+                if let Some(path) = thread.path.as_deref().filter(|path| hit_before.contains(path)) {
+                    repeated.entry(path).or_default().push(thread_marker(&thread.id));
+                }
+            }
+            if !repeated.is_empty() {
+                lines.push(REPEATED_FILES_HEADING.to_owned());
+                lines.extend(
+                    repeated
+                        .iter()
+                        .map(|(path, threads)| format!("- {path}: {}", threads.join(", "))),
+                );
             }
         }
     }
@@ -509,12 +573,90 @@ mod tests {
             last_note_at: "2026-01-01T10:00:00.000Z".to_owned(),
         }];
         // front/src/lib/workflow-loops.ts looks for these two headings: change them there too.
-        let (text, _) = feedback(&[&merge_request]);
+        let (text, _) = feedback(&[&merge_request], None);
         assert!(text.lines().any(|line| line.starts_with("Pipeline failed.")));
         assert!(text.lines().any(|line| line == "Threads waiting for an answer:"));
 
         let quiet = record(None, Some(PipelineState::Success), None);
-        let (text, _) = feedback(&[&quiet]);
+        let (text, _) = feedback(&[&quiet], None);
         assert!(!text.contains("Pipeline failed.") && !text.contains("Threads waiting for an answer:"));
+    }
+
+    /// An open merge request whose threads, one for each `(id, path)`, wait for an answer.
+    fn commented(url: &str, threads: &[(&str, Option<&str>)]) -> MergeRequestRecord {
+        MergeRequestRecord {
+            url: url.to_owned(),
+            title: Some("feat: reminders (second try)".to_owned()),
+            threads: threads
+                .iter()
+                .map(|(id, path)| ForgeThread {
+                    path: path.map(str::to_owned),
+                    ..crate::testing::thread(id, "1")
+                })
+                .collect(),
+            ..record(None, Some(PipelineState::Success), None)
+        }
+    }
+
+    const SHOP: &str = "https://github.com/cairn/shop/pull/1";
+    const WEB: &str = "https://github.com/cairn/web/pull/3";
+
+    /// The section of the files hit twice in the feedback that follows `before`.
+    fn repeated_files(before: &[&MergeRequestRecord], after: &[&MergeRequestRecord]) -> Option<String> {
+        let (previous, _) = feedback(before, None);
+        let (text, _) = feedback(after, Some(&previous));
+        text.split_once(REPEATED_FILES_HEADING)
+            .map(|(_, section)| section.trim().to_owned())
+    }
+
+    #[test]
+    fn flags_a_file_hit_by_two_passes_in_a_row_with_its_threads() {
+        let before = commented(SHOP, &[("a", Some("src/a, b.rs"))]);
+        let after = commented(
+            SHOP,
+            &[
+                ("b", Some("src/a, b.rs")),
+                ("c", Some("src/a, b.rs")),
+                ("d", Some("src/new.rs")),
+            ],
+        );
+        assert_eq!(
+            repeated_files(&[&before], &[&after]).as_deref(),
+            Some("- src/a, b.rs: thread `b`, thread `c`")
+        );
+        let (_, findings) = feedback(&[&after], Some(&feedback(&[&before], None).0));
+        assert_eq!(findings, 3);
+        // Without a title, the heading is the link alone.
+        let untitled = |merge_request: MergeRequestRecord| MergeRequestRecord {
+            title: None,
+            ..merge_request
+        };
+        assert!(repeated_files(&[&untitled(before)], &[&untitled(after)]).is_some());
+    }
+
+    #[test]
+    fn flags_neither_another_file_nor_another_merge_request_nor_a_thread_without_a_path() {
+        let before = commented(SHOP, &[("a", Some("src/a.rs")), ("g", None)]);
+        assert_eq!(
+            repeated_files(&[&before], &[&commented(SHOP, &[("b", Some("src/b.rs"))])]),
+            None
+        );
+        assert_eq!(
+            repeated_files(&[&before], &[&commented(WEB, &[("b", Some("src/a.rs"))])]),
+            None
+        );
+        assert_eq!(repeated_files(&[&before], &[&commented(SHOP, &[("h", None)])]), None);
+    }
+
+    #[test]
+    fn counts_no_failed_job_as_a_hit_on_a_file() {
+        let mut failing = commented(SHOP, &[]);
+        failing.pipeline = Some(PipelineState::Failed);
+        failing.failed_jobs = vec![crate::forge::FailedJob {
+            name: "src/a.rs".to_owned(),
+            url: None,
+        }];
+        let after = commented(SHOP, &[("b", Some("src/a.rs"))]);
+        assert_eq!(repeated_files(&[&failing], &[&after]), None);
     }
 }
