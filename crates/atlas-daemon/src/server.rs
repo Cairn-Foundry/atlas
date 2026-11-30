@@ -655,6 +655,7 @@ fn to_server_event(event: Event, catalogue: &Catalogue) -> Option<ServerEvent> {
     Some(match event {
         // Told with a whole snapshot, which carries the language, the catalogue and the projects.
         Event::Language | Event::Catalogue | Event::Projects => return None,
+        Event::Running(_) => return None,
         // An archived agent left the board: its last update must not bring it back.
         Event::Agent(agent) if agent.archived_at.is_some() => return None,
         Event::Agent(agent) => ServerEvent::Agent {

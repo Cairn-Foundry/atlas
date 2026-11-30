@@ -159,14 +159,17 @@ async fn run_claude(
                 "{command} could not be started: {error}"
             )
         })?;
-    // A run given up (timeout) ends with all it started: through a `.cmd` shim, the `node` below
-    // `cmd.exe` would otherwise carry on calling the tools of Atlas.
-    let mut killer = TreeKiller::new(child.id());
-    if let Some(mut stdin) = child.stdin.take() {
+    let (pid, stdin) = (child.id(), child.stdin.take());
+    let ended = child.wait_with_output();
+    // A run given up (timeout, stop) ends with all it started: through a `.cmd` shim, the `node`
+    // below `cmd.exe` would otherwise carry on calling the tools of Atlas. Declared after the
+    // future that owns the process, so dropped first: Windows only finds the tree of a live one.
+    let mut killer = TreeKiller::new(pid);
+    if let Some(mut stdin) = stdin {
         // A process that exits before reading its prompt reports why in its own output.
         let _ = stdin.write_all(run.prompt.as_bytes()).await;
     }
-    let output = child.wait_with_output().await.map_err(|error| error.to_string())?;
+    let output = ended.await.map_err(|error| error.to_string())?;
     killer.disarm();
     let stdout = String::from_utf8_lossy(&output.stdout);
     parse_claude_output(&stdout, output.status.success()).ok_or_else(|| {
@@ -279,6 +282,13 @@ struct Queue {
     tail: Option<oneshot::Receiver<()>>,
     /// Ids of the master's messages whose run has not started, in the order they were sent.
     waiting: Vec<String>,
+    /// The run whose turn it is, the one the master may stop.
+    current: Option<CurrentRun>,
+}
+
+struct CurrentRun {
+    id: String,
+    cancel: oneshot::Sender<()>,
 }
 
 /// Lowers the busy flag when the run it stands for ends, whichever way.
@@ -354,7 +364,12 @@ impl Orchestrator {
     /// A run that waits for the ones before it. The busy flag is raised now, not when the run
     /// starts: a queued message already shows the orchestrator busy. The master's message
     /// `message_id` is told as queued while its run is behind another one.
-    fn enqueue<F>(&self, message_id: Option<String>, task: F) -> impl Future<Output = ()> + Send + 'static
+    fn enqueue<F>(
+        &self,
+        kind: OrchestratorRunKind,
+        message_id: Option<String>,
+        task: F,
+    ) -> impl Future<Output = ()> + Send + 'static
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
@@ -385,8 +400,78 @@ impl Orchestrator {
             if let Some(id) = &message_id {
                 orchestrator.stop_waiting(id);
             }
-            orchestrator.report(task.await);
+            let (run_id, mut stopped) = orchestrator.start_run();
+            let outcome = tokio::select! {
+                // First: a stop that was accepted wins over a run that ends at the same moment.
+                biased;
+                Ok(()) = &mut stopped => None,
+                // Given up with the other branch, the run drops its process and all it started.
+                outcome = task => Some(outcome),
+            };
+            orchestrator.end_run(&run_id);
+            match outcome {
+                Some(outcome) => orchestrator.report(outcome),
+                None => orchestrator.report(orchestrator.close_stopped_run(kind)),
+            }
         }
+    }
+
+    fn start_run(&self) -> (String, oneshot::Receiver<()>) {
+        let id = uuid::Uuid::new_v4().to_string();
+        let (cancel, stopped) = oneshot::channel();
+        self.queue().current = Some(CurrentRun { id: id.clone(), cancel });
+        self.0.service.emit(Event::Running(Some(id.clone())));
+        (id, stopped)
+    }
+
+    /// Nothing to do for a run the master stopped: it left its place when he did.
+    fn end_run(&self, run_id: &str) {
+        if self.take_run(run_id).is_some() {
+            self.0.service.emit(Event::Running(None));
+        }
+    }
+
+    /// The current run, taken out of its place if it is `run_id`.
+    fn take_run(&self, run_id: &str) -> Option<CurrentRun> {
+        self.queue().current.take_if(|run| run.id == run_id)
+    }
+
+    /// Gives up the run the master asked to stop. Refused when it has ended: the run that may have
+    /// started since is not the one he meant. A validation has no id and is never stopped.
+    pub fn stop_run(&self, run_id: &str) -> Result<()> {
+        let Some(run) = self.take_run(run_id) else {
+            refuse!("cette requête est déjà terminée", "this request has already ended");
+        };
+        // Its receiver lives as long as the run holds its place.
+        let _ = run.cancel.send(());
+        self.0.service.emit(Event::Running(None));
+        Ok(())
+    }
+
+    /// The id of the run the master may stop, none when only validations run, or nothing.
+    pub fn stoppable_run_id(&self) -> Option<String> {
+        self.queue().current.as_ref().map(|run| run.id.clone())
+    }
+
+    /// Tells the master his stop took effect.
+    fn close_stopped_run(&self, kind: OrchestratorRunKind) -> Result<()> {
+        // The killed session told neither its size nor whether it can be resumed: the next message
+        // opens a fresh one, which reads the thread again. The size is kept even without a session,
+        // so a first message stopped is recapped too.
+        if kind == OrchestratorRunKind::Chat {
+            self.0.store.set_value(CONTEXT_TOKENS_KEY, &u64::MAX.to_string())?;
+        }
+        self.reply(&tr!("Requête arrêtée.", "Request stopped."))
+    }
+
+    /// Posts what the orchestrator answers in the thread.
+    fn reply(&self, text: &str) -> Result<()> {
+        let message = self
+            .0
+            .store
+            .add_message(MessageRole::Assistant, text, None, MessageExtras::default())?;
+        self.0.service.emit(Event::Message(Box::new(message)));
+        Ok(())
     }
 
     fn stop_waiting(&self, message_id: &str) {
@@ -544,10 +629,12 @@ impl Orchestrator {
         // Taken now, before the run waits its turn: the message of the master is the last one he
         // posted when he sent it, not when it runs.
         let posted = self.last_posted_by_master().unwrap_or_default();
-        self.enqueue(posted.first().cloned(), async move {
+        self.enqueue(OrchestratorRunKind::Chat, posted.first().cloned(), async move {
             let store = &orchestrator.0.store;
             let resume_id = orchestrator.chat_session()?;
-            let is_rotated = resume_id.is_none() && store.get_value(ORCHESTRATOR_SESSION_KEY)?.is_some();
+            let has_earlier_session =
+                store.get_value(ORCHESTRATOR_SESSION_KEY)?.is_some() || store.get_value(CONTEXT_TOKENS_KEY)?.is_some();
+            let is_rotated = resume_id.is_none() && has_earlier_session;
             let recap = if is_rotated {
                 orchestrator.recap(&posted)?
             } else {
@@ -581,9 +668,7 @@ impl Orchestrator {
                 "" => tr!("C'est fait.", "Done."),
                 reply => reply.to_owned(),
             };
-            let message = store.add_message(MessageRole::Assistant, &reply, None, MessageExtras::default())?;
-            orchestrator.0.service.emit(Event::Message(Box::new(message)));
-            Ok(())
+            orchestrator.reply(&reply)
         })
     }
 
@@ -642,7 +727,7 @@ impl Orchestrator {
     /// An anomaly: a one-shot run that reads the state, tries to unblock and warns the master if it cannot.
     pub fn handle_anomaly(&self, anomaly: Anomaly) -> impl Future<Output = ()> + Send + 'static {
         let orchestrator = self.clone();
-        self.enqueue(None, async move {
+        self.enqueue(OrchestratorRunKind::Anomaly, None, async move {
             let result = orchestrator.run(orchestrator.describe_anomaly(&anomaly)?, None).await?;
             orchestrator.record(OrchestratorRunKind::Anomaly, &result)?;
             if result.is_error {

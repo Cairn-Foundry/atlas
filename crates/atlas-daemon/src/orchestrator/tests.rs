@@ -17,6 +17,22 @@ struct Script {
     answers: Arc<Mutex<Vec<std::result::Result<ClaudeResult, String>>>>,
     /// When set, a run waits here until the test lets it go.
     gate: Option<Arc<tokio::sync::Semaphore>>,
+    /// Prompts of the runs given up before they answered.
+    dropped: Arc<Mutex<Vec<String>>>,
+}
+
+/// Notes the run it stands for when its future is dropped before it answers.
+struct DropFlag {
+    prompt: Option<String>,
+    dropped: Arc<Mutex<Vec<String>>>,
+}
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        if let Some(prompt) = self.prompt.take() {
+            self.dropped.lock().expect("dropped").push(prompt);
+        }
+    }
 }
 
 impl Script {
@@ -44,15 +60,24 @@ impl Script {
         self.runs.lock().expect("runs").clone()
     }
 
+    fn dropped(&self) -> Vec<String> {
+        self.dropped.lock().expect("dropped").clone()
+    }
+
     fn runner(&self) -> ClaudeRunner {
         let script = self.clone();
         Arc::new(move |run| {
             let script = script.clone();
             Box::pin(async move {
+                let mut flag = DropFlag {
+                    prompt: Some(run.prompt.clone()),
+                    dropped: Arc::clone(&script.dropped),
+                };
                 script.runs.lock().expect("runs").push(run);
                 if let Some(gate) = &script.gate {
                     gate.acquire().await.expect("gate").forget();
                 }
+                flag.prompt = None;
                 let mut answers = script.answers.lock().expect("answers");
                 if answers.is_empty() {
                     Ok(said("C'est noté.", "orch-1"))
@@ -827,4 +852,195 @@ async fn recaps_only_what_came_before_the_message_it_answers() {
         "{}",
         rotated.prompt
     );
+}
+
+fn stop_current(orchestrator: &Orchestrator) {
+    let run_id = orchestrator.stoppable_run_id().expect("a run to stop");
+    orchestrator.stop_run(&run_id).expect("stop");
+}
+
+#[tokio::test]
+async fn stops_the_current_run_then_starts_the_next_message_and_stays_usable() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let first = post(&env, &orchestrator, "un");
+    let second = post(&env, &orchestrator, "deux");
+    settle().await;
+    let first_run = orchestrator.stoppable_run_id().expect("first run");
+
+    stop_current(&orchestrator);
+    first.await.expect("first");
+    settle().await;
+    assert_eq!(script.dropped(), ["un"]);
+    assert!(texts(&env).contains(&"Requête arrêtée.".to_owned()));
+    assert!(
+        env.messages()
+            .iter()
+            .all(|message| message.kind != MessageKind::OrchestratorError)
+    );
+    // The next message runs in a fresh session that reads the stopped request again.
+    let next = script.runs().remove(1);
+    assert_eq!(next.resume_id, None);
+    assert!(next.prompt.contains("Master: un\n"), "{}", next.prompt);
+    assert!(next.prompt.ends_with("Message of the master:\ndeux"), "{}", next.prompt);
+    assert_ne!(orchestrator.stoppable_run_id(), Some(first_run));
+
+    script.release(2);
+    second.await.expect("second");
+    assert!(!orchestrator.is_busy());
+    assert_eq!(orchestrator.stoppable_run_id(), None);
+    post(&env, &orchestrator, "trois").await.expect("third");
+    assert_eq!(script.runs()[2].resume_id.as_deref(), Some("orch-1"));
+}
+
+#[tokio::test]
+async fn refuses_to_stop_a_run_that_has_ended_and_leaves_the_current_one_alone() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let first = post(&env, &orchestrator, "un");
+    let second = post(&env, &orchestrator, "deux");
+    settle().await;
+    let ended = orchestrator.stoppable_run_id().expect("first run");
+    script.release(1);
+    first.await.expect("first");
+    settle().await;
+
+    for stale in [ended.as_str(), "unknown"] {
+        let Err(Error::Refusal(message)) = orchestrator.stop_run(stale) else {
+            panic!("stop of {stale} accepted");
+        };
+        assert_eq!(message, "cette requête est déjà terminée");
+    }
+    script.release(1);
+    second.await.expect("second");
+    assert!(script.dropped().is_empty());
+    assert!(!texts(&env).contains(&"Requête arrêtée.".to_owned()));
+}
+
+#[tokio::test]
+async fn tells_the_clients_which_run_may_be_stopped() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let mut events = env.service.subscribe();
+    let mut told = move || -> Vec<Option<String>> {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|event| match event {
+                Event::Running(run_id) => Some(run_id),
+                _ => None,
+            })
+            .collect()
+    };
+    let first = post(&env, &orchestrator, "un");
+    settle().await;
+    let run_id = orchestrator.stoppable_run_id();
+    assert_eq!(told(), std::slice::from_ref(&run_id));
+    stop_current(&orchestrator);
+    first.await.expect("first");
+    assert_eq!(told(), [None]);
+}
+
+#[tokio::test]
+async fn never_stops_a_validation_nor_approves_its_step() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    orchestrator.listen();
+    let agent = env.launch_default().await;
+    let (service, agent_id, input) = (
+        env.service.clone(),
+        agent.id.clone(),
+        env.fields_for("qualification", &[]),
+    );
+    let closing = tokio::spawn(async move { service.complete_step(&agent_id, input).await });
+    settle().await;
+    // A validation alone is nothing the master may stop.
+    assert!(orchestrator.is_busy());
+    assert_eq!(orchestrator.stoppable_run_id(), None);
+
+    let chat = post(&env, &orchestrator, "un");
+    settle().await;
+    stop_current(&orchestrator);
+    chat.await.expect("chat");
+    settle().await;
+    assert_eq!(script.dropped(), ["un"]);
+    assert_eq!(env.agent(&agent.id).step_id, "qualification");
+    assert!(orchestrator.is_busy());
+
+    script.release(1);
+    closing.await.expect("join").expect("reply");
+    settle().await;
+    assert!(!orchestrator.is_busy());
+}
+
+#[tokio::test]
+async fn stops_the_analysis_of_an_anomaly_without_losing_the_chat_session() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let agent = env.launch_default().await;
+    script.release(1);
+    post(&env, &orchestrator, "un").await.expect("chat");
+    let anomaly = tokio::spawn(orchestrator.handle_anomaly(Anomaly::Threshold { agent_id: agent.id }));
+    settle().await;
+    stop_current(&orchestrator);
+    anomaly.await.expect("anomaly");
+    script.release(1);
+    post(&env, &orchestrator, "deux").await.expect("chat");
+    assert_eq!(script.runs()[2].resume_id.as_deref(), Some("orch-1"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn kills_the_whole_process_tree_of_a_stopped_run() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = Env::new();
+    let home = tempfile::tempdir().expect("home");
+    let command = home.path().join("claude");
+    let pid_file = home.path().join("child.pid");
+    let script = format!(
+        "#!/bin/sh\nsleep 30 &\necho $! > '{0}.tmp'\nmv '{0}.tmp' '{0}'\nwait\n",
+        pid_file.display()
+    );
+    std::fs::write(&command, script).expect("script");
+    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let config = AtlasConfig {
+        claude_command: command.to_string_lossy().into_owned(),
+        ..AtlasConfig::default()
+    };
+    let catalogue = LiveCatalogue::load(home.path()).expect("catalogue");
+    let runner = create_claude_runner(&config, home.path(), "http://127.0.0.1:1", "token", &catalogue).expect("runner");
+    let orchestrator = Orchestrator::new(
+        env.store.clone(),
+        env.service.clone(),
+        runner,
+        &config,
+        env.clock.clock(),
+    );
+    let run = post(&env, &orchestrator, "un");
+
+    wait_until("the child started", || pid_file.exists()).await;
+    let pid = std::fs::read_to_string(&pid_file).expect("pid").trim().to_owned();
+    let is_alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .expect("kill")
+            .success()
+    };
+    assert!(is_alive());
+    stop_current(&orchestrator);
+    run.await.expect("run");
+    wait_until("the child died", || !is_alive()).await;
+}
+
+/// Polls in real time, for what a process of its own does.
+#[cfg(unix)]
+async fn wait_until(what: &str, is_done: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if is_done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never happened: {what}");
 }

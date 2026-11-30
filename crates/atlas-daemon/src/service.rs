@@ -124,6 +124,8 @@ pub enum Event {
     Busy(bool),
     /// The master's messages that wait their turn with the orchestrator changed: all of them.
     Queued(Vec<String>),
+    /// The run the master may stop changed: its id, none when there is none.
+    Running(Option<String>),
     /// The master started a new conversation with the orchestrator.
     Reset,
     /// The factory changed language: the catalogue and every text to come are in the new one.
