@@ -1413,6 +1413,25 @@ mod reasoning_effort {
     }
 
     #[tokio::test]
+    async fn resumes_a_past_session_of_the_group_only_with_the_same_effort() {
+        for (tests_effort, is_resumed) in [("low", true), ("max", false)] {
+            let env = Env::new();
+            declare_effort(&env, "implementation", "low");
+            declare_effort(&env, "tests", tests_effort);
+            let agent = env
+                .launch_with(&["qualification", "implementation", "review", "tests", "ship"])
+                .await;
+            env.walk_to(&agent.id, "review").await;
+            env.close_review_step(&agent.id, 0).await;
+            let implementation = env.agent(&agent.id).steps[1].session_id.clone();
+            let on_tests = env.terminals.last();
+            let expected = implementation.as_deref().filter(|_| is_resumed);
+            assert_eq!(on_tests.arg("--resume"), expected, "{tests_effort}");
+            assert_eq!(efforts(&on_tests), [tests_effort]);
+        }
+    }
+
+    #[tokio::test]
     async fn gives_the_next_review_pass_the_effort_of_the_brick() {
         let env = Env::new();
         declare_effort(&env, "review", "xhigh");

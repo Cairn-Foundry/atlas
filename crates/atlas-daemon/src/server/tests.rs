@@ -232,6 +232,24 @@ mod rest_api {
     }
 
     #[tokio::test]
+    async fn carries_the_reasoning_effort_of_a_brick_and_of_its_steps() {
+        let factory = factory();
+        let path = factory.env.home.join("bricks/qualification.yml");
+        let source = std::fs::read_to_string(&path).expect("brick");
+        std::fs::write(&path, format!("{source}\neffort: xhigh\n")).expect("edit");
+        factory.launched().await;
+        let body = factory.get("/api/state").await.json();
+        let bricks = body["bricks"].as_array().expect("bricks");
+        let effort = |id: &str| bricks.iter().find(|brick| brick["id"] == id).expect(id)["effort"].clone();
+        assert_eq!((effort("qualification"), effort("plan")), (json!("xhigh"), Value::Null));
+        let steps = &body["agents"][0]["steps"];
+        assert_eq!(
+            (&steps[0]["effort"], &steps[1]["effort"]),
+            (&json!("xhigh"), &Value::Null)
+        );
+    }
+
+    #[tokio::test]
     async fn changes_the_language_of_the_factory_for_a_language_it_speaks() {
         let factory = factory();
         let unknown = factory.post("/api/language", Some(json!({ "language": "de" }))).await;
