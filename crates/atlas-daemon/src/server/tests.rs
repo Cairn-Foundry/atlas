@@ -523,12 +523,18 @@ mod rest_api {
         let factory = factory();
         let agent = factory.launched().await;
         factory.env.walk_to(&agent.id, "plan").await;
-        factory
-            .env
-            .service
-            .complete_step(&agent.id, factory.env.fields_for("plan", &[]))
-            .await
-            .expect("submission");
+        // The plan reaches the daemon the way an agent sends it: a call of its MCP tool.
+        let (reply, is_error) = factory
+            .call_tool(
+                &format!("/mcp/agent/{}", agent.id),
+                "complete_step",
+                json!({ "fields": { "plan": "## Approche", "commits": ["un"], "tests": "un" } }),
+            )
+            .await;
+        assert!(
+            !is_error && reply.starts_with("Plan submitted to the master"),
+            "{reply}"
+        );
         let path = format!("/api/agents/{}/plan-decision", agent.id);
         let plan = factory.get("/api/state").await.json()["agents"][0]["pendingPlan"].clone();
         assert_eq!(

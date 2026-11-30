@@ -69,6 +69,14 @@ describe('PlanApprovalPanel', () => {
     expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).decision).toEqual({ type: 'request-changes', comment: 'Ajoute un test.' });
   });
 
+  it('says in place that Atlas is unreachable when no answer comes', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('network'))));
+    renderPanel();
+    fireEvent.click(button('Approuver'));
+    await waitFor(() => expect(screen.getByText('Atlas est injoignable, réessayez.')).toBeDefined());
+    expect(button('Approuver').disabled).toBe(false);
+  });
+
   it('says in place why the daemon refused, and lets the master decide again', async () => {
     const refusal = "aucun plan de ATLAS-1 n'attend de décision";
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 422, json: () => Promise.resolve({ error: refusal }) })));

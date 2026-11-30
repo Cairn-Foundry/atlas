@@ -67,6 +67,18 @@ describe('SessionView', () => {
     expect((screen.getByRole('button', { name: 'Approuver' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('replaces the plan with its new version and forgets the comment on the one before', () => {
+    const view = (agent: AgentView) => <SessionView agent={agent} agents={[agent]} now={Date.parse('2026-11-22T21:05:00.000Z')} onBack={() => {}} onOpenAgent={() => {}} />;
+    const { rerender } = render(view(makeAgent({ pendingPlan })));
+    fireEvent.change(screen.getByLabelText('Changements à apporter'), { target: { value: 'Deux commits.' } });
+    rerender(view(makeAgent({ pendingPlan: null })));
+    expect(screen.queryByRole('tab', { name: 'Plan' })).toBeNull();
+    rerender(view(makeAgent({ pendingPlan: { ...pendingPlan, version: 2, fields: [{ name: 'plan', text: '### Deux commits' }] } })));
+    expect(screen.getByRole('heading', { name: 'Deux commits' })).toBeDefined();
+    expect(screen.queryByRole('heading', { name: 'Approche' })).toBeNull();
+    expect((screen.getByLabelText('Changements à apporter') as HTMLTextAreaElement).value).toBe('');
+  });
+
   it('shows no plan with a daemon older than the front, which sends none', () => {
     const older = { ...makeAgent({ liveSessionId: null, report: null }), pendingPlan: undefined };
     renderView(older as unknown as AgentView);

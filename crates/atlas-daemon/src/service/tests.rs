@@ -1692,6 +1692,95 @@ mod validating_a_plan {
     }
 
     #[tokio::test]
+    async fn delivers_the_work_when_the_approved_plan_was_the_last_step() {
+        let env = Env::new();
+        let agent = env.launch_with(&["qualification", "plan"]).await;
+        env.walk_to(&agent.id, "plan").await;
+        submit(&env, &agent.id, "## Approche").await;
+        let sessions = env.terminals.count();
+        env.approve_plan(&agent.id).await;
+        settle().await;
+        let done = env.agent(&agent.id);
+        assert_eq!((done.status, done.live_session_id), (AgentStatus::Done, None));
+        assert_eq!(done.steps[1].state, StepState::Done);
+        assert_eq!(env.terminals.count(), sessions);
+    }
+
+    #[tokio::test]
+    async fn replaces_the_live_planning_session_with_one_for_a_next_step_that_does_not_share_it() {
+        let env = Env::new();
+        let agent = submitted(&env).await;
+        let planning = env.terminals.last();
+        env.approve_plan(&agent.id).await;
+        settle().await;
+        assert!(planning.is_killed());
+        assert!(!planning.written().contains("approved your plan"));
+        let moved = env.agent(&agent.id);
+        assert!(moved.live_session_id.is_some() && moved.live_session_id != agent.live_session_id);
+    }
+
+    #[tokio::test]
+    async fn takes_only_one_of_two_decisions_made_at_the_same_time() {
+        let env = Env::new();
+        let agent = submitted(&env).await;
+        let approve = env.plan_decision(&agent.id, PlanDecision::Approve);
+        let send_back = env.plan_decision(&agent.id, changes("Plus court."));
+        let (first, second) = tokio::join!(
+            env.service.decide_plan(&agent.id, approve),
+            env.service.decide_plan(&agent.id, send_back)
+        );
+        first.expect("approve");
+        assert_eq!(refusal(second), "aucun plan de PROJ-224 n'attend de décision");
+        assert_eq!(env.agent(&agent.id).step_id, "implementation");
+    }
+
+    #[tokio::test]
+    async fn keeps_the_plan_waiting_when_its_approval_cannot_move_the_agent_on() {
+        let env = Env::new();
+        let custom = env.home.join("bricks/relecture.yml");
+        let source = std::fs::read_to_string(env.home.join("bricks/rapport.yml")).expect("brick");
+        std::fs::write(&custom, source.replace("id: rapport", "id: relecture")).expect("add");
+        let agent = env.launch_with(&["qualification", "plan", "relecture"]).await;
+        env.walk_to(&agent.id, "plan").await;
+        submit(&env, &agent.id, "## Approche").await;
+        std::fs::remove_file(&custom).expect("remove");
+
+        let input = env.plan_decision(&agent.id, PlanDecision::Approve);
+        let refused = decide(&env, &agent.id, input.clone())
+            .await
+            .expect_err("refused")
+            .to_string();
+        assert!(refused.contains("relecture"), "{refused}");
+        let waiting = env.agent(&agent.id);
+        assert_eq!(
+            (waiting.step_id.as_str(), waiting.status),
+            ("plan", AgentStatus::Waiting)
+        );
+        assert_eq!(
+            pending_plan(&env, &agent.id).map(|plan| plan.version),
+            Some(input.version)
+        );
+    }
+
+    #[tokio::test]
+    async fn notifies_the_master_in_the_language_he_picked() {
+        let env = Env::new();
+        env.service
+            .set_language(crate::language::Language::En)
+            .expect("language");
+        let agent = submitted(&env).await;
+        assert_eq!(agent.status_reason.as_deref(), Some("Plan to validate"));
+        let text = "The plan of PROJ-224 waits for your validation.";
+        assert_eq!(env.last_message().text, text);
+        assert!(env.notifier.sent().iter().any(|body| body == text));
+        let empty = env.plan_decision(&agent.id, changes(""));
+        assert_eq!(
+            refusal(decide(&env, &agent.id, empty).await),
+            "say what the agent must change in its plan"
+        );
+    }
+
+    #[tokio::test]
     async fn closes_the_step_on_approval_and_briefs_the_session_that_carries_on() {
         let env = Env::new();
         let brick = env.home.join("bricks/implementation.yml");
