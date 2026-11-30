@@ -873,6 +873,47 @@ mod tests {
     }
 
     #[test]
+    fn skips_a_comment_settled_without_a_reply_until_someone_writes_after_it() {
+        use By::{Bot, Human};
+        assert_pending(&[(Human, AFTER)], Some(PUSH), Some("1"), false);
+        assert_pending(&[(Human, BEFORE), (Bot, BEFORE)], Some(PUSH), Some("1"), false);
+        assert_pending(&[(Human, BEFORE), (Bot, AFTER)], Some(PUSH), Some("1"), true);
+        assert_pending(&[(Human, BEFORE), (Human, BEFORE)], Some(PUSH), Some("1"), true);
+    }
+
+    #[test]
+    fn keeps_a_thread_waiting_when_a_date_cannot_be_read() {
+        use By::{Bot, Human, Viewer};
+        let acknowledged = [(Human, BEFORE), (Viewer, BEFORE), (Bot, "yesterday")];
+        assert_pending(&acknowledged, Some(PUSH), None, true);
+        let acknowledged = [(Human, BEFORE), (Viewer, BEFORE), (Bot, BEFORE)];
+        assert_pending(&acknowledged, Some("yesterday"), None, true);
+    }
+
+    #[test]
+    fn ignores_the_system_notes_of_gitlab_to_tell_who_spoke_last() {
+        let note = |id: u64, username: &str, is_system: bool| {
+            json!({ "id": id, "author": { "username": username }, "system": is_system,
+                "resolvable": !is_system, "resolved": false })
+        };
+        let discussions = json!([{ "id": "d1", "notes": [
+            note(1, "bob", false), note(2, "atlas", false), note(3, "bob", true)
+        ] }]);
+        let details = json!({ "title": "t", "state": "opened", "web_url": "u" });
+        let is_pending = |viewer| {
+            let reading = parse_gitlab(&details, &discussions, None, viewer, &json!([])).expect("reading");
+            let merge_request = MergeRequestRecord {
+                threads: reading.threads,
+                ..MergeRequestRecord::default()
+            };
+            merge_request.pending_threads().count() == 1
+        };
+        assert!(!is_pending(Some("atlas")));
+        // An account `glab` does not name leaves the thread waiting.
+        assert!(is_pending(None));
+    }
+
+    #[test]
     fn tells_a_gitlab_bot_by_its_username() {
         for name in [
             "project_12_bot",
