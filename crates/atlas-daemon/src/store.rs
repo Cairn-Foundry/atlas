@@ -142,7 +142,6 @@ pub struct AgentRecord {
     pub waiting_since: Option<String>,
     pub merge_requests: Vec<MergeRequestRecord>,
     pub live_session_id: Option<String>,
-    pub approval_requested: bool,
     pub threshold_alerted: bool,
     pub note: Option<String>,
     /// Consecutive Stop-hook refusals, reset whenever the agent makes progress.
@@ -191,7 +190,6 @@ pub struct AgentPatch {
     pub step_wait_ms: Option<i64>,
     pub waiting_since: Option<Option<String>>,
     pub live_session_id: Option<Option<String>>,
-    pub approval_requested: Option<bool>,
     pub threshold_alerted: Option<bool>,
     pub stop_blocks: Option<u32>,
     pub owns_worktree: Option<bool>,
@@ -675,9 +673,6 @@ impl Store {
         }
         if let Some(value) = patch.live_session_id {
             set("live_session_id = ?", text(value));
-        }
-        if let Some(value) = patch.approval_requested {
-            set("approval_requested = ?", Value::Integer(value.into()));
         }
         if let Some(value) = patch.threshold_alerted {
             set("threshold_alerted = ?", Value::Integer(value.into()));

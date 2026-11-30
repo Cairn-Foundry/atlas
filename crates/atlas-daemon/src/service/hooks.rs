@@ -47,6 +47,8 @@ impl AgentService {
         let agent = self.store().require_agent(agent_id)?;
         match agent.status {
             AgentStatus::Waiting | AgentStatus::Blocked => {
+                // A plan the master discusses here is no longer the one to decide on.
+                self.withdraw_plan(agent_id)?;
                 self.update(agent_id, self.back_to_work_patch(&agent))?;
             }
             // Asked something once its work is delivered: at work again until its turn ends.

@@ -130,7 +130,6 @@ pub(crate) fn review_agent() -> AgentRecord {
             ..MergeRequestRecord::default()
         }],
         live_session_id: None,
-        approval_requested: false,
         threshold_alerted: false,
         note: Some("Garder l'ancien nom en alias.".to_owned()),
         stop_blocks: 0,

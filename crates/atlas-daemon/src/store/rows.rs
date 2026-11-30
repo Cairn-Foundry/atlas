@@ -104,7 +104,6 @@ pub(super) fn to_agent(
         waiting_since: row.get("waiting_since")?,
         merge_requests,
         live_session_id: row.get("live_session_id")?,
-        approval_requested: row.get("approval_requested")?,
         threshold_alerted: row.get("threshold_alerted")?,
         note: row.get("note")?,
         stop_blocks: row.get("stop_blocks")?,

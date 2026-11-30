@@ -23,6 +23,7 @@ use crate::workflow::{
     workflow_issues,
 };
 
+use super::plan_reviews::require_no_pending_plan;
 use super::{AgentService, ApprovalDecision, SetupRun, blocking};
 
 /// Longest a step that builds waits for an install before it starts anyway.
@@ -185,6 +186,7 @@ impl AgentService {
     pub async fn complete_step(&self, agent_id: &str, input: CompleteStepInput) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
         self.require_not_delivered(&agent)?;
+        require_no_pending_plan(&agent)?;
         if agent.status == AgentStatus::Waiting {
             refuse!(
                 "tu as posé une question au maître avec ask_user : attends sa réponse dans ce terminal avant de clore l'étape",
@@ -193,13 +195,6 @@ impl AgentService {
         }
         let step = self.require_current(&agent)?.clone();
         let brick = &self.brick(&step.brick_id)?;
-        if brick.approval == BrickApproval::Master && !agent.approval_requested {
-            refuse!(
-                "l'étape {} demande la validation du maître : soumets-la avec ask_user et attends sa réponse",
-                "the step {} requires the validation of the master: submit it with ask_user and wait for his answer",
-                step.name
-            );
-        }
         let output = self.read_fields(brick, &input.fields)?;
         if brick.requires_clean_tree {
             if agent.branch.is_empty() {
@@ -236,6 +231,9 @@ impl AgentService {
                 )
             }
         };
+        if brick.approval == BrickApproval::Master {
+            return self.submit_plan(agent_id, &step.id, output, findings);
+        }
         if brick.approval == BrickApproval::Orchestrator
             && let ApprovalDecision::Rejected(reason) = self.request_approval(&agent, &step, &output).await?
         {
@@ -467,7 +465,6 @@ impl AgentService {
             step_started_at: Some(started_at.to_owned()),
             step_wait_ms: Some(0),
             waiting_since: Some(None),
-            approval_requested: Some(false),
             threshold_alerted: Some(false),
             stop_blocks: Some(0),
             status: Some(AgentStatus::Working),
@@ -730,15 +727,13 @@ impl AgentService {
 
     pub fn ask_user(&self, agent_id: &str, question: &str) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
-        let step = self.require_current(&agent)?;
-        let needs_master = self.brick(&step.brick_id)?.approval == BrickApproval::Master;
+        self.require_current(&agent)?;
         self.update(
             agent_id,
             AgentPatch {
                 status: Some(AgentStatus::Waiting),
                 status_reason: Some(Some(question.to_owned())),
                 waiting_since: Some(Some(agent.waiting_since.clone().unwrap_or_else(|| iso(self.now())))),
-                approval_requested: Some(agent.approval_requested || needs_master),
                 stop_blocks: Some(0),
                 ..AgentPatch::default()
             },
@@ -764,6 +759,7 @@ impl AgentService {
     pub fn block(&self, agent_id: &str, reason: &str) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
         self.require_not_delivered(&agent)?;
+        self.withdraw_plan(agent_id)?;
         self.update(
             agent_id,
             AgentPatch {

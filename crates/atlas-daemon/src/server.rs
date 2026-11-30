@@ -29,8 +29,8 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::contract::{
     BrickEnabledInput, BrickSummary, CatalogueDecisionInput, CreateAgentInput, DAEMON_NAME, DAEMON_VERSION,
-    DaemonHealth, Issue, LanguageInput, MessageRole, PostMessageInput, ServerEvent, Snapshot, TerminalClientEvent,
-    TerminalServerEvent, ToolView, parse_repo_note,
+    DaemonHealth, Issue, LanguageInput, MessageRole, PlanDecisionInput, PostMessageInput, ServerEvent, Snapshot,
+    TerminalClientEvent, TerminalServerEvent, ToolView, parse_repo_note,
 };
 use crate::error::{Error, Result};
 use crate::mcp::McpServer;
@@ -321,6 +321,22 @@ async fn close_agent(State(state): State<AppState>, Path(agent_id): Path<String>
 
 async fn archive_agent(State(state): State<AppState>, Path(agent_id): Path<String>) -> Response {
     agent_action(&state, &agent_id, |service| service.archive(&agent_id))
+}
+
+/// The master approves the plan an agent submitted, or asks it for changes.
+async fn decide_plan(State(state): State<AppState>, Path(agent_id): Path<String>, body: Bytes) -> Response {
+    let input: PlanDecisionInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    match state.store.get_agent(&agent_id) {
+        Ok(None) => unknown_agent(),
+        Ok(Some(_)) => match state.service.decide_plan(&agent_id, input).await {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+        },
+        Err(error) => internal(error),
+    }
 }
 
 #[derive(Deserialize)]
@@ -728,6 +744,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/agents/{id}/resume", post(resume_agent))
         .route("/api/agents/{id}/close", post(close_agent))
         .route("/api/agents/{id}/archive", post(archive_agent))
+        .route("/api/agents/{id}/plan-decision", post(decide_plan))
         .route("/api/repos/{name}/notes", post(add_repo_note))
         .route("/api/notes", post(add_global_note))
         .route("/api/messages/{id}/catalogue-change", post(decide_catalogue_change))

@@ -519,6 +519,72 @@ mod rest_api {
     }
 
     #[tokio::test]
+    async fn takes_the_decision_of_the_master_on_a_pending_plan_and_says_why_it_refuses_one() {
+        let factory = factory();
+        let agent = factory.launched().await;
+        factory.env.walk_to(&agent.id, "plan").await;
+        factory
+            .env
+            .service
+            .complete_step(&agent.id, factory.env.fields_for("plan", &[]))
+            .await
+            .expect("submission");
+        let path = format!("/api/agents/{}/plan-decision", agent.id);
+        let plan = factory.get("/api/state").await.json()["agents"][0]["pendingPlan"].clone();
+        assert_eq!(
+            (&plan["version"], &plan["fields"][0]["name"]),
+            (&json!(1), &json!("plan"))
+        );
+        let decision = json!({ "stepId": plan["stepId"], "version": 1, "decision": { "type": "approve" } });
+
+        let unsigned = factory.without_token(Method::POST, &path).await;
+        assert_eq!(unsigned.status, StatusCode::UNAUTHORIZED);
+        let foreign = axum::http::Request::builder()
+            .method(Method::POST)
+            .uri(&path)
+            .header(HOST, HOST_HEADER)
+            .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(ORIGIN, "https://evil.example")
+            .body(Body::from(decision.to_string()))
+            .expect("request");
+        let answer = factory.router.clone().oneshot(foreign).await.expect("response");
+        assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+        // An agent cannot decide on its own plan with the secret of its sessions.
+        let by_the_agent = axum::http::Request::builder()
+            .method(Method::POST)
+            .uri(&path)
+            .header(HOST, HOST_HEADER)
+            .header(AUTHORIZATION, format!("Bearer {}", agent_token(TOKEN, &agent.id)))
+            .body(Body::from(decision.to_string()))
+            .expect("request");
+        let answer = factory.router.clone().oneshot(by_the_agent).await.expect("response");
+        assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+        let unknown = "/api/agents/ghost/plan-decision";
+        assert_eq!(
+            factory.post(unknown, Some(decision.clone())).await.status,
+            StatusCode::NOT_FOUND
+        );
+        let unreadable = factory.post(&path, Some(json!({ "version": 1 }))).await;
+        assert_eq!(unreadable.status, StatusCode::BAD_REQUEST);
+        assert_eq!(factory.env.agent(&agent.id).step_id, "plan");
+
+        assert_eq!(
+            factory.post(&path, Some(decision.clone())).await.status,
+            StatusCode::NO_CONTENT
+        );
+        settle().await;
+        assert_eq!(factory.env.agent(&agent.id).step_id, "implementation");
+        let repeated = factory.post(&path, Some(decision)).await;
+        assert_eq!(
+            (repeated.status, repeated.json()),
+            (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({ "error": "aucun plan de PROJ-224 n'attend de décision" })
+            )
+        );
+    }
+
+    #[tokio::test]
     async fn archives_an_agent_which_leaves_the_snapshot() {
         let factory = factory();
         let agent = factory.launched().await;

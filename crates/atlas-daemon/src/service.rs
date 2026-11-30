@@ -46,6 +46,7 @@ mod installs;
 mod language;
 mod launch;
 mod merge_requests;
+mod plan_reviews;
 mod sessions;
 mod steps;
 mod supervision;

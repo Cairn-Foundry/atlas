@@ -12,11 +12,12 @@ use super::sessions::{PASTE_SUBMIT_DELAY, quote_argument, session_agent_args};
 use super::steps::field_text;
 use super::*;
 use crate::contract::{
-    CatalogueChange, CatalogueDecision, CreateAgentInput, MergeRequestState, PipelineState, RepoInput, StepState,
-    StepUsage,
+    CatalogueChange, CatalogueDecision, CreateAgentInput, MergeRequestState, PendingPlanView, PipelineState,
+    PlanDecision, PlanDecisionInput, RepoInput, StepState, StepUsage,
 };
 use crate::forge::ForgeReading;
 use crate::prompts::{NO_BRANCH_NOTICE, PENDING_MESSAGE_PROMPT, RESUME_PROMPT};
+use crate::store::to_agent_view;
 use crate::testing::{DAEMON_URL, Env, git, ids, init_repository, reading, refusal, settle};
 
 const DEFAULT_BRANCH: &str = "feat/PROJ-224/relancesParEMail";
@@ -609,23 +610,6 @@ mod moving_through_the_workflow {
                 output["size"].as_str()
             ),
             ("none", "- Quel délai ?\n- Quelle langue ?", "3")
-        );
-    }
-
-    #[tokio::test]
-    async fn refuses_to_close_the_plan_before_the_master_was_asked() {
-        let env = Env::new();
-        let agent = env.launch_default().await;
-        env.walk_to(&agent.id, "plan").await;
-        let message = refusal(env.service.complete_step(&agent.id, env.fields_for("plan", &[])).await);
-        assert_eq!(
-            message,
-            "l'étape Plan demande la validation du maître : soumets-la avec ask_user et attends sa réponse"
-        );
-        assert!(
-            env.close_step(&agent.id)
-                .await
-                .contains("The step Implementation goes to another session")
         );
     }
 
@@ -1607,6 +1591,300 @@ mod changing_a_workflow_in_flight {
             env.agent(&agent.id).live_session_id.as_deref(),
             session.arg("--session-id")
         );
+    }
+}
+
+mod validating_a_plan {
+    use super::*;
+
+    /// An agent whose plan waits for the master.
+    async fn submitted(env: &Env) -> AgentRecord {
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "plan").await;
+        submit(env, &agent.id, "## Approche").await;
+        env.agent(&agent.id)
+    }
+
+    async fn submit(env: &Env, agent_id: &str, plan: &str) -> String {
+        env.service
+            .complete_step(agent_id, env.fields_for("plan", &[("plan", plan)]))
+            .await
+            .expect("submission")
+    }
+
+    async fn decide(env: &Env, agent_id: &str, input: PlanDecisionInput) -> Result<()> {
+        let result = env.service.decide_plan(agent_id, input).await;
+        settle().await;
+        result
+    }
+
+    fn changes(comment: &str) -> PlanDecision {
+        PlanDecision::RequestChanges {
+            comment: comment.to_owned(),
+        }
+    }
+
+    fn pending_plan(env: &Env, agent_id: &str) -> Option<PendingPlanView> {
+        to_agent_view(&env.agent(agent_id)).pending_plan
+    }
+
+    /// What was typed into the agent's latest session.
+    fn typed(env: &Env) -> String {
+        env.terminals.last().written()
+    }
+
+    #[tokio::test]
+    async fn keeps_the_submitted_plan_for_the_master_instead_of_closing_the_step() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "plan").await;
+        let reply = submit(&env, &agent.id, "## Approche").await;
+        assert!(reply.starts_with("Plan submitted to the master in the interface. End your turn now"));
+
+        let waiting = env.agent(&agent.id);
+        assert_eq!(
+            (
+                waiting.step_id.as_str(),
+                waiting.status,
+                waiting.status_reason.as_deref()
+            ),
+            ("plan", AgentStatus::Waiting, Some("Plan à valider"))
+        );
+        assert!(waiting.waiting_since.is_some() && waiting.live_session_id.is_some());
+        let plan = pending_plan(&env, &agent.id).expect("pending plan");
+        assert_eq!((plan.step_name.as_str(), plan.version), ("Plan", 1));
+        let names: Vec<&str> = plan.fields.iter().map(|field| field.name.as_str()).collect();
+        assert_eq!(names, ["plan", "commits", "tests"]);
+        assert_eq!(plan.fields[0].text, "## Approche");
+        let message = env.last_message();
+        assert_eq!(message.text, "Le plan de PROJ-224 attend votre validation.");
+        assert_eq!(message.actions, [MessageAction::Session]);
+
+        let again = refusal(env.service.complete_step(&agent.id, env.fields_for("plan", &[])).await);
+        assert_eq!(
+            again,
+            "ton plan attend la décision du maître dans l'interface : termine ton tour"
+        );
+        assert_eq!(pending_plan(&env, &agent.id).map(|plan| plan.version), Some(1));
+    }
+
+    #[tokio::test]
+    async fn lets_an_agent_end_its_turn_and_stay_idle_while_its_plan_waits() {
+        let env = Env::new();
+        let agent = submitted(&env).await;
+        let mut wakeups = env.wakeups();
+        assert_eq!(env.service.on_stop(&agent.id, &json!({})).expect("stop"), None);
+        env.service.on_idle(&agent.id).expect("idle");
+        env.clock.advance_minutes(600);
+        assert!(env.service.supervise().expect("supervise").is_empty());
+        assert!(wakeups.try_recv().is_err());
+        assert!(pending_plan(&env, &agent.id).is_some());
+    }
+
+    #[tokio::test]
+    async fn closes_the_step_on_approval_and_briefs_the_session_that_carries_on() {
+        let env = Env::new();
+        let brick = env.home.join("bricks/implementation.yml");
+        let source = std::fs::read_to_string(&brick).expect("brick");
+        let shared = source.replace("model: sonnet\nsession: build", "model: opus\nsession: cadrage");
+        std::fs::write(&brick, shared).expect("edit");
+        let agent = submitted(&env).await;
+        let sessions = env.terminals.count();
+        env.clock.advance_minutes(90);
+
+        let input = env.plan_decision(&agent.id, PlanDecision::Approve);
+        decide(&env, &agent.id, input).await.expect("approve");
+        tokio::time::sleep(PASTE_SUBMIT_DELAY).await;
+
+        let moved = env.agent(&agent.id);
+        assert_eq!(
+            (moved.step_id.as_str(), moved.status),
+            ("implementation", AgentStatus::Working)
+        );
+        assert_eq!(moved.live_session_id, agent.live_session_id);
+        assert_eq!(env.terminals.count(), sessions);
+        assert!(typed(&env).contains("The master approved your plan. Step Plan closed."));
+        let plan = &moved.steps[1];
+        assert_eq!((plan.state, plan.wait_ms), (StepState::Done, 90 * 60_000));
+        assert_eq!(
+            plan.output
+                .as_ref()
+                .and_then(|output| output.get("plan"))
+                .map(String::as_str),
+            Some("## Approche")
+        );
+        assert!(pending_plan(&env, &agent.id).is_none());
+    }
+
+    #[tokio::test]
+    async fn opens_the_next_step_on_approval_of_a_plan_whose_session_a_restart_closed() {
+        let env = Env::new();
+        let agent = submitted(&env).await;
+        env.service.shutdown();
+        env.service.recover_after_restart().expect("recover");
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Waiting);
+        assert!(pending_plan(&env, &agent.id).is_some());
+
+        let input = env.plan_decision(&agent.id, PlanDecision::Approve);
+        decide(&env, &agent.id, input).await.expect("approve");
+
+        let moved = env.agent(&agent.id);
+        assert_eq!(
+            (moved.step_id.as_str(), moved.status),
+            ("implementation", AgentStatus::Working)
+        );
+        assert!(moved.live_session_id.is_some());
+        assert_eq!(env.terminals.last().arg("--model"), Some("sonnet"));
+    }
+
+    #[tokio::test]
+    async fn sends_the_comment_of_the_master_to_a_reopened_session_and_takes_a_new_version() {
+        let env = Env::new();
+        let agent = submitted(&env).await;
+        env.service.close(&agent.id).expect("close");
+
+        let empty = env.plan_decision(&agent.id, changes("  \n "));
+        assert_eq!(
+            refusal(decide(&env, &agent.id, empty).await),
+            "indiquez ce que l'agent doit changer dans son plan"
+        );
+        assert!(pending_plan(&env, &agent.id).is_some());
+
+        env.clock.advance_minutes(5);
+        let input = env.plan_decision(&agent.id, changes("Ajoute un test."));
+        decide(&env, &agent.id, input).await.expect("request changes");
+
+        let back = env.agent(&agent.id);
+        assert_eq!(
+            (back.step_id.as_str(), back.status, back.step_wait_ms),
+            ("plan", AgentStatus::Working, 5 * 60_000)
+        );
+        assert!(back.live_session_id.is_some() && pending_plan(&env, &agent.id).is_none());
+        assert_eq!(env.terminals.last().prompt(), PENDING_MESSAGE_PROMPT);
+        let brief = env.service.on_session_start(&agent.id).expect("start");
+        assert!(brief.contains("The master requests changes to your plan: Ajoute un test."));
+
+        submit(&env, &agent.id, "## Nouvelle approche").await;
+        let plan = pending_plan(&env, &agent.id).expect("new version");
+        assert_eq!(
+            (plan.version, plan.fields[0].text.as_str()),
+            (2, "## Nouvelle approche")
+        );
+    }
+
+    #[tokio::test]
+    async fn refuses_a_decision_about_a_plan_that_no_longer_waits_for_it() {
+        let env = Env::new();
+        let agent = submitted(&env).await;
+        let first = env.plan_decision(&agent.id, PlanDecision::Approve);
+        let replaced = "ce plan a été remplacé : lisez la version affichée avant de décider";
+        let nothing = "aucun plan de PROJ-224 n'attend de décision";
+
+        let other_step = PlanDecisionInput {
+            step_id: "another".to_owned(),
+            ..first.clone()
+        };
+        assert_eq!(refusal(decide(&env, &agent.id, other_step).await), replaced);
+
+        let input = env.plan_decision(&agent.id, changes("Plus court."));
+        decide(&env, &agent.id, input).await.expect("request changes");
+        assert_eq!(refusal(decide(&env, &agent.id, first.clone()).await), nothing);
+
+        submit(&env, &agent.id, "## Version 2").await;
+        assert_eq!(refusal(decide(&env, &agent.id, first).await), replaced);
+
+        let second = env.plan_decision(&agent.id, PlanDecision::Approve);
+        decide(&env, &agent.id, second.clone()).await.expect("approve");
+        assert_eq!(refusal(decide(&env, &agent.id, second).await), nothing);
+        assert_eq!(env.agent(&agent.id).step_id, "implementation");
+    }
+
+    #[tokio::test]
+    async fn refuses_a_decision_once_the_agent_was_stopped_archived_or_moved() {
+        for outcome in ["stopped", "archived", "moved"] {
+            let env = Env::new();
+            let agent = submitted(&env).await;
+            let input = env.plan_decision(&agent.id, PlanDecision::Approve);
+            let expected = match outcome {
+                "stopped" => {
+                    env.service.stop(&agent.id, "pause").expect("stop");
+                    "aucun plan de PROJ-224 n'attend de décision"
+                }
+                "archived" => {
+                    env.service.archive(&agent.id).expect("archive");
+                    "PROJ-224 est archivé"
+                }
+                _ => {
+                    env.service
+                        .jump_to(&agent.id, &ids(&["implementation"]), "Sans plan.")
+                        .expect("jump");
+                    "aucun plan de PROJ-224 n'attend de décision"
+                }
+            };
+            assert_eq!(refusal(decide(&env, &agent.id, input).await), expected, "{outcome}");
+            assert!(pending_plan(&env, &agent.id).is_none(), "{outcome}");
+            assert!(
+                env.agent(&agent.id)
+                    .steps
+                    .iter()
+                    .all(|step| step.brick_id != "plan" || step.state != StepState::Done),
+                "{outcome}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn withdraws_the_plan_once_the_agent_is_back_to_work_without_a_decision() {
+        for cause in ["terminal", "message", "restart", "block"] {
+            let env = Env::new();
+            let agent = submitted(&env).await;
+            let input = env.plan_decision(&agent.id, PlanDecision::Approve);
+            match cause {
+                // The prompt Atlas started the session with is not the master typing.
+                "terminal" => {
+                    let atlas_prompt = env.terminals.last().prompt().to_owned();
+                    env.service
+                        .on_user_prompt(&agent.id, Some(&atlas_prompt))
+                        .expect("atlas prompt");
+                    assert!(pending_plan(&env, &agent.id).is_some());
+                    env.service
+                        .on_user_prompt(&agent.id, Some("Et les tests ?"))
+                        .expect("typed");
+                }
+                "message" => {
+                    env.service.send_to_agent(&agent.id, "Pense aux tests.").expect("send");
+                }
+                "restart" => {
+                    env.service.restart(&agent.id).expect("restart");
+                }
+                _ => {
+                    env.service.block(&agent.id, "accès manquant").expect("block");
+                }
+            }
+            settle().await;
+            assert!(pending_plan(&env, &agent.id).is_none(), "{cause}");
+            assert!(decide(&env, &agent.id, input).await.is_err(), "{cause}");
+            submit(&env, &agent.id, "## Version 2").await;
+            assert_eq!(
+                pending_plan(&env, &agent.id).map(|plan| plan.version),
+                Some(2),
+                "{cause}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn takes_the_plan_of_an_agent_that_first_asked_the_master_in_the_terminal() {
+        // What a plan brick the master edited still asks for.
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "plan").await;
+        env.service.ask_user(&agent.id, "Plan ok ?").expect("ask");
+        env.service.on_user_prompt(&agent.id, Some("Oui.")).expect("answer");
+        submit(&env, &agent.id, "## Approche").await;
+        assert!(pending_plan(&env, &agent.id).is_some());
+        env.approve_plan(&agent.id).await;
+        assert_eq!(env.agent(&agent.id).step_id, "implementation");
     }
 }
 

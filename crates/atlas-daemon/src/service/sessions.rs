@@ -495,6 +495,7 @@ impl AgentService {
         let text = strip_terminal_escapes(text);
         let mut agent = self.store().require_agent(agent_id)?;
         if matches!(agent.status, AgentStatus::Waiting | AgentStatus::Blocked) {
+            self.withdraw_plan(agent_id)?;
             agent = self.update(agent_id, self.back_to_work_patch(&agent))?;
         }
         let Some(live) = self.live(agent_id) else {
@@ -627,6 +628,7 @@ impl AgentService {
             );
         }
         self.close_session(agent_id, "restarted by the orchestrator", Duration::ZERO)?;
+        self.withdraw_plan(agent_id)?;
         self.update(agent_id, self.back_to_work_patch(&agent))?;
         self.open_step_session_or_block(agent_id, true, None)
     }

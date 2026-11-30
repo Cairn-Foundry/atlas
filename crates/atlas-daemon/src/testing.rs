@@ -15,11 +15,13 @@ use tokio::sync::mpsc;
 use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::clock::tests::TestClock;
 use crate::config::{AtlasConfig, parse_config};
-use crate::contract::{ChatMessage, CreateAgentInput, MergeRequestState, PipelineState};
+use crate::contract::{
+    ChatMessage, CreateAgentInput, MergeRequestState, PipelineState, PlanDecision, PlanDecisionInput, StepState,
+};
 use crate::forge::{ForgeClient, ForgeFuture, ForgeReading, ForgeThread, MergeRequestRef, parse_merge_request_url};
 use crate::notifier::Notifier;
 use crate::service::{AgentService, CompleteStepInput, FieldValue, ServiceDeps, Wakeup};
-use crate::store::{AgentRecord, Store};
+use crate::store::{AgentRecord, Store, to_agent_view};
 use crate::terminal::{SpawnRequest, TerminalLauncher, TerminalProcess, TerminalSink};
 
 pub(crate) const TOKEN: &str = "secret";
@@ -406,10 +408,6 @@ impl Env {
     /// Like `close_step`, with the findings a review pass reports.
     pub(crate) async fn close_review_step(&self, agent_id: &str, findings: u32) -> String {
         let agent = self.agent(agent_id);
-        if agent.step_id == "plan" {
-            self.service.ask_user(agent_id, "Plan ok ?").expect("ask");
-            self.service.on_user_prompt(agent_id, None).expect("answer");
-        }
         let overrides: &[(&str, &str)] = if agent.step_id == "ship" {
             &[("mrUrl", "https://gitlab.example/mr/1")]
         } else {
@@ -424,8 +422,34 @@ impl Env {
             .complete_step(agent_id, input)
             .await
             .expect("complete_step");
+        if self
+            .agent(agent_id)
+            .steps
+            .iter()
+            .any(|step| step.submitted_at.is_some() && step.state == StepState::Current)
+        {
+            self.approve_plan(agent_id).await;
+        }
         settle().await;
         reply
+    }
+
+    /// The decision of the master on the plan the agent waits on, as the interface sends it.
+    pub(crate) fn plan_decision(&self, agent_id: &str, decision: PlanDecision) -> PlanDecisionInput {
+        let plan = to_agent_view(&self.agent(agent_id)).pending_plan.expect("pending plan");
+        PlanDecisionInput {
+            step_id: plan.step_id,
+            version: plan.version,
+            decision,
+        }
+    }
+
+    pub(crate) async fn approve_plan(&self, agent_id: &str) {
+        let input = self.plan_decision(agent_id, PlanDecision::Approve);
+        self.service
+            .decide_plan(agent_id, input)
+            .await
+            .expect("approve the plan");
     }
 
     pub(crate) async fn walk_to(&self, agent_id: &str, brick_id: &str) {
