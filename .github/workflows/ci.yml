@@ -42,6 +42,10 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm web:build
+      # The release workflow only runs for real on a pushed tag: its steps are checked here.
+      - name: Test the release workflow
+        run: node --test .github/scripts/release.test.mjs
+        working-directory: .
 
   # Daemon and shared crates: format, lints, tests (unit, real PTY and real git), on the three
   # systems Atlas runs on.

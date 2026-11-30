@@ -330,6 +330,17 @@ mod tests {
     }
 
     #[test]
+    fn the_folder_and_the_default_port_are_those_of_the_channel_built() {
+        assert_eq!(DEFAULT_PORT, CHANNEL.default_port());
+        // The environment is only read: other tests run in this process.
+        let expected = match std::env::var_os("ATLAS_HOME") {
+            Some(home) => PathBuf::from(home),
+            None => dirs::home_dir().unwrap_or_default().join(CHANNEL.home_dir_name()),
+        };
+        assert_eq!(atlas_home(), expected);
+    }
+
+    #[test]
     #[should_panic(expected = "ATLAS_CHANNEL")]
     fn an_unknown_channel_is_refused() {
         Channel::parse(Some("Beta"));

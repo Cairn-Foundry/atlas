@@ -47,6 +47,9 @@ cd front && pnpm install
 pnpm lint && pnpm typecheck && pnpm test
 pnpm web:build                      # the front alone, as the CI does
 
+# Release workflow and its scripts, from the root
+node --test .github/scripts/release.test.mjs
+
 # Daemon and shared crates
 cd crates
 cargo fmt --all -- --check
