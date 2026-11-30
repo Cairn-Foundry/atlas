@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use chrono::{DateTime, Utc};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
@@ -31,7 +32,7 @@ mod schema;
 pub(crate) mod tests;
 
 pub use rows::to_agent_view;
-use rows::{to_agent, to_merge_request, to_message, to_repo, to_session, to_step};
+use rows::{to_agent, to_merge_request, to_message, to_repo, to_session, to_step, to_usage_run, to_usage_step};
 use schema::{SCHEMA, migrate};
 
 /// A step of an agent's workflow, with what the daemon keeps besides the public view.
@@ -251,6 +252,33 @@ pub struct OrchestratorRun {
     pub duration_ms: u64,
 }
 
+/// A closed step as the usage report counts it, with what it takes from its agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageStep {
+    pub agent_id: String,
+    pub ticket_ref: String,
+    pub title: String,
+    pub repo_path: String,
+    pub repo_name: String,
+    pub is_archived: bool,
+    pub brick_id: String,
+    pub name: String,
+    pub model: String,
+    pub started_at: Option<String>,
+    pub ended_at: String,
+    pub wait_ms: i64,
+    pub usage: Option<StepUsage>,
+}
+
+/// An orchestrator run as the usage report counts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageRun {
+    pub model: String,
+    pub usage: StepUsage,
+    pub duration_ms: u64,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct NewAgent {
     pub ticket_ref: String,
@@ -425,8 +453,13 @@ impl Store {
         self.0.db.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The time the registry stamps its records with.
+    pub fn now(&self) -> DateTime<Utc> {
+        (self.0.now)()
+    }
+
     fn stamp(&self) -> String {
-        iso((self.0.now)())
+        iso(self.now())
     }
 
     pub fn create_agent(&self, input: &NewAgent) -> Result<AgentRecord> {
@@ -959,6 +992,32 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// The steps closed from the ISO date `since` on, all of them without it, oldest first;
+    /// those of archived agents included.
+    pub fn usage_steps(&self, since: Option<&str>) -> Result<Vec<UsageStep>> {
+        let steps = self
+            .db()
+            .prepare(
+                "SELECT agent_steps.*, agents.ticket_ref, agents.title, agents.repo_path, agents.archived_at, repos.name AS repo_name
+                 FROM agent_steps JOIN agents ON agents.id = agent_steps.agent_id LEFT JOIN repos ON repos.path = agents.repo_path
+                 WHERE agent_steps.state = ? AND agent_steps.ended_at >= ?
+                 ORDER BY agent_steps.ended_at, agent_steps.rowid",
+            )?
+            .query_map(params![StepState::Done.as_str(), since.unwrap_or("")], to_usage_step)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(steps)
+    }
+
+    /// The orchestrator's runs recorded from the ISO date `since` on, oldest first.
+    pub fn usage_orchestrator_runs(&self, since: Option<&str>) -> Result<Vec<UsageRun>> {
+        let runs = self
+            .db()
+            .prepare("SELECT * FROM orchestrator_runs WHERE created_at >= ? ORDER BY created_at, rowid")?
+            .query_map([since.unwrap_or("")], to_usage_run)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(runs)
     }
 
     /// The latest messages, oldest first; `after` keeps only those created after that ISO date.

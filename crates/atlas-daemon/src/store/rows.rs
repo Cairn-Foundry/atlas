@@ -17,7 +17,7 @@ use crate::forge::parse_merge_request_url;
 
 use crate::brick::Effort;
 
-use super::{AgentRecord, ExtraWorkspace, MergeRequestRecord, StepRecord};
+use super::{AgentRecord, ExtraWorkspace, MergeRequestRecord, StepRecord, UsageRun, UsageStep};
 
 fn invalid(column: &str, value: &str) -> rusqlite::Error {
     rusqlite::Error::InvalidColumnName(tr!(
@@ -119,6 +119,42 @@ pub(super) fn to_agent(
         },
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
+    })
+}
+
+pub(super) fn to_usage_step(row: &Row<'_>) -> rusqlite::Result<UsageStep> {
+    let step = to_step(row)?;
+    let repo_path: String = row.get("repo_path")?;
+    Ok(UsageStep {
+        agent_id: row.get("agent_id")?,
+        ticket_ref: row.get("ticket_ref")?,
+        title: row.get("title")?,
+        repo_name: row
+            .get::<_, Option<String>>("repo_name")?
+            .unwrap_or_else(|| folder_name(&repo_path)),
+        repo_path,
+        is_archived: row.get::<_, Option<String>>("archived_at")?.is_some(),
+        brick_id: step.brick_id,
+        name: step.name,
+        model: step.model,
+        started_at: step.started_at,
+        ended_at: row.get("ended_at")?,
+        wait_ms: step.wait_ms,
+        usage: step.usage,
+    })
+}
+
+pub(super) fn to_usage_run(row: &Row<'_>) -> rusqlite::Result<UsageRun> {
+    Ok(UsageRun {
+        model: row.get("model")?,
+        usage: StepUsage {
+            input_tokens: row.get("input_tokens")?,
+            output_tokens: row.get("output_tokens")?,
+            cache_read_tokens: row.get("cache_read_tokens")?,
+            cache_write_tokens: row.get("cache_write_tokens")?,
+        },
+        duration_ms: row.get("duration_ms")?,
+        created_at: row.get("created_at")?,
     })
 }
 

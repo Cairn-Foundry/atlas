@@ -26,6 +26,75 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type StepUsage = { inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, };
 
 /**
+ * Tokens and time added up over some closed steps.
+ */
+export type UsageTotals = { tokens: StepUsage, 
+/**
+ * Milliseconds the steps worked, their wait for the master excluded.
+ */
+activeMs: number, 
+/**
+ * Milliseconds spent waiting for the master.
+ */
+waitMs: number, 
+/**
+ * Distinct agents the steps belong to.
+ */
+agentCount: number, };
+
+/**
+ * One line of a breakdown of the usage report.
+ */
+export type UsageLine = { 
+/**
+ * What the line is about: a day (`YYYY-MM-DD`), a model, a repository path or a brick id.
+ */
+key: string, label: string, totals: UsageTotals, };
+
+/**
+ * What one agent consumed over the period.
+ */
+export type UsageAgent = { id: string, ticketRef: string, title: string, repoName: string, isArchived: boolean, tokens: StepUsage, activeMs: number, waitMs: number, };
+
+/**
+ * What the orchestrator consumed over the period.
+ */
+export type UsageOrchestrator = { tokens: StepUsage, runCount: number, 
+/**
+ * Milliseconds its runs lasted: not part of the active time of the agents.
+ */
+durationMs: number, };
+
+/**
+ * What the factory consumed over a period. Only the closed steps of the agents count.
+ */
+export type UsageReport = { 
+/**
+ * Start of the period, none for all time.
+ */
+since: string | null, 
+/**
+ * The orchestrator's tokens included.
+ */
+totals: UsageTotals, 
+/**
+ * The days that have something to show, oldest first; the orchestrator's tokens included.
+ */
+days: Array<UsageLine>, 
+/**
+ * Most tokens first, as `projects` and `bricks`; the orchestrator's tokens included.
+ */
+models: Array<UsageLine>, projects: Array<UsageLine>, bricks: Array<UsageLine>, 
+/**
+ * The agents that consumed the most tokens, archived ones included.
+ */
+topAgents: Array<UsageAgent>, orchestrator: UsageOrchestrator, 
+/**
+ * Closed steps whose tokens could not be read: their time counts, their tokens do not.
+ */
+stepsWithoutUsage: number, };
+
+/**
  * One field a step handed over as it closed.
  */
 export type StepField = { name: string, 

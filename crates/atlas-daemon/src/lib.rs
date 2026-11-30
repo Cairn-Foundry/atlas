@@ -34,6 +34,7 @@ mod store;
 mod terminal;
 mod text;
 mod tools;
+mod usage;
 mod workflow;
 
 mod embedded {

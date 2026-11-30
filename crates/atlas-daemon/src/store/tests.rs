@@ -703,3 +703,73 @@ fn reads_back_every_kind_of_message_and_a_card_stored_before_its_detail() {
     let old: MessageCard = serde_json::from_str(r#"{"ticketRef":"SHOP-1","steps":[]}"#).expect("old card");
     assert_eq!((old.ticket_ref.as_deref(), old.detail), (Some("SHOP-1"), None));
 }
+
+#[test]
+fn reads_for_the_usage_report_the_steps_closed_and_the_runs_made_since_a_date() {
+    let (store, clock) = store();
+    let agent = store.create_agent(&new_agent("SHOP-1", workflow())).expect("agent");
+    let close = |index: usize, state: StepState, ended_at: &str| {
+        let patch = StepPatch {
+            state: Some(state),
+            ended_at: Some(Some(ended_at.to_owned())),
+            ..StepPatch::default()
+        };
+        store.update_step(&agent.steps[index].id, patch).expect("patch");
+    };
+    let run = OrchestratorRun {
+        kind: OrchestratorRunKind::Chat,
+        model: "haiku".to_owned(),
+        usage: StepUsage {
+            input_tokens: 1,
+            output_tokens: 2,
+            cache_read_tokens: 3,
+            cache_write_tokens: 4,
+        },
+        turns: 1,
+        duration_ms: 500,
+    };
+    store.add_orchestrator_run(&run).expect("early run");
+    clock.advance_minutes(2 * 24 * 60);
+    store.add_orchestrator_run(&run).expect("late run");
+    close(0, StepState::Done, "2026-01-01T11:00:00.000Z");
+    // A step dropped from the workflow has an end too, and is not counted.
+    close(1, StepState::Skipped, "2026-01-03T11:00:00.000Z");
+    // A step still running is not either.
+    let archive = AgentPatch {
+        archived_at: Some(Some("2026-01-03T12:00:00.000Z".to_owned())),
+        ..AgentPatch::default()
+    };
+    store.update_agent(&agent.id, archive).expect("archive");
+
+    let steps = store.usage_steps(None).expect("steps");
+    assert_eq!(steps.len(), 1);
+    assert_eq!(
+        (
+            steps[0].brick_id.as_str(),
+            steps[0].repo_name.as_str(),
+            steps[0].is_archived,
+            steps[0].usage
+        ),
+        ("qualification", "shop", true, None)
+    );
+    assert_eq!(store.usage_orchestrator_runs(None).expect("runs").len(), 2);
+
+    let since = Some("2026-01-01T11:00:00.000Z");
+    assert_eq!(store.usage_steps(since).expect("steps").len(), 1);
+    let late = store.usage_orchestrator_runs(since).expect("runs");
+    assert_eq!(late.len(), 1);
+    assert_eq!(
+        (late[0].model.as_str(), late[0].usage, late[0].duration_ms),
+        ("haiku", run.usage, 500)
+    );
+    assert_eq!(store.usage_steps(Some("2026-01-01T11:00:00.001Z")).expect("steps"), []);
+
+    let repo = RepoRecord {
+        name: "boutique".into(),
+        path: "/repos/shop".into(),
+        ticket_prefixes: Vec::new(),
+        base_branch: None,
+    };
+    store.save_repo(&repo).expect("repo");
+    assert_eq!(store.usage_steps(None).expect("steps")[0].repo_name, "boutique");
+}
