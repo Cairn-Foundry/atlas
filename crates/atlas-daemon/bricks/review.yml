@@ -35,7 +35,8 @@ failOn: [critical, high, medium]
 # Brick that fixes the findings: the daemon alternates it with the later passes.
 fixedBy: correction
 # The session starts with this command, as if the master had typed it.
-# Pass 1: the whole branch. Passes 2 and 3: the range of the fix commits.
+# Pass 1: the whole branch. Passes 2 and 3: the range of the fix commits, the whole work when the
+# history was rewritten.
 # Everything the reviewer must know before starting is in this command.
 command: >
   /deep-review {range} of the repository {worktree}, base {base}.

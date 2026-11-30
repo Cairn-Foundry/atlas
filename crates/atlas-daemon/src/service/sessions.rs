@@ -19,7 +19,9 @@ use crate::clock::iso;
 use crate::contract::{AgentStatus, MessageAction, MessageKind, TERMINAL_SCROLLBACK_LINES};
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
-use crate::prompts::{NEW_STEP_PROMPT, PENDING_MESSAGE_PROMPT, RESUME_PROMPT, command_prompt, launch_prompt};
+use crate::prompts::{
+    NEW_STEP_PROMPT, PENDING_MESSAGE_PROMPT, RESUME_PROMPT, command_prompt, launch_prompt, previous_review_head,
+};
 use crate::server::agent_token;
 use crate::store::{AgentPatch, AgentRecord, NewSession, StepPatch, StepRecord};
 use crate::terminal::{INITIAL_SIZE, MAX_SIZE, SpawnRequest, Utf8Chunks};
@@ -117,7 +119,11 @@ impl AgentService {
             );
         }
         if let Some(command) = &brick.command {
-            return self.start_session(&agent, step, brick, command_prompt(&agent, step, brick, command), None);
+            // A rebase or an amend leaves the last head behind: a range from it would not be the fixes.
+            let reviewed_head =
+                previous_review_head(&agent, step).filter(|head| foundry_git::is_ancestor(&agent.worktree_path, head));
+            let prompt = command_prompt(&agent, step, brick, command, reviewed_head);
+            return self.start_session(&agent, step, brick, prompt, None);
         }
         let shared = if is_fresh || brick.fresh_session {
             None

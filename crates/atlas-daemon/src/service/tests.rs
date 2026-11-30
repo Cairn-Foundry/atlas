@@ -1418,6 +1418,36 @@ mod planned_model_and_effort {
     }
 
     #[tokio::test]
+    async fn bounds_a_later_review_pass_to_the_fixes_unless_the_history_was_rewritten() {
+        for is_rewritten in [false, true] {
+            let env = Env::new();
+            let agent = env.launch_default().await;
+            env.walk_to(&agent.id, "review").await;
+            let worktree = Path::new(&agent.worktree_path);
+            let reviewed = git(worktree, &["rev-parse", "HEAD"]);
+            env.close_review_step(&agent.id, 2).await;
+            let mut commit = vec!["-c", "user.email=a@b.test", "-c", "user.name=A"];
+            commit.extend(["commit", "--quiet", "--allow-empty", "-m", "fix: finding"]);
+            if is_rewritten {
+                commit.push("--amend");
+            }
+            git(worktree, &commit);
+            env.close_step(&agent.id).await;
+
+            assert_eq!(env.agent(&agent.id).step_id, "review");
+            let session = env.terminals.last();
+            let prompt = session.prompt();
+            if is_rewritten {
+                let whole = format!("the branch {}", agent.branch);
+                assert!(prompt.contains(&whole) && !prompt.contains(&reviewed), "{prompt}");
+            } else {
+                let fixes = format!("the commits {reviewed}..HEAD");
+                assert!(prompt.contains(&fixes), "{prompt}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn keeps_the_values_of_the_brick_for_whatever_a_step_leaves_out() {
         let env = Env::new();
         let catalogue = env.catalogue();
