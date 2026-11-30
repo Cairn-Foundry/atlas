@@ -7,7 +7,7 @@
 use crate::brick::{Brick, NOTE_SECTION};
 use crate::contract::{RepoView, StepState};
 use crate::language;
-use crate::store::{AgentRecord, ExtraWorkspace, StepRecord};
+use crate::store::{AgentRecord, StepRecord};
 use crate::text::to_command_line_text;
 use crate::workflow::{describe_path, looping_review, render_command};
 
@@ -32,11 +32,59 @@ fn language_rule() -> String {
     )
 }
 
-fn other_workspace_line(workspace: &ExtraWorkspace) -> String {
-    format!(
-        "Other working folder (project {}): {}, branch {} (base {})",
-        workspace.repo_name, workspace.worktree_path, workspace.branch, workspace.base_branch
-    )
+/// The folders of an agent whose work spans several repositories, the main one first: project,
+/// folder, branch and base. None for an agent with a single folder, which its own line describes.
+fn working_folders(agent: &AgentRecord) -> Vec<WorkingFolder<'_>> {
+    if agent.workspaces.is_empty() {
+        return Vec::new();
+    }
+    let main = WorkingFolder {
+        project: &agent.repo_name,
+        path: &agent.worktree_path,
+        branch: &agent.branch,
+        base_branch: &agent.base_branch,
+    };
+    let others = agent.workspaces.iter().map(|workspace| WorkingFolder {
+        project: &workspace.repo_name,
+        path: &workspace.worktree_path,
+        branch: &workspace.branch,
+        base_branch: &workspace.base_branch,
+    });
+    std::iter::once(main).chain(others).collect()
+}
+
+struct WorkingFolder<'a> {
+    project: &'a str,
+    path: &'a str,
+    branch: &'a str,
+    base_branch: &'a str,
+}
+
+impl WorkingFolder<'_> {
+    fn branch_text(&self) -> String {
+        if self.branch.is_empty() {
+            "without a branch".to_owned()
+        } else {
+            format!("branch {}", self.branch)
+        }
+    }
+}
+
+fn working_folder_lines(agent: &AgentRecord) -> Vec<String> {
+    working_folders(agent)
+        .iter()
+        .enumerate()
+        .map(|(index, folder)| {
+            let rank = if index == 0 { ", main" } else { "" };
+            format!(
+                "Working folder (project {}{rank}): {}, {} (base {})",
+                folder.project,
+                folder.path,
+                folder.branch_text(),
+                folder.base_branch
+            )
+        })
+        .collect()
 }
 
 /// First prompt of a fresh session: it only sends the agent to `next_step`.
@@ -49,25 +97,33 @@ pub fn launch_prompt(agent: &AgentRecord) -> String {
     )
 }
 
-/// The other repositories of the same work, for a review that reads them together.
+/// Every repository of a work that spans several, for a review that reads them together. `since`
+/// bounds a later pass in the other repositories: the range of the command only names the main one.
 fn linked_repos_line(agent: &AgentRecord, since: Option<&str>) -> String {
-    if agent.workspaces.is_empty() {
-        return String::new();
-    }
-    let range = since
-        .map(|since| format!(", commits since {since}"))
-        .unwrap_or_default();
-    let repos: Vec<String> = agent
-        .workspaces
+    let repos: Vec<String> = working_folders(agent)
         .iter()
-        .map(|workspace| {
+        .enumerate()
+        .map(|(index, folder)| {
+            let range = since
+                .filter(|_| index > 0)
+                .map(|since| format!(", commits since {since}"))
+                .unwrap_or_default();
             format!(
-                "{} (branch {}, base {}{range})",
-                workspace.worktree_path, workspace.branch, workspace.base_branch
+                "{} (project {}, {}, base {}{range})",
+                folder.path,
+                folder.project,
+                folder.branch_text(),
+                folder.base_branch
             )
         })
         .collect();
-    format!("The same work also touches, to review together: {}.", repos.join(" ; "))
+    if repos.is_empty() {
+        return String::new();
+    }
+    format!(
+        "The work spans several repositories, to review together: {}.",
+        repos.join(" ; ")
+    )
 }
 
 /// The slash command a brick starts from, as if the master had typed it.
@@ -174,7 +230,7 @@ pub fn step_brief(agent: &AgentRecord, step: &StepRecord, brick: &Brick) -> Stri
         format!("Step: {}", step.name),
         format!("Workflow: {}", describe_path(agent)),
     ];
-    lines.extend(agent.workspaces.iter().map(other_workspace_line));
+    lines.extend(working_folder_lines(agent));
     lines.extend(
         agent
             .merge_requests
@@ -245,6 +301,16 @@ fn project_memory_lines(agent: &AgentRecord, global_notes: &[String], repos: &[R
     lines
 }
 
+/// The names request_repo takes, so an agent can tell which repositories a ticket is about.
+fn declared_projects_line(repos: &[RepoView]) -> String {
+    let names: Vec<&str> = repos.iter().map(|repo| repo.name.as_str()).collect();
+    if names.is_empty() {
+        "Declared projects: none.".to_owned()
+    } else {
+        format!("Declared projects: {}.", names.join(", "))
+    }
+}
+
 /// SessionStart context: who the session is, where it stands in its workflow, its projects' memory and the standing rules.
 pub fn session_start_brief(
     agent: &AgentRecord,
@@ -252,31 +318,25 @@ pub fn session_start_brief(
     global_notes: &[String],
     repos: &[RepoView],
 ) -> String {
-    let folder = if agent.branch.is_empty() {
-        format!(
+    let mut lines = vec![format!(
+        "You are the Atlas agent in charge of {} ({}).",
+        agent.ticket_ref, agent.title
+    )];
+    if !agent.workspaces.is_empty() {
+        lines.extend(working_folder_lines(agent).into_iter().map(|line| format!("{line}.")));
+    } else if agent.branch.is_empty() {
+        lines.push(format!(
             "Working folder: {}, without a branch for now (base {}). Nothing is committed there; work_on_branch settles you on an existing branch if the work must change code.",
             agent.worktree_path, agent.base_branch
-        )
+        ));
     } else {
-        format!(
+        lines.push(format!(
             "Working folder: {}, branch {} (base {}).",
             agent.worktree_path, agent.branch, agent.base_branch
-        )
-    };
-    let mut lines = vec![
-        format!(
-            "You are the Atlas agent in charge of {} ({}).",
-            agent.ticket_ref, agent.title
-        ),
-        folder,
-    ];
-    lines.extend(
-        agent
-            .workspaces
-            .iter()
-            .map(|workspace| format!("{}.", other_workspace_line(workspace))),
-    );
+        ));
+    }
     lines.push(format!("Your workflow: {}", describe_path(agent)));
+    lines.push(declared_projects_line(repos));
     lines.extend(project_memory_lines(agent, global_notes, repos));
     if let Some((step, brick)) = current {
         lines.push(format!(

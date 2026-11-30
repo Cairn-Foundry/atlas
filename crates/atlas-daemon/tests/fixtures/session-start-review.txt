@@ -1,7 +1,8 @@
 You are the Atlas agent in charge of SHOP-12 (Renommer le "compte" boutique).
-Working folder: /wt/shop-12, branch fix/SHOP-12/renameShopAccount (base main).
-Other working folder (project web): /wt/shop-12-web, branch fix/SHOP-12/renameShopAccount (base develop).
+Working folder (project shop, main): /wt/shop-12, branch fix/SHOP-12/renameShopAccount (base main).
+Working folder (project web): /wt/shop-12-web, branch fix/SHOP-12/renameShopAccount (base develop).
 Your workflow: Qualification (done) > Plan (done outside Atlas) > Review (done) > Correction (done) > [Review] > Ship
+Declared projects: shop, other.
 To know for all the projects, at the request of the master:
 - Commits en anglais
 To know about the project shop, learnt during earlier works:

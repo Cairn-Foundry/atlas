@@ -1,6 +1,7 @@
 Step: Review
 Workflow: Qualification (done) > Plan (done outside Atlas) > Review (done) > Correction (done) > [Review] > Ship
-Other working folder (project web): /wt/shop-12-web, branch fix/SHOP-12/renameShopAccount (base develop)
+Working folder (project shop, main): /wt/shop-12, branch fix/SHOP-12/renameShopAccount (base main)
+Working folder (project web): /wt/shop-12-web, branch fix/SHOP-12/renameShopAccount (base develop)
 Merge request: https://forge.test/mr/4
 Review pass 2 of 3, threshold: critical, high, medium
 

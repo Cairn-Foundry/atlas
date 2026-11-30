@@ -2154,7 +2154,7 @@ mod work_that_spans_two_repositories {
             env.service
                 .next_step(&agent.id)
                 .expect("brief")
-                .contains(&format!("Other working folder (project web): {second}"))
+                .contains(&format!("Working folder (project web): {second}"))
         );
         env.walk_to(&agent.id, "implementation").await;
         assert_eq!(env.terminals.last().arg("--add-dir"), Some(second.as_str()));
