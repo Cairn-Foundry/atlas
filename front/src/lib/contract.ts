@@ -400,7 +400,11 @@ baseBranch: string | null,
 /**
  * Agents on the board that work in the project, as their main repository or another one.
  */
-agentCount: number, };
+agentCount: number, 
+/**
+ * The project's memory: what the master taught an agent once and every later agent should know.
+ */
+notes: Array<string>, };
 
 /**
  * What a client posts on `POST /api/messages`.

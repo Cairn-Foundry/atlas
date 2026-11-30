@@ -293,6 +293,14 @@ async fn list_projects(State(state): State<AppState>) -> Response {
         .map_or_else(internal, |projects| axum::Json(projects).into_response())
 }
 
+async fn list_global_notes(State(state): State<AppState>) -> Response {
+    state
+        .service
+        .projects()
+        .list_global_notes()
+        .map_or_else(internal, |notes| axum::Json(notes).into_response())
+}
+
 async fn stop_daemon(State(state): State<AppState>) -> Response {
     state.stop.notify_one();
     StatusCode::ACCEPTED.into_response()
@@ -775,7 +783,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/agents/{id}/plan-decision", post(decide_plan))
         .route("/api/repos", get(list_projects))
         .route("/api/repos/{name}/notes", post(add_repo_note))
-        .route("/api/notes", post(add_global_note))
+        .route("/api/notes", get(list_global_notes).post(add_global_note))
         .route("/api/messages/{id}/catalogue-change", post(decide_catalogue_change))
         .route("/api/orchestrator/reset", post(reset_orchestrator))
         .route("/api/language", post(set_language))

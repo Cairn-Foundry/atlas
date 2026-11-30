@@ -321,7 +321,7 @@ mod rest_api {
     #[tokio::test]
     async fn refuses_requests_that_do_not_target_localhost() {
         let factory = factory();
-        for path in ["/api/state", "/api/repos"] {
+        for path in ["/api/state", "/api/repos", "/api/notes"] {
             let answer = factory
                 .request(Method::GET, path, "evil.example:4317", false, None)
                 .await;
@@ -367,15 +367,17 @@ mod rest_api {
                 StatusCode::FORBIDDEN
             );
         }
-        let read = axum::http::Request::builder()
-            .uri("/api/repos")
-            .header(HOST, HOST_HEADER)
-            .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
-            .header(ORIGIN, "https://evil.example")
-            .body(Body::empty())
-            .expect("request");
-        let response = factory.router.clone().oneshot(read).await.expect("response");
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        for path in ["/api/repos", "/api/notes"] {
+            let read = axum::http::Request::builder()
+                .uri(path)
+                .header(HOST, HOST_HEADER)
+                .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .header(ORIGIN, "https://evil.example")
+                .body(Body::empty())
+                .expect("request");
+            let response = factory.router.clone().oneshot(read).await.expect("response");
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        }
         settle().await;
         assert!(factory.prompts().is_empty());
         assert!(factory.env.agent(&agent.id).archived_at.is_none());
@@ -404,6 +406,7 @@ mod rest_api {
             (Method::POST, format!("/api/agents/{id}/archive")),
             (Method::POST, "/api/repos/app/notes".to_owned()),
             (Method::POST, "/api/notes".to_owned()),
+            (Method::GET, "/api/notes".to_owned()),
             (Method::POST, "/api/orchestrator/reset".to_owned()),
             (Method::POST, "/api/messages".to_owned()),
             (Method::GET, "/api/tools".to_owned()),
@@ -526,6 +529,11 @@ mod rest_api {
                 name: name.to_owned(),
                 path,
                 base_branch,
+                notes: if name == "shop" {
+                    vec!["API on api.test".to_owned(), "pnpm only".to_owned()]
+                } else {
+                    Vec::new()
+                },
                 ..RepoInput::default()
             };
             projects.add(project).await.expect("project");
@@ -568,8 +576,16 @@ mod rest_api {
                     "remoteUrl": "https://forge.test/team/shop.git",
                     "baseBranch": "main",
                     "agentCount": 1,
+                    "notes": ["API on api.test", "pnpm only"],
                 },
-                { "name": "web", "path": web.path, "remoteUrl": null, "baseBranch": null, "agentCount": 1 },
+                {
+                    "name": "web",
+                    "path": web.path,
+                    "remoteUrl": null,
+                    "baseBranch": null,
+                    "agentCount": 1,
+                    "notes": [],
+                },
             ])
         );
 
@@ -614,6 +630,21 @@ mod rest_api {
         assert_eq!(
             factory.env.service.projects().list_global_notes().expect("notes"),
             ["L'API tourne sur api.test"]
+        );
+    }
+
+    #[tokio::test]
+    async fn lists_the_global_notes_in_the_order_they_were_kept() {
+        let factory = factory();
+        let empty = factory.get("/api/notes").await;
+        assert_eq!((empty.status, empty.json()), (StatusCode::OK, json!([])));
+        for note in ["second brain", "always sign off"] {
+            let added = factory.post("/api/notes", Some(json!({ "note": note }))).await;
+            assert_eq!(added.status, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(
+            factory.get("/api/notes").await.json(),
+            json!(["second brain", "always sign off"])
         );
     }
 

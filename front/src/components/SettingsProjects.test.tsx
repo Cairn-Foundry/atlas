@@ -19,8 +19,8 @@ afterEach(() => {
   fetchProjects.mockReset();
 });
 
-const shop: ProjectView = { name: 'shop', path: '/repos/shop', remoteUrl: 'git@forge.test:team/shop.git', baseBranch: 'develop', agentCount: 2 };
-const libre: ProjectView = { name: 'libre', path: '/repos/libre', remoteUrl: null, baseBranch: null, agentCount: 0 };
+const shop: ProjectView = { name: 'shop', path: '/repos/shop', remoteUrl: 'git@forge.test:team/shop.git', baseBranch: 'develop', agentCount: 2, notes: [] };
+const libre: ProjectView = { name: 'libre', path: '/repos/libre', remoteUrl: null, baseBranch: null, agentCount: 0, notes: [] };
 const summaries: ProjectSummary[] = [{ name: 'shop', path: '/repos/shop' }];
 
 describe('SettingsProjects', () => {

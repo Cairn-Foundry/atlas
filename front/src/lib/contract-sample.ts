@@ -39,14 +39,18 @@ export const contractSample = {
       "path": "/repos/shop",
       "remoteUrl": "git@forge.test:team/shop.git",
       "baseBranch": "develop",
-      "agentCount": 2
+      "agentCount": 2,
+      "notes": [
+        "host"
+      ]
     },
     {
       "name": "libre",
       "path": "/repos/libre",
       "remoteUrl": null,
       "baseBranch": null,
-      "agentCount": 0
+      "agentCount": 0,
+      "notes": []
     }
   ],
   "sessions": [

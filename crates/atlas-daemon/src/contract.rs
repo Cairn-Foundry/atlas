@@ -758,6 +758,8 @@ pub struct ProjectView {
     pub base_branch: Option<String>,
     /// Agents on the board that work in the project, as their main repository or another one.
     pub agent_count: u32,
+    /// The project's memory: what the master taught an agent once and every later agent should know.
+    pub notes: Vec<String>,
 }
 
 /// A field that tells "absent" (outer none) from "null" (inner none).
@@ -1511,6 +1513,7 @@ mod tests {
                     remote_url: Some("git@forge.test:team/shop.git".into()),
                     base_branch: Some("develop".into()),
                     agent_count: 2,
+                    notes: vec!["host".into()],
                 },
                 ProjectView {
                     name: "libre".into(),
@@ -1518,6 +1521,7 @@ mod tests {
                     remote_url: None,
                     base_branch: None,
                     agent_count: 0,
+                    notes: Vec::new(),
                 },
             ],
             "sessions": [

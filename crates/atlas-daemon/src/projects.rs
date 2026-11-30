@@ -146,6 +146,7 @@ impl ProjectRegistry {
                     remote_url,
                     base_branch: repo.base_branch,
                     agent_count: u32::try_from(agent_count).unwrap_or(u32::MAX),
+                    notes: repo.notes,
                 }
             })
             .collect())
