@@ -270,6 +270,26 @@ fn measures_nothing_rather_than_zero_without_usage_dates_or_tool_calls() {
 }
 
 #[test]
+fn sums_up_what_was_measured_when_some_steps_were_not() {
+    let without_usage_or_tool_calls = StepRecord {
+        usage: None,
+        tool_calls: None,
+        ..record("plan", StepState::Done)
+    };
+    // Unreadable dates: neither its work nor its wait can be told.
+    let without_dates = StepRecord {
+        ended_at: None,
+        ..record("tests", StepState::Done)
+    };
+    let steps = [without_usage_or_tool_calls, without_dates];
+    let summary = workflow_summary(&steps, &shipped_catalogue());
+    assert_eq!(
+        (summary.tokens, summary.tool_calls, summary.active_ms, summary.wait_ms),
+        (Some(tokens(1)), Some(5), Some(480_000), Some(120_000))
+    );
+}
+
+#[test]
 fn never_sums_up_a_negative_active_time() {
     let waited_longer_than_it_lasted = StepRecord {
         wait_ms: 700_000,

@@ -3732,6 +3732,29 @@ mod grouping_agents_into_features {
     }
 
     #[tokio::test]
+    async fn sends_each_agent_of_the_board_with_the_sums_of_its_workflow() {
+        let env = Env::new();
+        let agent = env
+            .launch_with(&["qualification", "implementation", "review", "correction"])
+            .await;
+        let patch = crate::store::StepPatch {
+            state: Some(StepState::Done),
+            tool_calls: Some(Some(7)),
+            ..crate::store::StepPatch::default()
+        };
+        for step in &agent.steps[..3] {
+            env.store.update_step(&step.id, patch.clone()).expect("patch");
+        }
+        let summary = env.service.views().expect("views").remove(0).summary;
+        // The review loops on its correction: only the catalogue in service says so.
+        assert_eq!(
+            (summary.done_step_count, summary.step_count, summary.loop_pass_count),
+            (3, 4, 1)
+        );
+        assert_eq!(summary.tool_calls, Some(21));
+    }
+
+    #[tokio::test]
     async fn refuses_a_launch_into_an_unknown_feature_before_making_its_folder() {
         let env = Env::new();
         let refused = refusal(

@@ -34,7 +34,11 @@ describe('BoardRow', () => {
       // A native button is in the tab order, and the browser clicks it on Enter and Space.
       expect([title().tagName, title().getAttribute('type'), title().tabIndex]).toEqual(['BUTTON', 'button', 0]);
       title().focus();
+      // The summary came with the agent: opening it asks the daemon for nothing.
+      const request = vi.spyOn(globalThis, 'fetch');
       fireEvent.click(title());
+      expect(request).not.toHaveBeenCalled();
+      request.mockRestore();
       const dialog = screen.getByRole('dialog', { name: 'PROJ-1: Export CSV' });
       expect(dialog.textContent).toContain('Passes de boucle');
       fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Escape' });

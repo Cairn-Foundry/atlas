@@ -1376,6 +1376,7 @@ mod mcp_servers {
         let detail: Value = serde_json::from_str(&detail).expect("json");
         assert_eq!(detail["sessions"].as_array().expect("sessions").len(), 1);
         assert!(detail.get("report").is_none() && detail.get("note").is_some());
+        assert!(detail.get("summary").is_none() && detail.get("steps").is_some());
 
         let change = json!({ "agentId": agent.id, "steps": ["implementation", "tests", "review", "ship"], "reason": "Le maître veut une MR." });
         let (changed, _) = factory.call_tool(path, "set_workflow", change).await;
