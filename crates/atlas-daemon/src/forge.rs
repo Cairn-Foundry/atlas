@@ -224,8 +224,8 @@ async fn run_cli(
 const GITHUB_READ: &str = "query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      title state isDraft headRefOid
-      commits(last: 1) { nodes { commit { committedDate statusCheckRollup { contexts(first: 100) { nodes {
+      title state isDraft headRefOid headRefName headRepository { nameWithOwner }
+      commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
         __typename
         ... on CheckRun { name status conclusion detailsUrl }
         ... on StatusContext { context state targetUrl }
@@ -272,7 +272,39 @@ async fn read_github(
         "variables": { "owner": owner, "name": name, "number": merge_request.number },
     });
     let answer = run_github(environment, merge_request, &request).await?;
-    parse_github(&answer).ok_or_else(|| unexpected_answer("gh"))
+    let activity = read_github_activity(environment, merge_request, &answer).await;
+    parse_github(&answer, &activity).ok_or_else(|| unexpected_answer("gh"))
+}
+
+/// The latest updates of the source branch, which only the REST API dates. Null when they cannot be
+/// read (deleted fork, older GitHub Enterprise): the push stays undated, the rest is still followed.
+async fn read_github_activity(
+    environment: &[(String, String)],
+    merge_request: &MergeRequestRef,
+    answer: &Value,
+) -> Value {
+    let pull = "/data/repository/pullRequest";
+    let repository = text_at(answer, &format!("{pull}/headRepository/nameWithOwner"));
+    let branch = text_at(answer, &format!("{pull}/headRefName"));
+    let Some((repository, branch)) = repository.zip(branch) else {
+        return Value::Null;
+    };
+    let path = format!("repos/{repository}/activity");
+    let branch = format!("ref=refs/heads/{branch}");
+    let per_page = format!("per_page={PAGE_SIZE}");
+    let args = [
+        "api",
+        "--hostname",
+        &merge_request.host,
+        "-X",
+        "GET",
+        &path,
+        "-f",
+        &branch,
+        "-f",
+        &per_page,
+    ];
+    run_cli(environment, "gh", &args, None).await.unwrap_or_default()
 }
 
 fn text_at(value: &Value, pointer: &str) -> Option<String> {
@@ -303,7 +335,7 @@ fn is_before(created_at: Option<&str>, pushed_at: Option<DateTime<Utc>>) -> bool
         .is_some_and(|(created, pushed)| created < pushed)
 }
 
-fn parse_github(answer: &Value) -> Option<ForgeReading> {
+fn parse_github(answer: &Value, activity: &Value) -> Option<ForgeReading> {
     let pull = answer.pointer("/data/repository/pullRequest")?;
     let state = match (pull["state"].as_str()?, pull["isDraft"].as_bool().unwrap_or(false)) {
         ("MERGED", _) => MergeRequestState::Merged,
@@ -361,8 +393,14 @@ fn parse_github(answer: &Value) -> Option<ForgeReading> {
     } else {
         PipelineState::Success
     };
-    // GitHub no longer dates pushes: the head commit is the closest, and it is never later than its push.
-    let pushed_at = text_at(pull, "/commits/nodes/0/commit/committedDate").and_then(|date| parse_iso(&date));
+    // The date of the head commit would not do: an agent commits, answers, and only pushes later.
+    let pushed_at = activity
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|update| update["after"] == pull["headRefOid"])
+        .filter_map(|update| parse_iso(update["timestamp"].as_str()?))
+        .max();
     let threads = pull
         .pointer("/reviewThreads/nodes")
         .and_then(Value::as_array)
@@ -629,7 +667,7 @@ mod tests {
                   "last": { "nodes": [{ "id": "C3", "createdAt": "2026-01-01T10:00:00Z" }] } }
             ] }
         } } } });
-        let reading = parse_github(&answer).expect("reading");
+        let reading = parse_github(&answer, &Value::Null).expect("reading");
         assert_eq!(reading.state, MergeRequestState::Open);
         assert_eq!(reading.pipeline, PipelineState::Failed);
         assert_eq!(
@@ -681,14 +719,14 @@ mod tests {
             { "__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE" },
             { "__typename": "CheckRun", "name": "build", "status": "IN_PROGRESS", "conclusion": null }
         ] } }));
-        let reading = parse_github(&running).expect("running");
+        let reading = parse_github(&running, &Value::Null).expect("running");
         assert_eq!(
             (reading.state, reading.pipeline),
             (MergeRequestState::Draft, PipelineState::Running)
         );
         assert!(reading.failed_jobs.is_empty());
         assert_eq!(
-            parse_github(&answer(Value::Null)).expect("none").pipeline,
+            parse_github(&answer(Value::Null), &Value::Null).expect("none").pipeline,
             PipelineState::None
         );
     }
@@ -748,6 +786,8 @@ mod tests {
         Bot,
     }
 
+    /// The head commit, made before anything was written in a thread.
+    const COMMIT: &str = "2025-12-31T00:00:00Z";
     const PUSH: &str = "2026-01-02T00:00:00Z";
     const BEFORE: &str = "2026-01-01T00:00:00Z";
     const AFTER: &str = "2026-01-03T00:00:00Z";
@@ -768,11 +808,20 @@ mod tests {
             })
             .collect();
         let github = json!({ "data": { "repository": { "pullRequest": {
-            "title": "t", "state": "OPEN",
-            "commits": { "nodes": [{ "commit": { "committedDate": pushed_at } }] },
+            "title": "t", "state": "OPEN", "headRefOid": "head",
+            "commits": { "nodes": [{ "commit": { "committedDate": COMMIT } }] },
             "reviewThreads": { "nodes": [{ "id": "T1", "isResolved": false,
                 "first": { "nodes": [{ "body": "b", "url": "u" }] }, "last": { "nodes": nodes } }] }
         } } } });
+        let activity: Vec<Value> = pushed_at
+            .iter()
+            .flat_map(|date| {
+                [
+                    json!({ "after": "head", "timestamp": date }),
+                    json!({ "after": "earlier", "timestamp": "2025-12-01T00:00:00Z" }),
+                ]
+            })
+            .collect();
         let notes: Vec<Value> = (1..)
             .zip(comments)
             .map(|(id, &(by, date))| {
@@ -797,7 +846,13 @@ mod tests {
             &json!(versions),
         );
         [
-            (Forge::Github, parse_github(&github).expect("github").threads.remove(0)),
+            (
+                Forge::Github,
+                parse_github(&github, &json!(activity))
+                    .expect("github")
+                    .threads
+                    .remove(0),
+            ),
             (Forge::Gitlab, gitlab.expect("gitlab").threads.remove(0)),
         ]
     }
@@ -870,6 +925,16 @@ mod tests {
         let followed_up = [(Human, BEFORE), (Viewer, BEFORE), (Human, BEFORE), (Bot, BEFORE)];
         assert_pending(&followed_up, Some(PUSH), None, true);
         assert_pending(&followed_up, Some(PUSH), Some("2"), true);
+    }
+
+    #[test]
+    fn dates_the_push_rather_than_the_head_commit() {
+        use By::{Bot, Human, Viewer};
+        // Committed, answered and acknowledged, then pushed.
+        let answered = "2026-01-01T10:02:00Z";
+        let acknowledged = "2026-01-01T10:03:00Z";
+        let thread = [(Human, COMMIT), (Viewer, answered), (Bot, acknowledged)];
+        assert_pending(&thread, Some(PUSH), Some("2"), false);
     }
 
     #[test]
