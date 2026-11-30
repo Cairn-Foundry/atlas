@@ -22,7 +22,7 @@ use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::claude::{claude_env, process_env, write_atlas_mcp_config};
 use crate::clock::{Clock, iso};
 use crate::config::AtlasConfig;
-use crate::contract::{ChatMessage, MessageRole, StepUsage};
+use crate::contract::{ChatMessage, MessageKind, MessageRole, StepUsage};
 use crate::error::{Error, Result, refuse};
 use crate::files::write_whole;
 use crate::language::{self, Language, tr};
@@ -325,13 +325,11 @@ impl Orchestrator {
         let Err(error) = outcome else {
             return;
         };
-        if let Err(error) = self.0.service.warn_master(
-            &tr!(
-                "L'orchestrateur a rencontré une erreur : {error}",
-                "The orchestrator ran into an error: {error}"
-            ),
-            None,
-        ) {
+        let text = tr!(
+            "L'orchestrateur a rencontré une erreur : {error}",
+            "The orchestrator ran into an error: {error}"
+        );
+        if let Err(error) = self.0.service.report_to_master(&text, MessageKind::OrchestratorError) {
             tracing::error!(
                 "{}",
                 tr!(

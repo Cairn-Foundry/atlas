@@ -339,7 +339,7 @@ pub struct SessionView {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum MessageKind {
     Text,
     /// The orchestrator launched an agent with this workflow.
@@ -349,11 +349,53 @@ pub enum MessageKind {
     /// The upcoming steps of an agent changed.
     Workflow,
     /// An agent opened merge requests, or was given one to work on: the card follows them live.
-    #[serde(rename = "merge-request")]
     MergeRequest,
+    /// An agent waits for the master's answer in its terminal.
+    Question,
+    /// An agent cannot move forward alone.
+    Blocked,
+    /// A plan waits for the master's validation.
+    Plan,
+    /// A loop stopped: the master says what comes next.
+    Hold,
+    SessionFailed,
+    /// An agent needs a repository that is not a declared project.
+    RepoUndeclared,
+    /// An agent proposes a note for the memory of the projects.
+    Note,
+    /// The orchestrator proposes a change of the catalogue.
+    Catalogue,
+    /// An agent reached the end of its workflow.
+    Delivered,
+    InstallFailed,
+    OrchestratorError,
+    CatalogueRejected,
+    /// What became of a message the master broadcast.
+    Broadcast,
 }
 
 impl MessageKind {
+    pub(crate) const ALL: [Self; 18] = [
+        Self::Text,
+        Self::Launch,
+        Self::Decision,
+        Self::Workflow,
+        Self::MergeRequest,
+        Self::Question,
+        Self::Blocked,
+        Self::Plan,
+        Self::Hold,
+        Self::SessionFailed,
+        Self::RepoUndeclared,
+        Self::Note,
+        Self::Catalogue,
+        Self::Delivered,
+        Self::InstallFailed,
+        Self::OrchestratorError,
+        Self::CatalogueRejected,
+        Self::Broadcast,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Text => "text",
@@ -361,19 +403,24 @@ impl MessageKind {
             Self::Decision => "decision",
             Self::Workflow => "workflow",
             Self::MergeRequest => "merge-request",
+            Self::Question => "question",
+            Self::Blocked => "blocked",
+            Self::Plan => "plan",
+            Self::Hold => "hold",
+            Self::SessionFailed => "session-failed",
+            Self::RepoUndeclared => "repo-undeclared",
+            Self::Note => "note",
+            Self::Catalogue => "catalogue",
+            Self::Delivered => "delivered",
+            Self::InstallFailed => "install-failed",
+            Self::OrchestratorError => "orchestrator-error",
+            Self::CatalogueRejected => "catalogue-rejected",
+            Self::Broadcast => "broadcast",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [
-            Self::Text,
-            Self::Launch,
-            Self::Decision,
-            Self::Workflow,
-            Self::MergeRequest,
-        ]
-        .into_iter()
-        .find(|kind| kind.as_str() == value)
+        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
 }
 
@@ -384,16 +431,21 @@ pub struct CardStep {
     pub state: StepState,
 }
 
-/// What a launch, decision or workflow message shows besides its reason.
+/// What a card shows besides the text of its message.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageCard {
-    pub ticket_ref: String,
+    /// The ticket of the agent the card is about, null when it is about none.
+    pub ticket_ref: Option<String>,
     pub steps: Vec<CardStep>,
-    /// Links of the merge requests a merge request card follows, none for the other cards.
+    /// Links of the merge requests a merge request card follows, or a delivery opened.
     #[serde(default)]
     pub merge_requests: Vec<String>,
+    /// The part of the card that changes from one message to the next: a reason, an error, the name
+    /// of a repository. The sentences around it are the front's.
+    #[serde(default)]
+    pub detail: Option<String>,
 }
 
 /// A change to the master's catalogue in `~/.atlas`, proposed by the orchestrator and applied only
@@ -1338,7 +1390,8 @@ mod tests {
             text: "Lancé avec le parcours par défaut.".into(),
             card: Some(MessageCard {
                 merge_requests: Vec::new(),
-                ticket_ref: agent.ticket_ref.clone(),
+                detail: None,
+                ticket_ref: Some(agent.ticket_ref.clone()),
                 steps: vec![CardStep {
                     name: "Review".into(),
                     state: StepState::Current,

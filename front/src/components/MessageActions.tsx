@@ -2,38 +2,42 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type { ReactElement } from 'react';
-import type { MessageAction } from '@/lib/contract';
+import { cn } from 'cn';
+import type { MessageAction, MessageKind } from '@/lib/contract';
 import { resumeAgent, saveNote } from '@/lib/api-client';
 import { useMessages } from '@/hooks/use-messages';
 import { Button } from '@/components/ui/button';
 import { ApiActionButton } from './ApiActionButton';
 import { ArchiveButton } from './ArchiveButton';
-import { CatalogueChangeCard } from './CatalogueChangeCard';
-import { StrokeIcon } from './StrokeIcon';
+import { CardFooter } from './ChatCard';
 
-const BUTTON_CLASS = 'h-11 rounded-[10px] px-3.5 text-[13px]';
+export const CARD_BUTTON_CLASS = 'h-7 rounded-[7px] px-2.5 text-[12.5px]';
 
-interface MessageActionsProps {
-  actions: readonly MessageAction[];
-  /** The message the actions sit under: a decided proposal is recorded on it. */
-  messageId: string;
-  /** The agent the session, resume and archive actions act on. */
-  agentId: string | null;
-  onOpenAgent: (agentId: string) => void;
+/** The kinds whose card asks for something that is done in the session, and says so on a button. */
+type SessionCallKind = Extract<MessageKind, 'question' | 'blocked' | 'plan'>;
+
+function isSessionCallKind(kind: MessageKind): kind is SessionCallKind {
+  return kind === 'question' || kind === 'blocked' || kind === 'plan';
 }
+
+type FooterAction = Extract<MessageAction, { type: 'link' | 'resume' | 'archive' | 'save-note' }> | { type: 'session' };
 
 interface ActionButtonProps {
-  action: MessageAction;
-  messageId: string;
+  action: FooterAction;
+  kind: MessageKind;
+  /** The one action of the card that stands out. */
+  isMain: boolean;
   agentId: string | null;
   onOpenAgent: (agentId: string) => void;
 }
 
-function ActionButton({ action, messageId, agentId, onOpenAgent }: ActionButtonProps): ReactElement | null {
+function ActionButton({ action, kind, isMain, agentId, onOpenAgent }: ActionButtonProps): ReactElement | null {
   const messages = useMessages();
+  const variant = isMain ? 'default' : 'ghost';
+  const className = cn(CARD_BUTTON_CLASS, !isMain && 'text-subtle');
   if (action.type === 'link') {
     return (
-      <Button asChild variant="outline" className={BUTTON_CLASS}>
+      <Button asChild variant={variant} className={className}>
         <a href={action.url} target="_blank" rel="noreferrer">
           {action.label}
         </a>
@@ -41,25 +45,20 @@ function ActionButton({ action, messageId, agentId, onOpenAgent }: ActionButtonP
     );
   }
   if (action.type === 'save-note') {
-    const label = action.repo === null ? messages.actions.rememberForAll : messages.actions.rememberForProject;
-    return <ApiActionButton label={label} variant="outline" className={BUTTON_CLASS} isSingleUse run={() => saveNote(action.repo, action.note)} />;
+    return <ApiActionButton label={messages.chatCard.note.keep} variant={variant} className={className} isSingleUse run={() => saveNote(action.repo, action.note)} />;
   }
-  if (action.type === 'apply-catalogue-change') return <CatalogueChangeCard messageId={messageId} change={action.change} decision={action.decision} />;
   if (agentId === null) return null;
   switch (action.type) {
     case 'session':
-      return (
-        <Button variant="outline" className={BUTTON_CLASS} onClick={() => onOpenAgent(agentId)}>
-          <StrokeIcon size={14} strokeWidth={1.3}>
-            <path d="M2 4l3 3-3 3M7 10h5" />
-          </StrokeIcon>
-          {messages.actions.openSession}
+      return isSessionCallKind(kind) ? (
+        <Button variant={variant} className={className} onClick={() => onOpenAgent(agentId)}>
+          {messages.chatCard[kind].action}
         </Button>
-      );
+      ) : null;
     case 'resume':
-      return <ApiActionButton label={messages.actions.reopenSession} variant="outline" className={BUTTON_CLASS} run={() => resumeAgent(agentId)} />;
+      return <ApiActionButton label={messages.actions.reopenSession} variant={variant} className={className} run={() => resumeAgent(agentId)} />;
     case 'archive':
-      return <ArchiveButton agentId={agentId} variant="outline" className={BUTTON_CLASS} />;
+      return <ArchiveButton agentId={agentId} variant={variant} className={className} />;
     default: {
       const unknown: never = action;
       throw new Error(`Unknown action: ${JSON.stringify(unknown)}`);
@@ -67,14 +66,35 @@ function ActionButton({ action, messageId, agentId, onOpenAgent }: ActionButtonP
   }
 }
 
-/** The buttons the orchestrator offers under a message, in order; the row wraps on a narrow panel. */
-export function MessageActions({ actions, messageId, agentId, onOpenAgent }: MessageActionsProps): ReactElement | null {
-  if (actions.length === 0) return null;
+interface MessageActionsProps {
+  kind: MessageKind;
+  actions: readonly MessageAction[];
+  /** The agent the session, resume and archive actions act on. */
+  agentId: string | null;
+  onOpenAgent: (agentId: string) => void;
+}
+
+/**
+ * The actions at the foot of a card, the one that moves forward last and set apart. Opening the
+ * session is the header's, except where the card calls the master into it.
+ */
+export function MessageActions({ kind, actions, agentId, onOpenAgent }: MessageActionsProps): ReactElement | null {
+  const shown = actions
+    .filter((action): action is FooterAction => action.type !== 'apply-catalogue-change' && (action.type !== 'session' || isSessionCallKind(kind)))
+    .sort((first, second) => Number(first.type !== 'archive') - Number(second.type !== 'archive'));
+  if (shown.length === 0) return null;
   return (
-    <div className="flex flex-wrap gap-2">
-      {actions.map((action, index) => (
-        <ActionButton key={index} action={action} messageId={messageId} agentId={agentId} onOpenAgent={onOpenAgent} />
+    <CardFooter>
+      {shown.map((action, index) => (
+        <ActionButton
+          key={index}
+          action={action}
+          kind={kind}
+          isMain={index === shown.length - 1 && action.type !== 'archive'}
+          agentId={agentId}
+          onOpenAgent={onOpenAgent}
+        />
       ))}
-    </div>
+    </CardFooter>
   );
 }

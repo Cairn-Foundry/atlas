@@ -9,7 +9,7 @@ use std::sync::PoisonError;
 use foundry_git::Workspace;
 use tokio::sync::watch;
 
-use crate::contract::RepoView;
+use crate::contract::{MessageCard, MessageKind, RepoView};
 use crate::error::Result;
 use crate::setup::run_setup;
 use crate::store::{AgentRecord, MessageExtras};
@@ -98,7 +98,17 @@ impl AgentService {
                 started.command,
                 started.log_path
             );
-            if let Err(error) = service.post_message(&text, Some(&agent_id), MessageExtras::default()) {
+            let extras = MessageExtras {
+                kind: Some(MessageKind::InstallFailed),
+                card: Some(MessageCard {
+                    ticket_ref: Some(agent.ticket_ref.clone()),
+                    steps: Vec::new(),
+                    merge_requests: Vec::new(),
+                    detail: Some(tr!("{}, voir {}", "{}, see {}", started.command, started.log_path)),
+                }),
+                actions: Vec::new(),
+            };
+            if let Err(error) = service.post_message(&text, Some(&agent_id), extras) {
                 tracing::error!(
                     "{}",
                     tr!(

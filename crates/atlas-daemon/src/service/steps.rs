@@ -24,7 +24,7 @@ use crate::workflow::{
 };
 
 use super::plan_reviews::require_no_pending_plan;
-use super::{AgentService, ApprovalDecision, SetupRun, blocking};
+use super::{AgentService, Alert, ApprovalDecision, SetupRun, blocking};
 
 /// Longest a step that builds waits for an install before it starts anyway.
 const SETUP_WAIT: Duration = Duration::from_secs(15 * 60);
@@ -538,11 +538,19 @@ impl AgentService {
                 },
                 _ => MessageAction::Session,
             };
-            let text = match hold_reason {
+            let text = match &hold_reason {
                 Some(reason) => tr!("{what}, mais {reason}.", "{what}, but {reason}."),
                 None => tr!("{what} et attend votre relecture.", "{what} and waits for your review."),
             };
-            self.warn_master_with(&text, Some(agent_id), vec![open, MessageAction::Archive])?;
+            let opened = if has_opened_mr {
+                done.merge_requests.iter().map(|opened| opened.url.clone()).collect()
+            } else {
+                Vec::new()
+            };
+            let mut alert = Alert::new(MessageKind::Delivered, vec![open, MessageAction::Archive]);
+            alert.merge_requests = opened;
+            alert.detail = hold_reason;
+            self.alert_master(&text, Some(&done), alert)?;
             return Ok("Work delivered. This session is about to close; its id is kept for a resume.".to_owned());
         };
 
@@ -570,14 +578,13 @@ impl AgentService {
                     ..on_next_step
                 },
             )?;
-            self.warn_master(
-                &tr!(
-                    "{} : {reason}. Que voulez-vous faire ?",
-                    "{}: {reason}. What do you want to do?",
-                    agent.ticket_ref
-                ),
-                Some(agent_id),
-            )?;
+            let text = tr!(
+                "{} : {reason}. Que voulez-vous faire ?",
+                "{}: {reason}. What do you want to do?",
+                agent.ticket_ref
+            );
+            let alert = Alert::new(MessageKind::Hold, vec![MessageAction::Session]).with_detail(&reason);
+            self.alert_master(&text, Some(&agent), alert)?;
             return Ok(
                 "Step closed. The master is told and will decide what comes next: this session is about to close, end without any other action.".to_owned()
             );
@@ -743,13 +750,15 @@ impl AgentService {
             },
         )?;
         if agent.status != AgentStatus::Waiting {
-            self.warn_master(
-                &tr!(
-                    "L'agent qui travaille sur {} a besoin de votre aide.",
-                    "The agent working on {} needs your help.",
-                    agent.ticket_ref
-                ),
-                Some(agent_id),
+            let text = tr!(
+                "L'agent qui travaille sur {} a besoin de votre aide.",
+                "The agent working on {} needs your help.",
+                agent.ticket_ref
+            );
+            self.alert_master(
+                &text,
+                Some(&agent),
+                Alert::new(MessageKind::Question, vec![MessageAction::Session]),
             )?;
         }
         Ok([
@@ -774,13 +783,15 @@ impl AgentService {
                 ..AgentPatch::default()
             },
         )?;
-        self.warn_master(
-            &tr!(
-                "L'agent qui travaille sur {} est bloqué et a besoin de votre aide.",
-                "The agent working on {} is blocked and needs your help.",
-                agent.ticket_ref
-            ),
-            Some(agent_id),
+        let text = tr!(
+            "L'agent qui travaille sur {} est bloqué et a besoin de votre aide.",
+            "The agent working on {} is blocked and needs your help.",
+            agent.ticket_ref
+        );
+        self.alert_master(
+            &text,
+            Some(&agent),
+            Alert::new(MessageKind::Blocked, vec![MessageAction::Session]),
         )?;
         Ok("The master is told. Write in this terminal what blocks you, what you tried and what you need, then end your turn and wait for his answer here.".to_owned())
     }

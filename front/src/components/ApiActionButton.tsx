@@ -5,7 +5,7 @@ import { useState, type ReactElement } from 'react';
 import { useMessages } from '@/hooks/use-messages';
 import { Button } from '@/components/ui/button';
 
-export type ButtonVariant = 'ghost' | 'outline';
+export type ButtonVariant = 'default' | 'ghost' | 'outline';
 
 interface ApiActionButtonProps {
   label: string;

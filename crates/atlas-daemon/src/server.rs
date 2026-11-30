@@ -29,8 +29,8 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::contract::{
     BrickEnabledInput, BrickSummary, CatalogueDecisionInput, CreateAgentInput, DAEMON_NAME, DAEMON_VERSION,
-    DaemonHealth, Issue, LanguageInput, MessageRole, PlanDecisionInput, PostMessageInput, ProjectSummary, ServerEvent,
-    Snapshot, TerminalClientEvent, TerminalServerEvent, ToolView, parse_repo_note,
+    DaemonHealth, Issue, LanguageInput, MessageKind, MessageRole, PlanDecisionInput, PostMessageInput, ProjectSummary,
+    ServerEvent, Snapshot, TerminalClientEvent, TerminalServerEvent, ToolView, parse_repo_note,
 };
 use crate::error::{Error, Result};
 use crate::mcp::McpServer;
@@ -426,19 +426,24 @@ async fn reset_orchestrator(State(state): State<AppState>) -> Response {
 }
 
 /// Stores a chat message and tells the clients.
-fn say(state: &ServerDeps, role: MessageRole, text: &str) -> Result<()> {
-    let message = state.store.add_message(role, text, None, MessageExtras::default())?;
+fn say(state: &ServerDeps, role: MessageRole, kind: MessageKind, text: &str) -> Result<()> {
+    let extras = MessageExtras {
+        kind: Some(kind),
+        ..MessageExtras::default()
+    };
+    let message = state.store.add_message(role, text, None, extras)?;
     state.service.emit(Event::Message(Box::new(message)));
     Ok(())
 }
 
 fn post_message_to_factory(state: &ServerDeps, input: PostMessageInput) -> Result<()> {
-    say(state, MessageRole::User, &input.text)?;
+    say(state, MessageRole::User, MessageKind::Text, &input.text)?;
     if input.broadcast && state.service.active_agent_count()? > 0 {
         let count = state.service.broadcast(&input.text)?;
         return say(
             state,
             MessageRole::Assistant,
+            MessageKind::Broadcast,
             &tr!(
                 "Message diffusé à {count} agent{}.",
                 "Message broadcast to {count} agent{}.",
@@ -451,6 +456,7 @@ fn post_message_to_factory(state: &ServerDeps, input: PostMessageInput) -> Resul
         say(
             state,
             MessageRole::Assistant,
+            MessageKind::Broadcast,
             &tr!(
                 "Aucun agent actif à qui diffuser : le message part à l'orchestrateur.",
                 "No active agent to broadcast to: the message goes to the orchestrator."

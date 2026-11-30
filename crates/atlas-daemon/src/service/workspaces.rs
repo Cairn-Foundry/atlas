@@ -7,13 +7,13 @@ use foundry_git::{Workspace, WorkspaceError, WorkspaceRequest};
 use uuid::Uuid;
 
 use crate::claude::trust_repository;
-use crate::contract::{AgentStatus, MessageKind, RepoView, StepState};
+use crate::contract::{AgentStatus, MessageAction, MessageKind, RepoView, StepState};
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
 use crate::store::{AgentPatch, AgentRecord, ExtraWorkspace, StepPatch};
 use crate::text::slugify;
 
-use super::{AgentService, blocking};
+use super::{AgentService, Alert, blocking};
 
 const WORKTREE_SUFFIX_CHARS: usize = 6;
 
@@ -380,12 +380,13 @@ impl AgentService {
         let agent = self.store().require_agent(agent_id)?;
         self.require_not_delivered(&agent)?;
         let Some(repo) = self.projects().find_by_reference(repo_name)? else {
-            self.warn_master(
-                &tr!("L'agent qui travaille sur {} a besoin d'un autre dépôt, {repo_name}, qui n'est pas un projet déclaré. Donnez son chemin à l'orchestrateur pour l'ajouter.", "The agent working on {} needs another repository, {repo_name}, which is not a declared project. Give its path to the orchestrator to add it.",
-                    agent.ticket_ref
-                ),
-                Some(agent_id),
-            )?;
+            let text = tr!(
+                "L'agent qui travaille sur {} a besoin d'un autre dépôt, {repo_name}, qui n'est pas un projet déclaré. Donnez son chemin à l'orchestrateur pour l'ajouter.",
+                "The agent working on {} needs another repository, {repo_name}, which is not a declared project. Give its path to the orchestrator to add it.",
+                agent.ticket_ref
+            );
+            let alert = Alert::new(MessageKind::RepoUndeclared, vec![MessageAction::Session]).with_detail(repo_name);
+            self.alert_master(&text, Some(&agent), alert)?;
             let names: Vec<String> = self
                 .projects()
                 .list()?

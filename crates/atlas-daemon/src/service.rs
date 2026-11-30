@@ -73,6 +73,30 @@ pub enum Anomaly {
     },
 }
 
+/// What an alert to the master is made of, besides its sentence.
+struct Alert {
+    kind: MessageKind,
+    actions: Vec<MessageAction>,
+    merge_requests: Vec<String>,
+    detail: Option<String>,
+}
+
+impl Alert {
+    fn new(kind: MessageKind, actions: Vec<MessageAction>) -> Self {
+        Self {
+            kind,
+            actions,
+            merge_requests: Vec::new(),
+            detail: None,
+        }
+    }
+
+    fn with_detail(mut self, detail: &str) -> Self {
+        self.detail = Some(detail.to_owned());
+        self
+    }
+}
+
 /// A step whose brick is validated by the orchestrator, waiting for its decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalRequest {
@@ -286,7 +310,7 @@ impl AgentService {
                     "Les briques modifiées ne sont pas prises en compte, le catalogue précédent reste en service. {reason}",
                     "The changed bricks are not taken into account, the previous catalogue stays in service. {reason}"
                 );
-                if let Err(error) = self.warn_master(&text, None) {
+                if let Err(error) = self.report_to_master(&text, MessageKind::CatalogueRejected) {
                     tracing::error!(
                         "{}",
                         tr!(
@@ -471,18 +495,16 @@ impl AgentService {
             || tr!("pour tous les projets", "for all the projects"),
             |repo| tr!("pour le projet {}", "for the project {}", repo.name),
         );
-        self.warn_master_with(
-            &tr!(
-                "L'agent qui travaille sur {} propose de retenir {scope} : {clean_note}",
-                "The agent working on {} proposes to keep {scope}: {clean_note}",
-                agent.ticket_ref
-            ),
-            Some(agent_id),
-            vec![MessageAction::SaveNote {
-                repo: repo.map(|repo| repo.name),
-                note: clean_note,
-            }],
-        )?;
+        let text = tr!(
+            "L'agent qui travaille sur {} propose de retenir {scope} : {clean_note}",
+            "The agent working on {} proposes to keep {scope}: {clean_note}",
+            agent.ticket_ref
+        );
+        let save = MessageAction::SaveNote {
+            repo: repo.map(|repo| repo.name),
+            note: clean_note,
+        };
+        self.alert_master(&text, Some(&agent), Alert::new(MessageKind::Note, vec![save]))?;
         Ok(
             "Proposal passed on to the master, who will decide whether to keep it. Go on with your work without waiting."
                 .to_owned(),
@@ -493,7 +515,8 @@ impl AgentService {
     fn post_card(&self, kind: MessageKind, agent: &AgentRecord, reason: &str) -> Result<()> {
         let card = MessageCard {
             merge_requests: Vec::new(),
-            ticket_ref: agent.ticket_ref.clone(),
+            detail: None,
+            ticket_ref: Some(agent.ticket_ref.clone()),
             steps: agent
                 .steps
                 .iter()
@@ -517,14 +540,31 @@ impl AgentService {
         let extras = MessageExtras {
             kind: Some(MessageKind::MergeRequest),
             card: Some(MessageCard {
-                ticket_ref: agent.ticket_ref.clone(),
+                ticket_ref: Some(agent.ticket_ref.clone()),
                 steps: Vec::new(),
                 merge_requests: urls,
+                detail: None,
             }),
             actions: vec![MessageAction::Session],
         };
         self.post_message(text, Some(&agent.id), extras)?;
         Ok(())
+    }
+
+    /// A card that calls for the master: shown in the thread and notified by the system.
+    fn alert_master(&self, text: &str, agent: Option<&AgentRecord>, alert: Alert) -> Result<ChatMessage> {
+        let card = MessageCard {
+            ticket_ref: agent.map(|agent| agent.ticket_ref.clone()),
+            steps: Vec::new(),
+            merge_requests: alert.merge_requests,
+            detail: alert.detail,
+        };
+        let extras = MessageExtras {
+            kind: Some(alert.kind),
+            card: Some(card),
+            actions: alert.actions,
+        };
+        self.notify_master_of(text, agent.map(|agent| agent.id.as_str()), extras)
     }
 
     /// The orchestrator warns the master, it never relays the agent's words.
@@ -534,7 +574,11 @@ impl AgentService {
         } else {
             Vec::new()
         };
-        self.warn_master_with(text, agent_id, actions)
+        let extras = MessageExtras {
+            actions,
+            ..MessageExtras::default()
+        };
+        self.notify_master_of(text, agent_id, extras)
     }
 
     /// Shows the master a change to the catalogue the orchestrator proposes, once it holds: nothing
@@ -548,13 +592,15 @@ impl AgentService {
         let catalogue = self.catalogue();
         check_change(&deps.home, &catalogue, &deps.config.default_steps, &change, false)?;
         let what = describe_change(&deps.home, &catalogue, &change);
-        self.warn_master_with(
-            &tr!(
-                "L'orchestrateur propose de {what}. {reason}",
-                "The orchestrator proposes to {what}. {reason}"
-            ),
+        let text = tr!(
+            "L'orchestrateur propose de {what}. {reason}",
+            "The orchestrator proposes to {what}. {reason}"
+        );
+        let apply = MessageAction::ApplyCatalogueChange { change, decision: None };
+        self.alert_master(
+            &text,
             None,
-            vec![MessageAction::ApplyCatalogueChange { change, decision: None }],
+            Alert::new(MessageKind::Catalogue, vec![apply]).with_detail(reason),
         )?;
         Ok("Proposal shown to the master: nothing changes until he has validated it in the chat. Do not wait for his answer.".to_owned())
     }
@@ -619,15 +665,17 @@ impl AgentService {
         Ok(())
     }
 
-    fn warn_master_with(&self, text: &str, agent_id: Option<&str>, actions: Vec<MessageAction>) -> Result<ChatMessage> {
-        let message = self.post_message(
-            text,
-            agent_id,
-            MessageExtras {
-                actions,
-                ..MessageExtras::default()
-            },
-        )?;
+    /// A failure of Atlas itself, about no agent.
+    pub fn report_to_master(&self, text: &str, kind: MessageKind) -> Result<ChatMessage> {
+        let extras = MessageExtras {
+            kind: Some(kind),
+            ..MessageExtras::default()
+        };
+        self.notify_master_of(text, None, extras)
+    }
+
+    fn notify_master_of(&self, text: &str, agent_id: Option<&str>, extras: MessageExtras) -> Result<ChatMessage> {
+        let message = self.post_message(text, agent_id, extras)?;
         self.0.deps.notifier.notify("Atlas", text);
         Ok(message)
     }

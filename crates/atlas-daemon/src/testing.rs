@@ -19,6 +19,7 @@ use crate::contract::{
     ChatMessage, CreateAgentInput, MergeRequestState, PipelineState, PlanDecision, PlanDecisionInput, PlannedStep,
     StepState,
 };
+use crate::contract::{MessageCard, MessageKind};
 use crate::forge::{ForgeClient, ForgeFuture, ForgeReading, ForgeThread, MergeRequestRef, parse_merge_request_url};
 use crate::notifier::Notifier;
 use crate::service::{AgentService, CompleteStepInput, FieldValue, ServiceDeps, Wakeup};
@@ -372,6 +373,14 @@ impl Env {
 
     pub(crate) fn messages(&self) -> Vec<ChatMessage> {
         self.store.list_messages(None).expect("messages")
+    }
+
+    /// The card of the latest message of this kind.
+    pub(crate) fn card_of(&self, kind: MessageKind) -> MessageCard {
+        let found = self.messages().into_iter().rev().find(|message| message.kind == kind);
+        found
+            .and_then(|message| message.card)
+            .unwrap_or_else(|| panic!("no {} card", kind.as_str()))
     }
 
     pub(crate) fn last_message(&self) -> ChatMessage {

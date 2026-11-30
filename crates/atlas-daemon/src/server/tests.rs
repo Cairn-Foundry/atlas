@@ -656,6 +656,7 @@ mod rest_api {
         );
         settle().await;
         assert_eq!(factory.env.last_message().text, "Message diffusé à 1 agent.");
+        assert_eq!(factory.env.last_message().kind, MessageKind::Broadcast);
         assert_eq!(factory.prompts().len(), 1);
         assert_eq!(
             factory.post("/api/messages", Some(json!({ "text": " " }))).await.status,

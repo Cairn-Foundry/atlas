@@ -10,14 +10,14 @@ use chrono::{DateTime, Utc};
 
 use crate::brick::Brick;
 use crate::clock::{iso, parse_iso};
-use crate::contract::{AgentStatus, PipelineState, StepOutput};
+use crate::contract::{AgentStatus, MessageAction, MessageKind, PipelineState, StepOutput};
 use crate::error::{Result, refuse};
 use crate::forge::parse_merge_request_url;
 use crate::language::tr;
 use crate::store::{AgentPatch, AgentRecord, MergeRequestRecord, StepRecord};
 use crate::workflow::is_over_threshold;
 
-use super::{AgentService, Event};
+use super::{AgentService, Alert, Event};
 
 /// Field a watch step writes: the feedback the next steps fix and answer.
 pub(super) const FEEDBACK_FIELD: &str = "feedback";
@@ -246,14 +246,13 @@ impl AgentService {
                 ..AgentPatch::default()
             },
         )?;
-        self.warn_master(
-            &tr!(
-                "{} : {reason}. Que voulez-vous faire ?",
-                "{}: {reason}. What do you want to do?",
-                agent.ticket_ref
-            ),
-            Some(&agent.id),
-        )?;
+        let text = tr!(
+            "{} : {reason}. Que voulez-vous faire ?",
+            "{}: {reason}. What do you want to do?",
+            agent.ticket_ref
+        );
+        let alert = Alert::new(MessageKind::Hold, vec![MessageAction::Session]).with_detail(&reason);
+        self.alert_master(&text, Some(agent), alert)?;
         Ok(())
     }
 

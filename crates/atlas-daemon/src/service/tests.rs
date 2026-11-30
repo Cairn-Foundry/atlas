@@ -120,7 +120,7 @@ mod launching_an_agent {
         );
         assert_eq!(message.agent_id.as_deref(), Some(agent.id.as_str()));
         let card = message.card.expect("card");
-        assert_eq!(card.ticket_ref, "PROJ-224");
+        assert_eq!(card.ticket_ref.as_deref(), Some("PROJ-224"));
         assert_eq!(
             card.steps[0],
             CardStep {
@@ -820,6 +820,10 @@ mod moving_through_the_workflow {
             message.text,
             "La session de PROJ-224 n'a pas pu s'ouvrir : lancement de claude impossible"
         );
+        assert_eq!(
+            env.card_of(MessageKind::SessionFailed).detail.as_deref(),
+            Some("lancement de claude impossible")
+        );
         assert_eq!(message.actions, [MessageAction::Resume]);
         env.service.resume(&agent.id, None).expect("resume");
         assert_eq!(env.agent(&agent.id).status, AgentStatus::Working);
@@ -1266,6 +1270,7 @@ mod review_passes {
             env.last_message().text,
             format!("PROJ-224 : {reason}. Que voulez-vous faire ?")
         );
+        assert_eq!(env.card_of(MessageKind::Hold).detail, Some(reason.to_string()));
 
         env.service.resume(&agent.id, None).expect("resume");
         assert_eq!(env.agent(&agent.id).status, AgentStatus::Working);
@@ -1851,6 +1856,7 @@ mod changing_a_workflow_in_flight {
             env.last_message().text,
             "PROJ-224 est terminé et attend votre relecture."
         );
+        assert!(env.card_of(MessageKind::Delivered).merge_requests.is_empty());
         let steps = planned(&["correction", "tests", "review", "ship"]);
         env.service
             .set_workflow(&agent.id, &steps, "Le maître demande de corriger les retours.")
@@ -1961,6 +1967,7 @@ mod validating_a_plan {
         assert_eq!(plan.fields[0].text, "## Approche");
         let message = env.last_message();
         assert_eq!(message.text, "Le plan de PROJ-224 attend votre validation.");
+        assert_eq!(env.card_of(MessageKind::Plan).ticket_ref.as_deref(), Some("PROJ-224"));
         assert_eq!(message.actions, [MessageAction::Session]);
 
         let again = refusal(env.service.complete_step(&agent.id, env.fields_for("plan", &[])).await);
@@ -2296,6 +2303,10 @@ mod waiting_for_the_master {
         );
         assert_eq!(waiting.waiting_since.as_deref(), Some("2026-01-01T10:00:00.000Z"));
         assert_eq!(
+            env.card_of(MessageKind::Question).ticket_ref.as_deref(),
+            Some("PROJ-224")
+        );
+        assert_eq!(
             env.last_message().text,
             "L'agent qui travaille sur PROJ-224 a besoin de votre aide."
         );
@@ -2372,6 +2383,10 @@ mod waiting_for_the_master {
         assert_eq!(
             env.last_message().text,
             "L'agent qui travaille sur PROJ-224 est bloqué et a besoin de votre aide."
+        );
+        assert_eq!(
+            env.card_of(MessageKind::Blocked).ticket_ref.as_deref(),
+            Some("PROJ-224")
         );
         assert_eq!(env.notifier.sent().len(), 1);
     }
@@ -3212,6 +3227,10 @@ mod work_that_spans_two_repositories {
                 .text
                 .contains("a besoin d'un autre dépôt, billing, qui n'est pas un projet déclaré")
         );
+        assert_eq!(
+            env.card_of(MessageKind::RepoUndeclared).detail.as_deref(),
+            Some("billing")
+        );
     }
 
     #[tokio::test]
@@ -3497,6 +3516,8 @@ mod installing_the_dependencies_of_a_new_worktree {
                 .text
                 .starts_with("L'installation des dépendances de PROJ-224 a échoué (exit 3) : voir ")
         );
+        let detail = env.card_of(MessageKind::InstallFailed).detail.expect("detail");
+        assert!(detail.starts_with("exit 3, voir "));
     }
 
     #[tokio::test]
@@ -3542,6 +3563,7 @@ mod the_memory_of_a_project {
             message.text,
             "L'agent qui travaille sur PROJ-224 propose de retenir pour le projet shop : L'API tourne sur api.test"
         );
+        assert_eq!(env.card_of(MessageKind::Note).ticket_ref.as_deref(), Some("PROJ-224"));
         let save = MessageAction::SaveNote {
             repo: Some("shop".to_owned()),
             note: "L'API tourne sur api.test".to_owned(),
@@ -3600,6 +3622,10 @@ mod the_memory_of_a_project {
         assert_eq!(
             message.text,
             "L'orchestrateur propose de désactiver la brique rapport. Le maître ne fait plus de rapports."
+        );
+        assert_eq!(
+            env.card_of(MessageKind::Catalogue).detail.as_deref(),
+            Some("Le maître ne fait plus de rapports.")
         );
         assert_eq!(
             message.actions,
@@ -4060,6 +4086,7 @@ mod following_merge_requests {
             env.last_message().text,
             "La MR de PROJ-224 est ouverte et attend votre relecture."
         );
+        assert_eq!(env.card_of(MessageKind::Delivered).detail, None);
     }
 
     #[tokio::test]
@@ -4127,6 +4154,9 @@ mod following_merge_requests {
             env.last_message().text,
             "La MR de PROJ-224 est ouverte, mais 5 passes sur les retours des MRs sans converger : il en reste 1."
         );
+        let card = env.card_of(MessageKind::Delivered);
+        assert!(card.detail.is_some_and(|reason| reason.starts_with("5 passes")));
+        assert_eq!(card.merge_requests.len(), 1);
     }
 
     #[tokio::test]

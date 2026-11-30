@@ -16,7 +16,7 @@ use crate::brick::{Brick, Effort};
 use crate::catalogue::{SKILLS_DIR, SUBAGENTS_DIR};
 use crate::claude::{claude_env, write_agent_settings, write_atlas_mcp_config, write_session_plugin};
 use crate::clock::iso;
-use crate::contract::{AgentStatus, MessageAction, TERMINAL_SCROLLBACK_LINES};
+use crate::contract::{AgentStatus, MessageAction, MessageKind, TERMINAL_SCROLLBACK_LINES};
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
 use crate::prompts::{NEW_STEP_PROMPT, PENDING_MESSAGE_PROMPT, RESUME_PROMPT, command_prompt, launch_prompt};
@@ -26,7 +26,7 @@ use crate::terminal::{INITIAL_SIZE, MAX_SIZE, SpawnRequest, Utf8Chunks};
 use crate::text::strip_terminal_escapes;
 use crate::workflow::withheld_tools;
 
-use super::{AgentService, Anomaly, LiveSession, LiveState, TerminalEvent, Wakeup};
+use super::{AgentService, Alert, Anomaly, LiveSession, LiveState, TerminalEvent, Wakeup};
 
 /// Why an agent that was at work is stopped once the daemon is back.
 fn restart_reason() -> String {
@@ -527,15 +527,13 @@ impl AgentService {
         let Err(error) = self.open_step_session_or_block(agent_id, false, None) else {
             return Ok(());
         };
-        self.warn_master_with(
-            &tr!(
-                "La session de {} n'a pas pu s'ouvrir : {error}",
-                "The session of {} could not open: {error}",
-                agent.ticket_ref
-            ),
-            Some(agent_id),
-            vec![MessageAction::Resume],
-        )?;
+        let text = tr!(
+            "La session de {} n'a pas pu s'ouvrir : {error}",
+            "The session of {} could not open: {error}",
+            agent.ticket_ref
+        );
+        let alert = Alert::new(MessageKind::SessionFailed, vec![MessageAction::Resume]).with_detail(&error.to_string());
+        self.alert_master(&text, Some(&agent), alert)?;
         Ok(())
     }
 

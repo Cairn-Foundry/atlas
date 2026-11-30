@@ -3,13 +3,14 @@
 
 import { useEffect, useState, type ReactElement } from 'react';
 import type { AgentView, ChatMessage, ProjectSummary } from '@/lib/contract';
+import { cn } from 'cn';
 import { writeClipboardText } from '@/lib/clipboard';
 import { formatMessageTime } from '@/lib/time';
 import { useMessages } from '@/hooks/use-messages';
+import { CatalogueChangeCard } from './CatalogueChangeCard';
 import { ChatMergeRequestCard } from './ChatMergeRequestCard';
 import { ChatMessageCard } from './ChatMessageCard';
 import { MarkdownMessage } from './MarkdownMessage';
-import { MessageActions } from './MessageActions';
 import { MessageText } from './MessageText';
 
 interface ChatMessageItemProps {
@@ -59,6 +60,28 @@ function CopyButton({ text }: { text: string }): ReactElement {
   );
 }
 
+/** True for what the orchestrator only says: no card, nothing to do. */
+function isPlainText(message: ChatMessage): boolean {
+  return message.kind === 'text' && message.actions.length === 0;
+}
+
+type MessageBodyProps = Omit<ChatMessageItemProps, 'now'>;
+
+function MessageBody({ message, agents, projects, onOpenAgent }: MessageBodyProps): ReactElement {
+  const { actions, agentId, card, kind } = message;
+  if (isPlainText(message)) return <MarkdownMessage text={message.text} agents={agents} projects={projects} onOpenAgent={onOpenAgent} />;
+  // By its action rather than its kind, so a change proposed before the kind existed gets the same card.
+  const proposal = actions.find((action) => action.type === 'apply-catalogue-change');
+  if (proposal !== undefined) {
+    return <CatalogueChangeCard messageId={message.id} change={proposal.change} decision={proposal.decision} reason={card?.detail ?? message.text} />;
+  }
+  if (kind === 'merge-request' && card !== null) {
+    const openSession = agentId === null ? undefined : () => onOpenAgent(agentId);
+    return <ChatMergeRequestCard card={card} agent={agents.find((agent) => agent.id === agentId)} onOpenSession={openSession} />;
+  }
+  return <ChatMessageCard message={message} agents={agents} projects={projects} onOpenAgent={onOpenAgent} />;
+}
+
 export function ChatMessageItem({ message, now, agents, projects, onOpenAgent }: ChatMessageItemProps): ReactElement {
   if (message.role === 'user') {
     return (
@@ -73,24 +96,9 @@ export function ChatMessageItem({ message, now, agents, projects, onOpenAgent }:
       </div>
     );
   }
-  const { actions, agentId, card, kind } = message;
-  const buttons = <MessageActions actions={actions} messageId={message.id} agentId={agentId} onOpenAgent={onOpenAgent} />;
   return (
-    <div className="group flex min-w-0 max-w-full select-none flex-col gap-1 self-start text-sm leading-[22px] animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none">
-      {card !== null && kind === 'merge-request' ? (
-        <ChatMergeRequestCard card={card} agent={agents.find((agent) => agent.id === agentId)}>
-          {buttons}
-        </ChatMergeRequestCard>
-      ) : card !== null && kind !== 'text' && kind !== 'merge-request' ? (
-        <ChatMessageCard kind={kind} card={card} text={message.text} agents={agents} projects={projects} onOpenAgent={onOpenAgent}>
-          {buttons}
-        </ChatMessageCard>
-      ) : (
-        <div className="flex min-w-0 flex-col gap-2.5">
-          <MarkdownMessage text={message.text} agents={agents} projects={projects} onOpenAgent={onOpenAgent} />
-          {buttons}
-        </div>
-      )}
+    <div className={cn('group flex min-w-0 max-w-full select-none flex-col gap-1 text-sm leading-[22px] animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none', isPlainText(message) ? 'self-start' : 'self-stretch')}>
+      <MessageBody message={message} agents={agents} projects={projects} onOpenAgent={onOpenAgent} />
       <span className="flex items-center gap-1.5">
         <MessageTime iso={message.createdAt} now={now} />
         <CopyButton text={message.text} />

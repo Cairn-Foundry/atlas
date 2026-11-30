@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { ChatMessage } from '@/lib/contract';
+import type { ChatMessage, MessageCard } from '@/lib/contract';
 import { makeAgent, makeMergeRequest } from '@/test/fixtures';
 import { ChatMessageItem } from './ChatMessageItem';
 
@@ -35,7 +35,7 @@ describe('ChatMessageItem', () => {
     ['assistant', 'decision'],
   ] as const)('shows project chips next to agent ones in a %s %s message', (role, kind) => {
     const onOpenAgent = vi.fn();
-    const card = kind === 'decision' ? { ticketRef: 'TOY-1', steps: [], mergeRequests: [] } : null;
+    const card = kind === 'decision' ? { ticketRef: 'TOY-1', steps: [], mergeRequests: [], detail: null } : null;
     render(
       <ChatMessageItem
         message={{ id: 'm7', role, kind, text: 'Relance @TOY-1 sur @shop.', card, actions: [], agentId: null, createdAt: '2026-11-22T20:00:00.000Z' }}
@@ -107,6 +107,7 @@ describe('ChatMessageItem', () => {
       card: {
         ticketRef: 'TOY-1',
         mergeRequests: [],
+        detail: null,
         steps: [
           { name: 'Qualification', state: 'done' },
           { name: 'Plan', state: 'skipped' },
@@ -120,23 +121,22 @@ describe('ChatMessageItem', () => {
     const renderCard = (message: ChatMessage, onOpenAgent = vi.fn()) =>
       render(<ChatMessageItem message={message} now={Date.parse('2026-11-22T20:05:00.000Z')} agents={[agent]} onOpenAgent={onOpenAgent} />);
 
-    it('shows the label, the ticket, the reason and one chip per step', () => {
+    it('shows the state, the ticket, the reason and one segment per step', () => {
       renderCard(decision);
       expect(screen.getByText('Décision')).toBeTruthy();
       expect(screen.getByText('TOY-1')).toBeTruthy();
       expect(screen.getByText('Qualification validée, le plan est inutile.')).toBeTruthy();
-      expect(screen.getAllByRole('listitem').map((chip) => chip.textContent)).toEqual([
+      expect(screen.getAllByRole('listitem').map((segment) => segment.textContent)).toEqual([
         'Qualification (terminée)',
         'Plan (retirée)',
         'Développement (en cours)',
       ]);
     });
 
-    it('strikes a skipped step through', () => {
+    it('names the current step under the bar, with its place in the workflow', () => {
       renderCard(decision);
-      const [done, skipped] = screen.getAllByRole('listitem');
-      expect(skipped?.className).toContain('line-through');
-      expect(done?.className).not.toContain('line-through');
+      expect(screen.getByText('Développement')).toBeTruthy();
+      expect(screen.getByText('étape 3 sur 3')).toBeTruthy();
     });
 
     it('labels each kind of card', () => {
@@ -147,18 +147,120 @@ describe('ChatMessageItem', () => {
       expect(screen.getByText('Parcours modifié')).toBeTruthy();
     });
 
-    it('keeps the copy button and the session shortcut', () => {
+    it('keeps the copy button, and opens the session from the header without a button of its own', () => {
       const onOpenAgent = vi.fn();
-      renderCard(decision, onOpenAgent);
+      const { container } = renderCard(decision, onOpenAgent);
       expect(screen.getByRole('button', { name: 'Copier' })).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Ouvrir la session' }));
+      expect(container.querySelectorAll('.bg-card button')).toHaveLength(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Décision, TOY-1, Ouvrir la session' }));
       expect(onOpenAgent).toHaveBeenCalledWith('a1');
     });
 
-    it('renders a text message as plain text even when it carries a card', () => {
-      renderCard({ ...decision, kind: 'text' });
+    it('renders a text message without action as plain text, even when it carries a card', () => {
+      renderCard({ ...decision, kind: 'text', actions: [] });
       expect(screen.queryByText('Décision')).toBeNull();
       expect(screen.queryAllByRole('listitem')).toEqual([]);
+    });
+  });
+
+  describe('alert cards', () => {
+    it.each(['catalogue', 'merge-request'] as const)('still shows the sentence of a %s message stored without what its card needs', (kind) => {
+      render(
+        <ChatMessageItem
+          message={{ id: 'c0', role: 'assistant', kind, text: 'Phrase du démon.', card: null, actions: [{ type: 'session' }], agentId: 'a1', createdAt: '2026-11-22T20:00:00.000Z' }}
+          now={0}
+          agents={[agent]}
+          onOpenAgent={vi.fn()}
+        />,
+      );
+      expect(screen.getByText('Phrase du démon.')).toBeTruthy();
+    });
+
+    const renderAlert = (kind: ChatMessage['kind'], extra: Partial<ChatMessage> = {}, card: Partial<MessageCard> = {}, onOpenAgent = vi.fn()) =>
+      render(
+        <ChatMessageItem
+          message={{
+            id: 'c1',
+            role: 'assistant',
+            kind,
+            text: 'Phrase du démon.',
+            card: { ticketRef: 'TOY-1', steps: [], mergeRequests: [], detail: null, ...card },
+            actions: [{ type: 'session' }],
+            agentId: 'a1',
+            createdAt: '2026-11-22T20:00:00.000Z',
+            ...extra,
+          }}
+          now={0}
+          agents={[agent]}
+          onOpenAgent={onOpenAgent}
+        />,
+      );
+
+    it.each([
+      ['question', 'Question', "L'agent a besoin de votre aide", 'Répondre'],
+      ['blocked', 'Bloqué', "L'agent est bloqué", 'Voir le blocage'],
+      ['plan', 'Plan', 'Le plan attend votre validation', 'Relire le plan'],
+    ] as const)('calls the master into the session from a %s card', (kind, state, title, action) => {
+      const onOpenAgent = vi.fn();
+      renderAlert(kind, {}, {}, onOpenAgent);
+      expect(screen.getByText(state)).toBeTruthy();
+      expect(screen.getByText(title)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: action }));
+      expect(onOpenAgent).toHaveBeenCalledWith('a1');
+    });
+
+    it.each([
+      ['hold', 'les MRs sont en échec', 'Que voulez-vous faire ?'],
+      ['repo-undeclared', 'billing', "billing n'est pas un projet déclaré"],
+    ] as const)('leaves a %s card to its header, without a foot', (kind, detail, title) => {
+      const { container } = renderAlert(kind, {}, { detail });
+      expect(screen.getByText(title)).toBeTruthy();
+      expect(container.querySelector('.bg-card-foot')).toBeNull();
+    });
+
+    it('offers to reopen a session that could not open, with no session to show', () => {
+      renderAlert('session-failed', { actions: [{ type: 'resume' }] }, { detail: 'worktree introuvable' });
+      expect(screen.getByText('worktree introuvable')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Rouvrir la session' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Ouvrir la session/ })).toBeNull();
+    });
+
+    const opened = ['https://git.example/mr/1'];
+    it.each([
+      [opened, null, 'Livré', 'La MR attend votre relecture'],
+      [[...opened, 'https://git.example/mr/2'], null, 'Livré', 'Les MR attendent votre relecture'],
+      [[], null, 'Livré', 'Le travail attend votre relecture'],
+      [opened, 'la pipeline échoue', 'Livré avec réserve', 'La MR est ouverte'],
+      [[], 'un point reste ouvert', 'Livré avec réserve', 'Le travail est terminé'],
+    ])('says what a delivery of %j leaves to do, reservation %s', (mergeRequests, detail, state, title) => {
+      renderAlert('delivered', { actions: [{ type: 'archive' }] }, { mergeRequests, detail });
+      expect(screen.getByText(state)).toBeTruthy();
+      expect(screen.getByText(title)).toBeTruthy();
+      if (detail !== null) expect(screen.getByText(`Mais ${detail}.`)).toBeTruthy();
+    });
+
+    it('shows the command and the log of a failed install', () => {
+      renderAlert('install-failed', { actions: [] }, { detail: 'pnpm install, voir setup.log' });
+      expect(screen.getByText('Les dépendances ne sont pas installées')).toBeTruthy();
+      expect(screen.getByText('pnpm install, voir setup.log')).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Ouvrir la session/ })).toBeTruthy();
+    });
+
+    it.each([
+      ['orchestrator-error', 'Orchestrateur'],
+      ['catalogue-rejected', 'Catalogue'],
+      ['broadcast', 'Diffusion'],
+    ] as const)('gives a %s message a card with its sentence and nothing to click in it', (kind, state) => {
+      const { container } = renderAlert(kind, { card: null, actions: [], agentId: null });
+      expect(screen.getByText(state)).toBeTruthy();
+      expect(screen.getByText('Phrase du démon.')).toBeTruthy();
+      expect(container.querySelector('.bg-card button')).toBeNull();
+    });
+
+    it('shows the reason of a proposed change rather than the sentence around it', () => {
+      renderAlert('catalogue', { agentId: null, actions: [{ type: 'apply-catalogue-change', change: { type: 'disable', id: 'rapport' }, decision: null }] }, { ticketRef: null, detail: 'Plus de rapports.' });
+      expect(screen.getByText('Plus de rapports.')).toBeTruthy();
+      expect(screen.queryByText('Phrase du démon.')).toBeNull();
     });
   });
 
@@ -178,17 +280,15 @@ describe('ChatMessageItem', () => {
 
     it('offers no button without actions, even for a message about an agent', () => {
       renderActions([]);
-      expect(screen.queryByRole('button', { name: 'Ouvrir la session' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Ouvrir la session/ })).toBeNull();
       expect(screen.queryByRole('link')).toBeNull();
     });
 
-    it('renders the buttons in the order given, with their labels', () => {
-      renderActions([{ type: 'link', label: 'Voir la MR', url: 'https://git.example/mr/1' }, { type: 'archive' }, { type: 'resume' }, { type: 'session' }]);
-      const names = [...screen.getAllByRole('link'), ...screen.getAllByRole('button')]
-        .filter((element) => element.textContent !== 'Copier')
-        .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
-        .map((element) => element.textContent);
-      expect(names).toEqual(['Voir la MR', 'Archiver', 'Rouvrir la session', 'Ouvrir la session']);
+    it('puts the action that moves forward last in the foot, and the session in the header', () => {
+      const { container } = renderActions([{ type: 'link', label: 'Voir la MR', url: 'https://git.example/mr/1' }, { type: 'archive' }, { type: 'session' }]);
+      const foot = container.querySelector('.bg-card-foot');
+      expect([...(foot?.children ?? [])].map((element) => element.textContent)).toEqual(['Archiver', 'Voir la MR']);
+      expect(foot?.contains(screen.getByRole('button', { name: /Ouvrir la session/ }))).toBe(false);
     });
 
     it('opens a link in a new tab', () => {
@@ -202,7 +302,7 @@ describe('ChatMessageItem', () => {
     it('opens the session of the agent', () => {
       const onOpenAgent = vi.fn();
       renderActions([{ type: 'session' }], onOpenAgent);
-      fireEvent.click(screen.getByRole('button', { name: 'Ouvrir la session' }));
+      fireEvent.click(screen.getByRole('button', { name: /Ouvrir la session/ }));
       expect(onOpenAgent).toHaveBeenCalledWith('a1');
     });
 
@@ -219,12 +319,14 @@ describe('ChatMessageItem', () => {
       const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 });
       vi.stubGlobal('fetch', fetchMock);
       renderActions([{ type: 'save-note', repo: 'shop', note: 'API GitLab : gitlab.example.com' }]);
-      fireEvent.click(screen.getByRole('button', { name: 'Retenir pour le projet' }));
+      expect(screen.getByText('Retenir pour le projet shop ?')).toBeTruthy();
+      expect(screen.getByText('API GitLab : gitlab.example.com')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Retenir' }));
       expect(fetchMock).toHaveBeenCalledWith(
         'http://daemon.test/api/repos/shop/notes',
         expect.objectContaining({ method: 'POST', body: JSON.stringify({ note: 'API GitLab : gitlab.example.com' }) }),
       );
-      await waitFor(() => expect((screen.getByRole('button', { name: 'Retenir pour le projet' }) as HTMLButtonElement).disabled).toBe(true));
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Retenir' }) as HTMLButtonElement).disabled).toBe(true));
       vi.unstubAllGlobals();
     });
 
@@ -232,7 +334,8 @@ describe('ChatMessageItem', () => {
       const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 });
       vi.stubGlobal('fetch', fetchMock);
       renderActions([{ type: 'save-note', repo: null, note: 'Assigner le maître aux MR' }]);
-      fireEvent.click(screen.getByRole('button', { name: 'Retenir pour tous les projets' }));
+      expect(screen.getByText('Retenir pour tous les projets ?')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Retenir' }));
       expect(fetchMock).toHaveBeenCalledWith('http://daemon.test/api/notes', expect.objectContaining({ method: 'POST' }));
       vi.unstubAllGlobals();
     });
@@ -250,7 +353,7 @@ describe('ChatMessageItem', () => {
         `http://daemon.test/api/messages/${base.id}/catalogue-change`,
         expect.objectContaining({ method: 'POST', body: JSON.stringify({ decision: 'applied' }) }),
       );
-      expect(await screen.findByText('Appliqué')).toBeTruthy();
+      expect(await screen.findByText('Catalogue appliqué')).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Valider' })).toBeNull();
       vi.unstubAllGlobals();
     });
@@ -264,13 +367,13 @@ describe('ChatMessageItem', () => {
         `http://daemon.test/api/messages/${base.id}/catalogue-change`,
         expect.objectContaining({ body: JSON.stringify({ decision: 'refused' }) }),
       );
-      expect(await screen.findByText('Refusé')).toBeTruthy();
+      expect(await screen.findByText('Catalogue refusé')).toBeTruthy();
       vi.unstubAllGlobals();
     });
 
     it('shows a decision the daemon kept, with no button left', () => {
       renderActions([{ type: 'apply-catalogue-change', change: { type: 'enable', id: 'rapport' }, decision: 'refused' }]);
-      expect(screen.getByText('Refusé')).toBeTruthy();
+      expect(screen.getByText('Catalogue refusé')).toBeTruthy();
       expect(screen.queryByRole('button', { name: 'Valider' })).toBeNull();
       expect(screen.queryByRole('button', { name: 'Refuser' })).toBeNull();
     });
@@ -304,51 +407,39 @@ describe('ChatMessageItem', () => {
       vi.unstubAllGlobals();
     });
 
-    const everyAction: ChatMessage['actions'] = [
-      { type: 'session' },
-      { type: 'link', label: 'Voir la MR', url: 'https://git.example/mr/1' },
-      { type: 'resume' },
-      { type: 'archive' },
-      { type: 'save-note', repo: null, note: 'Note' },
-      { type: 'apply-catalogue-change', change: { type: 'disable', id: 'rapport' }, decision: null },
-    ];
-    const actionElements = (): HTMLElement[] => [
-      screen.getByRole('link', { name: 'Voir la MR' }),
-      ...['Ouvrir la session', 'Rouvrir la session', 'Archiver', 'Retenir pour tous les projets', 'Valider'].map((name) => screen.getByRole('button', { name })),
-    ];
-
-    it.each(['launch', 'decision', 'workflow', 'merge-request'] as const)('keeps every action inside the frame of a %s card, above the time line', (kind) => {
+    it.each(['launch', 'decision', 'workflow', 'text'] as const)('keeps the actions inside the frame of a %s card, above the time line', (kind) => {
       const { container } = render(
         <ChatMessageItem
-          message={{ ...base, kind, card: { ticketRef: 'TOY-1', steps: [], mergeRequests: [] }, actions: everyAction }}
+          message={{
+            ...base,
+            kind,
+            card: { ticketRef: 'TOY-1', steps: [], mergeRequests: [], detail: null },
+            actions: [{ type: 'link', label: 'Voir la MR', url: 'https://git.example/mr/1' }, { type: 'resume' }, { type: 'archive' }],
+          }}
           now={0}
           agents={[agent]}
           onOpenAgent={vi.fn()}
         />,
       );
       const frame = screen.getByText('TOY-1').closest('.bg-card');
-      for (const element of actionElements()) expect(frame?.contains(element)).toBe(true);
+      const actions = [screen.getByRole('link', { name: 'Voir la MR' }), screen.getByRole('button', { name: 'Rouvrir la session' }), screen.getByRole('button', { name: 'Archiver' })];
+      for (const element of actions) expect(frame?.contains(element)).toBe(true);
       expect(frame?.contains(screen.getByRole('button', { name: 'Copier' }))).toBe(false);
       expect(frame?.contains(container.querySelector('time'))).toBe(false);
+      expect(container.querySelector('time')?.parentElement?.nextElementSibling).toBeNull();
     });
 
-    it('puts the actions of a plain message between its text and the time line', () => {
-      const { container } = renderActions(everyAction);
-      const time = container.querySelector('time') as HTMLElement;
-      for (const element of actionElements()) {
-        expect(screen.getByText('Fini.').compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        expect(element.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      }
-      expect(time.parentElement?.nextElementSibling).toBeNull();
-    });
-
-    it('closes a merge request card on no empty strip when its message has no action', () => {
-      render(
-        <ChatMessageItem message={{ ...base, kind: 'merge-request', card: { ticketRef: 'TOY-1', steps: [], mergeRequests: [] } }} now={0} agents={[agent]} onOpenAgent={vi.fn()} />,
+    it('closes a card on no foot when opening the session is all there is to do', () => {
+      const { container } = render(
+        <ChatMessageItem
+          message={{ ...base, kind: 'merge-request', card: { ticketRef: 'TOY-1', steps: [], mergeRequests: [], detail: null }, actions: [{ type: 'session' }] }}
+          now={0}
+          agents={[agent]}
+          onOpenAgent={vi.fn()}
+        />,
       );
-      const strip = screen.getByRole('region', { name: 'Merge request TOY-1' }).lastElementChild;
-      expect(strip?.childNodes).toHaveLength(0);
-      expect(strip?.classList).toContain('empty:hidden');
+      expect(screen.getByRole('region', { name: 'Merge request TOY-1' })).toBeTruthy();
+      expect(container.querySelector('.bg-card-foot')).toBeNull();
     });
 
     it('applies to plain messages and cards alike', () => {
@@ -357,7 +448,7 @@ describe('ChatMessageItem', () => {
       cleanup();
       render(
         <ChatMessageItem
-          message={{ ...base, kind: 'launch', card: { ticketRef: 'TOY-1', steps: [], mergeRequests: [] }, actions: [{ type: 'resume' }] }}
+          message={{ ...base, kind: 'launch', card: { ticketRef: 'TOY-1', steps: [], mergeRequests: [], detail: null }, actions: [{ type: 'resume' }] }}
           now={0}
           agents={[agent]}
           onOpenAgent={vi.fn()}
@@ -379,7 +470,7 @@ describe('ChatMessageItem', () => {
     });
 
     it.each(['text', 'decision'] as const)('lets the text of a %s message be selected, not the space around it', (kind) => {
-      const card = kind === 'text' ? null : { ticketRef: 'TOY-1', steps: [], mergeRequests: [] };
+      const card = kind === 'text' ? null : { ticketRef: 'TOY-1', steps: [], mergeRequests: [], detail: null };
       const root = renderMessage({ ...base, kind, card }).firstElementChild;
       expect(root?.classList).toContain('select-none');
       expect(screen.getByText('Fini.').closest('.atlas-markdown')?.classList).toContain('select-text');
@@ -393,7 +484,7 @@ describe('ChatMessageItem', () => {
 
     it('keeps a whole merge request card out of the selection', () => {
       const url = 'https://gitlab.com/team/proj/-/merge_requests/12';
-      const card = { ticketRef: 'TOY-1', steps: [], mergeRequests: [url] };
+      const card = { ticketRef: 'TOY-1', steps: [], mergeRequests: [url], detail: null };
       const root = renderMessage({ ...base, kind: 'merge-request', card, actions: [{ type: 'session' }] }).firstElementChild;
       expect(root?.classList).toContain('select-none');
       expect(root?.querySelector('.select-text')).toBeNull();
@@ -407,7 +498,7 @@ describe('ChatMessageItem', () => {
       role: 'assistant',
       kind: 'merge-request',
       text: 'TOY-1 a ouvert sa MR.',
-      card: { ticketRef: 'TOY-1', steps: [], mergeRequests: [url] },
+      card: { ticketRef: 'TOY-1', steps: [], mergeRequests: [url], detail: null },
       actions: [{ type: 'session' }],
       agentId: 'a1',
       createdAt: '2026-11-22T20:00:00.000Z',

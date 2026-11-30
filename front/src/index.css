@@ -13,6 +13,7 @@
   --background: #ffffff;
   --foreground: #101217;
   --card: #ffffff;
+  --card-foot: #fafbfc;
   --card-foreground: #101217;
   --popover: #ffffff;
   --popover-foreground: #101217;
@@ -54,6 +55,7 @@
   --background: #111111;
   --foreground: #e8e8e8;
   --card: #1b1b1b;
+  --card-foot: #171717;
   --card-foreground: #e8e8e8;
   --popover: #1b1b1b;
   --popover-foreground: #e8e8e8;
@@ -100,6 +102,7 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
+  --color-card-foot: var(--card-foot);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
@@ -586,6 +589,13 @@
   background: var(--secondary);
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* The reason a card gives: quieter and tighter than what the orchestrator says outside a card. */
+.atlas-card-body .atlas-markdown {
+  color: var(--subtle);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 /* An agent's report: the same Markdown, given room to be read as a page. */

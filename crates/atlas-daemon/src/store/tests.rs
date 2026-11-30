@@ -411,7 +411,8 @@ fn lists_the_messages_after_a_date_with_their_card_and_actions() {
     clock.advance_minutes(1);
     let card = MessageCard {
         merge_requests: Vec::new(),
-        ticket_ref: "SHOP-1".into(),
+        detail: None,
+        ticket_ref: Some("SHOP-1".into()),
         steps: vec![CardStep {
             name: "Plan".into(),
             state: StepState::Current,
@@ -684,4 +685,21 @@ fn leaves_out_a_row_it_cannot_read_instead_of_failing_the_list() {
         .map(|message| message.text)
         .collect();
     assert_eq!(texts, ["lisible"]);
+}
+
+#[test]
+fn reads_back_every_kind_of_message_and_a_card_stored_before_its_detail() {
+    let (store, _clock) = store();
+    for kind in MessageKind::ALL {
+        let extras = MessageExtras {
+            kind: Some(kind),
+            ..MessageExtras::default()
+        };
+        let stored = store
+            .add_message(MessageRole::Assistant, "carte", None, extras)
+            .expect("stored");
+        assert_eq!(stored.kind, kind);
+    }
+    let old: MessageCard = serde_json::from_str(r#"{"ticketRef":"SHOP-1","steps":[]}"#).expect("old card");
+    assert_eq!((old.ticket_ref.as_deref(), old.detail), (Some("SHOP-1"), None));
 }

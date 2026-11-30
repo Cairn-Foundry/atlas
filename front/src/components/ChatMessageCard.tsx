@@ -1,53 +1,116 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { ReactElement, ReactNode } from 'react';
-import type { StepState, MessageKind, AgentView, MessageCard, ProjectSummary } from '@/lib/contract';
-import { cn } from 'cn';
+import type { ReactElement } from 'react';
+import type { AgentView, ChatMessage, MessageKind, ProjectSummary } from '@/lib/contract';
 import { useMessages } from '@/hooks/use-messages';
+import type { Messages } from '@/lib/messages/fr';
+import { CardText, CardTitle, ChatCard, type CardTone } from './ChatCard';
+import type { CardIconName } from './CardIcon';
 import { MarkdownMessage } from './MarkdownMessage';
+import { MessageActions } from './MessageActions';
+import { StepProgress } from './StepProgress';
 
-export type CardKind = Exclude<MessageKind, 'text' | 'merge-request'>;
-
-const CHIP_LOOK: Record<StepState, string> = {
-  ['upcoming']: 'border-dashed border-slot text-subtle',
-  ['current']: 'border-foreground/30 font-medium text-foreground',
-  ['done']: 'bg-secondary text-muted-foreground',
-  ['skipped']: 'border-dashed border-slot text-muted-foreground line-through',
-  ['external']: 'bg-secondary text-muted-foreground',
+const LOOK: Record<MessageKind, { icon: CardIconName; tone: CardTone }> = {
+  ['text']: { icon: 'note', tone: 'neutral' },
+  ['launch']: { icon: 'launch', tone: 'working' },
+  ['decision']: { icon: 'decision', tone: 'neutral' },
+  ['workflow']: { icon: 'workflow', tone: 'neutral' },
+  ['question']: { icon: 'question', tone: 'waiting' },
+  ['blocked']: { icon: 'blocked', tone: 'blocked' },
+  ['plan']: { icon: 'plan', tone: 'waiting' },
+  ['hold']: { icon: 'pause', tone: 'waiting' },
+  ['session-failed']: { icon: 'warning', tone: 'blocked' },
+  ['repo-undeclared']: { icon: 'repository', tone: 'waiting' },
+  ['note']: { icon: 'note', tone: 'working' },
+  // Both have a component of their own: this card only shows one stored without what that component needs.
+  ['merge-request']: { icon: 'mergeRequest', tone: 'neutral' },
+  ['catalogue']: { icon: 'catalogue', tone: 'working' },
+  ['delivered']: { icon: 'check', tone: 'success' },
+  ['install-failed']: { icon: 'warning', tone: 'blocked' },
+  ['orchestrator-error']: { icon: 'warning', tone: 'blocked' },
+  ['catalogue-rejected']: { icon: 'warning', tone: 'blocked' },
+  ['broadcast']: { icon: 'check', tone: 'neutral' },
 };
 
+/** What a card says: its own sentences where it has some, else the text of the message. */
+interface CardCopy {
+  title?: string | undefined;
+  text?: string | undefined;
+  /** A command, a path or an error, in the code font. */
+  code?: string | undefined;
+  /** What the master is asked to keep, set apart from the question. */
+  quote?: string | undefined;
+  /** True when the message itself, in Markdown, is what the card says. */
+  hasMessage?: boolean;
+}
+
+type SaveNote = Extract<ChatMessage['actions'][number], { type: 'save-note' }>;
+
+function cardCopy(kind: MessageKind, message: ChatMessage, note: SaveNote | undefined, messages: Messages): CardCopy {
+  const labels = messages.chatCard;
+  const detail = message.card?.detail ?? undefined;
+  switch (kind) {
+    case 'question':
+      return { title: labels.question.title, text: labels.question.text };
+    case 'blocked':
+      return { title: labels.blocked.title, text: labels.blocked.text };
+    case 'plan':
+      return { title: labels.plan.title };
+    case 'hold':
+      return { title: labels.hold.title, text: detail };
+    case 'session-failed':
+      return { title: labels.sessionFailed.title, code: detail };
+    case 'repo-undeclared':
+      return { title: labels.repoUndeclared.title(detail ?? ''), text: labels.repoUndeclared.text };
+    case 'note':
+      return note === undefined ? { hasMessage: true } : { title: labels.note.title(note.repo), quote: note.note };
+    case 'delivered': {
+      const count = message.card?.mergeRequests.length ?? 0;
+      if (detail === undefined) return { title: count === 0 ? labels.delivered.work : labels.delivered.review(count) };
+      return { title: count === 0 ? labels.delivered.workDone : labels.delivered.opened(count), text: labels.delivered.reserve(detail) };
+    }
+    case 'install-failed':
+      return { title: labels.installFailed.title, text: labels.installFailed.text, code: detail };
+    default:
+      return { hasMessage: true };
+  }
+}
+
 interface ChatMessageCardProps {
-  kind: CardKind;
-  card: MessageCard;
-  /** The reason the orchestrator gave. */
-  text: string;
+  message: ChatMessage;
   agents: readonly AgentView[];
   projects?: readonly ProjectSummary[] | undefined;
   onOpenAgent: (agentId: string) => void;
-  /** The actions of the message, at the bottom of the card. */
-  children?: ReactNode;
 }
 
-/** A launch, decision or workflow change of the orchestrator: what it did, for which ticket, why. */
-export function ChatMessageCard({ kind, card, text, agents, projects, onOpenAgent, children }: ChatMessageCardProps): ReactElement {
+/** Any message of the orchestrator that calls for a card, apart from merge requests and the catalogue. */
+export function ChatMessageCard({ message, agents, projects, onOpenAgent }: ChatMessageCardProps): ReactElement {
   const messages = useMessages();
+  const { actions, agentId, card } = message;
+  const note = actions.find((action) => action.type === 'save-note');
+  // A proposed note stored before notes had a kind of their own still gets their card.
+  const kind: MessageKind = note !== undefined ? 'note' : message.kind;
+  const { title, text, code, quote, hasMessage } = cardCopy(kind, message, note, messages);
+  const isReserved = kind === 'delivered' && card?.detail != null;
+  const { icon, tone }: { icon: CardIconName; tone: CardTone } = isReserved ? { icon: 'warning', tone: 'waiting' } : LOOK[kind];
+  // A session that could not open has none to show: the card offers to reopen it.
+  const onOpenSession = agentId === null || kind === 'session-failed' ? undefined : () => onOpenAgent(agentId);
   return (
-    <div className="flex min-w-0 flex-col gap-2 rounded-[10px] border bg-card p-3 text-card-foreground">
-      <p className="m-0 flex items-baseline gap-2 text-xs">
-        <span className="font-medium text-subtle">{messages.message.cardKind[kind]}</span>
-        <span className="font-mono text-muted-foreground">{card.ticketRef}</span>
-      </p>
-      <MarkdownMessage text={text} agents={agents} projects={projects} onOpenAgent={onOpenAgent} />
-      <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-        {card.steps.map((step, index) => (
-          <li key={index} className={cn('rounded-[5px] border border-transparent px-1.5 py-px text-xs', CHIP_LOOK[step.state])}>
-            {step.name}
-            <span className="sr-only"> ({messages.steps.state[step.state]})</span>
-          </li>
-        ))}
-      </ul>
-      {children}
-    </div>
+    <ChatCard
+      icon={icon}
+      tone={tone}
+      state={isReserved ? messages.chatCard.delivered.reservedState : messages.chatCard.state[kind]}
+      ticketRef={card?.ticketRef}
+      onOpenSession={onOpenSession}
+      footer={<MessageActions kind={kind} actions={actions} agentId={agentId} onOpenAgent={onOpenAgent} />}
+    >
+      {title !== undefined && <CardTitle>{title}</CardTitle>}
+      {text !== undefined && <CardText>{text}</CardText>}
+      {code !== undefined && <p className="m-0 font-mono text-[11.5px] leading-[18px] text-muted-foreground [overflow-wrap:anywhere]">{code}</p>}
+      {quote !== undefined && <p className="m-0 mt-1 rounded-[8px] bg-secondary px-2.5 py-1.5 text-[12.5px] leading-[19px] [overflow-wrap:anywhere]">{quote}</p>}
+      {hasMessage === true && <MarkdownMessage text={message.text} agents={agents} projects={projects} onOpenAgent={onOpenAgent} />}
+      <StepProgress steps={card?.steps ?? []} />
+    </ChatCard>
   );
 }

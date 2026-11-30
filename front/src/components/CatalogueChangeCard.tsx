@@ -7,16 +7,19 @@ import { decideCatalogueChange, refusalOf } from '@/lib/api-client';
 import { useMessages } from '@/hooks/use-messages';
 import type { Messages } from '@/lib/messages/fr';
 import { Button } from '@/components/ui/button';
+import { CardIcon } from './CardIcon';
+import { CardFooter, CardText, CardTitle, ChatCard } from './ChatCard';
+import { CARD_BUTTON_CLASS } from './MessageActions';
 
 type Status = { state: 'idle' | 'pending' } | { state: 'failed'; reason: string };
-
-const BUTTON_CLASS = 'h-11 rounded-[10px] px-3.5 text-[13px]';
 
 interface CatalogueChangeCardProps {
   messageId: string;
   change: CatalogueChange;
   /** What the master decided, null while the change waits for him. */
   decision: CatalogueDecision | null;
+  /** Why the orchestrator proposes it. */
+  reason: string;
 }
 
 /** What the change touches, as a title: the kind of item and its name. */
@@ -56,9 +59,12 @@ function changeFiles(change: CatalogueChange): [string, string][] {
 
 function FileView({ path, content }: { path: string; content: string }): ReactElement {
   return (
-    <details className="min-w-0 rounded-[8px] border bg-background">
-      <summary className="cursor-pointer px-2.5 py-1.5 font-mono text-xs text-muted-foreground">{path}</summary>
-      <pre className="m-0 max-h-80 select-text overflow-auto border-t px-2.5 py-2 font-mono text-xs leading-[18px] whitespace-pre-wrap [overflow-wrap:anywhere]">
+    <details className="group/file min-w-0 border-t border-line">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 font-mono text-[11.5px] leading-[18px] text-muted-foreground hover:bg-card-foot [&::-webkit-details-marker]:hidden">
+        <CardIcon name="chevron" size={12} className="group-open/file:rotate-90" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">{path}</span>
+      </summary>
+      <pre className="m-0 max-h-80 select-text overflow-auto border-t border-line bg-card-foot px-3 py-2 font-mono text-xs leading-[18px] whitespace-pre-wrap [overflow-wrap:anywhere]">
         {content}
       </pre>
     </details>
@@ -70,13 +76,12 @@ function FileView({ path, content }: { path: string; content: string }): ReactEl
  * that apply or refuse it. Nothing is written before the master validates; the daemon keeps his
  * decision on the message, and a refusal of the daemon says why in place.
  */
-export function CatalogueChangeCard({ messageId, change, decision }: CatalogueChangeCardProps): ReactElement {
+export function CatalogueChangeCard({ messageId, change, decision, reason }: CatalogueChangeCardProps): ReactElement {
   const messages = useMessages();
   const [status, setStatus] = useState<Status>({ state: 'idle' });
   /** Until the message comes back with it, the decision the daemon just accepted. */
   const [madeHere, setMadeHere] = useState<CatalogueDecision | null>(null);
   const decided = decision ?? madeHere;
-  const files = changeFiles(change);
 
   const decide = (wanted: CatalogueDecision): void => {
     setStatus({ state: 'pending' });
@@ -90,35 +95,31 @@ export function CatalogueChangeCard({ messageId, change, decision }: CatalogueCh
   };
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-2 rounded-[10px] border bg-card p-3 text-card-foreground">
-      <p className="m-0 flex items-baseline gap-2 text-xs">
-        <span className="font-medium text-subtle">{messages.catalogue.label}</span>
-        <span className="font-mono text-muted-foreground">{changeTitle(change, messages)}</span>
-      </p>
-      {files.length > 0 ? (
-        <div className="flex min-w-0 flex-col gap-1.5">
-          {files.map(([path, content]) => (
-            <FileView key={path} path={path} content={content} />
-          ))}
-        </div>
-      ) : null}
-      {decided === null ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" className={BUTTON_CLASS} disabled={status.state === 'pending'} onClick={() => decide('applied')}>
-            {messages.catalogue.approve}
-          </Button>
-          <Button variant="ghost" className={BUTTON_CLASS} disabled={status.state === 'pending'} onClick={() => decide('refused')}>
-            {messages.catalogue.refuse}
-          </Button>
-          <span aria-live="polite" className="text-xs text-muted-foreground">
-            {status.state === 'failed' ? status.reason : null}
-          </span>
-        </div>
-      ) : (
-        <p aria-live="polite" className="m-0 text-xs font-medium text-subtle">
-          {messages.catalogue.decision[decided]}
-        </p>
-      )}
-    </div>
+    <ChatCard
+      icon={decided === 'applied' ? 'check' : 'catalogue'}
+      tone={decided === null ? 'working' : decided === 'applied' ? 'success' : 'neutral'}
+      state={decided === null ? messages.catalogue.label : messages.catalogue.decision[decided]}
+      rows={changeFiles(change).map(([path, content]) => (
+        <FileView key={path} path={path} content={content} />
+      ))}
+      footer={
+        decided === null ? (
+          <CardFooter>
+            <span aria-live="polite" className="mr-auto min-w-0 text-[11.5px] leading-4 text-blocked-text">
+              {status.state === 'failed' ? status.reason : null}
+            </span>
+            <Button variant="ghost" className={`${CARD_BUTTON_CLASS} text-subtle`} disabled={status.state === 'pending'} onClick={() => decide('refused')}>
+              {messages.catalogue.refuse}
+            </Button>
+            <Button className={CARD_BUTTON_CLASS} disabled={status.state === 'pending'} onClick={() => decide('applied')}>
+              {messages.catalogue.approve}
+            </Button>
+          </CardFooter>
+        ) : null
+      }
+    >
+      <CardTitle>{changeTitle(change, messages)}</CardTitle>
+      <CardText>{reason}</CardText>
+    </ChatCard>
   );
 }

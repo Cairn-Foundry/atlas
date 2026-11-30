@@ -200,18 +200,27 @@ group: string, model: string,
  */
 stepId: string, startedAt: string, endedAt: string | null, outcome: string | null, };
 
-export type MessageKind = "text" | "launch" | "decision" | "workflow" | "merge-request";
+export type MessageKind = "text" | "launch" | "decision" | "workflow" | "merge-request" | "question" | "blocked" | "plan" | "hold" | "session-failed" | "repo-undeclared" | "note" | "catalogue" | "delivered" | "install-failed" | "orchestrator-error" | "catalogue-rejected" | "broadcast";
 
 export type CardStep = { name: string, state: StepState, };
 
 /**
- * What a launch, decision or workflow message shows besides its reason.
+ * What a card shows besides the text of its message.
  */
-export type MessageCard = { ticketRef: string, steps: Array<CardStep>, 
+export type MessageCard = { 
 /**
- * Links of the merge requests a merge request card follows, none for the other cards.
+ * The ticket of the agent the card is about, null when it is about none.
  */
-mergeRequests: Array<string>, };
+ticketRef: string | null, steps: Array<CardStep>, 
+/**
+ * Links of the merge requests a merge request card follows, or a delivery opened.
+ */
+mergeRequests: Array<string>, 
+/**
+ * The part of the card that changes from one message to the next: a reason, an error, the name
+ * of a repository. The sentences around it are the front's.
+ */
+detail: string | null, };
 
 /**
  * A change to the master's catalogue in `~/.atlas`, proposed by the orchestrator and applied only
