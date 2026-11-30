@@ -261,9 +261,12 @@ export const en: Messages = {
       retry: 'Try again',
     },
     bricks: {
-      hint: 'A disabled brick joins no new workflow; the agents that already have it keep it.',
+      hint: 'A disabled brick joins no new workflow; the agents that already have it keep it. The cache is how long the prompt cache of the next sessions of the brick lives.',
       runByAtlas: 'Run by Atlas',
       effort: (effort: string) => `Effort ${effort}`,
+      cacheTtl: 'Cache',
+      cacheTtlOf: (name: string) => `Prompt cache lifetime of the brick ${name}`,
+      cacheTtlValue: { '5m': '5 min', '1h': '1 h' },
       more: 'Show more',
       less: 'Show less',
       failed: 'The change did not go through. Is the daemon answering?',

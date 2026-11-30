@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { BrickEnabledInput, CatalogueDecision, PlanDecisionInput, DaemonHealth, Language, LanguageInput, PostMessageInput, ProjectView, ToolView, UsageReport } from '@/lib/contract';
+import type { BrickCacheTtlInput, BrickEnabledInput, CacheTtl, CatalogueDecision, PlanDecisionInput, DaemonHealth, Language, LanguageInput, PostMessageInput, ProjectView, ToolView, UsageReport } from '@/lib/contract';
 import { daemonFetch } from '@/lib/daemon-connection';
 
 /** A call the daemon answered with an error; `refusal` is the reason it gave, when it gave one in words. */
@@ -122,6 +122,12 @@ export function archiveAgent(agentId: string): Promise<void> {
 export function setBrickEnabled(brickId: string, isEnabled: boolean): Promise<void> {
   const input: BrickEnabledInput = { isEnabled };
   return postJson(`/api/bricks/${encodeURIComponent(brickId)}/enabled`, input);
+}
+
+/** Picks the prompt cache TTL of the sessions a brick opens from then on. */
+export function setBrickCacheTtl(brickId: string, cacheTtl: CacheTtl): Promise<void> {
+  const input: BrickCacheTtlInput = { cacheTtl };
+  return postJson(`/api/bricks/${encodeURIComponent(brickId)}/cache-ttl`, input);
 }
 
 /** Applies or refuses the change to the catalogue a message proposes; the daemon checks an applied one again first. */

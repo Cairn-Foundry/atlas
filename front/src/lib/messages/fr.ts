@@ -261,9 +261,12 @@ export const fr = {
       retry: 'Réessayer',
     },
     bricks: {
-      hint: "Une brique désactivée n'entre plus dans aucun nouveau parcours ; les agents qui l'ont déjà la gardent.",
+      hint: "Une brique désactivée n'entre plus dans aucun nouveau parcours ; les agents qui l'ont déjà la gardent. Le cache est la durée de vie du cache de prompt des prochaines sessions de la brique.",
       runByAtlas: 'Exécutée par Atlas',
       effort: (effort: string) => `Effort ${effort}`,
+      cacheTtl: 'Cache',
+      cacheTtlOf: (name: string) => `Durée du cache de prompt de la brique ${name}`,
+      cacheTtlValue: { '5m': '5 min', '1h': '1 h' },
       more: 'Voir plus',
       less: 'Voir moins',
       failed: "Le changement n'a pas abouti. Le daemon répond-il ?",

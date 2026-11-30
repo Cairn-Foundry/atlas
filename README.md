@@ -93,6 +93,9 @@ A brick may set `cacheTtl`, how long Claude Code keeps the prompt cache its sess
 that value, whatever the daemon inherited, and without `FORCE_PROMPT_CACHING_5M`. A 5 minute write
 costs less than a one hour one, but a pause of more than 5 minutes loses it. Two bricks whose
 sessions do not run with the same TTL share none. The orchestrator is not concerned.
+The master can pick the TTL of any brick that opens sessions in the settings, under the bricks: the
+choice is kept in `~/.atlas/bricks/.cache-ttl.json`, goes over the brick's file, which is not
+rewritten and so keeps following the updates, and counts from the next session of the brick.
 
 A brick names the skills and subagents its sessions need in `skills` and `subagentTypes`; they
 are read from `skills/` and `subagents/` and handed to that session only, as a plugin, on top of

@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ApiClient from '@/lib/api-client';
-import type { Language, ToolView } from '@/lib/contract';
+import type { CacheTtl, Language, ToolView } from '@/lib/contract';
 import { ApiError } from '@/lib/api-client';
 import { currentLanguage, showLanguage } from '@/lib/i18n';
 import { currentTheme, showTheme } from '@/lib/theme';
@@ -13,12 +13,14 @@ import { makeBrick } from '@/test/fixtures';
 import { SettingsDialog } from './SettingsDialog';
 
 const setBrickEnabled = vi.fn<(brickId: string, isEnabled: boolean) => Promise<void>>();
+const setBrickCacheTtl = vi.fn<(brickId: string, cacheTtl: CacheTtl) => Promise<void>>();
 const setLanguage = vi.fn<(language: Language) => Promise<void>>();
 const fetchTools = vi.fn<() => Promise<ToolView[]>>();
 const fetchVersion = vi.fn<() => Promise<string>>();
 vi.mock('@/lib/api-client', async (importOriginal) => ({
   ...(await importOriginal<typeof ApiClient>()),
   setBrickEnabled: (brickId: string, isEnabled: boolean) => setBrickEnabled(brickId, isEnabled),
+  setBrickCacheTtl: (brickId: string, cacheTtl: CacheTtl) => setBrickCacheTtl(brickId, cacheTtl),
   setLanguage: (language: Language) => setLanguage(language),
   fetchTools: () => fetchTools(),
   fetchVersion: () => fetchVersion(),
@@ -43,6 +45,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   setBrickEnabled.mockReset();
+  setBrickCacheTtl.mockReset();
   setLanguage.mockReset();
   fetchTools.mockReset();
   fetchVersion.mockReset();
@@ -53,7 +56,7 @@ afterEach(() => {
 });
 
 const bricks = [
-  makeBrick({ id: 'mr-watch', name: 'Retours de MR', isWatch: true, maxPasses: 5 }),
+  makeBrick({ id: 'mr-watch', name: 'Retours de MR', isWatch: true, maxPasses: 5, cacheTtl: null }),
   makeBrick({ id: 'rapport', name: 'Rapport', isDisabled: true, effort: 'max' }),
 ];
 
@@ -153,6 +156,22 @@ describe('SettingsDialog', () => {
     fireEvent.click(screen.getByRole('switch', { name: /Rapport/ }));
     expect(setBrickEnabled).toHaveBeenLastCalledWith('rapport', true);
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('picks the cache TTL of a brick that opens sessions, and offers none for a watch', async () => {
+    setBrickCacheTtl.mockRejectedValueOnce(new ApiError('/api/bricks/rapport/cache-ttl', 422, 'brique inconnue : rapport'));
+    openSettings();
+    openTab('Briques');
+    expect(screen.getAllByRole('radiogroup', { name: /^Durée du cache de prompt/ }).map((group) => group.getAttribute('aria-label'))).toEqual([
+      'Durée du cache de prompt de la brique Rapport',
+    ]);
+    expect(screen.getByRole('radio', { name: '1 h' }).getAttribute('aria-checked')).toBe('true');
+    // A click on the TTL in use asks for nothing.
+    fireEvent.click(screen.getByRole('radio', { name: '1 h' }));
+    expect(setBrickCacheTtl).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('radio', { name: '5 min' }));
+    expect(setBrickCacheTtl).toHaveBeenCalledWith('rapport', '5m');
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('brique inconnue : rapport'));
   });
 
   it('shows each tool as the daemon found it, with what to do when one is not ready', async () => {
