@@ -26,14 +26,26 @@ this conversation.
 Several working folders: the review covers each repository, and the contract between them
 (what one sends, the other reads). Name the repository of each finding.
 
+Two categories, to name on each finding that falls under one:
+- Data Integrity: data lost, duplicated, corrupted or left inconsistent.
+- Stability: crash, hang, deadlock or resource leak.
+A concurrency problem, race conditions included, is Data Integrity when it harms data,
+Stability otherwise.
+
+Every data integrity or concurrency finding counts as at the threshold whatever its
+severity, LOW and NITPICK included: keep its real severity. The other Stability findings
+follow the threshold. This changes nothing to what a finding is: a candidate without a
+concrete trigger is dropped, and an unverified QUESTION is not a finding.
+
 To do:
 1. Pass 1: for each acceptance criterion of the case file, look for the code that carries it
    out and the test that checks it. A criterion without one or the other is a critical
    finding.
 2. Passes 2 and 3: for each finding of the previous pass (review section of the case file),
    check that it is closed. A finding left open counts again.
-3. Count the findings at the threshold, uncovered criteria included, and give this number in
-   findingsAboveThreshold. Announcing zero while some remain lets an incomplete work go out.
+3. Count the findings at the threshold, uncovered criteria and every data integrity or
+   concurrency finding included, and give this number in findingsAboveThreshold. Announcing
+   zero while some remain lets an incomplete work go out.
 
 Forbidden: changing a file, running the build or the tests, reviewing outside the range
 given to passes 2 and 3.
@@ -41,7 +53,7 @@ given to passes 2 and 3.
 Done when: each finding has its severity, its location and its scenario.
 
 To hand in through fields of complete_step, once the step is done and checked:
-- findings: Each real finding: severity, file and line, scenario that triggers it.
+- findings: Each real finding: severity, category when it is Data Integrity or Stability, file and line, scenario that triggers it.
 - criteria: For each acceptance criterion: covered or not, with the code and the test.
 - dropped: False positives set aside and their reason.
 - and findingsAboveThreshold: the number of findings at the threshold.

@@ -3,8 +3,8 @@ name: Review
 description: >
   Review of the work by a fresh agent, with the deep-review skill. Returns a report, fixes
   nothing. Also checks that each acceptance criterion is covered. To put before any ship of
-  changed code. The findings at the threshold trigger a correction then a new pass, limited to
-  the correction commits.
+  changed code. The findings at the threshold, with every data integrity or concurrency one
+  whatever its severity, trigger a correction then a new pass, limited to the correction commits.
 # What the master reads in the settings, in his language.
 labels:
   name:
@@ -12,11 +12,13 @@ labels:
     en: Review
   description:
     fr: >
-      Un agent neuf relit le travail sans rien corriger ; les retours au seuil déclenchent une
+      Un agent neuf relit le travail sans rien corriger ; les retours au seuil, et ceux sur
+      l'intégrité des données ou la concurrence quelle que soit leur sévérité, déclenchent une
       correction puis une nouvelle passe.
     en: >
-      A fresh agent reviews the work without fixing anything; findings at the threshold trigger
-      a correction, then a new pass.
+      A fresh agent reviews the work without fixing anything; findings at the threshold, and
+      data integrity or concurrency ones whatever their severity, trigger a correction, then a
+      new pass.
 model: opus
 session: review
 thresholdMinutes: 25
@@ -39,12 +41,14 @@ fixedBy: correction
 # Everything the reviewer must know before starting is in this command.
 command: >
   /deep-review {range} of the repository {worktree}, base {base}.
-  Work: {need}. focus: findings {failOn}.
+  Work: {need}. focus: findings {failOn}, and every data integrity or concurrency finding
+  whatever its severity, LOW and NITPICK included, labelled with its category,
+  Data Integrity or Stability.
   Atlas instructions: report only, change no file; run no build, no tests and no lint, they
   already ran. {repos} {passNote}
   Once the report is done, call next_step of the atlas MCP server then complete_step.
 writes:
-  findings: "Each real finding: severity, file and line, scenario that triggers it."
+  findings: "Each real finding: severity, category when it is Data Integrity or Stability, file and line, scenario that triggers it."
   criteria: "For each acceptance criterion: covered or not, with the code and the test."
   dropped: "False positives set aside and their reason."
 instructions: |
@@ -54,14 +58,26 @@ instructions: |
   Several working folders: the review covers each repository, and the contract between them
   (what one sends, the other reads). Name the repository of each finding.
 
+  Two categories, to name on each finding that falls under one:
+  - Data Integrity: data lost, duplicated, corrupted or left inconsistent.
+  - Stability: crash, hang, deadlock or resource leak.
+  A concurrency problem, race conditions included, is Data Integrity when it harms data,
+  Stability otherwise.
+
+  Every data integrity or concurrency finding counts as at the threshold whatever its
+  severity, LOW and NITPICK included: keep its real severity. The other Stability findings
+  follow the threshold. This changes nothing to what a finding is: a candidate without a
+  concrete trigger is dropped, and an unverified QUESTION is not a finding.
+
   To do:
   1. Pass 1: for each acceptance criterion of the case file, look for the code that carries it
      out and the test that checks it. A criterion without one or the other is a critical
      finding.
   2. Passes 2 and 3: for each finding of the previous pass (review section of the case file),
      check that it is closed. A finding left open counts again.
-  3. Count the findings at the threshold, uncovered criteria included, and give this number in
-     findingsAboveThreshold. Announcing zero while some remain lets an incomplete work go out.
+  3. Count the findings at the threshold, uncovered criteria and every data integrity or
+     concurrency finding included, and give this number in findingsAboveThreshold. Announcing
+     zero while some remain lets an incomplete work go out.
 
   Forbidden: changing a file, running the build or the tests, reviewing outside the range
   given to passes 2 and 3.
