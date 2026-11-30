@@ -23,6 +23,7 @@ vi.mock('@/lib/api-client', async (importOriginal) => ({
   fetchTools: () => fetchTools(),
   fetchVersion: () => fetchVersion(),
   fetchProjects: () => Promise.resolve([]),
+  fetchGlobalNotes: () => Promise.resolve(['Signer chaque commit']),
 }));
 
 const tools: ToolView[] = [
@@ -74,7 +75,7 @@ describe('SettingsDialog', () => {
     openSettings();
     expect(screen.getByRole('dialog', { name: 'Paramètres' })).toBeTruthy();
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
-    expect(tabs).toEqual(['Général', 'Projets', 'Briques', 'Outils']);
+    expect(tabs).toEqual(['Général', 'Projets', 'Mémoire', 'Briques', 'Outils']);
     expect(screen.getByRole('tab', { name: 'Général' }).getAttribute('aria-selected')).toBe('true');
     await waitFor(() => expect(screen.getByText('Atlas 0.4.0')).toBeTruthy());
   });
@@ -108,6 +109,12 @@ describe('SettingsDialog', () => {
     openSettings();
     openTab('Projets');
     await waitFor(() => expect(screen.getByText(/^Aucun projet déclaré/)).toBeTruthy());
+  });
+
+  it('shows the global memory in its own tab', async () => {
+    openSettings();
+    openTab('Mémoire');
+    await waitFor(() => expect(screen.getByRole('listitem').textContent).toBe('Signer chaque commit'));
   });
 
   it('lists the bricks with whether each is in service', () => {

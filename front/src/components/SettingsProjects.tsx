@@ -6,6 +6,7 @@ import type { AgentView, ProjectSummary, ProjectView } from '@/lib/contract';
 import { fetchProjects } from '@/lib/api-client';
 import { useMessages } from '@/hooks/use-messages';
 import { Button } from '@/components/ui/button';
+import { NoteList } from './NoteList';
 
 function ProjectRow({ project }: { project: ProjectView }): ReactElement {
   const text = useMessages().settings.projects;
@@ -30,6 +31,14 @@ function ProjectRow({ project }: { project: ProjectView }): ReactElement {
         ) : (
           <dd className="m-0 break-all font-mono text-[11px] leading-4">{project.baseBranch}</dd>
         )}
+        <dt className="text-muted-foreground">{text.memory}</dt>
+        {project.notes.length === 0 ? (
+          <dd className="m-0 text-subtle">{text.noNotes}</dd>
+        ) : (
+          <dd className="m-0">
+            <NoteList notes={project.notes} />
+          </dd>
+        )}
       </dl>
     </li>
   );
@@ -43,7 +52,8 @@ interface SettingsProjectsProps {
 
 /** The declared projects, as the daemon describes them. */
 export function SettingsProjects({ projects, agents }: SettingsProjectsProps): ReactElement {
-  const text = useMessages().settings.projects;
+  const messages = useMessages();
+  const text = messages.settings.projects;
   /** The last list the daemon gave, null until it gives one; it stays shown when a later read fails. */
   const [listed, setListed] = useState<ProjectView[] | null>(null);
   const [hasFailed, setHasFailed] = useState(false);
@@ -69,7 +79,9 @@ export function SettingsProjects({ projects, agents }: SettingsProjectsProps): R
 
   return (
     <div className="flex flex-col">
-      <p className="m-0 border-b border-line px-6 py-3 text-xs text-muted-foreground">{text.hint}</p>
+      <p className="m-0 border-b border-line px-6 py-3 text-xs text-muted-foreground">
+        {text.hint} {messages.settings.memory.changeHint}
+      </p>
       {hasFailed && (
         <div className="flex items-center justify-between gap-4 px-6 pt-3">
           <p role="alert" className="m-0 text-xs text-blocked-text">

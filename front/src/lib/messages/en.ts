@@ -220,7 +220,7 @@ export const en: Messages = {
     title: 'Settings',
     description: 'The settings of Atlas, its bricks and the tools of the machine.',
     sections: 'Settings sections',
-    tabs: { general: 'General', projects: 'Projects', bricks: 'Bricks', tools: 'Tools' },
+    tabs: { general: 'General', projects: 'Projects', memory: 'Memory', bricks: 'Bricks', tools: 'Tools' },
     close: 'Close',
     general: {
       language: 'Language',
@@ -244,7 +244,17 @@ export const en: Messages = {
       noRemote: 'No origin remote',
       baseBranch: 'Default branch',
       checkedOutBranch: 'The branch checked out in the repository',
+      memory: 'Memory',
+      noNotes: 'No note for this project',
       agents: (count: number) => (count === 0 ? 'No agent' : count === 1 ? '1 agent' : `${count} agents`),
+    },
+    memory: {
+      hint: 'What every agent is told, whatever its project.',
+      changeHint: 'To change the memory, ask the orchestrator.',
+      loading: 'Loading the memory...',
+      empty: 'No note in the global memory.',
+      failed: 'The global memory could not be read. Is the daemon answering?',
+      retry: 'Try again',
     },
     bricks: {
       hint: 'A disabled brick joins no new workflow; the agents that already have it keep it.',

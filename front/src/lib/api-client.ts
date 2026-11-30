@@ -60,6 +60,11 @@ export function fetchProjects(): Promise<ProjectView[]> {
   return getJson<ProjectView[]>('/api/repos');
 }
 
+/** The notes every agent is told, whatever its project. */
+export function fetchGlobalNotes(): Promise<string[]> {
+  return getJson<string[]>('/api/notes');
+}
+
 export function sendOrchestratorMessage(input: PostMessageInput): Promise<void> {
   return postJson('/api/messages', input);
 }

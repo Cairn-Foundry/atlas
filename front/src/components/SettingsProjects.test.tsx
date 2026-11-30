@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as ApiClient from '@/lib/api-client';
 import type { ProjectSummary, ProjectView } from '@/lib/contract';
@@ -31,8 +31,22 @@ describe('SettingsProjects', () => {
     await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(2));
     expect(screen.queryByRole('status')).toBeNull();
     const [first, second] = screen.getAllByRole('listitem').map((row) => row.textContent);
-    expect(first).toBe('shop2 agentsChemin/repos/shopRemotegit@forge.test:team/shop.gitBranche par défautdevelop');
-    expect(second).toBe("libreAucun agentChemin/repos/libreRemoteAucun remote originBranche par défautLa branche extraite dans le dépôt");
+    expect(first).toBe('shop2 agentsChemin/repos/shopRemotegit@forge.test:team/shop.gitBranche par défautdevelopMémoireAucune note pour ce projet');
+    expect(second).toBe("libreAucun agentChemin/repos/libreRemoteAucun remote originBranche par défautLa branche extraite dans le dépôtMémoireAucune note pour ce projet");
+  });
+
+  it('shows the memory of each project in the stored order, with no way to change it', async () => {
+    fetchProjects.mockResolvedValue([{ ...shop, notes: ["L'API tourne sur api.test", 'pnpm seulement'] }, libre]);
+    render(<SettingsProjects projects={summaries} agents={[]} />);
+    await waitFor(() => expect(screen.getByText('shop')).toBeTruthy());
+    const [shopRow, libreRow] = screen.getAllByRole('listitem').filter((row) => row.querySelector('dl') !== null) as [HTMLElement, HTMLElement];
+    expect(within(shopRow).getAllByRole('listitem').map((note) => note.textContent)).toEqual(["L'API tourne sur api.test", 'pnpm seulement']);
+    expect(within(shopRow).queryByText('Aucune note pour ce projet')).toBeNull();
+    expect(within(libreRow).getByText('Aucune note pour ce projet')).toBeTruthy();
+    expect(within(libreRow).queryByRole('listitem')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByText(/demandez-le à l'orchestrateur\.$/)).toBeTruthy();
   });
 
   it('says when no project is declared', async () => {

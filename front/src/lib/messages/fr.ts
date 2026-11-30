@@ -220,7 +220,7 @@ export const fr = {
     title: 'Paramètres',
     description: "Les réglages d'Atlas, ses briques et les outils de la machine.",
     sections: 'Sections des paramètres',
-    tabs: { general: 'Général', projects: 'Projets', bricks: 'Briques', tools: 'Outils' },
+    tabs: { general: 'Général', projects: 'Projets', memory: 'Mémoire', bricks: 'Briques', tools: 'Outils' },
     close: 'Fermer',
     general: {
       language: 'Langue',
@@ -244,7 +244,17 @@ export const fr = {
       noRemote: 'Aucun remote origin',
       baseBranch: 'Branche par défaut',
       checkedOutBranch: 'La branche extraite dans le dépôt',
+      memory: 'Mémoire',
+      noNotes: 'Aucune note pour ce projet',
       agents: (count: number) => (count === 0 ? 'Aucun agent' : count === 1 ? '1 agent' : `${count} agents`),
+    },
+    memory: {
+      hint: 'Ce qui est dit à tous les agents, quel que soit leur projet.',
+      changeHint: "Pour changer la mémoire, demandez-le à l'orchestrateur.",
+      loading: 'Chargement de la mémoire...',
+      empty: 'Aucune note dans la mémoire globale.',
+      failed: "La mémoire globale n'a pas pu être lue. Le daemon répond-il ?",
+      retry: 'Réessayer',
     },
     bricks: {
       hint: "Une brique désactivée n'entre plus dans aucun nouveau parcours ; les agents qui l'ont déjà la gardent.",

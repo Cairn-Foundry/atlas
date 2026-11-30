@@ -11,20 +11,21 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, Di
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { SettingsBricks } from './SettingsBricks';
 import { SettingsGeneral } from './SettingsGeneral';
+import { SettingsMemory } from './SettingsMemory';
 import { SettingsProjects } from './SettingsProjects';
 import { SettingsTools, type ToolsCheck } from './SettingsTools';
 import { StrokeIcon } from './StrokeIcon';
 import { UpdateBanner } from './UpdateBanner';
 
-type SettingsTab = 'general' | 'projects' | 'bricks' | 'tools';
-const TABS: readonly SettingsTab[] = ['general', 'projects', 'bricks', 'tools'];
+type SettingsTab = 'general' | 'projects' | 'memory' | 'bricks' | 'tools';
+const TABS: readonly SettingsTab[] = ['general', 'projects', 'memory', 'bricks', 'tools'];
 
 interface SettingsDialogProps {
   agents: readonly AgentView[];
   projects: readonly ProjectSummary[];
 }
 
-/** The settings of the factory, opened from the header: language and theme, projects, bricks in service, tools of the machine. */
+/** The settings of the factory, opened from the header: language and theme, projects, memory, bricks in service, tools of the machine. */
 export function SettingsDialog({ agents, projects }: SettingsDialogProps): ReactElement {
   const messages = useMessages();
   const update = useUpdate();
@@ -118,6 +119,9 @@ export function SettingsDialog({ agents, projects }: SettingsDialogProps): React
           </TabsContent>
           <TabsContent value="projects" className="min-h-0 overflow-y-auto">
             <SettingsProjects projects={projects} agents={agents} />
+          </TabsContent>
+          <TabsContent value="memory" className="min-h-0 overflow-y-auto">
+            <SettingsMemory />
           </TabsContent>
           <TabsContent value="bricks" className="flex min-h-0 flex-col">
             <SettingsBricks />
