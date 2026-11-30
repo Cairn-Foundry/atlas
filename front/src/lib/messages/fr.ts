@@ -161,7 +161,7 @@ export const fr = {
     title: 'Paramètres',
     description: "Les réglages d'Atlas, ses briques et les outils de la machine.",
     sections: 'Sections des paramètres',
-    tabs: { general: 'Général', bricks: 'Briques', tools: 'Outils' },
+    tabs: { general: 'Général', projects: 'Projets', bricks: 'Briques', tools: 'Outils' },
     close: 'Fermer',
     general: {
       language: 'Langue',
@@ -173,6 +173,19 @@ export const fr = {
       version: 'Version',
       versionHint: "La version d'Atlas qui tourne.",
       unknownVersion: 'Inconnue',
+    },
+    projects: {
+      hint: 'Les projets déclarés, dans lesquels Atlas peut lancer des agents.',
+      loading: 'Chargement des projets...',
+      empty: "Aucun projet déclaré. Demandez à l'orchestrateur d'en ajouter un.",
+      failed: "La liste des projets n'a pas pu être lue. Le daemon répond-il ?",
+      retry: 'Réessayer',
+      path: 'Chemin',
+      remote: 'Remote',
+      noRemote: 'Aucun remote origin',
+      baseBranch: 'Branche par défaut',
+      checkedOutBranch: 'La branche extraite dans le dépôt',
+      agents: (count: number) => (count === 0 ? 'Aucun agent' : count === 1 ? '1 agent' : `${count} agents`),
     },
     bricks: {
       hint: "Une brique désactivée n'entre plus dans aucun nouveau parcours ; les agents qui l'ont déjà la gardent.",

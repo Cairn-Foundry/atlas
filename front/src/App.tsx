@@ -46,6 +46,7 @@ export function App(): ReactElement {
       <div className="flex min-w-0 flex-none flex-col lg:min-h-0 lg:flex-1">
         <AppHeader
           agents={agents}
+          projects={snapshot?.projects ?? NO_PROJECTS}
           activeFilter={filter}
           isOffline={isOffline}
           isKeepingAwake={snapshot?.isKeepingAwake ?? false}

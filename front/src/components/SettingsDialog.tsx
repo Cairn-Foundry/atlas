@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useRef, useState, type ReactElement } from 'react';
-import type { AgentView, ToolView } from '@/lib/contract';
+import type { AgentView, ProjectSummary, ToolView } from '@/lib/contract';
 import { fetchTools, fetchVersion } from '@/lib/api-client';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { useMessages } from '@/hooks/use-messages';
@@ -11,19 +11,21 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, Di
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { SettingsBricks } from './SettingsBricks';
 import { SettingsGeneral } from './SettingsGeneral';
+import { SettingsProjects } from './SettingsProjects';
 import { SettingsTools, type ToolsCheck } from './SettingsTools';
 import { StrokeIcon } from './StrokeIcon';
 import { UpdateBanner } from './UpdateBanner';
 
-type SettingsTab = 'general' | 'bricks' | 'tools';
-const TABS: readonly SettingsTab[] = ['general', 'bricks', 'tools'];
+type SettingsTab = 'general' | 'projects' | 'bricks' | 'tools';
+const TABS: readonly SettingsTab[] = ['general', 'projects', 'bricks', 'tools'];
 
 interface SettingsDialogProps {
   agents: readonly AgentView[];
+  projects: readonly ProjectSummary[];
 }
 
-/** The settings of the factory, opened from the header: language and theme, bricks in service, tools of the machine. */
-export function SettingsDialog({ agents }: SettingsDialogProps): ReactElement {
+/** The settings of the factory, opened from the header: language and theme, projects, bricks in service, tools of the machine. */
+export function SettingsDialog({ agents, projects }: SettingsDialogProps): ReactElement {
   const messages = useMessages();
   const update = useUpdate();
   const text = messages.settings;
@@ -113,6 +115,9 @@ export function SettingsDialog({ agents }: SettingsDialogProps): ReactElement {
           </div>
           <TabsContent value="general" className="min-h-0 overflow-y-auto">
             <SettingsGeneral version={version} workingAgents={agents.filter((agent) => agent.status === 'working').length} />
+          </TabsContent>
+          <TabsContent value="projects" className="min-h-0 overflow-y-auto">
+            <SettingsProjects projects={projects} agents={agents} />
           </TabsContent>
           <TabsContent value="bricks" className="flex min-h-0 flex-col">
             <SettingsBricks />
