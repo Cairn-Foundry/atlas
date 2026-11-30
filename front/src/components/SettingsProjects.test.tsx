@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as ApiClient from '@/lib/api-client';
 import type { ProjectSummary, ProjectView } from '@/lib/contract';
@@ -71,5 +71,26 @@ describe('SettingsProjects', () => {
     rerender(<SettingsProjects projects={[...summaries]} agents={[]} />);
     expect(fetchProjects).toHaveBeenCalledTimes(4);
     await waitFor(() => expect(screen.getByRole('listitem').textContent).toMatch(/^libre/));
+  });
+
+  it('keeps the last list shown, with its one agent, when a later read fails', async () => {
+    fetchProjects.mockResolvedValueOnce([{ ...shop, agentCount: 1 }]);
+    const { rerender } = render(<SettingsProjects projects={summaries} agents={[]} />);
+    await waitFor(() => expect(screen.getByText('1 agent')).toBeTruthy());
+    fetchProjects.mockRejectedValueOnce(new Error('offline'));
+    rerender(<SettingsProjects projects={[...summaries]} agents={[]} />);
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
+    expect(screen.getByRole('listitem').textContent).toMatch(/^shop1 agent/);
+  });
+
+  it('drops the answer of an earlier read that comes back late', async () => {
+    let answerLate: (projects: ProjectView[]) => void = () => {};
+    fetchProjects.mockReturnValueOnce(new Promise((resolve) => (answerLate = resolve)));
+    fetchProjects.mockResolvedValueOnce([libre]);
+    const { rerender } = render(<SettingsProjects projects={summaries} agents={[]} />);
+    rerender(<SettingsProjects projects={[]} agents={[]} />);
+    await waitFor(() => expect(screen.getByRole('listitem')).toBeTruthy());
+    await act(async () => answerLate([shop]));
+    expect(screen.getByRole('listitem').textContent).toMatch(/^libre/);
   });
 });
