@@ -10,9 +10,9 @@ use chrono::{DateTime, Utc};
 
 use crate::brick::Brick;
 use crate::clock::{iso, parse_iso};
-use crate::contract::{AgentStatus, MessageAction, MessageKind, PipelineState, StepOutput};
+use crate::contract::{AgentStatus, MessageAction, MessageKind, PipelineState, StepOutput, StepState};
 use crate::error::{Result, refuse};
-use crate::forge::parse_merge_request_url;
+use crate::forge::{ForgeThread, parse_merge_request_url};
 use crate::language::tr;
 use crate::store::{AgentPatch, AgentRecord, MergeRequestRecord, StepRecord};
 use crate::workflow::is_over_threshold;
@@ -132,12 +132,7 @@ impl AgentService {
         if is_over_threshold(&brick, &agent, now) && !agent.threshold_alerted {
             return self.hold_watch(&agent, &brick);
         }
-        let open: Vec<&MergeRequestRecord> = agent
-            .merge_requests
-            .iter()
-            .filter(|merge_request| parse_merge_request_url(&merge_request.url).is_some())
-            .filter(|merge_request| !merge_request.state.is_some_and(|state| state.is_final()))
-            .collect();
+        let open = open_merge_requests(&agent);
         if open.is_empty() {
             let text = "No open merge request to watch: they are merged or closed, or none was opened.";
             return self.finish_watch(&agent, step, text.to_owned(), 0).await;
@@ -256,6 +251,70 @@ impl AgentService {
         Ok(())
     }
 
+    /// What the master reads when a watch runs out of passes, after `summary`: the threads still
+    /// waiting, the jobs still failing, what each pass tried and what he can do.
+    pub(super) fn watch_hand_over(&self, agent: &AgentRecord, summary: &str) -> String {
+        let open = open_merge_requests(agent);
+        let mut lines = vec![summary.to_owned()];
+        let threads: Vec<String> = open
+            .iter()
+            .flat_map(|merge_request| merge_request.pending_threads())
+            .map(|thread| {
+                let place = thread_place(thread).unwrap_or_else(|| tr!("général", "general"));
+                tr!(
+                    "- {place}, par {} : {}",
+                    "- {place}, by {}: {}",
+                    thread.author,
+                    thread.url
+                )
+            })
+            .collect();
+        if !threads.is_empty() {
+            lines.push(tr!("Threads en attente :", "Pending threads:"));
+            lines.extend(threads);
+        }
+        let jobs: Vec<String> = open
+            .iter()
+            .filter(|merge_request| merge_request.pipeline == Some(PipelineState::Failed))
+            .flat_map(|merge_request| &merge_request.failed_jobs)
+            .map(|job| match &job.url {
+                Some(url) => tr!("- {} : {url}", "- {}: {url}", job.name),
+                None => format!("- {}", job.name),
+            })
+            .collect();
+        if !jobs.is_empty() {
+            lines.push(tr!("Jobs en échec :", "Failed jobs:"));
+            lines.extend(jobs);
+        }
+        let mut attempts = Vec::new();
+        let mut watch_pass = None;
+        for step in agent.steps.iter().filter(|step| step.state == StepState::Done) {
+            let Ok(brick) = self.brick(&step.brick_id) else {
+                continue;
+            };
+            if brick.watch.is_some() {
+                watch_pass = Some(step.pass);
+            } else if brick.answers_threads
+                && let Some(pass) = watch_pass
+                && let Some(output) = &step.output
+            {
+                let field = |name: &str| output.get(name).map_or("none", String::as_str);
+                attempts.push(tr!("Passe {pass}", "Pass {pass}"));
+                attempts.push(tr!("Corrigé : {}", "Fixed: {}", field("fixed")));
+                attempts.push(tr!("Décliné : {}", "Declined: {}", field("declined")));
+            }
+        }
+        if !attempts.is_empty() {
+            lines.push(tr!("Tentatives :", "Attempts:"));
+            lines.extend(attempts);
+        }
+        lines.push(tr!(
+            "Reprendre l'agent accorde une passe de plus. Pour arrêter, demandez à l'orchestrateur de retirer les étapes restantes.",
+            "Resuming the agent grants one more pass. To stop, ask the orchestrator to remove the remaining steps."
+        ));
+        lines.join("\n")
+    }
+
     /// The agent answers a thread of one of its merge requests.
     pub async fn reply_to_thread(&self, agent_id: &str, thread_id: &str, body: &str) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
@@ -289,8 +348,7 @@ impl AgentService {
     /// the agent has not answered since: a step that answers threads does not close before.
     pub(super) fn unanswered_threads(&self, agent: &AgentRecord) -> Vec<String> {
         let Some(pass) = agent.steps.iter().rev().find(|step| {
-            step.state == crate::contract::StepState::Done
-                && self.brick(&step.brick_id).is_ok_and(|brick| brick.watch.is_some())
+            step.state == StepState::Done && self.brick(&step.brick_id).is_ok_and(|brick| brick.watch.is_some())
         }) else {
             return Vec::new();
         };
@@ -316,6 +374,25 @@ impl AgentService {
             .map(|thread| thread.id.clone())
             .collect()
     }
+}
+
+/// The merge requests of the agent a watch still waits on: on a forge Atlas reads, neither merged nor closed.
+fn open_merge_requests(agent: &AgentRecord) -> Vec<&MergeRequestRecord> {
+    agent
+        .merge_requests
+        .iter()
+        .filter(|merge_request| parse_merge_request_url(&merge_request.url).is_some())
+        .filter(|merge_request| !merge_request.state.is_some_and(|state| state.is_final()))
+        .collect()
+}
+
+/// Where a thread points, none for one on the merge request as a whole.
+fn thread_place(thread: &ForgeThread) -> Option<String> {
+    let path = thread.path.as_ref()?;
+    Some(match thread.line {
+        Some(line) => format!("{path}:{line}"),
+        None => path.clone(),
+    })
 }
 
 /// How the feedback names a thread, so the answers can be checked against it.
@@ -357,11 +434,7 @@ fn feedback(open: &[&MergeRequestRecord]) -> (String, u32) {
             findings += u32::try_from(pending.len()).unwrap_or(u32::MAX);
             lines.push("Threads waiting for an answer:".to_owned());
             for thread in pending {
-                let place = match (&thread.path, thread.line) {
-                    (Some(path), Some(line)) => format!("{path}:{line}"),
-                    (Some(path), None) => path.clone(),
-                    _ => "general".to_owned(),
-                };
+                let place = thread_place(thread).unwrap_or_else(|| "general".to_owned());
                 lines.push(format!(
                     "- {}, {place}, by {}, {}",
                     thread_marker(&thread.id),
@@ -379,7 +452,6 @@ fn feedback(open: &[&MergeRequestRecord]) -> (String, u32) {
 mod tests {
     use super::*;
     use crate::contract::{MergeRequestState, PipelineState};
-    use crate::forge::ForgeThread;
 
     fn record(
         state: Option<MergeRequestState>,

@@ -4115,48 +4115,147 @@ mod following_merge_requests {
         assert!(brief.contains("- lint: https://gitlab.com/j/1"), "{brief}");
     }
 
+    /// The watch reads one thread nobody saw before, once the quiet while is over.
+    async fn hand_over_a_thread(env: &Env, thread_id: &str) {
+        env.forge.set(
+            MR,
+            Ok(ForgeReading {
+                threads: vec![thread(thread_id, "n1")],
+                ..reading()
+            }),
+        );
+        env.clock.advance_ms(31_000);
+        poll_past_the_quiet(env).await;
+    }
+
+    /// Answers the thread, closes the fix with what it says it did, and ships it.
+    async fn fix_and_ship(env: &Env, agent_id: &str, thread_id: &str) {
+        env.service
+            .reply_to_thread(agent_id, thread_id, "ok")
+            .await
+            .expect("reply");
+        let fixed = format!("fix of {thread_id}");
+        let input = env.fields_for("address-threads", &[("fixed", &fixed)]);
+        env.service.complete_step(agent_id, input).await.expect("fix");
+        settle().await;
+        env.service
+            .complete_step(agent_id, env.fields_for("ship", &[("mrUrl", MR)]))
+            .await
+            .expect("ship");
+        settle().await;
+    }
+
+    /// Takes a shipped agent to the last pass of its watch, which still finds a thread.
+    async fn run_out_of_passes(env: &Env) -> AgentRecord {
+        let agent = ship_the_merge_request(env).await;
+        let max_passes = env.catalogue()["mr-watch"].max_passes.expect("max passes");
+        for pass in 1..max_passes {
+            hand_over_a_thread(env, &format!("d{pass}")).await;
+            fix_and_ship(env, &agent.id, &format!("d{pass}")).await;
+        }
+        hand_over_a_thread(env, &format!("d{max_passes}")).await;
+        env.agent(&agent.id)
+    }
+
     #[tokio::test]
-    async fn gives_up_to_the_master_after_its_last_pass() {
+    async fn holds_for_the_master_after_its_last_pass() {
+        let env = Env::new();
+        let held = run_out_of_passes(&env).await;
+        // The watch is the last step of the workflow, and the work is still not delivered.
+        assert_eq!(
+            (held.status, held.step_id.as_str()),
+            (AgentStatus::Blocked, "address-threads")
+        );
+        let reason = "5 passes sur les retours des MRs sans converger : il en reste 1";
+        assert_eq!(held.status_reason.as_deref(), Some(reason));
+        assert_eq!(
+            env.last_message().text,
+            format!("PROJ-224 : {reason}. Que voulez-vous faire ?")
+        );
+        let detail = env.card_of(MessageKind::Hold).detail.expect("hand-over");
+        assert!(detail.starts_with(reason), "{detail}");
+        let pending = format!("- src/lib.rs:12, par reviewer : {}", thread("d5", "n1").url);
+        assert!(detail.contains(&pending), "{detail}");
+        for pass in 1..5 {
+            let attempt = format!("Passe {pass}\nCorrigé : fix of d{pass}\nDécliné : ");
+            assert!(detail.contains(&attempt), "{detail}");
+        }
+        assert!(!detail.contains("Jobs en échec"), "{detail}");
+    }
+
+    #[tokio::test]
+    async fn names_the_failed_jobs_in_the_hand_over_of_a_watch_out_of_passes() {
         let env = Env::new();
         let agent = ship_the_merge_request(&env).await;
         let max_passes = env.catalogue()["mr-watch"].max_passes.expect("max passes");
-        for pass in 1..=max_passes {
-            env.forge.set(
-                MR,
-                Ok(ForgeReading {
-                    threads: vec![thread(&format!("d{pass}"), "n1")],
-                    ..reading()
-                }),
-            );
-            env.clock.advance_ms(31_000);
-            poll_past_the_quiet(&env).await;
-            if pass == max_passes {
-                break;
-            }
-            env.service
-                .reply_to_thread(&agent.id, &format!("d{pass}"), "ok")
-                .await
-                .expect("reply");
-            env.service
-                .complete_step(&agent.id, fix_fields(&env))
-                .await
-                .expect("fix");
-            settle().await;
-            env.service
-                .complete_step(&agent.id, env.fields_for("ship", &[("mrUrl", MR)]))
-                .await
-                .expect("ship");
-            settle().await;
-        }
-        // Nothing left in its workflow: the work is delivered, and the master told what remains.
-        assert_eq!(env.agent(&agent.id).status, AgentStatus::Done);
-        assert_eq!(
-            env.last_message().text,
-            "La MR de PROJ-224 est ouverte, mais 5 passes sur les retours des MRs sans converger : il en reste 1."
+        env.forge.set(
+            MR,
+            Ok(ForgeReading {
+                pipeline: PipelineState::Failed,
+                failed_jobs: vec![FailedJob {
+                    name: "lint".to_owned(),
+                    url: Some("https://gitlab.com/j/1".to_owned()),
+                }],
+                ..reading()
+            }),
         );
-        let card = env.card_of(MessageKind::Delivered);
-        assert!(card.detail.is_some_and(|reason| reason.starts_with("5 passes")));
-        assert_eq!(card.merge_requests.len(), 1);
+        for pass in 1..=max_passes {
+            env.clock.advance_ms(31_000);
+            env.service.poll_merge_requests().await.expect("poll");
+            settle().await;
+            if pass < max_passes {
+                env.service
+                    .complete_step(&agent.id, fix_fields(&env))
+                    .await
+                    .expect("fix");
+                settle().await;
+                env.service
+                    .complete_step(&agent.id, env.fields_for("ship", &[("mrUrl", MR)]))
+                    .await
+                    .expect("ship");
+                settle().await;
+            }
+        }
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Blocked);
+        let detail = env.card_of(MessageKind::Hold).detail.expect("hand-over");
+        assert!(
+            detail.contains("Jobs en échec :\n- lint : https://gitlab.com/j/1"),
+            "{detail}"
+        );
+        assert!(!detail.contains("Threads en attente"), "{detail}");
+    }
+
+    #[tokio::test]
+    async fn grants_one_more_pass_when_resumed_after_the_cap() {
+        let env = Env::new();
+        let agent = run_out_of_passes(&env).await;
+        env.service.resume(&agent.id, None).expect("resume");
+        let resumed = env.agent(&agent.id);
+        assert_eq!(
+            (resumed.status, resumed.step_id.as_str()),
+            (AgentStatus::Working, "address-threads")
+        );
+        fix_and_ship(&env, &agent.id, "d5").await;
+        hand_over_a_thread(&env, "d6").await;
+
+        let held_again = env.agent(&agent.id);
+        assert_eq!(held_again.status, AgentStatus::Blocked);
+        assert_eq!(
+            held_again.status_reason.as_deref(),
+            Some("6 passes sur les retours des MRs sans converger : il en reste 1")
+        );
+        assert_eq!(
+            env.path(&agent.id).last().map(String::as_str),
+            Some("mr-watch#7:upcoming")
+        );
+
+        // The master stops there: the orchestrator removes what remains.
+        let stopped = env
+            .service
+            .set_workflow(&agent.id, &[], "Le maître arrête là.")
+            .expect("stop");
+        assert_eq!(stopped.status, AgentStatus::Done);
+        assert!(stopped.current_step().is_none() && stopped.upcoming_steps().next().is_none());
     }
 
     #[tokio::test]

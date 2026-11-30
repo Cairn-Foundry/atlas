@@ -97,6 +97,14 @@ pub(super) fn brick_ids(planned: &[PlannedStep]) -> Vec<String> {
     planned.iter().map(|asked| asked.brick.clone()).collect()
 }
 
+/// Why an agent stops for the master once a step is closed.
+struct Hold {
+    /// Short enough for the board.
+    reason: String,
+    /// What the card says instead of the reason, when there is more to hand over.
+    detail: Option<String>,
+}
+
 fn plural(count: u32) -> &'static str {
     if count > 1 { "s" } else { "" }
 }
@@ -338,11 +346,11 @@ impl AgentService {
         }
         self.add_followers(agent_id, &step)?;
 
-        let hold_reason = match (looping_review(brick), findings) {
+        let hold = match (looping_review(brick), findings) {
             (Some(review), Some(findings)) => self.apply_review_outcome(agent_id, &step, brick, review, findings)?,
             _ => None,
         };
-        self.enter_next_step(agent_id, &step, hold_reason)
+        self.enter_next_step(agent_id, &step, hold)
     }
 
     /// Adds after a closed step the bricks in service that follow its brick, unless the workflow
@@ -382,7 +390,8 @@ impl AgentService {
     }
 
     /// Shapes the steps that follow a finished review pass. Returns why the agent must stop for the
-    /// master, none when it carries on.
+    /// master, none when it carries on. A watch out of passes still gets one more planned, behind the
+    /// hold: resuming the agent runs exactly that one.
     fn apply_review_outcome(
         &self,
         agent_id: &str,
@@ -390,7 +399,7 @@ impl AgentService {
         brick: &Brick,
         review: LoopingReview<'_>,
         findings: u32,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<Hold>> {
         let agent = self.store().require_agent(agent_id)?;
         let upcoming: Vec<&StepRecord> = agent.upcoming_steps().collect();
         // The fix the workflow already plans: the next steps, as long as they follow fixedBy in order.
@@ -432,61 +441,85 @@ impl AgentService {
             }
             ReviewOutcome::ReportOnly => Ok(None),
             ReviewOutcome::FixAndReview => {
-                // The fix gets the bricks it lacks, in order, right after what is already planned.
-                let mut last_fix_id = upcoming[..planned_fix]
-                    .last()
-                    .map_or_else(|| step.id.clone(), |planned| planned.id.clone());
-                let missing: Vec<PlannedStep> = review.fixed_by[planned_fix..]
-                    .iter()
-                    .cloned()
-                    .map(PlannedStep::from)
-                    .collect();
-                for fix in self.plan_steps(&[], &missing)? {
-                    self.store().insert_step_after(agent_id, &last_fix_id, &fix)?;
-                    let refreshed = self.store().require_agent(agent_id)?;
-                    if let Some(inserted) = step_after(&refreshed, &last_fix_id) {
-                        last_fix_id = inserted.id.clone();
-                    }
-                }
-                let refreshed = self.store().require_agent(agent_id)?;
-                // A recheck already planned after the fix gives way to the numbered next pass, which
-                // takes over its model and effort: kept, both would reread the same commits.
-                let recheck = step_after(&refreshed, &last_fix_id)
-                    .filter(|recheck| recheck.state == StepState::Upcoming && recheck.brick_id == step.brick_id);
-                if let Some(recheck) = recheck {
-                    self.store().update_step(&recheck.id, skipped())?;
-                }
-                let pass = step.pass + 1;
-                let (model, effort) = recheck.map_or_else(
-                    || (pass_model(brick, pass), brick.effort),
-                    |recheck| (recheck.model.as_str(), recheck.effort),
-                );
-                let next_pass = NewStep {
-                    brick_id: step.brick_id.clone(),
-                    name: step.name.clone(),
-                    model: model.to_owned(),
-                    effort,
-                    state: StepState::Upcoming,
-                    pass,
-                };
-                self.store().insert_step_after(agent_id, &last_fix_id, &next_pass)?;
+                self.plan_fix_and_next_pass(agent_id, step, brick, review, &upcoming[..planned_fix])?;
                 Ok(None)
             }
-            ReviewOutcome::Exhausted => Ok(Some(if review.is_watch {
-                tr!(
+            ReviewOutcome::Exhausted if review.is_watch => {
+                self.plan_fix_and_next_pass(agent_id, step, brick, review, &upcoming[..planned_fix])?;
+                let reason = tr!(
                     "{} passes sur les retours des MRs sans converger : il en reste {findings}",
                     "{} passes on the feedback of the MRs without converging: {findings} left",
                     step.pass
-                )
-            } else {
-                tr!(
+                );
+                let detail = Some(self.watch_hand_over(&self.store().require_agent(agent_id)?, &reason));
+                Ok(Some(Hold { reason, detail }))
+            }
+            ReviewOutcome::Exhausted => Ok(Some(Hold {
+                reason: tr!(
                     "{} passes de review sans converger : il reste {findings} finding{} au seuil",
                     "{} review passes without converging: {findings} finding{} left at the threshold",
                     step.pass,
                     plural(findings)
-                )
+                ),
+                detail: None,
             })),
         }
+    }
+
+    /// Gives the fix the bricks it lacks after `planned_fix`, then the numbered next pass.
+    fn plan_fix_and_next_pass(
+        &self,
+        agent_id: &str,
+        step: &StepRecord,
+        brick: &Brick,
+        review: LoopingReview<'_>,
+        planned_fix: &[&StepRecord],
+    ) -> Result<()> {
+        // The fix gets the bricks it lacks, in order, right after what is already planned.
+        let mut last_fix_id = planned_fix
+            .last()
+            .map_or_else(|| step.id.clone(), |planned| planned.id.clone());
+        let missing: Vec<PlannedStep> = review.fixed_by[planned_fix.len()..]
+            .iter()
+            .cloned()
+            .map(PlannedStep::from)
+            .collect();
+        for fix in self.plan_steps(&[], &missing)? {
+            self.store().insert_step_after(agent_id, &last_fix_id, &fix)?;
+            let refreshed = self.store().require_agent(agent_id)?;
+            if let Some(inserted) = step_after(&refreshed, &last_fix_id) {
+                last_fix_id = inserted.id.clone();
+            }
+        }
+        let refreshed = self.store().require_agent(agent_id)?;
+        // A recheck already planned after the fix gives way to the numbered next pass, which
+        // takes over its model and effort: kept, both would reread the same commits.
+        let recheck = step_after(&refreshed, &last_fix_id)
+            .filter(|recheck| recheck.state == StepState::Upcoming && recheck.brick_id == step.brick_id);
+        if let Some(recheck) = recheck {
+            self.store().update_step(
+                &recheck.id,
+                StepPatch {
+                    state: Some(StepState::Skipped),
+                    ..StepPatch::default()
+                },
+            )?;
+        }
+        let pass = step.pass + 1;
+        let (model, effort) = recheck.map_or_else(
+            || (pass_model(brick, pass), brick.effort),
+            |recheck| (recheck.model.as_str(), recheck.effort),
+        );
+        let next_pass = NewStep {
+            brick_id: step.brick_id.clone(),
+            name: step.name.clone(),
+            model: model.to_owned(),
+            effort,
+            state: StepState::Upcoming,
+            pass,
+        };
+        self.store().insert_step_after(agent_id, &last_fix_id, &next_pass)?;
+        Ok(())
     }
 
     /// What an agent entering a step starts from: clocks reset, flags of the previous step cleared.
@@ -504,9 +537,9 @@ impl AgentService {
     }
 
     /// Moves the agent to its next step. The live session carries on when the next brick shares it;
-    /// otherwise it closes and the next step opens its own. With `hold_reason` the agent stops before
-    /// the next step and the master is asked.
-    fn enter_next_step(&self, agent_id: &str, closed: &StepRecord, hold_reason: Option<String>) -> Result<String> {
+    /// otherwise it closes and the next step opens its own. With `hold` the agent stops before the
+    /// next step and the master is asked.
+    fn enter_next_step(&self, agent_id: &str, closed: &StepRecord, hold: Option<Hold>) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
         let started_at = iso(self.now());
         let start = Self::step_start_patch(&started_at);
@@ -538,6 +571,7 @@ impl AgentService {
                 },
                 _ => MessageAction::Session,
             };
+            let hold_reason = hold.map(|hold| hold.reason);
             let text = match &hold_reason {
                 Some(reason) => tr!("{what}, mais {reason}.", "{what}, but {reason}."),
                 None => tr!("{what} et attend votre relecture.", "{what} and waits for your review."),
@@ -566,7 +600,7 @@ impl AgentService {
             step_id: Some(next.brick_id.clone()),
             ..start
         };
-        if let Some(reason) = hold_reason {
+        if let Some(Hold { reason, detail }) = hold {
             self.close_session(agent_id, &format!("held before {}", next.brick_id), close_delay)?;
             self.update(
                 agent_id,
@@ -583,7 +617,8 @@ impl AgentService {
                 "{}: {reason}. What do you want to do?",
                 agent.ticket_ref
             );
-            let alert = Alert::new(MessageKind::Hold, vec![MessageAction::Session]).with_detail(&reason);
+            let alert = Alert::new(MessageKind::Hold, vec![MessageAction::Session])
+                .with_detail(detail.as_deref().unwrap_or(&reason));
             self.alert_master(&text, Some(&agent), alert)?;
             return Ok(
                 "Step closed. The master is told and will decide what comes next: this session is about to close, end without any other action.".to_owned()
