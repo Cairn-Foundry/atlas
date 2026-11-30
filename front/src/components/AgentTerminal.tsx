@@ -10,6 +10,7 @@ import { registerTextSurface } from '@/lib/context-menu';
 import { websocketUrl } from '@/lib/daemon-connection';
 import { messages } from '@/lib/i18n';
 import { parseTerminalServerEvent } from '@/lib/socket-events';
+import { keepHelperTextareaEmpty } from '@/lib/terminal-composition';
 import { subscribeTheme } from '@/lib/theme';
 import { useMessages } from '@/hooks/use-messages';
 
@@ -59,6 +60,8 @@ function openTerminal(container: HTMLElement, agentId: string): () => void {
   const fit = new FitAddon();
   terminal.loadAddon(fit);
   terminal.open(container);
+  // Set by `open`: after it, so that xterm's own listeners come first.
+  const stopEmptyingTextarea = terminal.textarea ? keepHelperTextareaEmpty(terminal.textarea) : undefined;
   fit.fit();
 
   let socket: WebSocket | null = null;
@@ -140,6 +143,7 @@ function openTerminal(container: HTMLElement, agentId: string): () => void {
   if (!isTypingElsewhere(container)) terminal.focus();
 
   return () => {
+    stopEmptyingTextarea?.();
     unregisterSurface();
     unsubscribeTheme();
     observer.disconnect();
