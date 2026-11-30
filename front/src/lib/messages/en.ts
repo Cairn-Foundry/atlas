@@ -153,6 +153,7 @@ export const en: Messages = {
     copy: 'Copy',
     copied: 'Copied',
     openSessionOf: (ticketRef: string) => `Open the session of ${ticketRef}`,
+    projectMention: (name: string) => `Project ${name}`,
     cardKind: { launch: 'Launch', decision: 'Decision', workflow: 'Workflow changed', 'merge-request': 'Merge request' },
   },
   settings: {

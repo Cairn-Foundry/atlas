@@ -154,7 +154,14 @@ export function OrchestratorPanel({ messages, agents, projects, isBusy, now, onO
           <p className="m-0 text-sm text-muted-foreground">{text.orchestrator.emptyThread}</p>
         )}
         {messages.map((message) => (
-          <ChatMessageItem key={message.id} message={message} now={now} agents={agents} onOpenAgent={onOpenAgent} />
+          <ChatMessageItem
+            key={message.id}
+            message={message}
+            now={now}
+            agents={agents}
+            projects={projects}
+            onOpenAgent={onOpenAgent}
+          />
         ))}
         {isBusy && <ThinkingIndicator />}
       </div>

@@ -71,6 +71,28 @@ describe('MarkdownMessage', () => {
     expect(container.querySelector('code')?.textContent).toBe('@TOY-1');
   });
 
+  it('renders @project mentions as chips that open nothing, but not inside code', () => {
+    const projects = [
+      { name: 'api', path: '/repos/api' },
+      { name: 'api.v2', path: '/repos/api.v2' },
+    ];
+    const { container } = render(
+      <MarkdownMessage
+        text={'- **@api.v2** et @api.\n\n`@api` reste du code\n\n```\n@api.v2\n```\n\nPas @api.v3.'}
+        agents={[]}
+        projects={projects}
+        onOpenAgent={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByTitle(/^Projet /).map((chip) => [chip.textContent, chip.title])).toEqual([
+      ['@api.v2', 'Projet api.v2'],
+      ['@api', 'Projet api'],
+    ]);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(container.querySelector('li')?.textContent).toBe('@api.v2 et @api.');
+    expect(container.querySelector('code [title], pre [title]')).toBeNull();
+  });
+
   it('turns headings into small section titles', () => {
     const { container } = renderMarkdown('# Projets\n\ntexte');
     expect(container.querySelector('h1')).toBeNull();

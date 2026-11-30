@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useEffect, useState, type ReactElement } from 'react';
-import type { AgentView, ChatMessage } from '@/lib/contract';
+import type { AgentView, ChatMessage, ProjectSummary } from '@/lib/contract';
 import { writeClipboardText } from '@/lib/clipboard';
 import { formatMessageTime } from '@/lib/time';
 import { useMessages } from '@/hooks/use-messages';
@@ -16,6 +16,7 @@ interface ChatMessageItemProps {
   message: ChatMessage;
   now: number;
   agents: readonly AgentView[];
+  projects?: readonly ProjectSummary[] | undefined;
   onOpenAgent: (agentId: string) => void;
 }
 
@@ -58,12 +59,12 @@ function CopyButton({ text }: { text: string }): ReactElement {
   );
 }
 
-export function ChatMessageItem({ message, now, agents, onOpenAgent }: ChatMessageItemProps): ReactElement {
+export function ChatMessageItem({ message, now, agents, projects, onOpenAgent }: ChatMessageItemProps): ReactElement {
   if (message.role === 'user') {
     return (
       <div className="group flex min-w-0 max-w-[85%] flex-col items-end gap-1 self-end animate-in fade-in slide-in-from-bottom-1 duration-300 motion-reduce:animate-none">
         <div className="max-w-full whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[18px] bg-secondary px-3.5 py-2.5 text-sm leading-[21px]">
-          <MessageText text={message.text} agents={agents} onOpenAgent={onOpenAgent} />
+          <MessageText text={message.text} agents={agents} projects={projects} onOpenAgent={onOpenAgent} />
         </div>
         <span className="flex items-center gap-1.5 pr-1">
           <CopyButton text={message.text} />
@@ -79,9 +80,9 @@ export function ChatMessageItem({ message, now, agents, onOpenAgent }: ChatMessa
         {card !== null && kind === 'merge-request' ? (
           <ChatMergeRequestCard card={card} agent={agents.find((agent) => agent.id === agentId)} />
         ) : card !== null && kind !== 'text' && kind !== 'merge-request' ? (
-          <ChatMessageCard kind={kind} card={card} text={message.text} agents={agents} onOpenAgent={onOpenAgent} />
+          <ChatMessageCard kind={kind} card={card} text={message.text} agents={agents} projects={projects} onOpenAgent={onOpenAgent} />
         ) : (
-          <MarkdownMessage text={message.text} agents={agents} onOpenAgent={onOpenAgent} />
+          <MarkdownMessage text={message.text} agents={agents} projects={projects} onOpenAgent={onOpenAgent} />
         )}
         <span className="flex items-center gap-1.5">
           <MessageTime iso={message.createdAt} now={now} />

@@ -4,51 +4,56 @@
 import { Children, createContext, useContext, useMemo, type ReactElement, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { AgentView } from '@/lib/contract';
+import type { AgentView, ProjectSummary } from '@/lib/contract';
 import { useMessages } from '@/hooks/use-messages';
 import { MessageText } from './MessageText';
 
 interface MarkdownMessageProps {
   text: string;
   agents: readonly AgentView[];
+  projects?: readonly ProjectSummary[] | undefined;
   onOpenAgent: (agentId: string) => void;
 }
 
 /**
- * The orchestrator answers in Markdown. Rendered without raw HTML; `@TICKET` mentions in the text
- * stay clickable chips (code spans and blocks are left untouched).
+ * The orchestrator answers in Markdown. Rendered without raw HTML; `@TICKET` and `@project` mentions
+ * in the text stay chips (code spans and blocks are left untouched).
  */
-export function MarkdownMessage({ text, agents, onOpenAgent }: MarkdownMessageProps): ReactElement {
-  const mentionable = useMemo(() => ({ agents, onOpenAgent }), [agents, onOpenAgent]);
+export function MarkdownMessage({ text, agents, projects, onOpenAgent }: MarkdownMessageProps): ReactElement {
+  const mentionable = useMemo(() => ({ agents, projects, onOpenAgent }), [agents, projects, onOpenAgent]);
   return (
     <div className="atlas-markdown">
-      <MentionableAgents value={mentionable}>
+      <Mentionables value={mentionable}>
         <Markdown remarkPlugins={REMARK_PLUGINS} skipHtml components={COMPONENTS}>
           {text}
         </Markdown>
-      </MentionableAgents>
+      </Mentionables>
     </div>
   );
 }
 
 const REMARK_PLUGINS = [remarkGfm];
 
-const MentionableAgents = createContext<Pick<MarkdownMessageProps, 'agents' | 'onOpenAgent'>>({
+const Mentionables = createContext<Omit<MarkdownMessageProps, 'text'>>({
   agents: [],
   onOpenAgent: () => undefined,
 });
 
 function Mentions({ children }: { children: ReactNode }): ReactNode {
-  const { agents, onOpenAgent } = useContext(MentionableAgents);
+  const { agents, projects, onOpenAgent } = useContext(Mentionables);
   return Children.map(children, (child) =>
-    typeof child === 'string' ? <MessageText text={child} agents={agents} onOpenAgent={onOpenAgent} /> : child,
+    typeof child === 'string' ? (
+      <MessageText text={child} agents={agents} projects={projects} onOpenAgent={onOpenAgent} />
+    ) : (
+      child
+    ),
   );
 }
 
 /**
  * Defined once, outside the render: components rebuilt at each render are new element types, and
  * React would remount the whole message at every event of the factory, dropping the selection and
- * the focus. The agents reach the mentions through a context instead.
+ * the focus. The agents and projects reach the mentions through a context instead.
  */
 const COMPONENTS: Components = {
   p: ({ children }) => (
