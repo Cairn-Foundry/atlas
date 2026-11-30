@@ -4358,7 +4358,10 @@ mod following_merge_requests {
         for pass in 1..max_passes {
             let id = format!("d{pass}");
             hand_over_a_thread(&env, &id).await;
-            env.service.reply_to_thread(&agent.id, &id, Some("ok")).await.expect("reply");
+            env.service
+                .reply_to_thread(&agent.id, &id, Some("ok"))
+                .await
+                .expect("reply");
             let input = env.fields_for("address-threads", &[("declined", "none")]);
             env.service.complete_step(&agent.id, input).await.expect("fix");
             settle().await;
