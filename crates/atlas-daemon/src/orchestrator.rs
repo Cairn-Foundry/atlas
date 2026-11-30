@@ -295,16 +295,34 @@ struct Inner {
 struct Queue {
     /// Closes once the last run sent has ended, its sender dropped with it.
     tail: Option<oneshot::Receiver<()>>,
-    /// Ids of the master's messages whose run has not started, in the order they were sent.
-    waiting: Vec<String>,
+    /// The runs of the master's messages that have not started, in the order they were sent.
+    waiting: Vec<Waiting>,
     /// The run whose turn it is, the one the master may stop.
     current: Option<CurrentRun>,
+}
+
+struct Waiting {
+    /// The ids of the master's message and of what was posted with it.
+    posted: Vec<String>,
+    /// The master took the message back: its run is skipped when its turn comes.
+    is_withdrawn: bool,
+}
+
+impl Waiting {
+    /// The id of the message itself, which stands for the run; none once it is withdrawn.
+    fn message_id(&self) -> Option<&String> {
+        self.posted.first().filter(|_| !self.is_withdrawn)
+    }
 }
 
 struct CurrentRun {
     id: String,
     cancel: oneshot::Sender<()>,
     actions: RunActions,
+}
+
+fn queued_ids(waiting: &[Waiting]) -> Vec<String> {
+    waiting.iter().filter_map(Waiting::message_id).cloned().collect()
 }
 
 /// Lowers the busy flag when the run it stands for ends, whichever way.
@@ -378,12 +396,13 @@ impl Orchestrator {
     }
 
     /// A run that waits for the ones before it. The busy flag is raised now, not when the run
-    /// starts: a queued message already shows the orchestrator busy. The master's message
-    /// `message_id` is told as queued while its run is behind another one.
+    /// starts: a queued message already shows the orchestrator busy. `posted` is the master's
+    /// message and what came with it, empty for another run: the message is told as queued while
+    /// its run is behind another one.
     fn enqueue<F>(
         &self,
         kind: OrchestratorRunKind,
-        message_id: Option<String>,
+        posted: Vec<String>,
         task: F,
     ) -> impl Future<Output = ()> + Send + 'static
     where
@@ -398,9 +417,12 @@ impl Orchestrator {
             let is_behind = previous
                 .as_mut()
                 .is_some_and(|run| run.try_recv() == Err(TryRecvError::Empty));
-            if let Some(id) = message_id.as_ref().filter(|_| is_behind) {
-                queue.waiting.push(id.clone());
-                self.0.service.emit(Event::Queued(queue.waiting.clone()));
+            if is_behind && !posted.is_empty() {
+                queue.waiting.push(Waiting {
+                    posted: posted.clone(),
+                    is_withdrawn: false,
+                });
+                self.0.service.emit(Event::Queued(queued_ids(&queue.waiting)));
             }
             previous.filter(|_| is_behind)
         };
@@ -413,8 +435,8 @@ impl Orchestrator {
                 // Nothing is ever sent: the channel closes when the run ends, fails or is given up.
                 let _ = previous.await;
             }
-            if let Some(id) = &message_id {
-                orchestrator.stop_waiting(id);
+            if orchestrator.stop_waiting(&posted) {
+                return;
             }
             let (run_id, actions, mut stopped) = orchestrator.start_run();
             let outcome = tokio::select! {
@@ -519,17 +541,45 @@ impl Orchestrator {
         Ok(())
     }
 
-    fn stop_waiting(&self, message_id: &str) {
+    /// Takes the run of `posted` out of the waiting ones as its turn comes; true when the master
+    /// withdrew it, and it must not start.
+    fn stop_waiting(&self, posted: &[String]) -> bool {
         let mut queue = self.queue();
-        if let Some(position) = queue.waiting.iter().position(|id| id == message_id) {
-            queue.waiting.remove(position);
-            self.0.service.emit(Event::Queued(queue.waiting.clone()));
+        let Some(position) = queue.waiting.iter().position(|run| run.posted == posted) else {
+            return false;
+        };
+        let run = queue.waiting.remove(position);
+        if !run.is_withdrawn {
+            self.0.service.emit(Event::Queued(queued_ids(&queue.waiting)));
         }
+        run.is_withdrawn
     }
 
     /// The master's messages whose run has not started yet.
     pub fn queued_message_ids(&self) -> Vec<String> {
-        self.queue().waiting.clone()
+        queued_ids(&self.queue().waiting)
+    }
+
+    /// Takes back a message that waits its turn: it leaves the thread and the registry, and its run
+    /// never starts. Refused once the run has started: stopping it is another request.
+    pub fn withdraw(&self, message_id: &str) -> Result<()> {
+        let mut queue = self.queue();
+        let Some(run) = queue
+            .waiting
+            .iter_mut()
+            .find(|run| run.message_id().is_some_and(|id| id == message_id))
+        else {
+            refuse!(
+                "ce message n'attend plus : il ne peut plus être retiré",
+                "this message is not waiting any more: it cannot be withdrawn"
+            );
+        };
+        self.0.store.delete_messages(&run.posted)?;
+        run.is_withdrawn = true;
+        let removed = run.posted.clone();
+        self.0.service.emit(Event::Queued(queued_ids(&queue.waiting)));
+        self.0.service.emit(Event::Withdrawn(removed));
+        Ok(())
     }
 
     fn queue(&self) -> MutexGuard<'_, Queue> {
@@ -678,7 +728,7 @@ impl Orchestrator {
         // Taken now, before the run waits its turn: the message of the master is the last one he
         // posted when he sent it, not when it runs.
         let posted = self.last_posted_by_master().unwrap_or_default();
-        self.enqueue(OrchestratorRunKind::Chat, posted.first().cloned(), async move {
+        self.enqueue(OrchestratorRunKind::Chat, posted.clone(), async move {
             let store = &orchestrator.0.store;
             let resume_id = orchestrator.chat_session()?;
             let has_earlier_session =
@@ -776,7 +826,7 @@ impl Orchestrator {
     /// An anomaly: a one-shot run that reads the state, tries to unblock and warns the master if it cannot.
     pub fn handle_anomaly(&self, anomaly: Anomaly) -> impl Future<Output = ()> + Send + 'static {
         let orchestrator = self.clone();
-        self.enqueue(OrchestratorRunKind::Anomaly, None, async move {
+        self.enqueue(OrchestratorRunKind::Anomaly, Vec::new(), async move {
             let prompt = orchestrator.describe_anomaly(&anomaly)?;
             let result = orchestrator.run(prompt, None, true).await?;
             orchestrator.record(OrchestratorRunKind::Anomaly, &result)?;

@@ -1142,3 +1142,97 @@ async fn says_what_a_stopped_run_had_already_done_and_keeps_it() {
         );
     }
 }
+
+#[tokio::test]
+async fn withdraws_a_queued_message_whose_run_never_starts_the_others_keeping_their_order() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let first = post(&env, &orchestrator, "un");
+    env.clock.advance_ms(10);
+    env.store
+        .add_message(MessageRole::User, "deux", None, MessageExtras::default())
+        .expect("message");
+    let second_id = env.last_message().id;
+    // What came with the message, such as the notice of a broadcast nobody received.
+    env.store
+        .add_message(
+            MessageRole::Assistant,
+            "Aucun agent actif.",
+            None,
+            MessageExtras::default(),
+        )
+        .expect("notice");
+    let second = tokio::spawn(orchestrator.chat("deux".to_owned(), Vec::new(), Vec::new()));
+    let third = post(&env, &orchestrator, "trois");
+    let third_id = env.last_message().id;
+    let fourth = post(&env, &orchestrator, "quatre");
+    let fourth_id = env.last_message().id;
+    settle().await;
+
+    let mut events = env.service.subscribe();
+    orchestrator.withdraw(&second_id).expect("withdraw");
+    assert_eq!(orchestrator.queued_message_ids(), [third_id, fourth_id]);
+    let removed: Vec<Vec<String>> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            Event::Withdrawn(ids) => Some(ids),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed.len(), 1);
+    assert_eq!((removed[0].len(), &removed[0][0]), (2, &second_id));
+    assert_eq!(texts(&env), ["un", "trois", "quatre"]);
+    // The run ahead goes on: withdrawing starts nothing early.
+    assert_eq!(prompts(&script), ["un"]);
+
+    script.release(3);
+    for run in [first, second, third, fourth] {
+        run.await.expect("run");
+    }
+    assert_eq!(prompts(&script), ["un", "trois", "quatre"]);
+    assert!(!orchestrator.is_busy());
+}
+
+#[tokio::test]
+async fn lowers_the_busy_flag_when_the_only_message_left_was_withdrawn() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let first = post(&env, &orchestrator, "un");
+    let second = post(&env, &orchestrator, "deux");
+    let second_id = env.last_message().id;
+    settle().await;
+    orchestrator.withdraw(&second_id).expect("withdraw");
+    stop_current(&orchestrator);
+    first.await.expect("first");
+    second.await.expect("second");
+    assert!(!orchestrator.is_busy());
+    assert_eq!(prompts(&script), ["un"]);
+}
+
+#[tokio::test]
+async fn refuses_to_withdraw_a_message_that_is_not_waiting() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let first = post(&env, &orchestrator, "un");
+    let first_id = env.last_message().id;
+    let second = post(&env, &orchestrator, "deux");
+    let second_id = env.last_message().id;
+    settle().await;
+    let refused = |id: &str| {
+        let Err(Error::Refusal(message)) = orchestrator.withdraw(id) else {
+            panic!("withdrawal of {id} accepted");
+        };
+        assert_eq!(message, "ce message n'attend plus : il ne peut plus être retiré");
+    };
+    // Started already, then unknown.
+    refused(&first_id);
+    refused("unknown");
+    script.release(1);
+    first.await.expect("first");
+    settle().await;
+    refused(&second_id);
+    script.release(1);
+    second.await.expect("second");
+    assert_eq!(prompts(&script), ["un", "deux"]);
+    assert_eq!(texts(&env).len(), 4);
+    assert!(script.dropped().is_empty());
+}

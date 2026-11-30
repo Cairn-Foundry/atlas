@@ -974,6 +974,15 @@ impl Store {
         Ok(db.query_row("SELECT * FROM messages WHERE id = ?", [id], to_message)?)
     }
 
+    /// Takes messages out of the registry for good, such as a request the master withdrew.
+    pub fn delete_messages(&self, ids: &[String]) -> Result<()> {
+        let db = self.db();
+        for id in ids {
+            db.execute("DELETE FROM messages WHERE id = ?", [id])?;
+        }
+        Ok(())
+    }
+
     pub fn add_orchestrator_run(&self, run: &OrchestratorRun) -> Result<()> {
         self.db().execute(
             "INSERT INTO orchestrator_runs (id, kind, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turns, duration_ms, created_at)

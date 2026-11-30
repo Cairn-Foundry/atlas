@@ -126,6 +126,8 @@ pub enum Event {
     Queued(Vec<String>),
     /// The run the master may stop changed: its id, none when there is none.
     Running(Option<String>),
+    /// The master withdrew a message: the ids that left the thread.
+    Withdrawn(Vec<String>),
     /// The master started a new conversation with the orchestrator.
     Reset,
     /// The factory changed language: the catalogue and every text to come are in the new one.
