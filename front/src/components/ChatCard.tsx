@@ -78,7 +78,7 @@ export function CardTitle({ children }: { children: ReactNode }): ReactElement {
 }
 
 export function CardText({ children }: { children: ReactNode }): ReactElement {
-  return <p className="m-0 text-subtle [overflow-wrap:anywhere]">{children}</p>;
+  return <p className="m-0 whitespace-pre-line text-subtle [overflow-wrap:anywhere]">{children}</p>;
 }
 
 /** The strip closing a card, where its actions sit; gone when it holds none. */
