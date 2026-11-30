@@ -47,6 +47,33 @@ describe('SessionView', () => {
     vi.unstubAllGlobals();
   });
 
+  const pendingPlan = {
+    stepId: 'step-plan',
+    stepName: 'Plan',
+    version: 1,
+    submittedAt: '2026-11-22T21:00:00.000Z',
+    fields: [{ name: 'plan', text: '### Approche\n\nUn seul commit.' }],
+  };
+
+  it('opens on the plan that waits for a decision, even while the session is open', () => {
+    renderView(makeAgent({ pendingPlan, report }));
+    expect(screen.getByRole('tab', { name: 'Plan' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('heading', { name: 'Approche' })).toBeDefined();
+    expect(screen.getByRole('tab', { name: 'Rapport' })).toBeDefined();
+  });
+
+  it('offers the decision on a plan once the session is closed', () => {
+    renderView(makeAgent({ liveSessionId: null, report: null, pendingPlan }));
+    expect((screen.getByRole('button', { name: 'Approuver' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('shows no plan with a daemon older than the front, which sends none', () => {
+    const older = { ...makeAgent({ liveSessionId: null, report: null }), pendingPlan: undefined };
+    renderView(older as unknown as AgentView);
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByText(/Session fermée/)).toBeDefined();
+  });
+
   it('shows no tabs when the agent wrote no report', () => {
     renderView(makeAgent({ liveSessionId: null, report: null }));
     expect(screen.queryByRole('tablist')).toBeNull();

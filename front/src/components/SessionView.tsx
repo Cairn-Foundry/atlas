@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { AgentReportPanel } from './AgentReportPanel';
 import { ArchiveButton } from './ArchiveButton';
 import { MergeRequestStrip } from './MergeRequestStrip';
+import { PlanApprovalPanel } from './PlanApprovalPanel';
 import { STATUS_TONE } from './status-tone';
 
 /** Secondary actions of the header bar. */
@@ -20,7 +21,7 @@ const HEADER_ACTION_CLASS = 'h-11 px-3 text-[13px] font-normal';
 
 const AgentTerminal = lazy(() => import('./AgentTerminal').then((module) => ({ default: module.AgentTerminal })));
 
-type Pane = 'report' | 'terminal';
+type Pane = 'plan' | 'report' | 'terminal';
 
 interface SessionViewProps {
   agent: AgentView;
@@ -34,15 +35,22 @@ export function SessionView({ agent, agents, now, onBack, onOpenAgent }: Session
   const messages = useMessages();
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
-  /** The pane the master picked; until then, the report when the session is closed, else the terminal. */
+  /** The pane the master picked; until then, a plan to decide on, else the report when the session is closed, else the terminal. */
   const [chosenPane, setChosenPane] = useState<Pane | null>(null);
   const stepName = currentStep(agent)?.name ?? null;
   const look = statusLook(agent.status, messages);
   const elapsed = elapsedLabel(agent, now);
   const hasLiveSession = agent.liveSessionId !== null;
-  // `?? null`: a daemon older than the front sends no report at all.
+  // `?? null`: a daemon older than the front sends no report and no plan at all.
   const report = agent.report ?? null;
-  const pane: Pane = report === null ? 'terminal' : (chosenPane ?? (hasLiveSession ? 'terminal' : 'report'));
+  const pendingPlan = agent.pendingPlan ?? null;
+  const panes: Pane[] = [
+    ...(pendingPlan === null ? [] : ['plan' as const]),
+    ...(report === null ? [] : ['report' as const]),
+    'terminal',
+  ];
+  const defaultPane: Pane = pendingPlan !== null ? 'plan' : report !== null && !hasLiveSession ? 'report' : 'terminal';
+  const pane: Pane = chosenPane !== null && panes.includes(chosenPane) ? chosenPane : defaultPane;
 
   const run = (action: (agentId: string) => Promise<void>, failure: string): void => {
     setError(null);
@@ -107,9 +115,9 @@ export function SessionView({ agent, agents, now, onBack, onOpenAgent }: Session
           {error}
         </p>
       )}
-      {report !== null && (
+      {panes.length > 1 && (
         <div role="tablist" aria-label={messages.session.panesLabel} className="flex flex-none gap-1 border-b border-line bg-background px-3 sm:px-5">
-          {(['report', 'terminal'] as const).map((candidate) => (
+          {panes.map((candidate) => (
             <button
               key={candidate}
               type="button"
@@ -126,7 +134,19 @@ export function SessionView({ agent, agents, now, onBack, onOpenAgent }: Session
           ))}
         </div>
       )}
-      {pane === 'report' && report !== null ? (
+      {pane === 'plan' && pendingPlan !== null ? (
+        <div role="tabpanel" aria-label={messages.session.pane.plan} className="min-h-0 flex-1 overflow-y-auto bg-background">
+          {/* A new version starts over: no comment or refusal left from the one before. */}
+          <PlanApprovalPanel
+            key={`${pendingPlan.stepId}-${pendingPlan.version}`}
+            agentId={agent.id}
+            plan={pendingPlan}
+            agents={agents}
+            now={now}
+            onOpenAgent={onOpenAgent}
+          />
+        </div>
+      ) : pane === 'report' && report !== null ? (
         <div role="tabpanel" aria-label={messages.session.pane.report} className="min-h-0 flex-1 overflow-y-auto bg-background">
           <AgentReportPanel report={report} agents={agents} now={now} onOpenAgent={onOpenAgent} />
         </div>

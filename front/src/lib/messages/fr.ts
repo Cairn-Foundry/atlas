@@ -259,6 +259,13 @@ export const fr = {
     decision: { applied: 'Appliqué', refused: 'Refusé' },
     unreachable: 'Atlas est injoignable, réessayez.',
   },
+  plan: {
+    version: (version: number) => `version ${version}`,
+    commentLabel: 'Changements à apporter',
+    approve: 'Approuver',
+    requestChanges: 'Demander des changements',
+    unreachable: 'Atlas est injoignable, réessayez.',
+  },
   session: {
     breadcrumbLabel: "Fil d'Ariane",
     factory: 'Usine',
@@ -268,7 +275,7 @@ export const fr = {
     close: 'Fermer',
     closeFailed: "La fermeture n'a pas abouti.",
     panesLabel: 'Contenu',
-    pane: { report: 'Rapport', terminal: 'Terminal' },
+    pane: { plan: 'Plan', report: 'Rapport', terminal: 'Terminal' },
     closedNotice: "Session fermée. Relancer la rouvre là où elle s'est arrêtée.",
   },
   terminal: {

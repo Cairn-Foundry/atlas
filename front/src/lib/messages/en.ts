@@ -259,6 +259,13 @@ export const en: Messages = {
     decision: { applied: 'Applied', refused: 'Refused' },
     unreachable: 'Atlas is unreachable, try again.',
   },
+  plan: {
+    version: (version: number) => `version ${version}`,
+    commentLabel: 'Changes to make',
+    approve: 'Approve',
+    requestChanges: 'Request changes',
+    unreachable: 'Atlas is unreachable, try again.',
+  },
   session: {
     breadcrumbLabel: 'Breadcrumb',
     factory: 'Factory',
@@ -268,7 +275,7 @@ export const en: Messages = {
     close: 'Close',
     closeFailed: 'Closing did not work.',
     panesLabel: 'Content',
-    pane: { report: 'Report', terminal: 'Terminal' },
+    pane: { plan: 'Plan', report: 'Report', terminal: 'Terminal' },
     closedNotice: 'Session closed. Resume reopens it where it stopped.',
   },
   terminal: {

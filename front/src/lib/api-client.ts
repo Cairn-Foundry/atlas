@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { BrickEnabledInput, CatalogueDecision, DaemonHealth, Language, LanguageInput, PostMessageInput, ToolView } from '@/lib/contract';
+import type { BrickEnabledInput, CatalogueDecision, PlanDecisionInput, DaemonHealth, Language, LanguageInput, PostMessageInput, ToolView } from '@/lib/contract';
 import { daemonFetch } from '@/lib/daemon-connection';
 
 /** A call the daemon answered with an error; `refusal` is the reason it gave, when it gave one in words. */
@@ -97,6 +97,11 @@ export function setBrickEnabled(brickId: string, isEnabled: boolean): Promise<vo
 /** Applies or refuses the change to the catalogue a message proposes; the daemon checks an applied one again first. */
 export function decideCatalogueChange(messageId: string, decision: CatalogueDecision): Promise<void> {
   return postJson(`/api/messages/${encodeURIComponent(messageId)}/catalogue-change`, { decision });
+}
+
+/** Approves the plan an agent waits on, or sends it back with what to change. */
+export function decidePlan(agentId: string, input: PlanDecisionInput): Promise<void> {
+  return postJson(`/api/agents/${encodeURIComponent(agentId)}/plan-decision`, input);
 }
 
 /** Keeps a note in the memory of a project, or of every project when `repo` is null, for future agents. */
