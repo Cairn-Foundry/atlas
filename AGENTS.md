@@ -66,19 +66,38 @@ A single test: `cargo test -p atlas-daemon <name>` or `pnpm test <file>`.
 
 ## Releases
 
-A tag `v<version>` builds the release (`.github/workflows/release.yml`): the version is checked
-against `front/package.json` and `crates/Cargo.toml`, then six targets are bundled (AppImage and
-deb for Linux x86_64 and aarch64, a dmg per macOS architecture, an NSIS installer for Windows
-x86_64 and aarch64) and published as a GitHub release whose notes start with the message of the
-tag. `.github/workflows/warm-cache.yml` runs the same compile on `main` so a tag build finds a
+A tag `vX.Y.Z` (stable) or `vX.Y.Z-beta.N` (beta) builds the release
+(`.github/workflows/release.yml`): any other shape fails (`.github/scripts/release-channel.sh`), the
+version is checked against `front/package.json` and `crates/Cargo.toml`, then six targets are
+bundled (AppImage and deb for Linux x86_64 and aarch64, a dmg per macOS architecture, an NSIS
+installer for Windows x86_64 and aarch64) and published as a GitHub release whose notes start with
+the message of the tag. How to tag a beta is in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+A beta is published as a prerelease, never as the latest one, and is an application of its own,
+installed and running next to Atlas:
+
+- `ATLAS_CHANNEL=beta`, set by the release job and read when `atlas-link` compiles (`Channel`),
+  gives the shell and the daemon the folder `~/.atlas-beta`, the default port 4417, the name
+  Atlas (Beta) and the daemon binary `atlas-beta-daemon`. Unset is stable; any other value stops
+  the build.
+- `crates/atlas-desktop/tauri.beta.conf.json`, merged through `--config`, gives the bundle its
+  product name, identifier, binary names and icons (`icons-beta/`, the logo with an orange dot).
+  The two go together: to build a beta by hand, from `front/`,
+  `ATLAS_CHANNEL=beta pnpm tauri build --config tauri.beta.conf.json`.
+- Its files are renamed `Atlas-Beta*` before the upload, a name GitHub keeps as it is.
+
+`.github/workflows/warm-cache.yml` runs the same compile on `main` so a tag build finds a
 Rust cache: its matrix must stay identical to the one of the release.
 
 The application updates itself (`crates/atlas-desktop/src/update.rs`), from a source that is not in
 the sources: when the repository holds the secret `TAURI_SIGNING_PRIVATE_KEY` (and
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) and the variable `ATLAS_UPDATE_PUBKEY`, the release job merges
 the endpoint (`latest.json` of the latest release of this repository) and the public key into the
-configuration through `--config`, signs the bundles and publishes the manifest. Without them, as
-in a fork, the build looks for no update. The manifest carries no notes: the application links to
+configuration through `--config`, signs the bundles and publishes the manifest. The beta reads
+`latest-beta.json` instead, from the prerelease of tag `beta-feed`: each beta release overwrites it
+there, and the release job creates that prerelease the first time. A stable release never touches
+it, and a beta release uploads no `latest.json`. Without the key and the variable, as
+in a fork, the build of either channel looks for no update. The manifest carries no notes: the application links to
 the page of the release.
 
 ## Never touch the real factory

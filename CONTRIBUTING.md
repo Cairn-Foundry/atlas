@@ -62,3 +62,19 @@ run, read "Never touch the real factory" in [AGENTS.md](AGENTS.md) first.
 
 Every text the user reads is written in both French and English: see the
 conventions in [AGENTS.md](AGENTS.md).
+
+## Releasing a beta
+
+For the maintainers. A beta is published as Atlas (Beta), an application of its
+own that installs and runs next to Atlas: see "Releases" in
+[AGENTS.md](AGENTS.md). Its tags are set on the branch `beta`.
+
+1. Advance `beta` from `develop`.
+2. On `beta`, commit the version bump to `X.Y.Z-beta.N` in `front/package.json`
+   and `crates/Cargo.toml`, with `crates/Cargo.lock` up to date.
+3. Tag that commit `vX.Y.Z-beta.N` with an annotated tag, whose message opens
+   the notes of the release.
+4. Push the branch and the tag.
+
+The dot before `N` is required: any other shape, `-beta-N` or `-rc.1` included,
+fails the release. CI does not check which branch the tag is on.
