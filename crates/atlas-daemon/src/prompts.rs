@@ -300,6 +300,7 @@ mod tests {
     use super::*;
     use crate::catalogue::tests::shipped_catalogue;
     use crate::fixtures::{assert_fixture, detached_agent, review_agent, sample_repos, step};
+    use crate::text::COMMAND_LINE_TEXT_CHARS;
 
     /// Windows rewrites a double quote on a command line: a pinned command-line prompt holds none.
     fn same_on_every_system(agent: AgentRecord) -> AgentRecord {
@@ -330,6 +331,35 @@ mod tests {
         };
         let prompt = launch_prompt(&agent);
         assert!(prompt.contains(expected), "{prompt}");
+    }
+
+    #[test]
+    fn fits_the_ticket_the_title_and_the_need_of_a_command_on_one_bounded_line() {
+        let mut agent = AgentRecord {
+            ticket_ref: "SHOP\u{1b}-12\n\"é\" 5%".to_owned(),
+            title: "t".repeat(400),
+            ..review_agent()
+        };
+        let need = format!("Un \"été\"\u{7}\tà 5% {}", "n".repeat(400));
+        agent.steps[0].output = Some([("need".to_owned(), need)].into_iter().collect());
+        let catalogue = shipped_catalogue();
+        let prompt = command_prompt(
+            &agent,
+            &agent.steps[5],
+            &catalogue["review"],
+            "/x {ticket}|{title}|{need}|",
+        );
+        let fields: Vec<&str> = prompt.trim_start_matches("/x ").split('|').collect();
+        let (ticket, need) = if cfg!(windows) {
+            ("SHOP-12 'é' 5 percent", "Un 'été' à 5 percent n")
+        } else {
+            ("SHOP-12 \"é\" 5%", "Un \"été\" à 5% n")
+        };
+        assert_eq!(fields[0], ticket);
+        assert_eq!(fields[1], "t".repeat(COMMAND_LINE_TEXT_CHARS));
+        assert!(fields[2].starts_with(need), "{prompt}");
+        assert_eq!(fields[2].chars().count(), COMMAND_LINE_TEXT_CHARS);
+        assert!(!prompt.chars().any(char::is_control), "{prompt}");
     }
 
     #[test]

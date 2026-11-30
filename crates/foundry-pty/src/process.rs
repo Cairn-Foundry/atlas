@@ -372,6 +372,27 @@ mod tests {
     }
 
     #[test]
+    fn starts_a_process_in_a_utf8_locale_when_its_environment_has_none() {
+        let locale = if cfg!(target_os = "macos") {
+            "en_US.UTF-8"
+        } else {
+            "C.UTF-8"
+        };
+        let mut request = shell("echo \"$LANG|$LC_CTYPE|$LC_ALL\"");
+        request.env.push(("LC_ALL".into(), "C".into()));
+        let (sender, events) = mpsc::channel();
+        let _process = spawn(&request, move |event| {
+            let _ = sender.send(event);
+        })
+        .expect("spawn");
+        let (output, _) = collect(&events);
+        assert!(
+            output.contains(&format!("{locale}|{locale}|{locale}")),
+            "output: {output}"
+        );
+    }
+
+    #[test]
     fn types_into_the_terminal_and_reports_its_size() {
         let (sender, events) = mpsc::channel();
         let process = spawn(&shell("read line; echo \"got:$line\"; stty size"), move |event| {
