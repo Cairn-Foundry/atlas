@@ -22,9 +22,9 @@ function renderPanel(messages: ChatMessage[], isBusy = false) {
   );
 }
 
-/** jsdom lays nothing out: without a width, every press on the thread would be one on its scrollbar. */
-function giveThreadAWidth(): void {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
+/** Answers false when the start of the selection was prevented. jsdom selects nothing: the event is sent by hand. */
+function startSelectionOn(target: Node): boolean {
+  return fireEvent(target, new Event('selectstart', { bubbles: true, cancelable: true }));
 }
 
 describe('OrchestratorPanel', () => {
@@ -58,34 +58,25 @@ describe('OrchestratorPanel', () => {
     expect(container.querySelector('[aria-live="polite"]')?.classList).toContain('select-none');
   });
 
-  // fireEvent answers false when the press was prevented: WebKit then starts no selection.
-  it('starts no selection from a press outside the text of a message', () => {
-    giveThreadAWidth();
-    const { container } = renderPanel([{ ...message('m1', 'Bonjour'), actions: [{ type: 'link', label: 'Voir la MR', url: 'https://git.example/mr/1' }] }]);
-    const thread = container.querySelector('[aria-live="polite"]') as HTMLElement;
-    expect(fireEvent.mouseDown(thread)).toBe(false);
-    expect(fireEvent.mouseDown(container.querySelector('time') as HTMLElement)).toBe(false);
-    expect(fireEvent.mouseDown(screen.getByRole('link', { name: 'Voir la MR' }))).toBe(false);
+  it('starts no selection outside the text of a message', () => {
+    const { container } = renderPanel([message('m1', 'Bonjour')]);
+    const time = container.querySelector('time') as HTMLElement;
+    expect(startSelectionOn(container.querySelector('[aria-live="polite"]') as HTMLElement)).toBe(false);
+    expect(startSelectionOn(time)).toBe(false);
+    expect(startSelectionOn(time.firstChild as Text)).toBe(false);
   });
 
-  it('leaves a press on the text of a message, and one of another button, to the browser', () => {
-    giveThreadAWidth();
-    const { container } = renderPanel([message('m1', 'Bonjour')]);
-    expect(fireEvent.mouseDown(screen.getByText('Bonjour'))).toBe(true);
-    expect(fireEvent.mouseDown(container.querySelector('[aria-live="polite"]') as HTMLElement, { button: 2 })).toBe(true);
+  it('lets a selection start in the text of a message', () => {
+    renderPanel([message('m1', 'Bonjour')]);
+    const text = screen.getByText('Bonjour');
+    expect(startSelectionOn(text)).toBe(true);
+    expect(startSelectionOn(text.firstChild as Text)).toBe(true);
   });
 
-  it('leaves a press on the scrollbar of the thread to the browser', () => {
-    giveThreadAWidth();
+  // A prevented press stops the overlay scrollbar of macOS, drawn over the content, from dragging.
+  it('leaves every press on the thread to the browser', () => {
     const { container } = renderPanel([message('m1', 'Bonjour')]);
-    const thread = container.querySelector('[aria-live="polite"]') as HTMLElement;
-    const pressAt = (offsetX: number): boolean => {
-      const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
-      Object.defineProperty(press, 'offsetX', { value: offsetX });
-      return fireEvent(thread, press);
-    };
-    expect(pressAt(305)).toBe(true);
-    expect(pressAt(299)).toBe(false);
+    expect(fireEvent.mouseDown(container.querySelector('[aria-live="polite"]') as HTMLElement)).toBe(true);
   });
 
   it('shows the thinking indicator while busy, and the empty state otherwise', () => {
