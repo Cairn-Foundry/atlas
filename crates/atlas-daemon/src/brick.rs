@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use indexmap::IndexMap;
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::contract::{Issue, is_brick_id};
 
@@ -47,6 +47,18 @@ impl Severity {
     }
 }
 
+/// How hard the model of a session reasons, the values Claude Code takes after `--effort`.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
 /// Strict, so a misspelled key is refused instead of silently ignored.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -65,7 +77,11 @@ pub struct Brick {
     /// Model of the brick's sessions; none for a brick the daemon runs itself (`watch`).
     #[serde(default)]
     pub model: String,
-    /// Session group: consecutive bricks of the same group and model share one Claude Code session.
+    /// Reasoning effort of the brick's sessions, over the one of `agentArgs`; without it, that one
+    /// applies, else the default of Claude Code.
+    #[serde(default)]
+    pub effort: Option<Effort>,
+    /// Session group: consecutive bricks of the same group, model and effort share one Claude Code session.
     #[schemars(regex(pattern = "^[a-z][a-z0-9-]*$"))]
     pub session: String,
     #[schemars(range(min = 1))]
@@ -492,6 +508,29 @@ pub(crate) mod tests {
         .expect_err("issues");
         let paths: Vec<&str> = issues.iter().map(|issue| issue.path.as_str()).collect();
         assert_eq!(paths, ["labels.name"]);
+    }
+
+    #[test]
+    fn takes_a_known_reasoning_effort_and_lists_them_in_the_schema() {
+        assert_eq!(brick(MINIMAL).expect("brick").effort, None);
+        let efforts = [
+            ("low", Effort::Low),
+            ("medium", Effort::Medium),
+            ("high", Effort::High),
+            ("xhigh", Effort::Xhigh),
+            ("max", Effort::Max),
+        ];
+        for (name, effort) in efforts {
+            let parsed = brick(&format!("{MINIMAL}effort: {name}\n")).expect(name).effort;
+            assert_eq!(parsed, Some(effort));
+        }
+        let error = serde_yaml_ng::from_str::<Brick>(&format!("{MINIMAL}effort: extreme\n")).expect_err("effort");
+        assert!(error.to_string().contains("extreme"), "{error}");
+        let schema = serde_json::to_value(schemars::schema_for!(Brick)).expect("schema");
+        assert_eq!(
+            schema["$defs"]["Effort"]["enum"],
+            serde_json::json!(efforts.map(|(name, _)| name))
+        );
     }
 
     #[test]
