@@ -135,6 +135,13 @@ mod tests {
         );
     }
 
+    /// No argument can carry a NUL byte: the notification is dropped, the factory goes on.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_text_with_a_nul_byte_starts_nothing() {
+        assert!(spawn_reaped(osascript(NOTIFICATION_SCRIPT, "title", "a\0b")).is_none());
+    }
+
     /// Runs the real `osascript` with a script that prints what it receives: nothing is shown.
     #[cfg(target_os = "macos")]
     #[test]
@@ -144,6 +151,8 @@ mod tests {
 end run";
         let hostile = [
             ("-e", "return \"injected\""),
+            ("-i", "-"),
+            ("", ""),
             ("--", "- a list item"),
             ("a \"quote\" and a \\ backslash", "first line\nsecond line"),
             ("\" & (do shell script \"false\") & \"", "accents: é à ç"),
