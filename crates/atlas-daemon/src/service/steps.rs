@@ -275,6 +275,31 @@ impl AgentService {
         self.close_step(agent_id, &step.id, output, findings).await
     }
 
+    /// The master closes a step that addresses MR feedback without waiting for the agent: the
+    /// feedback is already dealt with. The live session ends first so the agent stops working, then
+    /// the step closes without the checks of `complete_step` (threads answered, clean tree).
+    pub async fn skip_step(&self, agent_id: &str) -> Result<()> {
+        let agent = self.store().require_agent(agent_id)?;
+        self.require_not_delivered(&agent)?;
+        require_no_pending_plan(&agent)?;
+        let step = self.require_current(&agent)?.clone();
+        let brick = &self.brick(&step.brick_id)?;
+        if !brick.answers_threads {
+            refuse!(
+                "l'étape {} ne traite pas de retours de MR : seule une étape de retours peut être forcée",
+                "the step {} does not address MR feedback: only a feedback step can be forced",
+                step.name
+            );
+        }
+        self.close_session(agent_id, "step forced by the master", Duration::ZERO)?;
+        let output = brick
+            .writes
+            .keys()
+            .map(|field| (field.clone(), "none (step forced by the master)".to_owned()))
+            .collect();
+        self.close_step(agent_id, &step.id, output, None).await.map(drop)
+    }
+
     /// Records what the current step produced and cost, then moves the agent on.
     pub(super) async fn close_step(
         &self,

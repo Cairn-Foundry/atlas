@@ -4101,6 +4101,58 @@ mod following_merge_requests {
     }
 
     #[tokio::test]
+    async fn forces_the_feedback_step_past_an_unanswered_thread_and_ships() {
+        let env = Env::new();
+        let agent = ship_the_merge_request(&env).await;
+        hand_over_a_thread(&env, "w1").await;
+        assert_eq!(env.agent(&agent.id).step_id, "address-threads");
+        let feedback_session = env.terminals.last();
+        let sessions = env.terminals.count();
+
+        env.service.skip_step(&agent.id).await.expect("skip");
+        settle().await;
+
+        assert!(feedback_session.is_killed());
+        let forced = env.agent(&agent.id);
+        assert_eq!(forced.step_id, "ship");
+        assert_eq!(env.terminals.count(), sessions + 1);
+        let step = forced
+            .steps
+            .iter()
+            .find(|step| step.brick_id == "address-threads")
+            .expect("feedback step");
+        assert_eq!(step.state, StepState::Done);
+        let output = step.output.as_ref().expect("output");
+        for field in ["fixed", "declined", "checks"] {
+            assert!(output[field].contains("forced by the master"), "{field}: {output:?}");
+        }
+        assert!(forced.merge_requests[0].answers.is_empty());
+    }
+
+    #[tokio::test]
+    async fn refuses_to_force_a_step_that_does_not_address_feedback() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        let message = refusal(env.service.skip_step(&agent.id).await);
+        assert!(
+            message.contains("seule une étape de retours peut être forcée"),
+            "{message}"
+        );
+        assert_eq!(env.agent(&agent.id).step_id, "qualification");
+    }
+
+    #[tokio::test]
+    async fn refuses_to_force_the_step_of_a_delivered_agent() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "ship").await;
+        env.close_step(&agent.id).await;
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Done);
+        let message = refusal(env.service.skip_step(&agent.id).await);
+        assert_eq!(message, "le travail est déjà livré");
+    }
+
+    #[tokio::test]
     async fn waits_for_the_pipeline_then_a_quiet_while_and_hands_over_the_open_threads() {
         let env = Env::new();
         let agent = ship_the_merge_request(&env).await;

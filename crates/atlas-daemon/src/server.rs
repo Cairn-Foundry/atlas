@@ -390,6 +390,18 @@ async fn archive_agent(State(state): State<AppState>, Path(agent_id): Path<Strin
     agent_action(&state, &agent_id, |service| service.archive(&agent_id))
 }
 
+/// The master closes a step that addresses MR feedback without waiting for the agent.
+async fn skip_step(State(state): State<AppState>, Path(agent_id): Path<String>) -> Response {
+    match state.store.get_agent(&agent_id) {
+        Ok(None) => unknown_agent(),
+        Ok(Some(_)) => match state.service.skip_step(&agent_id).await {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(error) => failure(error, StatusCode::CONFLICT),
+        },
+        Err(error) => internal(error),
+    }
+}
+
 /// The master approves the plan an agent submitted, or asks it for changes.
 async fn decide_plan(State(state): State<AppState>, Path(agent_id): Path<String>, body: Bytes) -> Response {
     let input: PlanDecisionInput = match parse_body(&body, Ok) {
@@ -866,6 +878,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/agents/{id}/sessions", get(list_sessions))
         .route("/api/agents/{id}/resume", post(resume_agent))
         .route("/api/agents/{id}/close", post(close_agent))
+        .route("/api/agents/{id}/skip-step", post(skip_step))
         .route("/api/agents/{id}/archive", post(archive_agent))
         .route("/api/agents/{id}/plan-decision", post(decide_plan))
         .route("/api/repos", get(list_projects))
