@@ -410,6 +410,8 @@ export const en: Messages = {
     resumeFailed: 'Resuming did not work.',
     close: 'Close',
     closeFailed: 'Closing did not work.',
+    skip: 'Force the next step',
+    skipFailed: 'Could not force the next step.',
     panesLabel: 'Content',
     pane: { plan: 'Plan', report: 'Report', terminal: 'Terminal' },
     closedNotice: 'Session closed. Resume reopens it where it stopped.',
