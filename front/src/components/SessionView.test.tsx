@@ -7,7 +7,10 @@ import type { AgentView } from '@/lib/contract';
 import { makeAgent, makeMergeRequest, makeStep } from '@/test/fixtures';
 import { SessionView } from './SessionView';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
 
 const report = { stepName: 'Rapport', markdown: '### Conclusion\n\nAucun finding bloquant.', writtenAt: '2026-11-22T21:00:00.000Z' };
 
@@ -57,7 +60,7 @@ describe('SessionView', () => {
 
   it('opens on the plan that waits for a decision, even while the session is open', () => {
     renderView(makeAgent({ pendingPlan, report }));
-    expect(screen.getByRole('tab', { name: 'Plan' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: 'Plan à valider' }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('heading', { name: 'Approche' })).toBeDefined();
     expect(screen.getByRole('tab', { name: 'Rapport' })).toBeDefined();
   });
@@ -72,7 +75,7 @@ describe('SessionView', () => {
     const { rerender } = render(view(makeAgent({ pendingPlan })));
     fireEvent.change(screen.getByLabelText('Changements à apporter'), { target: { value: 'Deux commits.' } });
     rerender(view(makeAgent({ pendingPlan: null })));
-    expect(screen.queryByRole('tab', { name: 'Plan' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Plan à valider' })).toBeNull();
     rerender(view(makeAgent({ pendingPlan: { ...pendingPlan, version: 2, fields: [{ name: 'plan', text: '### Deux commits' }] } })));
     expect(screen.getByRole('heading', { name: 'Deux commits' })).toBeDefined();
     expect(screen.queryByRole('heading', { name: 'Approche' })).toBeNull();
@@ -116,49 +119,79 @@ describe('SessionView', () => {
     expect(screen.queryByRole('tablist')).toBeNull();
   });
 
-  it('shows the running brick in evidence, and nothing when no step runs', () => {
+  it('sets the running step apart in the timeline, and marks none when no step runs', () => {
     const { unmount } = renderView(makeAgent({ steps: [makeStep({ name: 'Implementation' })] }));
-    expect(screen.getByText('Implementation').className).toContain('font-semibold');
+    expect(screen.getByText('Implementation').closest('[aria-current="step"]')).not.toBeNull();
     unmount();
     renderView(makeAgent({ steps: [makeStep({ name: 'Implementation', state: 'done' })] }));
-    expect(screen.queryByText('Implementation')).toBeNull();
+    expect(document.querySelector('[aria-current="step"]')).toBeNull();
   });
 
-  it('shows the projects and the branch as tags', () => {
+  it('opens the recap of a closed step from the timeline, in a tab that closes', () => {
+    const steps = [makeStep({ id: 's1', name: 'Plan', state: 'done', delivered: [{ name: 'plan', text: '### Un seul commit' }] }), makeStep({ id: 's2', name: 'Implementation' })];
+    renderView(makeAgent({ steps }));
+    fireEvent.click(screen.getByRole('button', { name: 'Voir le récapitulatif de Plan' }));
+    expect(screen.getByRole('tab', { name: 'Plan' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('heading', { name: 'Un seul commit' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer le récapitulatif' }));
+    expect(screen.queryByRole('tab', { name: 'Plan' })).toBeNull();
+  });
+
+  it('folds the steps done before the current one once there are enough of them', () => {
+    const steps = ['A', 'B', 'C'].map((name, index) => makeStep({ id: `d${index}`, name, state: 'done' }));
+    renderView(makeAgent({ steps: [...steps, makeStep({ id: 'now', name: 'Current' })] }));
+    expect(screen.queryByText('A')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /3 étapes terminées/ }));
+    expect(screen.getByText('A')).toBeDefined();
+  });
+
+  it('lists every project and the branch in the code section', () => {
     renderView(makeAgent({ repoName: 'atlas', extraRepos: ['docs', 'site'], branch: 'fix/ATLAS-47/x' }));
-    const tags = screen.getByRole('list', { name: 'Projets et branche' });
-    expect(Array.from(tags.querySelectorAll('li')).map((tag) => tag.textContent)).toEqual(['atlas', 'docs', 'site', 'fix/ATLAS-47/x']);
+    const projects = screen.getByRole('list', { name: 'Projets' });
+    expect(Array.from(projects.querySelectorAll('li')).map((project) => project.textContent)).toEqual(['atlas', 'docs', 'site']);
     expect(screen.getByText('fix/ATLAS-47/x').className).toContain('font-mono');
-    expect(screen.getByText('atlas').className).not.toContain('font-mono');
+    expect(screen.getByRole('button', { name: 'Copier la branche' })).toBeDefined();
   });
 
-  it('shows only the main project and the branch when there is no extra project', () => {
-    renderView(makeAgent({ repoName: 'atlas', extraRepos: [], branch: 'main' }));
-    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  it('says the branch is not created while the agent has none', () => {
+    renderView(makeAgent({ branch: '' }));
+    expect(screen.getByText('pas encore créée')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Copier la branche' })).toBeNull();
   });
 
-  it('shows no branch tag while the agent has no branch yet', () => {
-    renderView(makeAgent({ repoName: 'atlas', extraRepos: [], branch: '' }));
-    const tags = screen.getByRole('list', { name: 'Projets et branche' });
-    expect(Array.from(tags.querySelectorAll('li')).map((tag) => tag.textContent)).toEqual(['atlas']);
-  });
-
-  it('keeps resume as the primary action of a closed session and close apart', () => {
-    renderView(makeAgent({ liveSessionId: null, report: null, status: 'done' }));
-    const resume = screen.getByRole('button', { name: 'Relancer' }) as HTMLButtonElement;
-    const close = screen.getByRole('button', { name: 'Fermer' }) as HTMLButtonElement;
-    const archive = screen.getByRole('button', { name: 'Archiver' });
-    expect(resume.disabled).toBe(false);
-    expect(close.disabled).toBe(true);
-    expect(close.parentElement).toBe(archive.parentElement);
-    expect(close.parentElement?.contains(resume)).toBe(false);
-  });
-
-  it('titles the merge requests section, and omits it without any', () => {
-    const { unmount } = renderView(makeAgent({ mergeRequests: [makeMergeRequest()] }));
-    expect(screen.getByRole('heading', { name: 'Merge requests liées' })).toBeDefined();
+  it('offers resume on a closed session, close on a live one, and archive once done', () => {
+    const { unmount } = renderView(makeAgent({ liveSessionId: null, report: null, status: 'done' }));
+    expect((screen.getByRole('button', { name: 'Relancer' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Archiver' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Fermer la session' })).toBeNull();
     unmount();
+    renderView(makeAgent());
+    expect(screen.getByRole('button', { name: 'Fermer la session' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Relancer' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Archiver' })).toBeNull();
+  });
+
+  it('folds a section and remembers it for the next session', () => {
+    const { unmount } = renderView(makeAgent());
+    fireEvent.click(screen.getByRole('button', { name: /Code/ }));
+    expect(screen.getByRole('button', { name: /Code/ }).getAttribute('aria-expanded')).toBe('false');
+    unmount();
+    renderView(makeAgent({ id: 'agent-2' }));
+    expect(screen.getByRole('button', { name: /Code/ }).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('lists the merge requests with a failed pipeline first, and reopens their section on a failure', () => {
+    window.localStorage.setItem('atlas-session-merge-requests-open', 'false');
+    const green = makeMergeRequest({ url: 'https://forge/a', number: 1, pipeline: 'success' });
+    const red = makeMergeRequest({ url: 'https://forge/b', number: 2, pipeline: 'failed' });
+    renderView(makeAgent({ mergeRequests: [green, red] }));
+    const section = screen.getByRole('region', { name: 'Merge requests' });
+    expect(section.querySelector('button')?.getAttribute('aria-expanded')).toBe('true');
+    expect(Array.from(section.querySelectorAll('a')).map((link) => link.getAttribute('href'))).toEqual(['https://forge/b', 'https://forge/a']);
+  });
+
+  it('says when there is no merge request yet', () => {
     renderView(makeAgent({ mergeRequests: [] }));
-    expect(screen.queryByRole('heading', { name: 'Merge requests liées' })).toBeNull();
+    expect(screen.getByText('Aucune pour le moment.')).toBeDefined();
   });
 });

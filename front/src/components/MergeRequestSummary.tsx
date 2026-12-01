@@ -5,7 +5,7 @@ import type { ReactElement } from 'react';
 import type { LoopView } from '@/lib/merge-requests';
 import type { MergeRequestView, PipelineState } from '@/lib/contract';
 import { cn } from 'cn';
-import { mergeRequestNumber, projectName, mergeRequestReference } from '@/lib/merge-requests';
+import { mergeRequestNumber, mergeRequestProgress, projectName, mergeRequestReference } from '@/lib/merge-requests';
 import { useMessages } from '@/hooks/use-messages';
 
 /** The only colour of a merge request: its pipeline. */
@@ -52,20 +52,12 @@ interface MergeRequestSummaryProps {
  * One merge request in three lines: where it is and its pipeline, its title, then its threads
  * with the link to the forge. A red line only when the forge cannot be read.
  */
-export function MergeRequestSummary({ mergeRequest }: MergeRequestSummaryProps): ReactElement {  const messages = useMessages();
+export function MergeRequestSummary({ mergeRequest }: MergeRequestSummaryProps): ReactElement {
+  const messages = useMessages();
   const text = messages.mergeRequest;
   const number = mergeRequestNumber(mergeRequest);
-  const isFollowed = mergeRequest.forge !== null;
   const state = mergeRequest.state;
-  const threads =
-    mergeRequest.pendingThreads > 0
-      ? [text.pending(mergeRequest.pendingThreads), mergeRequest.answeredThreads > 0 ? text.answered(mergeRequest.answeredThreads) : null]
-          .filter(Boolean)
-          .join(', ')
-      : mergeRequest.answeredThreads > 0
-        ? text.answered(mergeRequest.answeredThreads)
-        : text.noThread;
-  const progress = !isFollowed ? text.notFollowed : mergeRequest.checkedAt === null ? text.notRead : threads;
+  const progress = mergeRequestProgress(mergeRequest, text);
   const alert = mergeRequest.readError === null ? null : text.readError(mergeRequest.readError);
 
   return (
