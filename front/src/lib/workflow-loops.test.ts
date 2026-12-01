@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { MR_BRICK, REVIEW_BRICK, makeBrick, makeSteps } from '@/test/fixtures';
-import { activeIterationIndex, groupWorkflowLoops, iterationState, loopColumnCount, passReason, type LoopItem, type RowItem } from './workflow-loops';
+import { activeIterationIndex, groupWorkflowLoops, iterationCells, iterationState, loopColumnCount, passReason, type LoopItem, type RowItem } from './workflow-loops';
 
 const bricks = [REVIEW_BRICK, MR_BRICK, makeBrick({ id: 'correction' }), makeBrick({ id: 'ship' }), makeBrick({ id: 'address-threads' })];
 
@@ -73,6 +73,21 @@ describe('loop', () => {
     expect(iterations.map(iterationState)).toEqual(['current', 'upcoming']);
     expect(iterationState(loopOf({ brickId: 'mr-watch', state: 'external' }).iterations[0])).toBe('done');
     expect(iterationState(loopOf({ brickId: 'mr-watch', state: 'skipped' }).iterations[0])).toBe('skipped');
+  });
+
+  it('crosses out the fix a pass that found nothing never planned, and keeps it to come before', () => {
+    const cells = (...steps: Parameters<typeof makeSteps>) => {
+      const loop = loopOf(...steps);
+      return iterationCells(loop, loop.iterations.at(-1) ?? loop.iterations[0]).map(({ id, name, state }) => [id, name, state]);
+    };
+    expect(cells('review', { brickId: 'correction', name: 'Correction' }, { brickId: 'review', pass: 2 })).toEqual([
+      ['s2', 'review', 'done'],
+      ['s2:correction', 'Correction', 'skipped'],
+    ]);
+    expect(cells('review', 'correction', { brickId: 'review', pass: 2, state: 'current' })).toEqual([
+      ['s2', 'review', 'current'],
+      ['s2:correction', 'correction', 'upcoming'],
+    ]);
   });
 
   it('stands at the iteration in progress, else at the last that ran', () => {

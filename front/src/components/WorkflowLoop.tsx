@@ -7,8 +7,8 @@ import type { AgentView } from '@/lib/contract';
 import { cn } from 'cn';
 import {
   activeIterationIndex,
+  iterationCells,
   iterationState,
-  iterationSteps,
   loopColumnCount,
   passReason,
   type LoopItem,
@@ -138,7 +138,7 @@ export function WorkflowLoop({ agent, loop, now, isDimmed, onOpenAgent }: Workfl
       className="flex min-w-0 flex-col rounded-[14px] border bg-loop px-2 pt-2 md:w-min md:flex-none"
     >
       <div className="flex flex-col gap-2 pb-2 md:grid md:grid-cols-[repeat(var(--loop-columns),208px)] md:gap-2.5">
-        {iterationSteps(shown).map((step) => (
+        {iterationCells(loop, shown).map((step) => (
           <div key={step.id} className="min-w-0">
             <StepCell agent={agent} step={step} now={now} isDimmed={isDimmed} onOpenAgent={onOpenAgent} />
           </div>
