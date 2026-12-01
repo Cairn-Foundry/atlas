@@ -292,6 +292,19 @@ impl AgentService {
             );
         }
         self.close_session(agent_id, "step forced by the master", Duration::ZERO)?;
+        // The threads the master waves through count as closed without an answer, as when the agent
+        // closes them silently: left open, the next watch pass would hand them over again.
+        let unanswered = self.unanswered_threads(&agent);
+        for merge_request in &agent.merge_requests {
+            for thread in merge_request
+                .threads
+                .iter()
+                .filter(|thread| unanswered.contains(&thread.id))
+            {
+                self.store()
+                    .record_answer(agent_id, &merge_request.url, &thread.id, &thread.last_note_id, true)?;
+            }
+        }
         let output = brick
             .writes
             .keys()

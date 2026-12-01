@@ -4137,7 +4137,33 @@ mod following_merge_requests {
         for field in ["fixed", "declined", "checks"] {
             assert!(output[field].contains("forced by the master"), "{field}: {output:?}");
         }
-        assert!(forced.merge_requests[0].answers.is_empty());
+        assert!(forced.merge_requests[0].answers["w1"].is_silent);
+    }
+
+    #[tokio::test]
+    async fn does_not_hand_a_forced_thread_over_again_on_the_next_watch_pass() {
+        let env = Env::new();
+        let agent = ship_the_merge_request(&env).await;
+        hand_over_a_thread(&env, "w1").await;
+        env.service.skip_step(&agent.id).await.expect("skip");
+        settle().await;
+        env.service
+            .complete_step(&agent.id, env.fields_for("ship", &[("mrUrl", MR)]))
+            .await
+            .expect("ship");
+        settle().await;
+
+        poll_past_the_quiet(&env).await;
+
+        assert!(
+            env.agent(&agent.id)
+                .steps
+                .iter()
+                .filter(|step| step.brick_id == "address-threads")
+                .count()
+                == 1,
+            "the forced thread was handed over again"
+        );
     }
 
     #[tokio::test]
