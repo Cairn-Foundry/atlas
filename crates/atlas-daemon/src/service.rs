@@ -207,8 +207,6 @@ struct LiveSession {
     effort: Option<Effort>,
     /// Prompt cache TTL its process was started with.
     cache_ttl: CacheTtl,
-    /// Whether the session was opened with the Agent tool: a later step that launches subagents needs it.
-    has_subagents: bool,
     /// Skills and subagents the session was opened with: a later step that needs others opens its own.
     skills: Vec<String>,
     subagent_types: Vec<String>,

@@ -26,7 +26,6 @@ use crate::server::agent_token;
 use crate::store::{AgentPatch, AgentRecord, NewSession, StepPatch, StepRecord};
 use crate::terminal::{INITIAL_SIZE, MAX_SIZE, SpawnRequest, Utf8Chunks};
 use crate::text::strip_terminal_escapes;
-use crate::workflow::withheld_tools;
 
 use super::{AgentService, Alert, Anomaly, LiveSession, LiveState, TerminalEvent, Wakeup};
 
@@ -209,8 +208,6 @@ impl AgentService {
                 &settings,
                 "--allowedTools",
                 "mcp__atlas",
-                "--disallowedTools",
-                &withheld_tools(brick).join(","),
                 // Agents run unattended in their own folder: no permission prompt stops them.
                 "--permission-mode",
                 "bypassPermissions",
@@ -285,7 +282,6 @@ impl AgentService {
             model: step.model.clone(),
             effort: step.effort,
             cache_ttl,
-            has_subagents: brick.subagents,
             skills: brick.skills.clone(),
             subagent_types: brick.subagent_types.clone(),
             command_line,
