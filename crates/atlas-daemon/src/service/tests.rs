@@ -74,13 +74,7 @@ mod launching_an_agent {
         assert_eq!(session.arg("--session-id"), agent.live_session_id.as_deref());
         assert_eq!(session.arg("--model"), Some("sonnet"));
         assert_eq!(session.arg("--allowedTools"), Some("mcp__atlas"));
-        assert!(
-            session
-                .arg("--disallowedTools")
-                .expect("withheld")
-                .split(',')
-                .any(|tool| tool == "Agent")
-        );
+        assert_eq!(session.arg("--disallowedTools"), None);
         assert_eq!(session.arg("--permission-mode"), Some("bypassPermissions"));
         assert_eq!(session.arg("--effort"), Some("high"));
         assert_eq!(session.request.args[session.request.args.len() - 2], "--");
@@ -297,13 +291,7 @@ mod launching_an_agent {
                 .prompt()
                 .starts_with("/deep-review https://gitlab.example/mr/9 post")
         );
-        assert!(
-            !env.terminals
-                .last()
-                .arg("--disallowedTools")
-                .expect("withheld")
-                .contains("Agent,")
-        );
+        assert_eq!(env.terminals.last().arg("--disallowedTools"), None);
     }
 
     #[tokio::test]
@@ -1254,13 +1242,7 @@ mod review_passes {
             "/deep-review the branch {DEFAULT_BRANCH} of the repository {}",
             agent.worktree_path
         )));
-        assert!(
-            !first_pass
-                .arg("--disallowedTools")
-                .expect("withheld")
-                .split(',')
-                .any(|tool| tool == "Agent")
-        );
+        assert_eq!(first_pass.arg("--disallowedTools"), None);
         // deep-review and the minos subagents it launches come with the session, from ~/.atlas.
         let plugin = std::path::PathBuf::from(first_pass.arg("--plugin-dir").expect("plugin"));
         assert!(plugin.join("skills/deep-review/SKILL.md").is_file());

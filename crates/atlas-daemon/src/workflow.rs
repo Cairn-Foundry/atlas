@@ -156,14 +156,13 @@ pub struct SessionTraits<'a> {
     pub effort: Option<Effort>,
     /// Read from the environment of the process, which a step carrying on in it cannot change.
     pub cache_ttl: CacheTtl,
-    pub has_subagents: bool,
     pub skills: &'a [String],
     pub subagent_types: &'a [String],
 }
 
 /// Whether the session of one step can carry on with the next: same group, model, effort and prompt
 /// cache TTL, and the next brick neither starts from a slash command, nor wants fresh eyes, nor a session of its own, nor
-/// subagents, skills or subagent types the session was opened without: a session gets them at start.
+/// skills or subagent types the session was opened without: a session gets them at start.
 /// The model and effort are those of the step, which an edit of its brick leaves as they were.
 pub fn can_share_session(
     current: SessionTraits<'_>,
@@ -179,35 +178,11 @@ pub fn can_share_session(
         && next.max_passes.is_none()
         && next.watch.is_none()
         && !next.fresh_session
-        && (current.has_subagents || !next.subagents)
         && next.skills.iter().all(|skill| current.skills.contains(skill))
         && next
             .subagent_types
             .iter()
             .all(|subagent| current.subagent_types.contains(subagent))
-}
-
-/// Built-in Claude Code tools an agent never needs: their definitions alone weigh about 18k tokens,
-/// reread on every turn. AskUserQuestion goes too: a question asked with it leaves the agent shown
-/// as working while it waits, where ask_user tells Atlas and the master.
-const UNUSED_AGENT_TOOLS: [&str; 7] = [
-    "Artifact",
-    "Workflow",
-    "ScheduleWakeup",
-    "ShareOnboardingGuide",
-    "ReportFindings",
-    "ListAgents",
-    "AskUserQuestion",
-];
-const SUBAGENT_TOOL: &str = "Agent";
-
-/// Tools withheld from a session opened for `brick`: the unused ones, and Agent when the brick may not launch subagents.
-pub fn withheld_tools(brick: &Brick) -> Vec<&'static str> {
-    let mut tools = UNUSED_AGENT_TOOLS.to_vec();
-    if !brick.subagents {
-        tools.push(SUBAGENT_TOOL);
-    }
-    tools
 }
 
 /// The `{name}` placeholders of a command, each with the byte range it covers.
@@ -418,13 +393,12 @@ mod tests {
             model: &tests.model,
             effort: tests.effort,
             cache_ttl: tests.effective_cache_ttl(),
-            has_subagents: false,
             skills: &[],
             subagent_types: &[],
         };
         assert_eq!(
             can_share_session(session, tests, &tests.model, tests.effort),
-            !tests.fresh_session && !tests.subagents
+            !tests.fresh_session
         );
         assert!(!can_share_session(
             SessionTraits {
@@ -435,13 +409,16 @@ mod tests {
             &tests.model,
             tests.effort
         ));
+        // Subagents are no tool permission: a session opened without them carries on into a brick that uses them.
+        let mut subagent_user = tests.clone();
+        subagent_user.subagents = true;
+        assert!(can_share_session(session, &subagent_user, &tests.model, tests.effort));
         // A review starts from a slash command and loops: always a session of its own.
         let review = &catalogue["review"];
         assert!(!can_share_session(
             SessionTraits {
                 group: &review.session,
                 model: &review.model,
-                has_subagents: true,
                 ..session
             },
             review,
@@ -482,7 +459,6 @@ mod tests {
                 model: &next.model,
                 effort: current,
                 cache_ttl: next.effective_cache_ttl(),
-                has_subagents: false,
                 skills: &[],
                 subagent_types: &[],
             };
@@ -516,7 +492,6 @@ mod tests {
                 model: &next.model,
                 effort: next.effort,
                 cache_ttl: current,
-                has_subagents: false,
                 skills: &[],
                 subagent_types: &[],
             };
@@ -526,13 +501,6 @@ mod tests {
                 "{current:?} then {wanted:?}"
             );
         }
-    }
-
-    #[test]
-    fn withholds_the_agent_tool_unless_the_brick_may_launch_subagents() {
-        let catalogue = shipped_catalogue();
-        assert!(!withheld_tools(&catalogue["review"]).contains(&"Agent"));
-        assert!(withheld_tools(&catalogue["plan"]).contains(&"Agent"));
     }
 
     #[test]
