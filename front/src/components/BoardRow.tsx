@@ -37,7 +37,8 @@ export function BoardRow({ agent, filter, now, onOpenAgent }: BoardRowProps): Re
   const name = hasTitle ? `${agent.ticketRef}: ${agent.title}` : agent.ticketRef;
   return (
     <section aria-label={`${name}, ${agent.repoName}`} className="flex flex-col gap-2">
-      <h2 className="m-0 flex h-6 min-w-0 items-center gap-2 px-0.5 text-sm font-semibold">
+      {/* On the board the title takes its own width, past the columns of a short workflow: the node does not clip it. */}
+      <h2 className="m-0 flex h-6 min-w-0 items-center gap-2 px-0.5 text-sm font-semibold md:w-max">
         <CanvasPopover
           ariaLabel={name}
           widthClassName="w-[min(22rem,calc(100vw-24px))]"

@@ -39,6 +39,11 @@ describe('BoardRow', () => {
     expect(screen.getByText('Plan').closest('.md\\:w-\\[208px\\]')?.className).toContain('md:mt-[9px]');
   });
 
+  it('gives the title its own width on the board, however few columns the workflow takes', () => {
+    renderRow(makeAgent({ steps: [makeStep({ id: 's1', name: 'Plan', state: 'current' })] }));
+    expect(screen.getByRole('heading', { level: 2 }).className).toContain('md:w-max');
+  });
+
   describe('workflow summary', () => {
     const title = () => screen.getByRole('button', { name: 'PROJ-1: Export CSV' });
 
