@@ -119,9 +119,14 @@ describe('SessionView', () => {
   });
 
   it('keeps resume as the primary action of a closed session and close apart', () => {
-    renderView(makeAgent({ liveSessionId: null, report: null }));
-    expect((screen.getByRole('button', { name: 'Relancer' }) as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByRole('button', { name: 'Fermer' }) as HTMLButtonElement).disabled).toBe(true);
+    renderView(makeAgent({ liveSessionId: null, report: null, status: 'done' }));
+    const resume = screen.getByRole('button', { name: 'Relancer' }) as HTMLButtonElement;
+    const close = screen.getByRole('button', { name: 'Fermer' }) as HTMLButtonElement;
+    const archive = screen.getByRole('button', { name: 'Archiver' });
+    expect(resume.disabled).toBe(false);
+    expect(close.disabled).toBe(true);
+    expect(close.parentElement).toBe(archive.parentElement);
+    expect(close.parentElement?.contains(resume)).toBe(false);
   });
 
   it('titles the merge requests section, and omits it without any', () => {
