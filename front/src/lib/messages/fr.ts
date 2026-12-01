@@ -36,7 +36,6 @@ export const fr = {
     loop: {
       label: (name: string, pass: number, maxPasses: number | null) =>
         maxPasses === null ? `${name}, boucle, passe ${pass}` : `${name}, boucle, passe ${pass} sur ${maxPasses}`,
-      passOf: (pass: number, maxPasses: number | null) => (maxPasses === null ? `passe ${pass}` : `passe ${pass} / ${maxPasses}`),
       held: { waiting: 'en attente', blocked: 'bloqué' },
       unplanned: 'pas encore planifiée',
       relaunched: (reason: string) => `Relancée : ${reason}`,

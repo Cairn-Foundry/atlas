@@ -13,11 +13,13 @@ export const ROW_HEIGHT = 136;
 /** Space between a loop's frame and its cells, and between the cells and its band. */
 export const LOOP_PADDING = 8;
 export const LOOP_BAND_HEIGHT = 36;
-/**
- * What a loop adds under the cells of its row, its bottom border included. Above them the frame
- * reaches into the gap under the row's title, so every cell of a row starts at the same height.
- */
-export const LOOP_EXTRA_HEIGHT = LOOP_PADDING + LOOP_BAND_HEIGHT + 1;
+export const LOOP_BORDER = 1;
+/** Space between two cells inside a loop's box. */
+export const LOOP_CELL_GAP = 10;
+/** What a loop's border and padding put above its cells: the plain cells of its row are pushed down by as much. */
+export const LOOP_TOP_OFFSET = LOOP_BORDER + LOOP_PADDING;
+/** What a loop adds to the height of its row: above and under the cells, its borders included. */
+export const LOOP_EXTRA_HEIGHT = LOOP_TOP_OFFSET + LOOP_PADDING + LOOP_BAND_HEIGHT + LOOP_BORDER;
 export const ROW_GAP = 32;
 /** Space between a feature's frame and its rows. */
 export const FRAME_PADDING = 20;
@@ -71,18 +73,23 @@ export function fitViewport(bounds: Bounds, viewportWidth: number, viewportHeigh
  * Columns and height of an agent's row: one column per ordinary step, those of one iteration per
  * loop, and one for the agent card at the end when no step is current.
  */
-export function rowSize(agent: AgentView, bricks: readonly BrickSummary[]): { columnCount: number; height: number } {
+export function rowSize(agent: AgentView, bricks: readonly BrickSummary[]): { columnCount: number; width: number; height: number } {
   const items = groupWorkflowLoops(agent.steps, bricks);
   const stepColumns = items.reduce((total, item) => total + (item.kind === 'loop' ? loopColumnCount(item.brick) : 1), 0);
   const hasLoop = items.some((item) => item.kind === 'loop');
+  const hasCard = currentStep(agent) === undefined;
+  const blockWidths = items.map((item) => (item.kind === 'loop' ? loopWidth(loopColumnCount(item.brick)) : COLUMN_WIDTH));
+  if (hasCard) blockWidths.push(COLUMN_WIDTH);
   return {
-    columnCount: stepColumns + (currentStep(agent) === undefined ? 1 : 0),
+    columnCount: stepColumns + (hasCard ? 1 : 0),
+    width: Math.max(0, blockWidths.reduce((total, width) => total + width, 0) + Math.max(0, blockWidths.length - 1) * COLUMN_GAP),
     height: ROW_HEIGHT + (hasLoop ? LOOP_EXTRA_HEIGHT : 0),
   };
 }
 
-export function rowWidth(columnCount: number): number {
-  return Math.max(0, columnCount * (COLUMN_WIDTH + COLUMN_GAP) - COLUMN_GAP);
+/** The box of a loop: its columns and the gaps between them, inside its padding and borders. */
+export function loopWidth(columnCount: number): number {
+  return columnCount * COLUMN_WIDTH + Math.max(0, columnCount - 1) * LOOP_CELL_GAP + 2 * (LOOP_PADDING + LOOP_BORDER);
 }
 
 export interface RowNodeLayout {
@@ -122,8 +129,7 @@ export function layoutBoard(
     let y = top;
     let widest = 0;
     for (const agent of agents) {
-      const { columnCount, height } = rowSize(agent, bricks);
-      const width = rowWidth(columnCount);
+      const { width, height } = rowSize(agent, bricks);
       rows.push({ id: agent.id, position: { x: 0, y }, width, height });
       y += height + ROW_GAP;
       widest = Math.max(widest, width);
@@ -143,7 +149,7 @@ export function layoutBoard(
     let widest: number;
     if (collapsedFeatureIds.has(group.feature.id)) {
       // Its rows are not drawn, but the frame keeps the width they take once unfolded.
-      widest = Math.max(0, ...group.agents.map((agent) => rowWidth(rowSize(agent, bricks).columnCount)));
+      widest = Math.max(0, ...group.agents.map((agent) => rowSize(agent, bricks).width));
     } else {
       const stacked = stack(group.agents, top + FRAME_HEADER_HEIGHT);
       height += stacked.height + FRAME_PADDING;
