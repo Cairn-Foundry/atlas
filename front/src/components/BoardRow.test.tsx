@@ -26,6 +26,19 @@ describe('BoardRow', () => {
     expect(screen.getAllByRole('button', { name: /PROJ-1, proj/ })).toHaveLength(1);
   });
 
+  it('pushes the plain cells of a row with a loop down to the cells inside its box, and only then', () => {
+    const plain = [makeStep({ id: 's1', name: 'Plan', state: 'done' })];
+    renderRow(makeAgent({ steps: plain }));
+    expect(screen.getByText('Plan').closest('.md\\:w-\\[208px\\]')?.className).not.toContain('md:mt-[9px]');
+    cleanup();
+    render(
+      <BricksContext.Provider value={[REVIEW_BRICK]}>
+        <BoardRow agent={makeAgent({ steps: [makeStep({ id: 's0', name: 'Plan', brickId: 'plan', state: 'done' }), ...makeSteps('review', 'correction')] })} filter="all" now={now} onOpenAgent={vi.fn()} />
+      </BricksContext.Provider>,
+    );
+    expect(screen.getByText('Plan').closest('.md\\:w-\\[208px\\]')?.className).toContain('md:mt-[9px]');
+  });
+
   describe('workflow summary', () => {
     const title = () => screen.getByRole('button', { name: 'PROJ-1: Export CSV' });
 

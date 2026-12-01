@@ -36,7 +36,6 @@ export const en: Messages = {
     loop: {
       label: (name: string, pass: number, maxPasses: number | null) =>
         maxPasses === null ? `${name}, loop, pass ${pass}` : `${name}, loop, pass ${pass} of ${maxPasses}`,
-      passOf: (pass: number, maxPasses: number | null) => (maxPasses === null ? `pass ${pass}` : `pass ${pass} / ${maxPasses}`),
       held: { waiting: 'waiting', blocked: 'blocked' },
       unplanned: 'not planned yet',
       relaunched: (reason: string) => `Run again: ${reason}`,

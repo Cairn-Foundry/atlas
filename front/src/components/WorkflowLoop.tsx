@@ -5,7 +5,6 @@ import { useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
 import type { AgentView } from '@/lib/contract';
 import { cn } from 'cn';
-import { rowWidth } from '@/lib/canvas';
 import {
   activeIterationIndex,
   iterationState,
@@ -125,21 +124,20 @@ export function WorkflowLoop({ agent, loop, now, isDimmed, onOpenAgent }: Workfl
         )}
       >
         {iteration.pass.pass}
-        {word !== null && <span>{word}</span>}
       </button>
     );
   };
 
-  const style = { '--loop-width': `${rowWidth(loopColumnCount(brick))}px`, '--loop-columns': loopColumnCount(brick) } as CSSProperties;
+  const style = { '--loop-columns': loopColumnCount(brick) } as CSSProperties;
   return (
     <div
       role="group"
       aria-label={texts.label(brick.name, active.pass.pass, brick.maxPasses)}
       style={style}
-      // Reaches up into the gap under the row's title, so its cells line up with the others.
-      className="flex min-w-0 flex-col rounded-[14px] border bg-loop px-2 pt-2 md:-mt-[9px] md:w-(--loop-width) md:flex-none"
+      // The box sits clear of the row's title; the other cells of the row are pushed down to line up with its own.
+      className="flex min-w-0 flex-col rounded-[14px] border bg-loop px-2 pt-2 md:w-min md:flex-none"
     >
-      <div className="flex flex-col gap-2 pb-2 md:grid md:auto-cols-[minmax(0,1fr)] md:grid-flow-col md:grid-cols-[repeat(var(--loop-columns),minmax(0,1fr))] md:gap-2.5">
+      <div className="flex flex-col gap-2 pb-2 md:grid md:grid-cols-[repeat(var(--loop-columns),208px)] md:gap-2.5">
         {iterationSteps(shown).map((step) => (
           <div key={step.id} className="min-w-0">
             <StepCell agent={agent} step={step} now={now} isDimmed={isDimmed} onOpenAgent={onOpenAgent} />
@@ -156,7 +154,6 @@ export function WorkflowLoop({ agent, loop, now, isDimmed, onOpenAgent }: Workfl
             {brick.name}
           </span>
         </span>
-        <span className="flex-none font-medium tabular-nums text-foreground">{texts.passOf(active.pass.pass, brick.maxPasses)}</span>
         {/* A long budget of passes scrolls rather than leaving the frame; the padding keeps the underline. */}
         <span className="nowheel -my-2 flex min-w-0 max-w-full shrink-0 items-center gap-1 overflow-x-auto py-2 md:max-w-[50%]">
           {iterations.map((iteration) => pip(iteration, iteration === shown))}

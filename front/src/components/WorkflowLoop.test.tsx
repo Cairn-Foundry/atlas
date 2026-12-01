@@ -33,10 +33,18 @@ const pip = (name: RegExp) => screen.getByRole('button', { name });
 const card = () => screen.queryByRole('button', { name: /PROJ-1, proj, Export CSV/ });
 
 describe('WorkflowLoop', () => {
-  it('names the loop and shows the pass reached over the maximum', () => {
+  it('names the loop with the pass reached over the maximum, without writing it in the band', () => {
     renderLoop(secondPass());
     expect(screen.getByRole('group', { name: 'Revue, boucle, passe 2 sur 3' })).toBeTruthy();
-    expect(screen.getByText('passe 2 / 3')).toBeTruthy();
+    expect(screen.queryByText('passe 2 / 3')).toBeNull();
+  });
+
+  it('is as narrow as its cells and sits clear of the title of the row', () => {
+    renderLoop(secondPass());
+    const box = screen.getByRole('group', { name: /boucle/ });
+    expect(box.className).toContain('md:w-min');
+    expect(box.className).not.toContain('md:-mt-');
+    expect(box.style.getPropertyValue('--loop-width')).toBe('');
   });
 
   it('shows the pass alone when no maximum is known', () => {
@@ -46,19 +54,19 @@ describe('WorkflowLoop', () => {
     expect(screen.queryByRole('button', { name: /pas encore planifiée/ })).toBeNull();
   });
 
-  it('gives each pass its state, the one in progress said in words', () => {
+  it('gives each pass its state in its look and its label, its number alone on screen', () => {
     renderLoop(secondPass());
     expect(pip(/^passe 1, terminée, 4 problèmes$/).getAttribute('aria-current')).toBeNull();
     const current = pip(/^passe 2, en cours$/);
     expect(current.getAttribute('aria-current')).toBe('step');
-    expect(current.textContent).toBe('2en cours');
+    expect(current.textContent).toBe('2');
+    expect(current.getAttribute('data-state-look')).toBe('current');
     expect((pip(/^passe 3, pas encore planifiée$/) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('tells a planned pass from a removed one, and counts neither as done', () => {
     renderLoop(makeSteps('review', { brickId: 'correction', state: 'skipped' }, { brickId: 'review', pass: 2, state: 'skipped' }));
     expect(pip(/^passe 2, retirée$/).getAttribute('data-state-look')).toBe('skipped');
-    expect(screen.getByText('passe 1 / 3')).toBeTruthy();
     cleanup();
     renderLoop(makeSteps('review', { brickId: 'correction', state: 'current' }, { brickId: 'review', pass: 2, state: 'upcoming' }));
     expect(pip(/^passe 2, à venir$/)).toBeTruthy();
@@ -69,7 +77,10 @@ describe('WorkflowLoop', () => {
     ['blocked', 'bloqué'],
   ] as const)('keeps the card of a %s agent in the loop, and opens it', (status, word) => {
     renderLoop(secondPass(), REVIEW_BRICK, { status });
-    expect(pip(new RegExp(`^passe 2, ${word}$`)).getAttribute('aria-current')).toBe('step');
+    const held = pip(new RegExp(`^passe 2, ${word}$`));
+    expect(held.getAttribute('aria-current')).toBe('step');
+    expect(held.getAttribute('data-state-look')).toBe('held');
+    expect(held.textContent).toBe('2');
     fireEvent.click(card() as HTMLElement);
     expect(onOpenAgent).toHaveBeenCalledWith('agent-1');
   });
@@ -109,7 +120,6 @@ describe('WorkflowLoop', () => {
 
   it('offers no further pass once the budget is spent or exceeded', () => {
     renderLoop(makeSteps('review', { brickId: 'review', pass: 2 }, { brickId: 'review', pass: 3 }, { brickId: 'review', pass: 4, state: 'current' }));
-    expect(screen.getByText('passe 4 / 3')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /pas encore planifiée/ })).toBeNull();
   });
 
