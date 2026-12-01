@@ -66,16 +66,23 @@ impl AgentService {
 
     /// Puts an archived agent back on the board. Its session stays closed: the master resumes it.
     pub fn restore(&self, agent_id: &str) -> Result<()> {
-        if self.store().require_agent(agent_id)?.archived_at.is_none() {
+        let agent = self.store().require_agent(agent_id)?;
+        if agent.archived_at.is_none() {
             refuse!("l'agent n'est pas archivé", "the agent is not archived");
         }
-        self.update(
-            agent_id,
-            AgentPatch {
-                archived_at: Some(None),
-                ..AgentPatch::default()
-            },
-        )?;
+        // Archiving closed the session but left the status: an agent archived at work would come
+        // back looking busy, with nothing to move it on.
+        let mut patch = self
+            .stopped_without_session(
+                &agent,
+                tr!(
+                    "restauré : rouvrez la session pour qu'il reprenne",
+                    "restored: reopen the session so that it resumes"
+                ),
+            )
+            .unwrap_or_default();
+        patch.archived_at = Some(None);
+        self.update(agent_id, patch)?;
         Ok(())
     }
 

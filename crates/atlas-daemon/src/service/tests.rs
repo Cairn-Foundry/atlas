@@ -1058,7 +1058,10 @@ mod validation_by_the_orchestrator {
 
         env.service.restore(&agent.id).expect("restore");
 
-        assert!(env.agent(&agent.id).archived_at.is_none());
+        let restored = env.agent(&agent.id);
+        assert!(restored.archived_at.is_none());
+        assert_eq!(restored.status, AgentStatus::Blocked);
+        assert!(restored.status_reason.is_some());
         assert!(matches!(events.try_recv(), Ok(Event::Agent(restored)) if restored.id == agent.id));
         assert_eq!(env.terminals.count(), terminals);
         assert!(!env.service.has_live_session(&agent.id));
