@@ -112,6 +112,12 @@ describe('SessionView', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
   });
 
+  it('shows no branch tag while the agent has no branch yet', () => {
+    renderView(makeAgent({ repoName: 'atlas', extraRepos: [], branch: '' }));
+    const tags = screen.getByRole('list', { name: 'Projets et branche' });
+    expect(Array.from(tags.querySelectorAll('li')).map((tag) => tag.textContent)).toEqual(['atlas']);
+  });
+
   it('keeps resume as the primary action of a closed session and close apart', () => {
     renderView(makeAgent({ liveSessionId: null, report: null }));
     expect((screen.getByRole('button', { name: 'Relancer' }) as HTMLButtonElement).disabled).toBe(false);

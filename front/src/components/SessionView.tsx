@@ -124,9 +124,12 @@ export function SessionView({ agent, agents, now, onBack, onOpenAgent }: Session
               <SessionTag>{repoName}</SessionTag>
             </li>
           ))}
-          <li>
-            <SessionTag isMono>{agent.branch}</SessionTag>
-          </li>
+          {/* The branch is empty until the agent has called work_on_branch. */}
+          {agent.branch !== '' && (
+            <li>
+              <SessionTag isMono>{agent.branch}</SessionTag>
+            </li>
+          )}
         </ul>
       </div>
       <MergeRequestStrip agent={agent} />
