@@ -251,6 +251,28 @@ fn dossier_lines(agent: &AgentRecord, brick: &Brick) -> Vec<String> {
     lines
 }
 
+/// The rule that moves the ticket of the launch on entering a brick that stands for a stage of it:
+/// written once here, for every brick that declares a `ticketStatus`.
+fn ticket_status_lines(agent: &AgentRecord, brick: &Brick) -> Vec<String> {
+    let Some(status) = brick.ticket_status else {
+        return Vec::new();
+    };
+    let ticket = &agent.ticket_ref;
+    vec![
+        String::new(),
+        "Ticket, before the work of the step:".to_owned(),
+        format!(
+            "This step stands for the stage {} of the ticket {ticket}. Move the ticket to that status only when all of these hold; otherwise leave it as it is and go on, without blocking and without guessing:",
+            status.describe()
+        ),
+        "1. An MCP server of the forge that holds the ticket is available in this session.".to_owned(),
+        format!("2. That server finds the ticket {ticket}, the reference of the launch."),
+        "3. Exactly one of the statuses the forge offers this ticket matches this stage. None or several: no update.".to_owned(),
+        "4. The ticket is not already at this stage or past it (in review, done, closed, cancelled): a ticket never moves backwards.".to_owned(),
+        "Never move it to a done or closed status: only the merge closes a ticket. Change nothing else of the ticket.".to_owned(),
+    ]
+}
+
 /// What `next_step` hands the agent: where it stands, its file, the instructions and the fields to return.
 pub fn step_brief(agent: &AgentRecord, step: &StepRecord, brick: &Brick) -> String {
     let review = looping_review(brick);
@@ -282,6 +304,7 @@ pub fn step_brief(agent: &AgentRecord, step: &StepRecord, brick: &Brick) -> Stri
         lines.extend([String::new(), "Case file:".to_owned()]);
         lines.extend(dossier);
     }
+    lines.extend(ticket_status_lines(agent, brick));
     lines.extend([
         String::new(),
         "Instructions:".to_owned(),
@@ -291,8 +314,8 @@ pub fn step_brief(agent: &AgentRecord, step: &StepRecord, brick: &Brick) -> Stri
     ]);
     lines.extend(
         brick
-            .writes
-            .iter()
+            .expected_fields()
+            .into_iter()
             .map(|(field, expected)| format!("- {field}: {expected}")),
     );
     if review.is_some() {

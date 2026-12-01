@@ -194,12 +194,12 @@ impl AgentService {
     fn read_fields(&self, brick: &Brick, fields: &HashMap<String, FieldValue>) -> Result<StepOutput> {
         let mut output = StepOutput::new();
         let mut missing = Vec::new();
-        for field in brick.writes.keys() {
+        for (field, _) in brick.expected_fields() {
             let value = field_text(fields.get(field));
             if value.is_empty() {
-                missing.push(field.as_str());
+                missing.push(field);
             } else {
-                output.insert(field.clone(), value);
+                output.insert(field.to_owned(), value);
             }
         }
         if !missing.is_empty() {
@@ -306,9 +306,9 @@ impl AgentService {
             }
         }
         let output = brick
-            .writes
-            .keys()
-            .map(|field| (field.clone(), "none (step forced by the master)".to_owned()))
+            .expected_fields()
+            .into_iter()
+            .map(|(field, _)| (field.to_owned(), "none (step forced by the master)".to_owned()))
             .collect();
         self.close_step(agent_id, &step.id, output, None).await.map(drop)
     }

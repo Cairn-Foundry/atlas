@@ -533,6 +533,32 @@ mod the_prompts_along_the_chain {
         );
         assert_eq!(env.agent(&agent.id).step_id, "qualification");
     }
+
+    #[tokio::test]
+    async fn has_a_step_that_moves_the_ticket_report_what_became_of_it() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "implementation").await;
+        let brief = env.service.next_step(&agent.id).expect("brief");
+        assert!(brief.contains("Ticket, before the work of the step:"), "{brief}");
+        assert!(brief.contains("- ticketStatus: "), "{brief}");
+        let mut input = env.fields_for("implementation", &[]);
+        input.fields.remove("ticketStatus");
+        let message = refusal(env.service.complete_step(&agent.id, input).await);
+        assert!(
+            message.starts_with("champs manquants dans fields : ticketStatus."),
+            "{message}"
+        );
+        let input = env.fields_for("implementation", &[("ticketStatus", "To Do -> In progress")]);
+        env.service.complete_step(&agent.id, input).await.expect("closed");
+        let implementation = env
+            .agent(&agent.id)
+            .steps
+            .into_iter()
+            .find(|step| step.brick_id == "implementation");
+        let output = implementation.and_then(|step| step.output).expect("output");
+        assert_eq!(output["ticketStatus"], "To Do -> In progress");
+    }
 }
 
 mod the_language_of_the_factory {
