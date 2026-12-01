@@ -329,6 +329,7 @@ export const fr = {
   },
   mergeRequest: {
     listLabel: 'Merge requests',
+    title: 'Merge requests liées',
     open: 'Ouvrir la MR',
     openLabel: (reference: string) => `Ouvrir ${reference} sur la forge`,
     state: { open: 'Ouverte', draft: 'Brouillon', merged: 'Mergée', closed: 'Fermée' },
@@ -403,6 +404,7 @@ export const fr = {
   },
   session: {
     breadcrumbLabel: "Fil d'Ariane",
+    tagsLabel: 'Projets et branche',
     factory: 'Usine',
     since: (elapsed: string) => ` depuis ${elapsed}`,
     resume: 'Relancer',

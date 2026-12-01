@@ -21,6 +21,14 @@ const HEADER_ACTION_CLASS = 'h-11 px-3 text-[13px] font-normal';
 
 const AgentTerminal = lazy(() => import('./AgentTerminal').then((module) => ({ default: module.AgentTerminal })));
 
+function SessionTag({ children, isMono = false }: { children: string; isMono?: boolean }): ReactElement {
+  return (
+    <span className={cn('inline-block rounded-full border border-line bg-card px-2.5 py-0.5 text-xs text-muted-foreground', isMono && 'font-mono')}>
+      {children}
+    </span>
+  );
+}
+
 type Pane = 'plan' | 'report' | 'terminal';
 
 interface SessionViewProps {
@@ -82,32 +90,44 @@ export function SessionView({ agent, agents, now, onBack, onOpenAgent }: Session
           <span className="truncate font-medium">{agent.title}</span>
           <span className="font-mono text-xs text-muted-foreground">{agent.ticketRef}</span>
         </nav>
-        <div className="flex items-center gap-1 text-[13px]">
-          <span className="mr-3 text-muted-foreground" title={agent.statusReason ?? undefined}>
-            {stepName !== null && `${stepName}, `}
-            <span className={cn('font-medium', STATUS_TONE[agent.status].text)}>
-              {look.phrase}
-            </span>
-            {elapsed !== null && messages.session.since(elapsed)}
-          </span>
+        <div className="flex items-center gap-2 text-[13px]">
           <Button
             variant={hasLiveSession ? 'ghost' : 'default'}
-            className={cn('h-11 px-3 text-[13px]', hasLiveSession ? 'font-normal' : 'font-medium')}
+            className={cn('h-11 px-4 text-[13px]', hasLiveSession ? 'font-normal' : 'font-medium')}
             disabled={hasLiveSession || isPending}
             onClick={() => run(resumeAgent, messages.session.resumeFailed)}
           >
             {messages.session.resume}
           </Button>
-          <Button
-            variant="ghost"
-            className={HEADER_ACTION_CLASS}
-            disabled={!hasLiveSession || isPending}
-            onClick={() => run(closeAgent, messages.session.closeFailed)}
-          >
-            {messages.session.close}
-          </Button>
-          {agent.status === 'done' && <ArchiveButton agentId={agent.id} variant="ghost" className={HEADER_ACTION_CLASS} />}
+          <div className="flex items-center gap-1 rounded-lg border border-line px-1">
+            <Button
+              variant="ghost"
+              className={HEADER_ACTION_CLASS}
+              disabled={!hasLiveSession || isPending}
+              onClick={() => run(closeAgent, messages.session.closeFailed)}
+            >
+              {messages.session.close}
+            </Button>
+            {agent.status === 'done' && <ArchiveButton agentId={agent.id} variant="ghost" className={HEADER_ACTION_CLASS} />}
+          </div>
         </div>
+      </div>
+      <div className="flex flex-none flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-background py-2 pl-4 pr-3 sm:pl-6">
+        {stepName !== null && <span className="text-base font-semibold">{stepName}</span>}
+        <span className="text-[13px] text-muted-foreground" title={agent.statusReason ?? undefined}>
+          <span className={cn('font-medium', STATUS_TONE[agent.status].text)}>{look.phrase}</span>
+          {elapsed !== null && messages.session.since(elapsed)}
+        </span>
+        <ul aria-label={messages.session.tagsLabel} className="m-0 flex list-none flex-wrap items-center gap-1.5 p-0">
+          {[agent.repoName, ...agent.extraRepos].map((repoName) => (
+            <li key={repoName}>
+              <SessionTag>{repoName}</SessionTag>
+            </li>
+          ))}
+          <li>
+            <SessionTag isMono>{agent.branch}</SessionTag>
+          </li>
+        </ul>
       </div>
       <MergeRequestStrip agent={agent} />
       {error !== null && (

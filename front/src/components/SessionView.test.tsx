@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { AgentView } from '@/lib/contract';
-import { makeAgent } from '@/test/fixtures';
+import { makeAgent, makeMergeRequest, makeStep } from '@/test/fixtures';
 import { SessionView } from './SessionView';
 
 afterEach(cleanup);
@@ -89,5 +89,40 @@ describe('SessionView', () => {
   it('shows no tabs when the agent wrote no report', () => {
     renderView(makeAgent({ liveSessionId: null, report: null }));
     expect(screen.queryByRole('tablist')).toBeNull();
+  });
+
+  it('shows the running brick in evidence, and nothing when no step runs', () => {
+    const { unmount } = renderView(makeAgent({ steps: [makeStep({ name: 'Implementation' })] }));
+    expect(screen.getByText('Implementation').className).toContain('font-semibold');
+    unmount();
+    renderView(makeAgent({ steps: [makeStep({ name: 'Implementation', state: 'done' })] }));
+    expect(screen.queryByText('Implementation')).toBeNull();
+  });
+
+  it('shows the projects and the branch as tags', () => {
+    renderView(makeAgent({ repoName: 'atlas', extraRepos: ['docs', 'site'], branch: 'fix/ATLAS-47/x' }));
+    const tags = screen.getByRole('list', { name: 'Projets et branche' });
+    expect(Array.from(tags.querySelectorAll('li')).map((tag) => tag.textContent)).toEqual(['atlas', 'docs', 'site', 'fix/ATLAS-47/x']);
+    expect(screen.getByText('fix/ATLAS-47/x').className).toContain('font-mono');
+    expect(screen.getByText('atlas').className).not.toContain('font-mono');
+  });
+
+  it('shows only the main project and the branch when there is no extra project', () => {
+    renderView(makeAgent({ repoName: 'atlas', extraRepos: [], branch: 'main' }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('keeps resume as the primary action of a closed session and close apart', () => {
+    renderView(makeAgent({ liveSessionId: null, report: null }));
+    expect((screen.getByRole('button', { name: 'Relancer' }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: 'Fermer' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('titles the merge requests section, and omits it without any', () => {
+    const { unmount } = renderView(makeAgent({ mergeRequests: [makeMergeRequest()] }));
+    expect(screen.getByRole('heading', { name: 'Merge requests liées' })).toBeDefined();
+    unmount();
+    renderView(makeAgent({ mergeRequests: [] }));
+    expect(screen.queryByRole('heading', { name: 'Merge requests liées' })).toBeNull();
   });
 });

@@ -329,6 +329,7 @@ export const en: Messages = {
   },
   mergeRequest: {
     listLabel: 'Merge requests',
+    title: 'Related merge requests',
     open: 'Open the MR',
     openLabel: (reference: string) => `Open ${reference} on the forge`,
     state: { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' },
@@ -403,6 +404,7 @@ export const en: Messages = {
   },
   session: {
     breadcrumbLabel: 'Breadcrumb',
+    tagsLabel: 'Projects and branch',
     factory: 'Factory',
     since: (elapsed: string) => ` for ${elapsed}`,
     resume: 'Resume',
