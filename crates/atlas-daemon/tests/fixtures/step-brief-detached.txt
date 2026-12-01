@@ -3,6 +3,14 @@ Workflow: [Implémentation]
 
 You have no branch yet: this work is about code that already exists elsewhere. Before reading or changing the code, find the branch to take over (for a merge request: its source branch, and its target branch as the base) then call work_on_branch. Atlas settles you there.
 
+Ticket, before the work of the step:
+This step stands for the stage in progress (the work on the ticket has started) of the ticket SHOP-12. Move the ticket to that status only when all of these hold; otherwise leave it as it is and go on, without blocking and without guessing:
+1. An MCP server of the forge that holds the ticket is available in this session.
+2. That server finds the ticket SHOP-12, the reference of the launch.
+3. Exactly one of the statuses the forge offers this ticket matches this stage. None or several: no update.
+4. The ticket is not already at this stage or past it (in review, done, closed, cancelled): a ticket never moves backwards.
+Never move it to a done or closed status: only the merge closes a ticket. Change nothing else of the ticket.
+
 Instructions:
 Goal: carry out in full what the case file describes.
 
@@ -31,5 +39,6 @@ To hand in through fields of complete_step, once the step is done and checked:
 - deviations: Deviations from the plan and their reason, empty list when there are none.
 - commits: The commits created (short hash and subject).
 - checks: The commands run and their result.
+- ticketStatus: The status the ticket was moved to and from which one, or why it was left as it is (no forge server, ticket not found, no single matching status, already at this stage or past it).
 
 The master reads French: write to him in French (what you say in this terminal, your questions, a plan or a report he reads). Code, commits and merge requests follow the conventions of the repository.

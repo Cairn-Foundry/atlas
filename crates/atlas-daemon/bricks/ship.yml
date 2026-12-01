@@ -24,6 +24,8 @@ approval: none
 subagents: false
 # The ship pushes commits: nothing may be left uncommitted.
 requiresCleanTree: true
+# On entering the step, the agent moves the ticket of the launch to its in-review status.
+ticketStatus: in_review
 writes:
   mrUrl: "URL of the merge request of the main repository; when it has no commit, of the first repository that has one."
   otherMrs: "URLs of the other merge requests, none when there are none."

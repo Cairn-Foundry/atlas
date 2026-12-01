@@ -12,15 +12,18 @@ import {
   type Node,
   type NodeProps,
   type NodeTypes,
+  type ReactFlowInstance,
   type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import type { AgentView, FeatureView } from '@/lib/contract';
 import type { BoardGroup } from '@/lib/board';
-import { MAX_ZOOM, MIN_ZOOM, fitViewport, initialViewport, layoutBoard } from '@/lib/canvas';
+import { MAX_ZOOM, MIN_ZOOM, fitViewport, initialViewport, layoutBoard, snapViewport } from '@/lib/canvas';
 import type { FilterKey } from '@/lib/filters';
 import { useBricks } from '@/hooks/use-bricks';
 import { useMessages } from '@/hooks/use-messages';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { ArchivedWorkflows } from './ArchivedWorkflows';
 import { BoardRow } from './BoardRow';
 import { FeatureHeader } from './FeatureHeader';
 import { StrokeIcon } from './StrokeIcon';
@@ -97,6 +100,44 @@ function CanvasControls({ containerRef }: CanvasControlsProps): ReactElement {
   );
 }
 
+/** The way back to the workflows that left the board: an icon that opens them in a dialog. */
+function ArchivesControl(): ReactElement {
+  const text = useMessages().board.archives;
+  return (
+    <Panel position="bottom-right" className="!m-4 rounded-[12px] border bg-background p-1">
+      <Dialog>
+        <DialogTrigger asChild>
+          <button
+            type="button"
+            aria-label={text.button}
+            title={text.button}
+            className="nodrag nopan flex size-10 items-center justify-center rounded-[10px] text-subtle transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            <StrokeIcon size={14} strokeWidth={1.4}>
+              <path d="M1.5 2.5h11v3h-11zM2.5 5.5v6h9v-6M5.5 8h3" />
+            </StrokeIcon>
+          </button>
+        </DialogTrigger>
+        <DialogContent showCloseButton={false} className="flex h-[min(560px,85dvh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[560px]">
+          <DialogHeader className="flex-row items-center justify-between gap-4 space-y-0 border-b border-line py-3 pl-6 pr-3 text-left">
+            <DialogTitle>{text.title}</DialogTitle>
+            <DialogDescription className="sr-only">{text.description}</DialogDescription>
+            <DialogClose
+              aria-label={text.close}
+              className="flex size-9 flex-none items-center justify-center rounded-full text-subtle transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <StrokeIcon size={14} strokeWidth={1.4} strokeLinecap="round">
+                <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" />
+              </StrokeIcon>
+            </DialogClose>
+          </DialogHeader>
+          <ArchivedWorkflows />
+        </DialogContent>
+      </Dialog>
+    </Panel>
+  );
+}
+
 interface BoardCanvasProps {
   groups: readonly BoardGroup[];
   collapsedFeatureIds: ReadonlySet<string>;
@@ -143,6 +184,7 @@ export function BoardCanvas({ groups, collapsedFeatureIds, filter, now, onOpenAg
     return [...frames, ...rows];
   }, [groups, layout, collapsedFeatureIds, filter, now, onOpenAgent, onToggleFeature]);
   const containerRef = useRef<HTMLDivElement>(null);
+  const flowRef = useRef<ReactFlowInstance<FrameNode | RowNode, never> | null>(null);
 
   return (
     <div ref={containerRef} role="region" aria-label={messages.board.canvasLabel} className="atlas-canvas size-full">
@@ -165,16 +207,20 @@ export function BoardCanvas({ groups, collapsedFeatureIds, filter, now, onOpenAg
           maxZoom={MAX_ZOOM}
           proOptions={{ hideAttribution: true }}
           onInit={(instance) => {
-            const { width, x } = layout.bounds;
-            void instance.setViewport(savedViewport ?? initialViewport(width, containerRef.current?.clientWidth ?? width, x));
+            flowRef.current = instance;
+            void instance.setViewport(savedViewport ?? initialViewport(layout.bounds.x));
           }}
           onMoveEnd={(_event, viewport) => {
-            savedViewport = viewport;
+            // A pan or a pinch leaves the view between two pixels: settle it on whole ones.
+            const snapped = snapViewport(viewport);
+            if (snapped.x !== viewport.x || snapped.y !== viewport.y) void flowRef.current?.setViewport(snapped);
+            savedViewport = snapped;
           }}
         >
           {/* React Flow's own dot pattern: its gap, size and grey. */}
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--board-dot)" bgColor="var(--board)" />
           <CanvasControls containerRef={containerRef} />
+          <ArchivesControl />
         </ReactFlow>
       </ReactFlowProvider>
     </div>

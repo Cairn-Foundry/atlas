@@ -33,7 +33,7 @@ function FinishedStep({ agent, step, onOpenAgent }: Pick<StepCellProps, 'agent' 
   ]
     .filter(Boolean)
     .join(', ');
-  const look = 'flex h-[104px] w-full flex-col justify-between rounded-[10px] border bg-background/60 dark:bg-card/60 p-3 text-left text-muted-foreground';
+  const look = 'flex h-[104px] w-full flex-col justify-between rounded-[10px] border bg-background dark:bg-card p-3 text-left text-muted-foreground';
   const content = (
     <>
       <span className="flex min-w-0 items-baseline gap-2">

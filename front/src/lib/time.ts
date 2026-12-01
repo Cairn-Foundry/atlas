@@ -25,6 +25,13 @@ function formatsFor(locale: string): MessageFormats {
   return formats;
 }
 
+/** A date and time in local time, the way the language writes them; empty for an unparseable date. */
+export function formatDateTime(iso: string, locale: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
 /**
  * When a chat message was sent, in local time: "21:42" today, "22 nov. 21:42" before (the day is
  * written the way the language does).

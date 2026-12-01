@@ -514,7 +514,10 @@ mod rest_api {
             (Method::GET, format!("/api/agents/{id}/sessions")),
             (Method::POST, format!("/api/agents/{id}/resume")),
             (Method::POST, format!("/api/agents/{id}/close")),
+            (Method::POST, format!("/api/agents/{id}/skip-step")),
             (Method::POST, format!("/api/agents/{id}/archive")),
+            (Method::POST, format!("/api/agents/{id}/restore")),
+            (Method::GET, "/api/archived-workflows".to_owned()),
             (Method::POST, "/api/repos/app/notes".to_owned()),
             (Method::POST, "/api/notes".to_owned()),
             (Method::GET, "/api/notes".to_owned()),
@@ -843,6 +846,19 @@ mod rest_api {
     }
 
     #[tokio::test]
+    async fn refuses_to_force_a_step_which_is_not_a_feedback_step() {
+        let factory = factory();
+        let agent = factory.launched().await;
+        assert_eq!(
+            factory.post("/api/agents/ghost/skip-step", None).await.status,
+            StatusCode::NOT_FOUND
+        );
+        let refused = factory.post(&format!("/api/agents/{}/skip-step", agent.id), None).await;
+        assert_eq!(refused.status, StatusCode::CONFLICT);
+        assert_eq!(factory.env.agent(&agent.id).step_id, "qualification");
+    }
+
+    #[tokio::test]
     async fn archives_an_agent_which_leaves_the_snapshot() {
         let factory = factory();
         let agent = factory.launched().await;
@@ -854,6 +870,79 @@ mod rest_api {
             StatusCode::NO_CONTENT
         );
         assert_eq!(factory.get("/api/state").await.json()["agents"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn lists_the_archived_workflows_newest_first() {
+        let factory = factory();
+        assert_eq!(factory.get("/api/archived-workflows").await.json(), json!([]));
+
+        let first = factory.launched().await;
+        let second = factory
+            .env
+            .launch(CreateAgentInput {
+                ticket_ref: "PROJ-2".to_owned(),
+                ..factory.env.launch_input()
+            })
+            .await;
+        let active = factory
+            .env
+            .launch(CreateAgentInput {
+                ticket_ref: "PROJ-3".to_owned(),
+                ..factory.env.launch_input()
+            })
+            .await;
+        let archived_first_at = iso(factory.env.clock.clock()());
+        factory.env.service.archive(&first.id).expect("archive");
+        factory.env.clock.advance_minutes(5);
+        let archived_second_at = iso(factory.env.clock.clock()());
+        factory.env.service.archive(&second.id).expect("archive");
+
+        let listed = factory.get("/api/archived-workflows").await;
+        assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+        let entry = |agent: &AgentRecord, archived_at: &str| {
+            json!({
+                "id": agent.id,
+                "ticketRef": agent.ticket_ref,
+                "title": agent.title,
+                "repoName": agent.repo_name,
+                "branch": agent.branch,
+                "archivedAt": archived_at,
+            })
+        };
+        assert_eq!(
+            listed.json(),
+            json!([entry(&second, &archived_second_at), entry(&first, &archived_first_at)])
+        );
+        assert!(!listed.body.contains(&active.id));
+        assert_eq!(
+            factory
+                .without_token(Method::GET, "/api/archived-workflows")
+                .await
+                .status,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn restores_an_archived_agent_onto_the_board() {
+        let factory = factory();
+        let agent = factory.launched().await;
+        let restore = format!("/api/agents/{}/restore", agent.id);
+        assert_eq!(factory.post(&restore, None).await.status, StatusCode::CONFLICT);
+
+        factory.env.service.archive(&agent.id).expect("archive");
+        assert_eq!(factory.get("/api/state").await.json()["agents"], json!([]));
+        assert_eq!(factory.post(&restore, None).await.status, StatusCode::NO_CONTENT);
+
+        let agents = factory.get("/api/state").await.json()["agents"].clone();
+        assert_eq!(agents[0]["id"], json!(agent.id));
+        assert_eq!(factory.get("/api/archived-workflows").await.json(), json!([]));
+        assert_eq!(factory.post(&restore, None).await.status, StatusCode::CONFLICT);
+        assert_eq!(
+            factory.post("/api/agents/ghost/restore", None).await.status,
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[tokio::test]

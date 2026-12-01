@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type { AgentStepView, AgentView, BrickSummary, MergeRequestView, PipelineState } from '@/lib/contract';
+import type { Messages } from './messages/fr';
 
 /** Last part of the project path: the name a developer calls the repository by. */
 export function projectName(mergeRequest: MergeRequestView): string {
@@ -77,4 +78,25 @@ export function worstPipeline(mergeRequests: readonly MergeRequestView[]): Pipel
   const order: PipelineState[] = ['failed', 'running', 'canceled', 'success', 'none'];
   const known = mergeRequests.map((mergeRequest) => mergeRequest.pipeline).filter((pipeline) => pipeline !== null);
   return order.find((pipeline) => known.includes(pipeline)) ?? null;
+}
+
+/** Where the reading of a merge request stands: its open threads, or why there is nothing to say yet. */
+export function mergeRequestProgress(mergeRequest: MergeRequestView, text: Messages['mergeRequest']): string {
+  if (mergeRequest.forge === null) return text.notFollowed;
+  if (mergeRequest.checkedAt === null) return text.notRead;
+  const { pendingThreads, answeredThreads } = mergeRequest;
+  if (pendingThreads === 0) return answeredThreads > 0 ? text.answered(answeredThreads) : text.noThread;
+  return answeredThreads > 0 ? `${text.pending(pendingThreads)}, ${text.answered(answeredThreads)}` : text.pending(pendingThreads);
+}
+
+/** How urgently a merge request needs the eye: a failed pipeline, then threads waiting, then the rest. */
+function attentionRank(mergeRequest: MergeRequestView): number {
+  if (mergeRequest.pipeline === 'failed' || mergeRequest.readError !== null) return 0;
+  if (mergeRequest.pendingThreads > 0) return 1;
+  return mergeRequest.pipeline === 'running' ? 2 : 3;
+}
+
+/** The merge requests, those that need the eye first; the order they came in otherwise. */
+export function byAttention(mergeRequests: readonly MergeRequestView[]): MergeRequestView[] {
+  return [...mergeRequests].sort((left, right) => attentionRank(left) - attentionRank(right));
 }

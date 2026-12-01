@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { BrickCacheTtlInput, BrickEnabledInput, CacheTtl, CatalogueDecision, PlanDecisionInput, DaemonHealth, Language, LanguageInput, PostMessageInput, ProjectView, ToolView, UsageReport } from '@/lib/contract';
+import type { ArchivedWorkflowView, BrickCacheTtlInput, BrickEnabledInput, CacheTtl, CatalogueDecision, PlanDecisionInput, DaemonHealth, Language, LanguageInput, PostMessageInput, ProjectView, ToolView, UsageReport } from '@/lib/contract';
 import { daemonFetch } from '@/lib/daemon-connection';
 
 /** A call the daemon answered with an error; `refusal` is the reason it gave, when it gave one in words. */
@@ -60,6 +60,11 @@ export function fetchUsage(days: number | null): Promise<UsageReport> {
   return getJson<UsageReport>(days === null ? '/api/usage' : `/api/usage?days=${days}`);
 }
 
+/** The workflows taken off the board, the most recently archived first. */
+export function fetchArchivedWorkflows(): Promise<ArchivedWorkflowView[]> {
+  return getJson<ArchivedWorkflowView[]>('/api/archived-workflows');
+}
+
 /** The declared projects, with the remote of each read by the daemon on each call. */
 export function fetchProjects(): Promise<ProjectView[]> {
   return getJson<ProjectView[]>('/api/repos');
@@ -114,8 +119,18 @@ export function closeAgent(agentId: string): Promise<void> {
   return postJson(`/api/agents/${encodeURIComponent(agentId)}/close`);
 }
 
+/** Closes a step that addresses MR feedback without waiting for the agent; the daemon refuses any other step. */
+export function skipStep(agentId: string): Promise<void> {
+  return postJson(`/api/agents/${encodeURIComponent(agentId)}/skip-step`);
+}
+
 export function archiveAgent(agentId: string): Promise<void> {
   return postJson(`/api/agents/${encodeURIComponent(agentId)}/archive`);
+}
+
+/** Puts an archived agent back on the board; its session stays closed. */
+export function restoreAgent(agentId: string): Promise<void> {
+  return postJson(`/api/agents/${encodeURIComponent(agentId)}/restore`);
 }
 
 /** Puts a brick out of service or back in; the daemon refuses what would break the catalogue, and says why. */

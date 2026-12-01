@@ -194,12 +194,12 @@ impl AgentService {
     fn read_fields(&self, brick: &Brick, fields: &HashMap<String, FieldValue>) -> Result<StepOutput> {
         let mut output = StepOutput::new();
         let mut missing = Vec::new();
-        for field in brick.writes.keys() {
+        for (field, _) in brick.expected_fields() {
             let value = field_text(fields.get(field));
             if value.is_empty() {
-                missing.push(field.as_str());
+                missing.push(field);
             } else {
-                output.insert(field.clone(), value);
+                output.insert(field.to_owned(), value);
             }
         }
         if !missing.is_empty() {
@@ -273,6 +273,44 @@ impl AgentService {
             );
         }
         self.close_step(agent_id, &step.id, output, findings).await
+    }
+
+    /// The master closes a step that addresses MR feedback without waiting for the agent: the
+    /// feedback is already dealt with. The live session ends first so the agent stops working, then
+    /// the step closes without the checks of `complete_step` (threads answered, clean tree).
+    pub async fn skip_step(&self, agent_id: &str) -> Result<()> {
+        let agent = self.store().require_agent(agent_id)?;
+        self.require_not_delivered(&agent)?;
+        require_no_pending_plan(&agent)?;
+        let step = self.require_current(&agent)?.clone();
+        let brick = &self.brick(&step.brick_id)?;
+        if !brick.answers_threads {
+            refuse!(
+                "l'étape {} ne traite pas de retours de MR : seule une étape de retours peut être forcée",
+                "the step {} does not address MR feedback: only a feedback step can be forced",
+                step.name
+            );
+        }
+        self.close_session(agent_id, "step forced by the master", Duration::ZERO)?;
+        // The threads the master waves through count as closed without an answer, as when the agent
+        // closes them silently: left open, the next watch pass would hand them over again.
+        let unanswered = self.unanswered_threads(&agent);
+        for merge_request in &agent.merge_requests {
+            for thread in merge_request
+                .threads
+                .iter()
+                .filter(|thread| unanswered.contains(&thread.id))
+            {
+                self.store()
+                    .record_answer(agent_id, &merge_request.url, &thread.id, &thread.last_note_id, true)?;
+            }
+        }
+        let output = brick
+            .expected_fields()
+            .into_iter()
+            .map(|(field, _)| (field.to_owned(), "none (step forced by the master)".to_owned()))
+            .collect();
+        self.close_step(agent_id, &step.id, output, None).await.map(drop)
     }
 
     /// Records what the current step produced and cost, then moves the agent on.
@@ -632,7 +670,6 @@ impl AgentService {
                 model: &live.model,
                 effort: live.effort,
                 cache_ttl: live.cache_ttl,
-                has_subagents: live.has_subagents,
                 skills: &live.skills,
                 subagent_types: &live.subagent_types,
             };

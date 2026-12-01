@@ -26,7 +26,6 @@ use crate::server::agent_token;
 use crate::store::{AgentPatch, AgentRecord, NewSession, StepPatch, StepRecord};
 use crate::terminal::{INITIAL_SIZE, MAX_SIZE, SpawnRequest, Utf8Chunks};
 use crate::text::strip_terminal_escapes;
-use crate::workflow::withheld_tools;
 
 use super::{AgentService, Alert, Anomaly, LiveSession, LiveState, TerminalEvent, Wakeup};
 
@@ -209,8 +208,6 @@ impl AgentService {
                 &settings,
                 "--allowedTools",
                 "mcp__atlas",
-                "--disallowedTools",
-                &withheld_tools(brick).join(","),
                 // Agents run unattended in their own folder: no permission prompt stops them.
                 "--permission-mode",
                 "bypassPermissions",
@@ -285,7 +282,6 @@ impl AgentService {
             model: step.model.clone(),
             effort: step.effort,
             cache_ttl,
-            has_subagents: brick.subagents,
             skills: brick.skills.clone(),
             subagent_types: brick.subagent_types.clone(),
             command_line,
@@ -690,33 +686,41 @@ impl AgentService {
                 self.store().end_session(session_id, "daemon restarted")?;
             }
             // A step the daemon runs itself needs no session: it goes on after the restart.
-            let is_watching = agent
-                .current_step()
-                .is_some_and(|step| self.brick(&step.brick_id).is_ok_and(|brick| brick.watch.is_some()));
-            let was_working = agent.status == AgentStatus::Working
-                && agent.archived_at.is_none()
-                && agent.current_step().is_some()
-                && !is_watching;
-            let was_reopened = agent.is_reopened() && agent.archived_at.is_none();
-            if agent.live_session_id.is_none() && !was_working && !was_reopened {
+            let stopped = (agent.archived_at.is_none())
+                .then(|| self.stopped_without_session(&agent, restart_reason()))
+                .flatten();
+            if agent.live_session_id.is_none() && stopped.is_none() {
                 continue;
             }
-            let mut patch = AgentPatch {
-                live_session_id: Some(None),
-                ..AgentPatch::default()
-            };
-            if was_reopened {
-                patch.status = Some(AgentStatus::Done);
-                patch.status_reason = Some(None);
-                patch.waiting_since = Some(None);
-            } else if was_working {
-                patch.status = Some(AgentStatus::Blocked);
-                patch.status_reason = Some(Some(restart_reason()));
-                patch.waiting_since = Some(Some(iso(self.now())));
-            }
+            let mut patch = stopped.unwrap_or_default();
+            patch.live_session_id = Some(None);
             self.update(&agent.id, patch)?;
         }
         Ok(())
+    }
+
+    /// What an agent shown at work or reopened becomes when no session backs it any more: a
+    /// working agent is stopped with a reason, a reopened one goes back to done. `None` when the
+    /// agent needs no change.
+    pub(super) fn stopped_without_session(&self, agent: &AgentRecord, reason: String) -> Option<AgentPatch> {
+        if agent.is_reopened() {
+            return Some(AgentPatch {
+                status: Some(AgentStatus::Done),
+                status_reason: Some(None),
+                waiting_since: Some(None),
+                ..AgentPatch::default()
+            });
+        }
+        // A step the daemon runs itself needs no session: it goes on.
+        let is_watching = agent
+            .current_step()
+            .is_some_and(|step| self.brick(&step.brick_id).is_ok_and(|brick| brick.watch.is_some()));
+        (agent.status == AgentStatus::Working && agent.current_step().is_some() && !is_watching).then(|| AgentPatch {
+            status: Some(AgentStatus::Blocked),
+            status_reason: Some(Some(reason)),
+            waiting_since: Some(Some(iso(self.now()))),
+            ..AgentPatch::default()
+        })
     }
 
     pub fn shutdown(&self) {

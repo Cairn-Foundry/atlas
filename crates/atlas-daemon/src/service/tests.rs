@@ -74,13 +74,7 @@ mod launching_an_agent {
         assert_eq!(session.arg("--session-id"), agent.live_session_id.as_deref());
         assert_eq!(session.arg("--model"), Some("sonnet"));
         assert_eq!(session.arg("--allowedTools"), Some("mcp__atlas"));
-        assert!(
-            session
-                .arg("--disallowedTools")
-                .expect("withheld")
-                .split(',')
-                .any(|tool| tool == "Agent")
-        );
+        assert_eq!(session.arg("--disallowedTools"), None);
         assert_eq!(session.arg("--permission-mode"), Some("bypassPermissions"));
         assert_eq!(session.arg("--effort"), Some("high"));
         assert_eq!(session.request.args[session.request.args.len() - 2], "--");
@@ -297,13 +291,7 @@ mod launching_an_agent {
                 .prompt()
                 .starts_with("/deep-review https://gitlab.example/mr/9 post")
         );
-        assert!(
-            !env.terminals
-                .last()
-                .arg("--disallowedTools")
-                .expect("withheld")
-                .contains("Agent,")
-        );
+        assert_eq!(env.terminals.last().arg("--disallowedTools"), None);
     }
 
     #[tokio::test]
@@ -544,6 +532,32 @@ mod the_prompts_along_the_chain {
             "champs manquants dans fields : need, size. Une liste vide s'écrit \"none\"."
         );
         assert_eq!(env.agent(&agent.id).step_id, "qualification");
+    }
+
+    #[tokio::test]
+    async fn has_a_step_that_moves_the_ticket_report_what_became_of_it() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "implementation").await;
+        let brief = env.service.next_step(&agent.id).expect("brief");
+        assert!(brief.contains("Ticket, before the work of the step:"), "{brief}");
+        assert!(brief.contains("- ticketStatus: "), "{brief}");
+        let mut input = env.fields_for("implementation", &[]);
+        input.fields.remove("ticketStatus");
+        let message = refusal(env.service.complete_step(&agent.id, input).await);
+        assert!(
+            message.starts_with("champs manquants dans fields : ticketStatus."),
+            "{message}"
+        );
+        let input = env.fields_for("implementation", &[("ticketStatus", "To Do -> In progress")]);
+        env.service.complete_step(&agent.id, input).await.expect("closed");
+        let implementation = env
+            .agent(&agent.id)
+            .steps
+            .into_iter()
+            .find(|step| step.brick_id == "implementation");
+        let output = implementation.and_then(|step| step.output).expect("output");
+        assert_eq!(output["ticketStatus"], "To Do -> In progress");
     }
 }
 
@@ -1061,6 +1075,26 @@ mod validation_by_the_orchestrator {
     }
 
     #[tokio::test]
+    async fn restores_an_archived_agent_without_opening_a_session() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.service.archive(&agent.id).expect("archive");
+        let terminals = env.terminals.count();
+        let mut events = env.service.subscribe();
+
+        env.service.restore(&agent.id).expect("restore");
+
+        let restored = env.agent(&agent.id);
+        assert!(restored.archived_at.is_none());
+        assert_eq!(restored.status, AgentStatus::Blocked);
+        assert!(restored.status_reason.is_some());
+        assert!(matches!(events.try_recv(), Ok(Event::Agent(restored)) if restored.id == agent.id));
+        assert_eq!(env.terminals.count(), terminals);
+        assert!(!env.service.has_live_session(&agent.id));
+        assert!(env.service.restore(&agent.id).is_err());
+    }
+
+    #[tokio::test]
     async fn sends_back_a_step_waiting_for_approval_when_the_agent_is_archived() {
         let env = Env::new();
         let (agent, _wakeups, closing) = handed_over(&env).await;
@@ -1254,13 +1288,7 @@ mod review_passes {
             "/deep-review the branch {DEFAULT_BRANCH} of the repository {}",
             agent.worktree_path
         )));
-        assert!(
-            !first_pass
-                .arg("--disallowedTools")
-                .expect("withheld")
-                .split(',')
-                .any(|tool| tool == "Agent")
-        );
+        assert_eq!(first_pass.arg("--disallowedTools"), None);
         // deep-review and the minos subagents it launches come with the session, from ~/.atlas.
         let plugin = std::path::PathBuf::from(first_pass.arg("--plugin-dir").expect("plugin"));
         assert!(plugin.join("skills/deep-review/SKILL.md").is_file());
@@ -2104,6 +2132,17 @@ mod validating_a_plan {
             again,
             "ton plan attend la décision du maître dans l'interface : termine ton tour"
         );
+        assert_eq!(pending_plan(&env, &agent.id).map(|plan| plan.version), Some(1));
+    }
+
+    #[tokio::test]
+    async fn refuses_to_force_a_step_while_a_plan_waits_for_the_master() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "plan").await;
+        submit(&env, &agent.id, "## Approche").await;
+        let message = refusal(env.service.skip_step(&agent.id).await);
+        assert!(message.contains("attend la décision du maître"), "{message}");
         assert_eq!(pending_plan(&env, &agent.id).map(|plan| plan.version), Some(1));
     }
 
@@ -4116,6 +4155,84 @@ mod following_merge_requests {
 
     fn fix_fields(env: &Env) -> CompleteStepInput {
         env.fields_for("address-threads", &[])
+    }
+
+    #[tokio::test]
+    async fn forces_the_feedback_step_past_an_unanswered_thread_and_ships() {
+        let env = Env::new();
+        let agent = ship_the_merge_request(&env).await;
+        hand_over_a_thread(&env, "w1").await;
+        assert_eq!(env.agent(&agent.id).step_id, "address-threads");
+        let feedback_session = env.terminals.last();
+        let sessions = env.terminals.count();
+
+        env.service.skip_step(&agent.id).await.expect("skip");
+        settle().await;
+
+        assert!(feedback_session.is_killed());
+        let forced = env.agent(&agent.id);
+        assert_eq!(forced.step_id, "ship");
+        assert_eq!(env.terminals.count(), sessions + 1);
+        let step = forced
+            .steps
+            .iter()
+            .find(|step| step.brick_id == "address-threads")
+            .expect("feedback step");
+        assert_eq!(step.state, StepState::Done);
+        let output = step.output.as_ref().expect("output");
+        for field in ["fixed", "declined", "checks"] {
+            assert!(output[field].contains("forced by the master"), "{field}: {output:?}");
+        }
+        assert!(forced.merge_requests[0].answers["w1"].is_silent);
+    }
+
+    #[tokio::test]
+    async fn does_not_hand_a_forced_thread_over_again_on_the_next_watch_pass() {
+        let env = Env::new();
+        let agent = ship_the_merge_request(&env).await;
+        hand_over_a_thread(&env, "w1").await;
+        env.service.skip_step(&agent.id).await.expect("skip");
+        settle().await;
+        env.service
+            .complete_step(&agent.id, env.fields_for("ship", &[("mrUrl", MR)]))
+            .await
+            .expect("ship");
+        settle().await;
+
+        poll_past_the_quiet(&env).await;
+
+        assert!(
+            env.agent(&agent.id)
+                .steps
+                .iter()
+                .filter(|step| step.brick_id == "address-threads")
+                .count()
+                == 1,
+            "the forced thread was handed over again"
+        );
+    }
+
+    #[tokio::test]
+    async fn refuses_to_force_a_step_that_does_not_address_feedback() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        let message = refusal(env.service.skip_step(&agent.id).await);
+        assert!(
+            message.contains("seule une étape de retours peut être forcée"),
+            "{message}"
+        );
+        assert_eq!(env.agent(&agent.id).step_id, "qualification");
+    }
+
+    #[tokio::test]
+    async fn refuses_to_force_the_step_of_a_delivered_agent() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "ship").await;
+        env.close_step(&agent.id).await;
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Done);
+        let message = refusal(env.service.skip_step(&agent.id).await);
+        assert_eq!(message, "le travail est déjà livré");
     }
 
     #[tokio::test]

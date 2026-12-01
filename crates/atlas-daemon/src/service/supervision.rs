@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::clock::iso;
 use crate::contract::{AgentStatus, AgentView};
-use crate::error::Result;
+use crate::error::{Result, refuse};
 use crate::store::{AgentPatch, AgentRecord, to_agent_view};
 use crate::workflow::is_over_threshold;
 
@@ -61,6 +61,28 @@ impl AgentService {
             },
         )?;
         self.emit(Event::Archived(agent_id.to_owned()));
+        Ok(())
+    }
+
+    /// Puts an archived agent back on the board. Its session stays closed: the master resumes it.
+    pub fn restore(&self, agent_id: &str) -> Result<()> {
+        let agent = self.store().require_agent(agent_id)?;
+        if agent.archived_at.is_none() {
+            refuse!("l'agent n'est pas archivé", "the agent is not archived");
+        }
+        // Archiving closed the session but left the status: an agent archived at work would come
+        // back looking busy, with nothing to move it on.
+        let mut patch = self
+            .stopped_without_session(
+                &agent,
+                tr!(
+                    "restauré : rouvrez la session pour qu'il reprenne",
+                    "restored: reopen the session so that it resumes"
+                ),
+            )
+            .unwrap_or_default();
+        patch.archived_at = Some(None);
+        self.update(agent_id, patch)?;
         Ok(())
     }
 

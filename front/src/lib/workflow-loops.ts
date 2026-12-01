@@ -69,6 +69,35 @@ export function iterationSteps({ pass, fixes }: LoopIteration): AgentStepView[] 
   return [pass, ...fixes];
 }
 
+/**
+ * The cells of an iteration, one per column of the loop. A pass that found nothing to fix plans
+ * no fix: its column shows the fix crossed out once the pass is over, still to come before.
+ */
+export function iterationCells(loop: LoopItem, iteration: LoopIteration): AgentStepView[] {
+  const { pass, fixes } = iteration;
+  const state = iterationState(iteration) === 'done' || pass.state === 'skipped' ? 'skipped' : 'upcoming';
+  const missing = loop.brick.fixedBy
+    .filter((brickId) => !fixes.some((fix) => fix.brickId === brickId))
+    .map((brickId): AgentStepView => {
+      const ran = loop.iterations.flatMap((other) => other.fixes).find((fix) => fix.brickId === brickId);
+      return {
+        ...pass,
+        id: `${pass.id}:${brickId}`,
+        brickId,
+        name: ran?.name ?? brickId,
+        state,
+        startedAt: null,
+        endedAt: null,
+        waitMs: 0,
+        usage: null,
+        toolCalls: null,
+        findings: null,
+        delivered: [],
+      };
+    });
+  return [pass, ...fixes, ...missing];
+}
+
 export type IterationState = 'done' | 'current' | 'upcoming' | 'skipped';
 
 /** An iteration is in progress as long as the agent is on any of its steps, the fixes included. */

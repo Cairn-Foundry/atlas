@@ -36,7 +36,7 @@ describe('PlanApprovalPanel', () => {
     expect(screen.getByRole('heading', { name: 'Approche' })).toBeDefined();
     expect(screen.getByText('commit').tagName).toBe('STRONG');
     expect(screen.getByText('Un test par critère.')).toBeDefined();
-    expect(screen.getByText(/version 2/)).toBeDefined();
+    expect(screen.getByText(/Version 2/)).toBeDefined();
     expect(button('Approuver').disabled).toBe(false);
     expect(button('Demander des changements')).toBeDefined();
   });

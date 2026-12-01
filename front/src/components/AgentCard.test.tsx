@@ -61,6 +61,13 @@ describe('AgentCard', () => {
     }
   });
 
+  it('names an agent launched without a title by its reference once', () => {
+    render(<AgentCard agent={makeAgent({ title: 'PROJ-1' })} now={now} isDimmed={false} onOpen={vi.fn()} />);
+    const card = screen.getByRole('button');
+    expect(card.textContent?.match(/PROJ-1/g)).toHaveLength(1);
+    expect(card.getAttribute('aria-label')).toBe('PROJ-1, proj, Qualification, au travail, 21 min');
+  });
+
   it('leaves the project tag to the row heading', () => {
     render(<AgentCard agent={makeAgent()} now={now} isDimmed={false} onOpen={vi.fn()} />);
     expect(screen.queryByText('proj')).toBeNull();

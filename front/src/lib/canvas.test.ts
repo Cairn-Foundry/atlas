@@ -10,14 +10,21 @@ import {
   FRAME_MIN_CONTENT_WIDTH,
   FRAME_PADDING,
   GROUP_GAP,
+  LOOP_BAND_HEIGHT,
+  LOOP_BORDER,
+  LOOP_CELL_GAP,
   LOOP_EXTRA_HEIGHT,
+  LOOP_PADDING,
+  LOOP_TOP_OFFSET,
   MIN_ZOOM,
   ROW_GAP,
   ROW_HEIGHT,
   VIEW_MARGIN,
   fitViewport,
   initialViewport,
+  snapViewport,
   layoutBoard,
+  loopWidth,
   rowSize,
 } from './canvas';
 
@@ -98,8 +105,18 @@ describe('layoutBoard', () => {
         [tall + ROW_GAP, ROW_HEIGHT],
         [tall + ROW_HEIGHT + 2 * ROW_GAP, tall],
       ]);
-      expect(layout.rows[0]?.width).toBe(3 * COLUMN_WIDTH + 2 * COLUMN_GAP);
+      // A plain step, a gap, then the box of a loop of two columns.
+      expect(layout.rows[0]?.width).toBe(COLUMN_WIDTH + COLUMN_GAP + loopWidth(2));
       expect(layout.bounds.height).toBe(2 * tall + ROW_HEIGHT + 2 * ROW_GAP);
+    });
+
+    it('sizes a loop like its box: columns, gaps, padding and borders', () => {
+      expect(loopWidth(2)).toBe(2 * COLUMN_WIDTH + LOOP_CELL_GAP + 2 * (LOOP_PADDING + LOOP_BORDER));
+      expect(rowSize(makeAgent({ steps: watched }), bricks).width).toBe(
+        loopWidth(2) + COLUMN_GAP + COLUMN_WIDTH + COLUMN_GAP + loopWidth(3) + COLUMN_GAP + COLUMN_WIDTH,
+      );
+      // The cells of the row are pushed down by the box's border and padding, the box and its band come under them.
+      expect(LOOP_EXTRA_HEIGHT).toBe(LOOP_TOP_OFFSET + LOOP_PADDING + LOOP_BAND_HEIGHT + LOOP_BORDER);
     });
 
     it('keeps the frame of a folded feature as wide as its loops need', () => {
@@ -124,18 +141,18 @@ describe('layoutBoard', () => {
 });
 
 describe('initialViewport', () => {
-  it('shows everything at zoom 1 when it fits', () => {
-    expect(initialViewport(600, 1200)).toEqual({ x: VIEW_MARGIN, y: VIEW_MARGIN * 0.75, zoom: 1 });
-  });
-
-  it('zooms out to fit, but never below a readable zoom', () => {
-    expect(initialViewport(1600, 1424).zoom).toBeCloseTo(0.85);
-    expect(initialViewport(1000, 946).zoom).toBeCloseTo(0.85);
-    expect(initialViewport(1000, 996).zoom).toBeCloseTo(0.9);
+  it('opens at zoom 1, whatever the width of the board', () => {
+    expect(initialViewport()).toEqual({ x: VIEW_MARGIN, y: VIEW_MARGIN * 0.75, zoom: 1 });
   });
 
   it('keeps the margin left of a frame that reaches out of the rows', () => {
-    expect(initialViewport(600, 1200, -FRAME_PADDING).x).toBe(VIEW_MARGIN + FRAME_PADDING);
+    expect(initialViewport(-FRAME_PADDING).x).toBe(VIEW_MARGIN + FRAME_PADDING);
+  });
+});
+
+describe('snapViewport', () => {
+  it('rounds the offset to whole pixels and keeps the zoom', () => {
+    expect(snapViewport({ x: 12.4, y: -7.6, zoom: 0.85 })).toEqual({ x: 12, y: -8, zoom: 0.85 });
   });
 });
 
@@ -160,7 +177,7 @@ describe('fitViewport', () => {
   it('accounts for the bounds origin and the zoom floor', () => {
     expect(fitViewport({ x: 100, y: 20, width: 100000, height: 700 }, 1080, 836).zoom).toBe(MIN_ZOOM);
     const view = fitViewport({ x: 100, y: 20, width: 400, height: 300 }, 1080, 836);
-    expect(view.x).toBeCloseTo(240);
+    expect(view.x).toBe(240);
     expect(view.y).toBeCloseTo(VIEW_MARGIN * 0.75 - 20);
   });
 });

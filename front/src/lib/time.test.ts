@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { en } from './messages/en';
 import { fr } from './messages/fr';
-import { formatElapsed, formatMessageTime, formatThinkingSeconds } from './time';
+import { formatDateTime, formatElapsed, formatMessageTime, formatThinkingSeconds } from './time';
 
 const start = '2026-11-22T20:00:00.000Z';
 const at = (minutes: number): number => Date.parse(start) + minutes * 60_000;
@@ -53,6 +53,18 @@ describe('formatMessageTime', () => {
 
   it('returns an empty string for an invalid date', () => {
     expect(formatMessageTime('pas une date', today, fr)).toBe('');
+  });
+});
+
+describe('formatDateTime', () => {
+  it('writes the date and the time in the language asked for', () => {
+    const iso = new Date(2026, 10, 3, 10, 30).toISOString();
+    expect(formatDateTime(iso, 'en-US')).toBe('Nov 3, 2026, 10:30 AM');
+    expect(formatDateTime(iso, 'fr-FR')).toContain('3 nov. 2026');
+  });
+
+  it('is empty for an unparseable date', () => {
+    expect(formatDateTime('not a date', 'en-US')).toBe('');
   });
 });
 

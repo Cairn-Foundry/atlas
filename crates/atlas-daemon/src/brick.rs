@@ -47,6 +47,29 @@ impl Severity {
     }
 }
 
+/// The stage of a ticket a brick stands for: on entering the brick, its agent moves the ticket of
+/// the launch to the matching status of the forge. In the order a ticket goes through them, and
+/// none is done: only the merge closes a ticket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketStatus {
+    InProgress,
+    InReview,
+}
+
+impl TicketStatus {
+    /// The stage as the agent looks for it among the statuses of the forge.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::InProgress => "in progress (the work on the ticket has started)",
+            Self::InReview => "in review (a merge request awaits its review)",
+        }
+    }
+}
+
+/// Field of the case file where a brick with a `ticketStatus` reports what became of the ticket.
+pub const TICKET_STATUS_FIELD: &str = "ticketStatus";
+
 /// How hard the model of a session reasons, the values Claude Code takes after `--effort`.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -138,7 +161,7 @@ pub struct Brick {
     /// Who validates the end of the step.
     #[serde(default)]
     pub approval: BrickApproval,
-    /// Whether the brick may launch subagents.
+    /// Whether the brick's sessions use subagents; required by `subagentTypes`.
     #[serde(default)]
     pub subagents: bool,
     /// Skills of the `skills` folder of Atlas the brick's session is given, on top of those of Claude Code.
@@ -198,6 +221,10 @@ pub struct Brick {
     /// file hands over, with the `reply_to_thread` tool.
     #[serde(default)]
     pub answers_threads: bool,
+    /// The stage of the ticket the brick stands for: on entering it, the agent moves the ticket
+    /// of the launch to the matching status of the forge, when it finds exactly one.
+    #[serde(default)]
+    pub ticket_status: Option<TicketStatus>,
     /// Set from the list of disabled bricks, never from the brick's file: a disabled brick stays
     /// known to the agents that already have it, and is offered to no new workflow.
     #[serde(skip)]
@@ -209,6 +236,22 @@ impl Brick {
     /// The prompt cache TTL the brick's sessions run with.
     pub fn effective_cache_ttl(&self) -> CacheTtl {
         self.cache_ttl.unwrap_or(CacheTtl::OneHour)
+    }
+
+    /// The fields `complete_step` requires, with what each must hold: those the brick writes, and
+    /// the report on the ticket of a brick that moves it.
+    pub fn expected_fields(&self) -> Vec<(&str, &str)> {
+        let ticket = self.ticket_status.map(|_| {
+            (
+                TICKET_STATUS_FIELD,
+                "The status the ticket was moved to and from which one, or why it was left as it is (no forge server, ticket not found, no single matching status, already at this stage or past it).",
+            )
+        });
+        self.writes
+            .iter()
+            .map(|(field, expected)| (field.as_str(), expected.as_str()))
+            .chain(ticket)
+            .collect()
     }
 }
 
@@ -444,6 +487,22 @@ impl Brick {
             self.fixed_by.is_empty() || !is_watch || self.max_passes.is_some(),
             "maxPasses",
             &tr!("fixedBy demande maxPasses", "fixedBy requires maxPasses"),
+        );
+        require(
+            self.ticket_status.is_none() || !is_watch,
+            "ticketStatus",
+            &tr!(
+                "une brique watch n'a pas de session pour déplacer le ticket",
+                "a watch brick has no session to move the ticket"
+            ),
+        );
+        require(
+            !self.writes.contains_key(TICKET_STATUS_FIELD),
+            "writes",
+            &tr!(
+                "ticketStatus est le champ du compte rendu sur le ticket : choisis un autre nom",
+                "ticketStatus is the field of the report on the ticket: pick another name"
+            ),
         );
         if issues.is_empty() { Ok(self) } else { Err(issues) }
     }
@@ -697,6 +756,21 @@ pub(crate) mod tests {
                 .fixed_by,
             ["address-threads", "ship"]
         );
+    }
+
+    #[test]
+    fn asks_a_brick_that_moves_the_ticket_for_a_report_on_it() {
+        assert_eq!(brick(MINIMAL).expect("brick").expected_fields(), [("plan", "Le plan")]);
+        let moving = brick(&format!("{MINIMAL}ticketStatus: in_review\n")).expect("brick");
+        assert_eq!(moving.ticket_status, Some(TicketStatus::InReview));
+        let fields: Vec<&str> = moving.expected_fields().iter().map(|(field, _)| *field).collect();
+        assert_eq!(fields, ["plan", TICKET_STATUS_FIELD]);
+        let error = serde_yaml_ng::from_str::<Brick>(&format!("{MINIMAL}ticketStatus: done\n")).expect_err("done");
+        assert!(error.to_string().contains("done"), "{error}");
+        let issues = brick(&MINIMAL.replace("plan: Le plan", "ticketStatus: Le ticket")).expect_err("issues");
+        assert_eq!(issues[0].path, "writes");
+        let watch = "id: mr-watch\nname: Watch\ndescription: Attend\nsession: watch\nthresholdMinutes: 60\nwrites: { feedback: Retours }\nwatch: {}\nticketStatus: in_review\n";
+        assert_eq!(brick(watch).expect_err("watch")[0].path, "ticketStatus");
     }
 
     #[test]

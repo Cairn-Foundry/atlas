@@ -5,11 +5,10 @@ import { useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
 import type { AgentView } from '@/lib/contract';
 import { cn } from 'cn';
-import { rowWidth } from '@/lib/canvas';
 import {
   activeIterationIndex,
+  iterationCells,
   iterationState,
-  iterationSteps,
   loopColumnCount,
   passReason,
   type LoopItem,
@@ -125,29 +124,28 @@ export function WorkflowLoop({ agent, loop, now, isDimmed, onOpenAgent }: Workfl
         )}
       >
         {iteration.pass.pass}
-        {word !== null && <span>{word}</span>}
       </button>
     );
   };
 
-  const style = { '--loop-width': `${rowWidth(loopColumnCount(brick))}px`, '--loop-columns': loopColumnCount(brick) } as CSSProperties;
+  const style = { '--loop-columns': loopColumnCount(brick) } as CSSProperties;
   return (
     <div
       role="group"
       aria-label={texts.label(brick.name, active.pass.pass, brick.maxPasses)}
       style={style}
-      // Reaches up into the gap under the row's title, so its cells line up with the others.
-      className="flex min-w-0 flex-col rounded-[14px] border bg-loop px-2 pt-2 md:-mt-[9px] md:w-(--loop-width) md:flex-none"
+      // The box sits clear of the row's title; the other cells of the row are pushed down to line up with its own.
+      className="flex min-w-0 flex-col rounded-[14px] border bg-loop px-2 pt-2 md:w-min md:flex-none"
     >
-      <div className="flex flex-col gap-2 pb-2 md:grid md:auto-cols-[minmax(0,1fr)] md:grid-flow-col md:grid-cols-[repeat(var(--loop-columns),minmax(0,1fr))] md:gap-2.5">
-        {iterationSteps(shown).map((step) => (
+      <div className="flex flex-col gap-2 pb-2 md:grid md:grid-cols-[repeat(var(--loop-columns),208px)] md:gap-2.5">
+        {iterationCells(loop, shown).map((step) => (
           <div key={step.id} className="min-w-0">
             <StepCell agent={agent} step={step} now={now} isDimmed={isDimmed} onOpenAgent={onOpenAgent} />
           </div>
         ))}
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 whitespace-nowrap pb-2 text-xs text-muted-foreground md:h-9 md:flex-nowrap md:pb-0">
-        {/* The reason gives way first; only a long brick name is cut, past its share of the band. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 whitespace-nowrap pb-2 text-xs text-muted-foreground md:h-9 md:flex-nowrap md:pb-0 md:contain-inline-size">
+        {/* The band stays out of the box's intrinsic width (contain-inline-size), so the cells set it. The reason gives way first; only a long brick name is cut, past its share of the band. */}
         <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-foreground md:max-w-[35%] md:flex-none">
           <StrokeIcon size={16} strokeWidth={1.4} strokeLinecap="round">
             <path d="M13 6.5A5 5 0 0 0 3.6 5M3 9.5A5 5 0 0 0 12.4 11M3.3 2.5V5h2.5M12.7 13.5V11h-2.5" />
@@ -156,7 +154,6 @@ export function WorkflowLoop({ agent, loop, now, isDimmed, onOpenAgent }: Workfl
             {brick.name}
           </span>
         </span>
-        <span className="flex-none font-medium tabular-nums text-foreground">{texts.passOf(active.pass.pass, brick.maxPasses)}</span>
         {/* A long budget of passes scrolls rather than leaving the frame; the padding keeps the underline. */}
         <span className="nowheel -my-2 flex min-w-0 max-w-full shrink-0 items-center gap-1 overflow-x-auto py-2 md:max-w-[50%]">
           {iterations.map((iteration) => pip(iteration, iteration === shown))}

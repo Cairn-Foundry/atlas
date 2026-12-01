@@ -40,7 +40,7 @@ pub(crate) async fn run_tool(
         .envs(environment.iter().cloned())
         // Never a prompt nobody would see: a tool that needs a login fails instead.
         .env("GH_PROMPT_DISABLED", "1")
-        .env("NO_PROMPT", "1")
+        .env("GLAB_NO_PROMPT", "1")
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -219,6 +219,17 @@ mod tests {
             ["gitlab.com (octocat)", "self.example.org (other)"]
         );
         assert!(signed_in_accounts("You are not logged into any GitHub hosts.").is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_tool_never_gets_a_prompt() {
+        let environment = vec![("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())];
+        let script = r#"printf '%s|%s|%s' "$GH_PROMPT_DISABLED" "$GLAB_NO_PROMPT" "${NO_PROMPT-unset}""#;
+        let output = run_tool(&environment, "sh", &["-c", script], None, Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "1|1|unset");
     }
 
     #[tokio::test]

@@ -404,9 +404,9 @@ impl Env {
     /// Fields that satisfy a brick of the shipped catalogue, so a test can close any step.
     pub(crate) fn fields_for(&self, brick_id: &str, overrides: &[(&str, &str)]) -> CompleteStepInput {
         let mut fields: std::collections::HashMap<String, FieldValue> = self.catalogue()[brick_id]
-            .writes
-            .keys()
-            .map(|field| (field.clone(), FieldValue::Text(format!("{field} de {brick_id}"))))
+            .expected_fields()
+            .into_iter()
+            .map(|(field, _)| (field.to_owned(), FieldValue::Text(format!("{field} de {brick_id}"))))
             .collect();
         for (field, value) in overrides {
             fields.insert((*field).to_owned(), FieldValue::Text((*value).to_owned()));

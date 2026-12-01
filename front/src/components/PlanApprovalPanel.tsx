@@ -7,7 +7,6 @@ import { decidePlan, refusalOf } from '@/lib/api-client';
 import { formatMessageTime } from '@/lib/time';
 import { useMessages } from '@/hooks/use-messages';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
 import { MarkdownMessage } from './MarkdownMessage';
 
 /** `sent`: the daemon took the decision, and the agent has yet to come back without the plan. */
@@ -43,40 +42,54 @@ export function PlanApprovalPanel({ agentId, plan, agents, now, onOpenAgent }: P
   };
 
   return (
-    <article className="atlas-report mx-auto flex w-full max-w-[820px] flex-col gap-5 px-5 pb-12 pt-6 sm:px-8">
-      <p className="m-0 text-xs text-muted-foreground">
-        {plan.stepName}, {messages.plan.version(plan.version)}, {formatMessageTime(plan.submittedAt, now, messages)}
-      </p>
-      {plan.fields.map((field) => (
-        <section key={field.name} className="flex min-w-0 flex-col gap-1">
-          <h2 className="m-0 text-xs font-medium text-muted-foreground first-letter:uppercase">
-            {messages.steps.recap.fields[field.name] ?? field.name}
-          </h2>
-          <MarkdownMessage text={field.text} agents={agents} onOpenAgent={onOpenAgent} />
-        </section>
-      ))}
-      <div className="flex flex-col gap-2 border-t pt-4">
-        <label htmlFor={commentId} className="text-xs font-medium text-subtle">
-          {messages.plan.commentLabel}
-        </label>
-        <Textarea id={commentId} value={comment} disabled={isBusy} onChange={(event) => setComment(event.target.value)} />
-        <div className="flex flex-wrap items-center gap-2">
-          <Button className={BUTTON_CLASS} disabled={isBusy} onClick={() => decide({ type: 'approve' })}>
-            {messages.plan.approve}
-          </Button>
-          <Button
-            variant="outline"
-            className={BUTTON_CLASS}
-            disabled={isBusy || comment.trim() === ''}
-            onClick={() => decide({ type: 'request-changes', comment: comment.trim() })}
-          >
-            {messages.plan.requestChanges}
-          </Button>
-          <span aria-live="polite" className="text-xs text-blocked-text">
-            {status.state === 'failed' ? status.reason : null}
-          </span>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <article className="atlas-report min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5 px-5 pb-8 pt-6 sm:px-8">
+          {plan.fields.map((field) => (
+            <section key={field.name} className="flex min-w-0 flex-col gap-1">
+              <h2 className="m-0 text-xs font-medium text-muted-foreground first-letter:uppercase">
+                {messages.steps.recap.fields[field.name] ?? field.name}
+              </h2>
+              <MarkdownMessage text={field.text} agents={agents} onOpenAgent={onOpenAgent} />
+            </section>
+          ))}
+        </div>
+      </article>
+      <div className="flex-none px-5 pb-5 sm:px-8">
+        <div className="mx-auto w-full max-w-[720px] rounded-[14px] border bg-card shadow-[0_-16px_32px_var(--background)] focus-within:border-ring/60">
+          <label htmlFor={commentId} className="sr-only">
+            {messages.plan.commentLabel}
+          </label>
+          <textarea
+            id={commentId}
+            value={comment}
+            disabled={isBusy}
+            placeholder={messages.plan.commentPlaceholder}
+            onChange={(event) => setComment(event.target.value)}
+            className="block max-h-80 min-h-[120px] w-full resize-none bg-transparent px-4 pb-1.5 pt-3.5 text-sm leading-[22px] outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 pb-3 pt-2">
+            <span aria-live="polite" className={status.state === 'failed' ? 'text-xs text-blocked-text' : 'text-xs text-muted-foreground'}>
+              {status.state === 'failed'
+                ? status.reason
+                : messages.plan.submitted(plan.version, formatMessageTime(plan.submittedAt, now, messages))}
+            </span>
+            <span className="ml-auto flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                className={BUTTON_CLASS}
+                disabled={isBusy || comment.trim() === ''}
+                onClick={() => decide({ type: 'request-changes', comment: comment.trim() })}
+              >
+                {messages.plan.requestChanges}
+              </Button>
+              <Button className={BUTTON_CLASS} disabled={isBusy} onClick={() => decide({ type: 'approve' })}>
+                {messages.plan.approve}
+              </Button>
+            </span>
+          </div>
         </div>
       </div>
-    </article>
+    </div>
   );
 }
