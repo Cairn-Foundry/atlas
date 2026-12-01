@@ -2090,6 +2090,17 @@ mod validating_a_plan {
     }
 
     #[tokio::test]
+    async fn refuses_to_force_a_step_while_a_plan_waits_for_the_master() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "plan").await;
+        submit(&env, &agent.id, "## Approche").await;
+        let message = refusal(env.service.skip_step(&agent.id).await);
+        assert!(message.contains("attend la décision du maître"), "{message}");
+        assert_eq!(pending_plan(&env, &agent.id).map(|plan| plan.version), Some(1));
+    }
+
+    #[tokio::test]
     async fn lets_an_agent_end_its_turn_and_stay_idle_while_its_plan_waits() {
         let env = Env::new();
         let agent = submitted(&env).await;
