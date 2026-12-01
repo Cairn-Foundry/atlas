@@ -105,6 +105,10 @@ export const fr = {
     showAll: 'Tout afficher',
     archives: {
       button: 'Archives',
+      search: "Rechercher une archive...",
+      noMatch: "Aucune archive ne correspond.",
+      close: "Fermer",
+      description: "Retrouvez et restaurez les workflows sortis du tableau.",
       title: 'Workflows archivés',
       loading: 'Chargement des archives...',
       failed: 'Les archives sont illisibles. Le daemon répond-il ?',

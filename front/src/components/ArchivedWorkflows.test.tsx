@@ -85,4 +85,18 @@ describe('ArchivedWorkflows', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByText('SHOP-1 Panier')).toBeTruthy();
   });
+
+  it('filters the list by ticket, title or project as the master types', async () => {
+    fetchArchivedWorkflows.mockResolvedValue([cart, checkout]);
+    render(<ArchivedWorkflows />);
+    await screen.findByText('SHOP-1 Panier');
+    const search = screen.getByRole('searchbox');
+
+    fireEvent.change(search, { target: { value: 'paie' } });
+    expect(screen.queryByText('SHOP-1 Panier')).toBeNull();
+    expect(screen.getByText('SHOP-2 Paiement')).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: 'zzz' } });
+    expect(screen.getByText(/^(Aucune archive ne correspond\.|No archive matches\.)$/)).toBeTruthy();
+  });
 });

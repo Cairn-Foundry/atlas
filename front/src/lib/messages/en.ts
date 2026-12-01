@@ -105,6 +105,10 @@ export const en: Messages = {
     showAll: 'Show all',
     archives: {
       button: 'Archives',
+      search: "Search the archives...",
+      noMatch: "No archive matches.",
+      close: "Close",
+      description: "Find and restore the workflows taken off the board.",
       title: 'Archived workflows',
       loading: 'Loading the archives...',
       failed: 'The archives could not be read. Is the daemon answering?',

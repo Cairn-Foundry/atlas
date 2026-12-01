@@ -76,9 +76,21 @@ export function ArchivedWorkflows(): ReactElement {
     };
   }, [attempt]);
 
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const shown =
+    workflows?.filter((workflow) => `${workflow.ticketRef} ${workflow.title} ${workflow.repoName}`.toLowerCase().includes(needle)) ?? [];
+
   return (
-    <div className="flex flex-col gap-2">
-      <h3 className="m-0 text-[13px] font-medium">{text.title}</h3>
+    <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+      <input
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        aria-label={text.search}
+        placeholder={text.search}
+        className="h-9 w-full flex-none rounded-md border border-line bg-background px-3 text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      />
       {workflows === null && (
         <p role="status" className="m-0 text-xs text-muted-foreground">
           {text.loading}
@@ -95,9 +107,12 @@ export function ArchivedWorkflows(): ReactElement {
         </div>
       )}
       {workflows?.length === 0 && <p className="m-0 text-xs text-muted-foreground">{text.empty}</p>}
-      {workflows !== null && workflows !== undefined && workflows.length > 0 && (
-        <ul className="m-0 flex max-h-80 list-none flex-col divide-y divide-line overflow-y-auto p-0">
-          {workflows.map((workflow) => (
+      {workflows !== null && workflows !== undefined && workflows.length > 0 && shown.length === 0 && (
+        <p className="m-0 text-xs text-muted-foreground">{text.noMatch}</p>
+      )}
+      {shown.length > 0 && (
+        <ul className="m-0 flex min-h-0 list-none flex-col divide-y divide-line overflow-y-auto p-0">
+          {shown.map((workflow) => (
             <ArchivedRow
               key={workflow.id}
               workflow={workflow}
