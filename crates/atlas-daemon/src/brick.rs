@@ -138,7 +138,7 @@ pub struct Brick {
     /// Who validates the end of the step.
     #[serde(default)]
     pub approval: BrickApproval,
-    /// Whether the brick may launch subagents.
+    /// Whether the brick's sessions use subagents; required by `subagentTypes`.
     #[serde(default)]
     pub subagents: bool,
     /// Skills of the `skills` folder of Atlas the brick's session is given, on top of those of Claude Code.
