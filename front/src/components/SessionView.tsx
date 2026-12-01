@@ -4,7 +4,7 @@
 import { lazy, Suspense, useState, type ReactElement } from 'react';
 import type { AgentView } from '@/lib/contract';
 import { cn } from 'cn';
-import { closeAgent, refusalOf, resumeAgent } from '@/lib/api-client';
+import { closeAgent, refusalOf, resumeAgent, skipStep } from '@/lib/api-client';
 import { BOARD_HASH } from '@/lib/route';
 import { elapsedLabel, statusLook } from '@/lib/status';
 import { currentStep } from '@/lib/steps';
@@ -108,6 +108,16 @@ export function SessionView({ agent, agents, now, onBack, onOpenAgent }: Session
             >
               {messages.session.close}
             </Button>
+            {agent.stepId === 'address-threads' && (
+              <Button
+                variant="ghost"
+                className={HEADER_ACTION_CLASS}
+                disabled={isPending}
+                onClick={() => run(skipStep, messages.session.skipFailed)}
+              >
+                {messages.session.skip}
+              </Button>
+            )}
             {agent.status === 'done' && <ArchiveButton agentId={agent.id} variant="ghost" className={HEADER_ACTION_CLASS} />}
           </div>
         </div>

@@ -114,6 +114,11 @@ export function closeAgent(agentId: string): Promise<void> {
   return postJson(`/api/agents/${encodeURIComponent(agentId)}/close`);
 }
 
+/** Closes a step that addresses MR feedback without waiting for the agent; the daemon refuses any other step. */
+export function skipStep(agentId: string): Promise<void> {
+  return postJson(`/api/agents/${encodeURIComponent(agentId)}/skip-step`);
+}
+
 export function archiveAgent(agentId: string): Promise<void> {
   return postJson(`/api/agents/${encodeURIComponent(agentId)}/archive`);
 }

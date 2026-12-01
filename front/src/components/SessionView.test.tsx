@@ -86,6 +86,31 @@ describe('SessionView', () => {
     expect(screen.getByText(/Session fermée/)).toBeDefined();
   });
 
+  it('offers to force the next step on the feedback step only', () => {
+    renderView(makeAgent({ stepId: 'ship' }));
+    expect(screen.queryByRole('button', { name: "Forcer l'étape suivante" })).toBeNull();
+    cleanup();
+    renderView(makeAgent({ stepId: 'address-threads' }));
+    expect(screen.getByRole('button', { name: "Forcer l'étape suivante" })).toBeDefined();
+  });
+
+  it('forces the next step, disabled while the call runs, and shows the refusal of the daemon', async () => {
+    let answer: (response: unknown) => void = () => undefined;
+    const fetchMock = vi.fn((_url: string) => new Promise((resolve) => (answer = resolve)));
+    vi.stubGlobal('fetch', fetchMock);
+    renderView(makeAgent({ id: 'a1', stepId: 'address-threads' }));
+    const skip = screen.getByRole('button', { name: "Forcer l'étape suivante" }) as HTMLButtonElement;
+    fireEvent.click(skip);
+    fireEvent.click(skip);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toContain('/api/agents/a1/skip-step');
+    expect(skip.disabled).toBe(true);
+    answer({ ok: false, status: 409, json: () => Promise.resolve({ error: 'le travail est déjà livré' }) });
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('le travail est déjà livré'));
+    expect(skip.disabled).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
   it('shows no tabs when the agent wrote no report', () => {
     renderView(makeAgent({ liveSessionId: null, report: null }));
     expect(screen.queryByRole('tablist')).toBeNull();

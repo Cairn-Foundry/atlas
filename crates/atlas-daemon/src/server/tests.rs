@@ -514,6 +514,7 @@ mod rest_api {
             (Method::GET, format!("/api/agents/{id}/sessions")),
             (Method::POST, format!("/api/agents/{id}/resume")),
             (Method::POST, format!("/api/agents/{id}/close")),
+            (Method::POST, format!("/api/agents/{id}/skip-step")),
             (Method::POST, format!("/api/agents/{id}/archive")),
             (Method::POST, "/api/repos/app/notes".to_owned()),
             (Method::POST, "/api/notes".to_owned()),
@@ -840,6 +841,19 @@ mod rest_api {
                 json!({ "error": "aucun plan de PROJ-224 n'attend de décision" })
             )
         );
+    }
+
+    #[tokio::test]
+    async fn refuses_to_force_a_step_which_is_not_a_feedback_step() {
+        let factory = factory();
+        let agent = factory.launched().await;
+        assert_eq!(
+            factory.post("/api/agents/ghost/skip-step", None).await.status,
+            StatusCode::NOT_FOUND
+        );
+        let refused = factory.post(&format!("/api/agents/{}/skip-step", agent.id), None).await;
+        assert_eq!(refused.status, StatusCode::CONFLICT);
+        assert_eq!(factory.env.agent(&agent.id).step_id, "qualification");
     }
 
     #[tokio::test]

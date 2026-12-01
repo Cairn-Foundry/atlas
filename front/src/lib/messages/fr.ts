@@ -410,6 +410,8 @@ export const fr = {
     resumeFailed: "La relance n'a pas abouti.",
     close: 'Fermer',
     closeFailed: "La fermeture n'a pas abouti.",
+    skip: "Forcer l'étape suivante",
+    skipFailed: "Impossible de forcer l'étape suivante.",
     panesLabel: 'Contenu',
     pane: { plan: 'Plan', report: 'Rapport', terminal: 'Terminal' },
     closedNotice: "Session fermée. Relancer la rouvre là où elle s'est arrêtée.",
