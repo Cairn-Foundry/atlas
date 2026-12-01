@@ -21,6 +21,8 @@ import { MAX_ZOOM, MIN_ZOOM, fitViewport, initialViewport, layoutBoard } from '@
 import type { FilterKey } from '@/lib/filters';
 import { useBricks } from '@/hooks/use-bricks';
 import { useMessages } from '@/hooks/use-messages';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { ArchivedWorkflows } from './ArchivedWorkflows';
 import { BoardRow } from './BoardRow';
 import { FeatureHeader } from './FeatureHeader';
 import { StrokeIcon } from './StrokeIcon';
@@ -93,6 +95,44 @@ function CanvasControls({ containerRef }: CanvasControlsProps): ReactElement {
           <path d="M2 5V2h3M9 2h3v3M12 9v3H9M5 12H2V9" />
         </StrokeIcon>
       </button>
+    </Panel>
+  );
+}
+
+/** The way back to the workflows that left the board: an icon that opens them in a dialog. */
+function ArchivesControl(): ReactElement {
+  const text = useMessages().board.archives;
+  return (
+    <Panel position="bottom-right" className="!m-4 rounded-[12px] border bg-background p-1">
+      <Dialog>
+        <DialogTrigger asChild>
+          <button
+            type="button"
+            aria-label={text.button}
+            title={text.button}
+            className="nodrag nopan flex size-10 items-center justify-center rounded-[10px] text-subtle transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            <StrokeIcon size={14} strokeWidth={1.4}>
+              <path d="M1.5 2.5h11v3h-11zM2.5 5.5v6h9v-6M5.5 8h3" />
+            </StrokeIcon>
+          </button>
+        </DialogTrigger>
+        <DialogContent showCloseButton={false} className="flex h-[min(560px,85dvh)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[560px]">
+          <DialogHeader className="flex-row items-center justify-between gap-4 space-y-0 border-b border-line py-3 pl-6 pr-3 text-left">
+            <DialogTitle>{text.title}</DialogTitle>
+            <DialogDescription className="sr-only">{text.description}</DialogDescription>
+            <DialogClose
+              aria-label={text.close}
+              className="flex size-9 flex-none items-center justify-center rounded-full text-subtle transition-colors hover:bg-secondary hover:text-foreground"
+            >
+              <StrokeIcon size={14} strokeWidth={1.4} strokeLinecap="round">
+                <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" />
+              </StrokeIcon>
+            </DialogClose>
+          </DialogHeader>
+          <ArchivedWorkflows />
+        </DialogContent>
+      </Dialog>
     </Panel>
   );
 }
@@ -175,6 +215,7 @@ export function BoardCanvas({ groups, collapsedFeatureIds, filter, now, onOpenAg
           {/* React Flow's own dot pattern: its gap, size and grey. */}
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--board-dot)" bgColor="var(--board)" />
           <CanvasControls containerRef={containerRef} />
+          <ArchivesControl />
         </ReactFlow>
       </ReactFlowProvider>
     </div>

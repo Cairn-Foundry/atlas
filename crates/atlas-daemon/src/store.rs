@@ -31,8 +31,8 @@ mod schema;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use rows::to_agent_view;
 use rows::{to_agent, to_merge_request, to_message, to_repo, to_session, to_step, to_usage_run, to_usage_step};
+pub use rows::{to_agent_view, to_archived_workflow_view};
 use schema::{SCHEMA, migrate};
 
 /// A step of an agent's workflow, with what the daemon keeps besides the public view.
@@ -688,6 +688,24 @@ impl Store {
             .prepare(&format!(
                 "SELECT agents.id FROM agents {filter} ORDER BY agents.created_at"
             ))?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut agents = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(agent) = skip_unreadable(agent_of(&db, &id), "agent", &id)? {
+                agents.extend(agent);
+            }
+        }
+        Ok(agents)
+    }
+
+    /// Agents taken off the board, the most recently archived first.
+    pub fn list_archived_agents(&self) -> Result<Vec<AgentRecord>> {
+        let db = self.db();
+        let ids: Vec<String> = db
+            .prepare(
+                "SELECT agents.id FROM agents WHERE agents.archived_at IS NOT NULL ORDER BY agents.archived_at DESC",
+            )?
             .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         let mut agents = Vec::with_capacity(ids.len());
