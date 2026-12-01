@@ -47,6 +47,12 @@ describe('WorkflowLoop', () => {
     expect(box.style.getPropertyValue('--loop-width')).toBe('');
   });
 
+  it('keeps the band out of the intrinsic width of the box, so a long brick name cannot widen it', () => {
+    renderLoop(secondPass(), { ...REVIEW_BRICK, name: 'Revue de sécurité du paiement' });
+    const band = screen.getByText('Revue de sécurité du paiement').closest('div');
+    expect(band?.className).toContain('md:contain-inline-size');
+  });
+
   it('shows the pass alone when no maximum is known', () => {
     renderLoop(secondPass(), { ...REVIEW_BRICK, maxPasses: null });
     expect(screen.getByRole('group', { name: 'Revue, boucle, passe 2' })).toBeTruthy();

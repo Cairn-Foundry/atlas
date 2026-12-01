@@ -144,8 +144,8 @@ export function WorkflowLoop({ agent, loop, now, isDimmed, onOpenAgent }: Workfl
           </div>
         ))}
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 whitespace-nowrap pb-2 text-xs text-muted-foreground md:h-9 md:flex-nowrap md:pb-0">
-        {/* The reason gives way first; only a long brick name is cut, past its share of the band. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 whitespace-nowrap pb-2 text-xs text-muted-foreground md:h-9 md:flex-nowrap md:pb-0 md:contain-inline-size">
+        {/* The band stays out of the box's intrinsic width (contain-inline-size), so the cells set it. The reason gives way first; only a long brick name is cut, past its share of the band. */}
         <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-foreground md:max-w-[35%] md:flex-none">
           <StrokeIcon size={16} strokeWidth={1.4} strokeLinecap="round">
             <path d="M13 6.5A5 5 0 0 0 3.6 5M3 9.5A5 5 0 0 0 12.4 11M3.3 2.5V5h2.5M12.7 13.5V11h-2.5" />
