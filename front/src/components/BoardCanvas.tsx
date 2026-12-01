@@ -21,7 +21,9 @@ import { MAX_ZOOM, MIN_ZOOM, fitViewport, initialViewport, layoutBoard } from '@
 import type { FilterKey } from '@/lib/filters';
 import { useBricks } from '@/hooks/use-bricks';
 import { useMessages } from '@/hooks/use-messages';
+import { ArchivedWorkflows } from './ArchivedWorkflows';
 import { BoardRow } from './BoardRow';
+import { CanvasPopover } from './CanvasPopover';
 import { FeatureHeader } from './FeatureHeader';
 import { StrokeIcon } from './StrokeIcon';
 
@@ -93,6 +95,30 @@ function CanvasControls({ containerRef }: CanvasControlsProps): ReactElement {
           <path d="M2 5V2h3M9 2h3v3M12 9v3H9M5 12H2V9" />
         </StrokeIcon>
       </button>
+    </Panel>
+  );
+}
+
+/** The way back to the workflows that left the board. */
+function ArchivesControl(): ReactElement {
+  const messages = useMessages();
+  const text = messages.board.archives;
+  return (
+    <Panel position="bottom-right" className="!m-4 rounded-[12px] border bg-background p-1">
+      <CanvasPopover
+        ariaLabel={text.title}
+        widthClassName="w-[min(26rem,calc(100vw-2rem))]"
+        trigger={
+          <button
+            type="button"
+            className="nodrag nopan flex h-10 items-center rounded-[10px] px-3 text-xs text-subtle transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            {text.button}
+          </button>
+        }
+      >
+        <ArchivedWorkflows />
+      </CanvasPopover>
     </Panel>
   );
 }
@@ -175,6 +201,7 @@ export function BoardCanvas({ groups, collapsedFeatureIds, filter, now, onOpenAg
           {/* React Flow's own dot pattern: its gap, size and grey. */}
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="var(--board-dot)" bgColor="var(--board)" />
           <CanvasControls containerRef={containerRef} />
+          <ArchivesControl />
         </ReactFlow>
       </ReactFlowProvider>
     </div>
