@@ -87,7 +87,7 @@ export function SessionView({ agent, agents, now, onBack, onOpenAgent }: Session
           <span aria-hidden="true" className="text-border">
             /
           </span>
-          <span className="truncate font-medium">{agent.title}</span>
+          {agent.title !== agent.ticketRef && <span className="truncate font-medium">{agent.title}</span>}
           <span className="font-mono text-xs text-muted-foreground">{agent.ticketRef}</span>
         </nav>
         <div className="flex items-center gap-2 text-[13px]">

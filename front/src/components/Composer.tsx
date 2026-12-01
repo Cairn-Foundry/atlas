@@ -30,11 +30,13 @@ interface ComposerProps {
 
 function MentionOption({ target }: { target: MentionTarget }): ReactElement {
   const [name, detail] =
-    target.kind === 'agent' ? [target.agent.ticketRef, target.agent.title] : [target.project.name, target.project.path];
+    target.kind === 'agent'
+      ? [target.agent.ticketRef, target.agent.title !== target.agent.ticketRef ? target.agent.title : null]
+      : [target.project.name, target.project.path];
   return (
     <>
       <span className="font-mono text-xs">{name}</span>
-      <span className="truncate text-muted-foreground">{detail}</span>
+      {detail !== null && <span className="truncate text-muted-foreground">{detail}</span>}
     </>
   );
 }

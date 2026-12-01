@@ -31,7 +31,9 @@ export function AgentCard({ agent, now, isDimmed, onOpen }: AgentCardProps): Rea
   const hasReport = step === undefined && agent.report !== null;
   const report = hasReport ? messages.card.reportAvailable : null;
   const mergeRequests = mergeRequestChipLabel(agent.mergeRequests, messages);
-  const label = [agent.ticketRef, agent.repoName, agent.title, step?.name, pass, look.phrase, elapsed, reason, mergeRequests, report]
+  // Launched without a title, an agent carries its reference as one: saying it twice tells nothing.
+  const title = agent.title !== agent.ticketRef ? agent.title : null;
+  const label = [agent.ticketRef, agent.repoName, title, step?.name, pass, look.phrase, elapsed, reason, mergeRequests, report]
     .filter(Boolean)
     .join(', ');
 
@@ -41,7 +43,7 @@ export function AgentCard({ agent, now, isDimmed, onOpen }: AgentCardProps): Rea
       aria-label={label}
       aria-hidden={isDimmed || undefined}
       tabIndex={isDimmed ? -1 : undefined}
-      title={reason ?? agent.title}
+      title={reason ?? title ?? undefined}
       onClick={() => onOpen(agent.id)}
       data-status={agent.status}
       data-dimmed={isDimmed || undefined}
@@ -70,7 +72,7 @@ export function AgentCard({ agent, now, isDimmed, onOpen }: AgentCardProps): Rea
       </span>
       {/* The ticket ref opens the title: on the top line, it left no room for the step name. */}
       <span className="relative line-clamp-2 text-[13px] leading-[18px]">
-        <span className="mr-0.5 whitespace-nowrap font-mono text-xs text-muted-foreground">{agent.ticketRef}</span> {agent.title}
+        <span className="mr-0.5 whitespace-nowrap font-mono text-xs text-muted-foreground">{agent.ticketRef}</span>{title !== null && ` ${title}`}
       </span>
       <span className="relative flex min-w-0 items-baseline gap-1.5 whitespace-nowrap text-xs">
         {look.note !== null && <span className={cn('truncate font-medium', tone.text)}>{look.note}</span>}
