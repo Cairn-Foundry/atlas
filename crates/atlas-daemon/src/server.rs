@@ -39,7 +39,7 @@ use crate::error::{Error, Result};
 use crate::mcp::McpServer;
 use crate::orchestrator::{Orchestrator, RunActions};
 use crate::service::{AgentService, Event, TerminalEvent};
-use crate::store::{MessageExtras, Store, to_agent_view};
+use crate::store::{MessageExtras, Store, to_agent_view, to_archived_workflow_view};
 use crate::tools::ToolsProbe;
 use crate::usage;
 
@@ -400,6 +400,17 @@ async fn skip_step(State(state): State<AppState>, Path(agent_id): Path<String>) 
         },
         Err(error) => internal(error),
     }
+}
+
+async fn restore_agent(State(state): State<AppState>, Path(agent_id): Path<String>) -> Response {
+    agent_action(&state, &agent_id, |service| service.restore(&agent_id))
+}
+
+async fn get_archived_workflows(State(state): State<AppState>) -> Response {
+    state.store.list_archived_agents().map_or_else(internal, |agents| {
+        let views: Vec<_> = agents.iter().filter_map(to_archived_workflow_view).collect();
+        axum::Json(views).into_response()
+    })
 }
 
 /// The master approves the plan an agent submitted, or asks it for changes.
@@ -873,6 +884,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/state", get(get_state))
         .route("/api/tools", get(check_tools))
         .route("/api/usage", get(get_usage))
+        .route("/api/archived-workflows", get(get_archived_workflows))
         .route("/api/daemon/stop", post(stop_daemon))
         .route("/api/agents", post(create_agent))
         .route("/api/agents/{id}/sessions", get(list_sessions))
@@ -880,6 +892,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/agents/{id}/close", post(close_agent))
         .route("/api/agents/{id}/skip-step", post(skip_step))
         .route("/api/agents/{id}/archive", post(archive_agent))
+        .route("/api/agents/{id}/restore", post(restore_agent))
         .route("/api/agents/{id}/plan-decision", post(decide_plan))
         .route("/api/repos", get(list_projects))
         .route("/api/repos/{name}/notes", post(add_repo_note))

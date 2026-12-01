@@ -290,6 +290,19 @@ feature: FeatureView | null,
  */
 pendingPlan: PendingPlanView | null, createdAt: string, updatedAt: string, };
 
+/**
+ * A workflow taken off the board, as the list of the archives shows it.
+ */
+export type ArchivedWorkflowView = { id: string, ticketRef: string, title: string, 
+/**
+ * Name of the project the agent worked in: the declared one, else the repository folder.
+ */
+repoName: string, branch: string, 
+/**
+ * ISO date of the archiving.
+ */
+archivedAt: string, };
+
 export type SessionView = { id: string, agentId: string, 
 /**
  * Session group of the brick the session was opened for.

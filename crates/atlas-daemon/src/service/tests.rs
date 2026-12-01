@@ -1049,6 +1049,23 @@ mod validation_by_the_orchestrator {
     }
 
     #[tokio::test]
+    async fn restores_an_archived_agent_without_opening_a_session() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.service.archive(&agent.id).expect("archive");
+        let terminals = env.terminals.count();
+        let mut events = env.service.subscribe();
+
+        env.service.restore(&agent.id).expect("restore");
+
+        assert!(env.agent(&agent.id).archived_at.is_none());
+        assert!(matches!(events.try_recv(), Ok(Event::Agent(restored)) if restored.id == agent.id));
+        assert_eq!(env.terminals.count(), terminals);
+        assert!(!env.service.has_live_session(&agent.id));
+        assert!(env.service.restore(&agent.id).is_err());
+    }
+
+    #[tokio::test]
     async fn sends_back_a_step_waiting_for_approval_when_the_agent_is_archived() {
         let env = Env::new();
         let (agent, _wakeups, closing) = handed_over(&env).await;

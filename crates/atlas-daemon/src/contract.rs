@@ -384,6 +384,21 @@ pub struct WorkflowSummary {
     pub loop_pass_count: u32,
 }
 
+/// A workflow taken off the board, as the list of the archives shows it.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedWorkflowView {
+    pub id: String,
+    pub ticket_ref: String,
+    pub title: String,
+    /// Name of the project the agent worked in: the declared one, else the repository folder.
+    pub repo_name: String,
+    pub branch: String,
+    /// ISO date of the archiving.
+    pub archived_at: String,
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1784,6 +1799,7 @@ mod tests {
             declare::<MergeRequestView>(&config),
             declare::<PendingPlanView>(&config),
             declare::<AgentView>(&config),
+            declare::<ArchivedWorkflowView>(&config),
             declare::<SessionView>(&config),
             declare::<MessageKind>(&config),
             declare::<CardStep>(&config),

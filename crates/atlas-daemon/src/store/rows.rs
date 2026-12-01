@@ -10,9 +10,9 @@ use rusqlite::Row;
 
 use crate::catalogue::Catalogue;
 use crate::contract::{
-    AgentReport, AgentStatus, AgentStepView, AgentView, ChatMessage, FeatureView, MergeRequestState, MergeRequestView,
-    MessageAction, MessageKind, MessageRole, PendingPlanView, PipelineState, REPORT_FIELD, RepoView, SessionView,
-    StepField, StepState, StepUsage,
+    AgentReport, AgentStatus, AgentStepView, AgentView, ArchivedWorkflowView, ChatMessage, FeatureView,
+    MergeRequestState, MergeRequestView, MessageAction, MessageKind, MessageRole, PendingPlanView, PipelineState,
+    REPORT_FIELD, RepoView, SessionView, StepField, StepState, StepUsage,
 };
 use crate::forge::parse_merge_request_url;
 use crate::usage::workflow_summary;
@@ -322,6 +322,18 @@ fn to_merge_request_view(merge_request: &MergeRequestRecord) -> MergeRequestView
         checked_at: merge_request.checked_at.clone(),
         read_error: merge_request.read_error.clone(),
     }
+}
+
+/// The archive line of an agent; `None` when it is on the board.
+pub fn to_archived_workflow_view(agent: &AgentRecord) -> Option<ArchivedWorkflowView> {
+    Some(ArchivedWorkflowView {
+        id: agent.id.clone(),
+        ticket_ref: agent.ticket_ref.clone(),
+        title: agent.title.clone(),
+        repo_name: agent.repo_name.clone(),
+        branch: agent.branch.clone(),
+        archived_at: agent.archived_at.clone()?,
+    })
 }
 
 pub fn to_agent_view(agent: &AgentRecord, catalogue: &Catalogue) -> AgentView {
