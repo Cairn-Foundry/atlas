@@ -29,22 +29,27 @@ export const FRAME_MIN_CONTENT_WIDTH = 2 * COLUMN_WIDTH + COLUMN_GAP;
 /** Space between two features, and between the last one and the agents of no feature. */
 export const GROUP_GAP = 40;
 export const MIN_ZOOM = 0.4;
-export const MAX_ZOOM = 1.5;
+/**
+ * The canvas zooms through a CSS transform, which WebKit (the webview of macOS) stretches as an
+ * image above 1: the text blurs. Past 1 there is nothing to gain, so the view stops there.
+ */
+export const MAX_ZOOM = 1;
 
-/** Below this zoom the card text gets too small to read: the first view stops there. */
-const READABLE_ZOOM = 0.85;
 /** Space kept between the board and the edges of the canvas when the view is framed. */
 export const VIEW_MARGIN = 48;
 
 /**
- * First view of the board: as much of it as fits at a readable zoom, anchored top-left
- * so the first steps are always in sight. `left` is where the content starts, left of the
- * rows when a frame surrounds them.
+ * First view of the board: zoom 1, anchored top-left so the first steps are always in sight.
+ * Any other zoom scales the text through a CSS transform and blurs it. `left` is where the
+ * content starts, left of the rows when a frame surrounds them.
  */
-export function initialViewport(contentWidth: number, viewportWidth: number, left = 0): { x: number; y: number; zoom: number } {
-  const fit = (viewportWidth - 2 * VIEW_MARGIN) / Math.max(contentWidth, 1);
-  const zoom = Math.min(1, Math.max(READABLE_ZOOM, fit));
-  return { x: VIEW_MARGIN - left * zoom, y: VIEW_MARGIN * 0.75, zoom };
+export function initialViewport(left = 0): { x: number; y: number; zoom: number } {
+  return snapViewport({ x: VIEW_MARGIN - left, y: VIEW_MARGIN * 0.75, zoom: 1 });
+}
+
+/** The viewport moved to whole pixels: a fractional offset blurs every text of the canvas. */
+export function snapViewport<T extends { x: number; y: number }>(viewport: T): T {
+  return { ...viewport, x: Math.round(viewport.x), y: Math.round(viewport.y) };
 }
 
 export interface Bounds {
@@ -62,11 +67,11 @@ export function fitViewport(bounds: Bounds, viewportWidth: number, viewportHeigh
   const fitWidth = (viewportWidth - 2 * VIEW_MARGIN) / Math.max(bounds.width, 1);
   const fitHeight = (viewportHeight - 2 * VIEW_MARGIN) / Math.max(bounds.height, 1);
   const zoom = Math.max(MIN_ZOOM, Math.min(1, fitWidth, fitHeight));
-  return {
+  return snapViewport({
     x: (viewportWidth - bounds.width * zoom) / 2 - bounds.x * zoom,
     y: VIEW_MARGIN * 0.75 - bounds.y * zoom,
     zoom,
-  };
+  });
 }
 
 /**

@@ -12,12 +12,13 @@ import {
   type Node,
   type NodeProps,
   type NodeTypes,
+  type ReactFlowInstance,
   type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import type { AgentView, FeatureView } from '@/lib/contract';
 import type { BoardGroup } from '@/lib/board';
-import { MAX_ZOOM, MIN_ZOOM, fitViewport, initialViewport, layoutBoard } from '@/lib/canvas';
+import { MAX_ZOOM, MIN_ZOOM, fitViewport, initialViewport, layoutBoard, snapViewport } from '@/lib/canvas';
 import type { FilterKey } from '@/lib/filters';
 import { useBricks } from '@/hooks/use-bricks';
 import { useMessages } from '@/hooks/use-messages';
@@ -183,6 +184,7 @@ export function BoardCanvas({ groups, collapsedFeatureIds, filter, now, onOpenAg
     return [...frames, ...rows];
   }, [groups, layout, collapsedFeatureIds, filter, now, onOpenAgent, onToggleFeature]);
   const containerRef = useRef<HTMLDivElement>(null);
+  const flowRef = useRef<ReactFlowInstance<FrameNode | RowNode, never> | null>(null);
 
   return (
     <div ref={containerRef} role="region" aria-label={messages.board.canvasLabel} className="atlas-canvas size-full">
@@ -205,11 +207,14 @@ export function BoardCanvas({ groups, collapsedFeatureIds, filter, now, onOpenAg
           maxZoom={MAX_ZOOM}
           proOptions={{ hideAttribution: true }}
           onInit={(instance) => {
-            const { width, x } = layout.bounds;
-            void instance.setViewport(savedViewport ?? initialViewport(width, containerRef.current?.clientWidth ?? width, x));
+            flowRef.current = instance;
+            void instance.setViewport(savedViewport ?? initialViewport(layout.bounds.x));
           }}
           onMoveEnd={(_event, viewport) => {
-            savedViewport = viewport;
+            // A pan or a pinch leaves the view between two pixels: settle it on whole ones.
+            const snapped = snapViewport(viewport);
+            if (snapped.x !== viewport.x || snapped.y !== viewport.y) void flowRef.current?.setViewport(snapped);
+            savedViewport = snapped;
           }}
         >
           {/* React Flow's own dot pattern: its gap, size and grey. */}

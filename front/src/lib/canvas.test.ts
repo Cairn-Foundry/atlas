@@ -22,6 +22,7 @@ import {
   VIEW_MARGIN,
   fitViewport,
   initialViewport,
+  snapViewport,
   layoutBoard,
   loopWidth,
   rowSize,
@@ -140,18 +141,18 @@ describe('layoutBoard', () => {
 });
 
 describe('initialViewport', () => {
-  it('shows everything at zoom 1 when it fits', () => {
-    expect(initialViewport(600, 1200)).toEqual({ x: VIEW_MARGIN, y: VIEW_MARGIN * 0.75, zoom: 1 });
-  });
-
-  it('zooms out to fit, but never below a readable zoom', () => {
-    expect(initialViewport(1600, 1424).zoom).toBeCloseTo(0.85);
-    expect(initialViewport(1000, 946).zoom).toBeCloseTo(0.85);
-    expect(initialViewport(1000, 996).zoom).toBeCloseTo(0.9);
+  it('opens at zoom 1, whatever the width of the board', () => {
+    expect(initialViewport()).toEqual({ x: VIEW_MARGIN, y: VIEW_MARGIN * 0.75, zoom: 1 });
   });
 
   it('keeps the margin left of a frame that reaches out of the rows', () => {
-    expect(initialViewport(600, 1200, -FRAME_PADDING).x).toBe(VIEW_MARGIN + FRAME_PADDING);
+    expect(initialViewport(-FRAME_PADDING).x).toBe(VIEW_MARGIN + FRAME_PADDING);
+  });
+});
+
+describe('snapViewport', () => {
+  it('rounds the offset to whole pixels and keeps the zoom', () => {
+    expect(snapViewport({ x: 12.4, y: -7.6, zoom: 0.85 })).toEqual({ x: 12, y: -8, zoom: 0.85 });
   });
 });
 
@@ -176,7 +177,7 @@ describe('fitViewport', () => {
   it('accounts for the bounds origin and the zoom floor', () => {
     expect(fitViewport({ x: 100, y: 20, width: 100000, height: 700 }, 1080, 836).zoom).toBe(MIN_ZOOM);
     const view = fitViewport({ x: 100, y: 20, width: 400, height: 300 }, 1080, 836);
-    expect(view.x).toBeCloseTo(240);
+    expect(view.x).toBe(240);
     expect(view.y).toBeCloseTo(VIEW_MARGIN * 0.75 - 20);
   });
 });
