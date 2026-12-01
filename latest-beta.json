@@ -1,0 +1,63 @@
+{
+  "version": "1.2.0-beta.2",
+  "pub_date": "2026-12-01T00:01:26.264Z",
+  "releasePage": "https://github.com/Cairn-Foundry/atlas/releases/tag/v1.2.0-beta.2",
+  "platforms": {
+    "darwin-aarch64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cWY0YWxkR2E3bjd3ZU5MTHVCeXdGTXpQN0w4Tng5OVZTZ3djNHJzdW1Lb2pNNklURjkxWklmUHYxWExWWkNSdEpQS0NLVk5nak81dkFKVVFSbjJWaWdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgzMDMyCWZpbGU6QXRsYXMgKEJldGEpLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjIuMC1iZXRhLjIKN3RiSXBNM2FaY2JOc0hpR1ltS1dNYTRCbmdCc0Ewb0pMT1ZKemptSXVpeEMxNFZyV2psNGpVMW92MXhldnhTb1FaZG1ReGViM1plZmptVU5WK25hRHc9PQo=",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_aarch64.app.tar.gz"
+    },
+    "darwin-aarch64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cWY0YWxkR2E3bjd3ZU5MTHVCeXdGTXpQN0w4Tng5OVZTZ3djNHJzdW1Lb2pNNklURjkxWklmUHYxWExWWkNSdEpQS0NLVk5nak81dkFKVVFSbjJWaWdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgzMDMyCWZpbGU6QXRsYXMgKEJldGEpLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjIuMC1iZXRhLjIKN3RiSXBNM2FaY2JOc0hpR1ltS1dNYTRCbmdCc0Ewb0pMT1ZKemptSXVpeEMxNFZyV2psNGpVMW92MXhldnhTb1FaZG1ReGViM1plZmptVU5WK25hRHc9PQo=",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_aarch64.app.tar.gz"
+    },
+    "darwin-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cVMwRWVXQngxU2IxSXNlaklBWFRRRnhWL0lYSnhQalB3U29DNlJlTjQ5Z24wdWZNRUhlZkZ1TlIzbWJVb0xSYlc1Mno4Lzh6eTV6aUZiZXllQUtpeHd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgyODgwCWZpbGU6QXRsYXMgKEJldGEpLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjIuMC1iZXRhLjIKbm85V1ZvTGFyV0Y2eXZDWTNDRjdWWlRzZ25UZXZDZFVEcU1QTUxmYkMrdFpJZEs4OU1ITWQ5SzNyblgvYmhidHNnbWMzbWx0azBhSXFkb01YQ0dqQkE9PQo=",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_x86_64.app.tar.gz"
+    },
+    "darwin-x86_64-app": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cVMwRWVXQngxU2IxSXNlaklBWFRRRnhWL0lYSnhQalB3U29DNlJlTjQ5Z24wdWZNRUhlZkZ1TlIzbWJVb0xSYlc1Mno4Lzh6eTV6aUZiZXllQUtpeHd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgyODgwCWZpbGU6QXRsYXMgKEJldGEpLmFwcC50YXIuZ3oJdmVyc2lvbjoxLjIuMC1iZXRhLjIKbm85V1ZvTGFyV0Y2eXZDWTNDRjdWWlRzZ25UZXZDZFVEcU1QTUxmYkMrdFpJZEs4OU1ITWQ5SzNyblgvYmhidHNnbWMzbWx0azBhSXFkb01YQ0dqQkE9PQo=",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_x86_64.app.tar.gz"
+    },
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cWY4OVJ0U2JGRWFzSmhTejVNbXg3WFgvVzZacEtic01QaEtBVmpGNGJnK00rSW5GeW1nUURGRUhRUURJT1dwa3Q4b3BzT2RDMFk2ZnFVTGw1TXNLZ0FzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgyOTYzCWZpbGU6QXRsYXMgKEJldGEpXzEuMi4wLWJldGEuMl94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4yLjAtYmV0YS4yCnVvTWNpa1hqZTd3dXgwNU0zY1lTaW02NUN4ajBPdVJ5NzRrSkV0ZDlDMjNxUzRPeDBvaUNmRFByaHAwQVEweExDYm44Q3dSenduZ1dkU0VMUUp6VEJ3PT0K",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_x64-setup.exe"
+    },
+    "windows-x86_64-nsis": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cWY4OVJ0U2JGRWFzSmhTejVNbXg3WFgvVzZacEtic01QaEtBVmpGNGJnK00rSW5GeW1nUURGRUhRUURJT1dwa3Q4b3BzT2RDMFk2ZnFVTGw1TXNLZ0FzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgyOTYzCWZpbGU6QXRsYXMgKEJldGEpXzEuMi4wLWJldGEuMl94NjQtc2V0dXAuZXhlCXZlcnNpb246MS4yLjAtYmV0YS4yCnVvTWNpa1hqZTd3dXgwNU0zY1lTaW02NUN4ajBPdVJ5NzRrSkV0ZDlDMjNxUzRPeDBvaUNmRFByaHAwQVEweExDYm44Q3dSenduZ1dkU0VMUUp6VEJ3PT0K",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_x64-setup.exe"
+    },
+    "windows-aarch64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cVZGNmE0UHZSZmszOW54UVV3UVdoeU9TU0U4NCsyM2hmUzVEZW9MTHhuTnNLM01JQ1BZK09PajN6Z1h0TkUyR1FpMytNbUlCdVlKRzl0TCthOVJjalFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgzMjE4CWZpbGU6QXRsYXMgKEJldGEpXzEuMi4wLWJldGEuMl9hcm02NC1zZXR1cC5leGUJdmVyc2lvbjoxLjIuMC1iZXRhLjIKeWJaY2kybm9aZzJpWHl1bGp3Q0grSEJxRGJOQ1VYZUx0NGRuRzh2cStQMEVleE5GNHQwK0NoOTljT2w1TVVJclZpUlBQSGQxM0kvdjh0R0FGOE9uQkE9PQo=",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_arm64-setup.exe"
+    },
+    "windows-aarch64-nsis": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cVZGNmE0UHZSZmszOW54UVV3UVdoeU9TU0U4NCsyM2hmUzVEZW9MTHhuTnNLM01JQ1BZK09PajN6Z1h0TkUyR1FpMytNbUlCdVlKRzl0TCthOVJjalFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgzMjE4CWZpbGU6QXRsYXMgKEJldGEpXzEuMi4wLWJldGEuMl9hcm02NC1zZXR1cC5leGUJdmVyc2lvbjoxLjIuMC1iZXRhLjIKeWJaY2kybm9aZzJpWHl1bGp3Q0grSEJxRGJOQ1VYZUx0NGRuRzh2cStQMEVleE5GNHQwK0NoOTljT2w1TVVJclZpUlBQSGQxM0kvdjh0R0FGOE9uQkE9PQo=",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_arm64-setup.exe"
+    },
+    "linux-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cWZZOGM2QVNoN1hucXBEZHBCWW5QN1VxQ3NPcC9tbW9sL2RoVDBiUVlGVmpPMSszVEJackdPNGNHMmNGWnZCQkdHcVV4RVpCRTY3UzRHTnhYVEN4Q2d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgyOTkzCWZpbGU6QXRsYXMgKEJldGEpXzEuMi4wLWJldGEuMl9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjEuMi4wLWJldGEuMgowR0V0UEtGVHVsRkJhZ0Q1RUx2ZkRrUFI4U1prellKbElHTEpXcXZIMHZ2OXFlUUMraUtOK1pEZnNsS0dUTzFIaUl3MnpZbkw0dEZEWm5BSGk5MDNBdz09Cg==",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_amd64.AppImage"
+    },
+    "linux-x86_64-appimage": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cWZZOGM2QVNoN1hucXBEZHBCWW5QN1VxQ3NPcC9tbW9sL2RoVDBiUVlGVmpPMSszVEJackdPNGNHMmNGWnZCQkdHcVV4RVpCRTY3UzRHTnhYVEN4Q2d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgyOTkzCWZpbGU6QXRsYXMgKEJldGEpXzEuMi4wLWJldGEuMl9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjEuMi4wLWJldGEuMgowR0V0UEtGVHVsRkJhZ0Q1RUx2ZkRrUFI4U1prellKbElHTEpXcXZIMHZ2OXFlUUMraUtOK1pEZnNsS0dUTzFIaUl3MnpZbkw0dEZEWm5BSGk5MDNBdz09Cg==",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_amd64.AppImage"
+    },
+    "linux-x86_64-deb": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cVZZRjVEU1FVemY1STdMdFl0UmtkSXJ5b3ppQWRSU3I2UXhmamZFalYvUEJoVEpUMXhRbjRIOHkxSmYzaU9oOXdDeHNhMVAxc2FxT0pRYjF6bVVadWdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgyOTgxCWZpbGU6QXRsYXMgKEJldGEpXzEuMi4wLWJldGEuMl9hbWQ2NC5kZWIJdmVyc2lvbjoxLjIuMC1iZXRhLjIKb2FuSnB2SklwSnFZV0pDMVI0OWV6OTFPZFZ2aXhFTWZ6UWhFTUVvb254K0o3eUtYMGtwVlQ5RXdzNFoyVThmYk1IbHdsTWQ1djVveHFMVkd2VHVoREE9PQo=",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_amd64.deb"
+    },
+    "linux-aarch64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cVRnNEpzY1Q3SVdpeHZSclpBVFprTWxwTHJLK01WL21TR1FJV0pZdWZ2S25wUmtJeVBPQ3c2MzQvUTdKS3VlNjRqSVhENEttcGtQOEEvMDRrdXVrc0FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgyOTY5CWZpbGU6QXRsYXMgKEJldGEpXzEuMi4wLWJldGEuMl9hYXJjaDY0LkFwcEltYWdlCXZlcnNpb246MS4yLjAtYmV0YS4yCkxZdklrdUZpdWdkU0Vqc1Fvb0pXTkw0am4zaFB5UzYvZ2FuUU9HV0ZrOGF1dVE1aWFOaTFtMW5Gb1hxdWtUT1RFczZ3aEs5T1ZnYjJpb1FxdjdlNkF3PT0K",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_aarch64.AppImage"
+    },
+    "linux-aarch64-appimage": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cVRnNEpzY1Q3SVdpeHZSclpBVFprTWxwTHJLK01WL21TR1FJV0pZdWZ2S25wUmtJeVBPQ3c2MzQvUTdKS3VlNjRqSVhENEttcGtQOEEvMDRrdXVrc0FJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgyOTY5CWZpbGU6QXRsYXMgKEJldGEpXzEuMi4wLWJldGEuMl9hYXJjaDY0LkFwcEltYWdlCXZlcnNpb246MS4yLjAtYmV0YS4yCkxZdklrdUZpdWdkU0Vqc1Fvb0pXTkw0am4zaFB5UzYvZ2FuUU9HV0ZrOGF1dVE1aWFOaTFtMW5Gb1hxdWtUT1RFczZ3aEs5T1ZnYjJpb1FxdjdlNkF3PT0K",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_aarch64.AppImage"
+    },
+    "linux-aarch64-deb": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRbW9VMzk0Q3R6cVRuejVuUVppV0k1Uk9xYWJJVVNmMVg1bjd2WURjZGVSTEhvN1poMUp4UVBkUGRWN2EzUWhVVGtqWUJMU3dDTkM1d2RucU4rTzlUdE14ODI4YkRNSndBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MDgyOTYyCWZpbGU6QXRsYXMgKEJldGEpXzEuMi4wLWJldGEuMl9hcm02NC5kZWIJdmVyc2lvbjoxLjIuMC1iZXRhLjIKNDVqd1cwSkx2TlAvbElnNDFhSEFxOEpVM0VSSERCWkNwZnFzV044QjgrNVljV0E4eHNaV1dGMnIwejJ0NmMrL1Jqc25LenQ2clFrbGc2eHpvNHF5Q3c9PQo=",
+      "url": "https://github.com/Cairn-Foundry/atlas/releases/download/v1.2.0-beta.2/Atlas-Beta_1.2.0-beta.2_arm64.deb"
+    }
+  }
+}
