@@ -19,7 +19,7 @@ session: build
 cacheTtl: 5m
 thresholdMinutes: 20
 requires: [implementation, correction]
-reads: [qualification]
+reads: [qualification, implementation, correction]
 approval: none
 subagents: false
 # Waits for the dependencies Atlas installs in a new worktree.
@@ -36,6 +36,15 @@ instructions: |
 
   This is the only step that runs the full suite. Run it once at the start, with the command
   of the project, keeping only the failures in the output.
+
+  The checks of the implementation and of the correction are in the case file: start from the
+  commands and the setup they used (variables, test database) instead of finding them again,
+  and keep the environment files the worktree already has.
+
+  A run that lasts more than a minute is watched: send its output to a log and read it after
+  a minute. It fails on its setup (database unreachable, variable or dependency missing, every
+  suite failing the same way): stop it, fix the cause, then start it again, instead of waiting
+  for its end.
 
   Several working folders: run the full suite of each repository whose code changed, with its
   own command, and report each one apart.

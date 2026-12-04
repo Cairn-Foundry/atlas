@@ -19,7 +19,7 @@ session: ship
 cacheTtl: 1h
 thresholdMinutes: 10
 requires: [review, address-threads]
-reads: [qualification, review, address-threads]
+reads: [qualification, implementation, tests, review, address-threads]
 approval: none
 subagents: false
 # The ship pushes commits: nothing may be left uncommitted.
