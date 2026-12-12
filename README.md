@@ -1,6 +1,9 @@
-# Atlas
-
-A factory of Claude Code agents, supervised by an orchestrating AI and steered by the master (you).
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png">
+    <img alt="Atlas: a factory of Claude Code agents, run by an orchestrator and steered by you" src="docs/images/banner-light.png">
+  </picture>
+</p>
 
 You hand a piece of work to the orchestrator (a ticket, a merge request to review, a free task); it
 assembles a workflow for the agent from a catalogue of bricks (Qualification, Plan validated by
@@ -8,6 +11,18 @@ you, Implementation, Tests, Review by a fresh agent, Correction, Ship...) and la
 dedicated worktree, on an existing branch or in the folder you name. The agent pulls its work from
 a local MCP server. The orchestrator does not do the work: it assembles, follows, restarts, and
 warns you when an agent needs you.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-dark.webp">
+  <img alt="Demo: a ticket is handed to the orchestrator, its plan approved, its code reviewed twice and its merge request delivered" src="docs/images/demo-light.webp">
+</picture>
+
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/story-dark.png">
+  <img alt="Four steps: hand over a ticket, approve the plan, let the agents check the work, get a merge request" src="docs/images/story-light.png">
+</picture>
 
 ## Requirements
 
