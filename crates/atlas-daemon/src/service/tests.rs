@@ -2835,6 +2835,34 @@ mod sessions {
     }
 
     #[tokio::test]
+    async fn stops_an_agent_whose_session_ends_at_the_trust_box() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        let session = env.terminals.last();
+        session.print(TRUST_BOX);
+        tick().await;
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Waiting);
+        // "No, exit": the session ends with the box on screen.
+        session.exit(Some(0));
+        tick().await;
+        let after = env.agent(&agent.id);
+        assert!(after.live_session_id.is_none());
+        assert_ne!(after.status, AgentStatus::Waiting);
+    }
+
+    #[tokio::test]
+    async fn blocks_an_agent_the_master_closes_at_the_trust_box() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.terminals.last().print(TRUST_BOX);
+        tick().await;
+        env.service.close(&agent.id).expect("close");
+        let after = env.agent(&agent.id);
+        assert_eq!(after.status, AgentStatus::Blocked);
+        assert!(after.live_session_id.is_none());
+    }
+
+    #[tokio::test]
     async fn leaves_a_blocked_agent_as_it_is_when_the_trust_box_shows() {
         let env = Env::new();
         let agent = env.launch_default().await;
