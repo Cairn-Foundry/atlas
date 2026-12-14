@@ -31,9 +31,19 @@ const INTERNAL_ERROR: i32 = -32603;
 const DEFAULT_TERMINAL_LINES: usize = 40;
 const TERMINAL_LINES: std::ops::RangeInclusive<usize> = 5..=200;
 
+/// Marks a tool that Claude Code loads with the session instead of deferring it behind ToolSearch.
+const ALWAYS_LOAD_META: &str = "anthropic/alwaysLoad";
+
+/// The shipped tool definitions, each marked to load with the session: every session of an agent
+/// or of the orchestrator needs its Atlas tools, and a deferred one costs a ToolSearch round trip
+/// and fails when called before its schema is loaded.
 fn parse_tools(source: &str, channel: Channel) -> Value {
-    serde_json::from_str(&source.replace("{home}", &channel.home_path()))
-        .expect("the tool definitions shipped with the daemon are valid JSON")
+    let mut tools: Value = serde_json::from_str(&source.replace("{home}", &channel.home_path()))
+        .expect("the tool definitions shipped with the daemon are valid JSON");
+    for tool in tools.as_array_mut().into_iter().flatten() {
+        tool["_meta"] = json!({ ALWAYS_LOAD_META: true });
+    }
+    tools
 }
 
 const ORCHESTRATOR_TOOLS_SOURCE: &str = include_str!("../assets/orchestrator-tools.json");
@@ -163,7 +173,10 @@ struct ReplyToThread {
 
 async fn call_agent_tool(service: &AgentService, agent_id: &str, tool: &str, input: Value) -> Result<String> {
     match tool {
-        "next_step" => service.next_step_when_ready(agent_id).await,
+        "next_step" => {
+            let is_full = input.get("full").and_then(Value::as_bool).unwrap_or(false);
+            service.next_step_when_ready(agent_id, is_full).await
+        }
         "complete_step" => {
             service
                 .complete_step(agent_id, arguments::<CompleteStepInput>(tool, input)?)
@@ -768,6 +781,7 @@ mod tests {
                         .is_some_and(|description| !description.is_empty())
                 );
                 assert_eq!(tool["inputSchema"]["type"], "object");
+                assert_eq!(tool["_meta"][ALWAYS_LOAD_META], true, "{}", tool["name"]);
             }
         }
     }

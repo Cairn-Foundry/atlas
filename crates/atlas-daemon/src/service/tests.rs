@@ -16,7 +16,7 @@ use crate::contract::{
     PlanDecision, PlanDecisionInput, RepoInput, StepState, StepUsage,
 };
 use crate::forge::ForgeReading;
-use crate::prompts::{NO_BRANCH_NOTICE, PENDING_MESSAGE_PROMPT, RESUME_PROMPT};
+use crate::prompts::{NO_BRANCH_NOTICE, PENDING_MESSAGE_PROMPT, RESUME_PROMPT, SECTION_HELD_NOTICE};
 use crate::store::to_agent_view;
 use crate::testing::{DAEMON_URL, Env, git, ids, init_repository, planned, reading, refusal, settle};
 
@@ -514,10 +514,38 @@ mod the_prompts_along_the_chain {
         assert!(first.contains("## Note of the master\ndélai de 7 jours"));
         assert!(first.contains("- need: "));
         env.walk_to(&agent.id, "tests").await;
-        let tests = env.service.next_step(&agent.id).expect("brief");
+        let tests = env.service.next_step_when_ready(&agent.id, true).await.expect("brief");
         assert!(tests.contains("## Qualification\nneed: need de qualification"));
         // The tests brick does not read the plan.
         assert!(!tests.contains("## Plan"));
+    }
+
+    #[tokio::test]
+    async fn names_without_repeating_what_the_shared_session_was_already_handed() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.walk_to(&agent.id, "tests").await;
+        let walked = env.agent(&agent.id);
+        let build_session = walked.live_session_id.clone().expect("live session");
+        let implementation = walked
+            .steps
+            .iter()
+            .find(|step| step.brick_id == "implementation")
+            .expect("step");
+        assert_eq!(implementation.session_id.as_deref(), Some(build_session.as_str()));
+        // Implementation read the qualification in this session, then wrote its own section here.
+        let brief = env.service.next_step(&agent.id).expect("brief");
+        assert!(
+            brief.contains(&format!("## Qualification\n{SECTION_HELD_NOTICE}")),
+            "{brief}"
+        );
+        assert!(
+            brief.contains(&format!("## Implementation\n{SECTION_HELD_NOTICE}")),
+            "{brief}"
+        );
+        assert!(!brief.contains("need de qualification"), "{brief}");
+        let full = env.service.next_step_when_ready(&agent.id, true).await.expect("brief");
+        assert!(!full.contains(SECTION_HELD_NOTICE), "{full}");
     }
 
     #[tokio::test]
@@ -3640,7 +3668,7 @@ mod installing_the_dependencies_of_a_new_worktree {
                 .expect("brief")
                 .contains("Atlas is still installing the dependencies in")
         );
-        let brief = env.service.next_step_when_ready(&agent.id).await.expect("brief");
+        let brief = env.service.next_step_when_ready(&agent.id, false).await.expect("brief");
         assert!(!brief.contains("dépendances"));
         let log = std::fs::read_to_string(env.home.join("agents").join(&agent.id).join("setup-1.log")).expect("log");
         assert_eq!(log.trim(), agent.worktree_path);
@@ -3664,7 +3692,7 @@ mod installing_the_dependencies_of_a_new_worktree {
         let moved = env.agent(&agent.id);
         assert!(env.service.setup_notices(&moved).is_empty());
         let started = std::time::Instant::now();
-        env.service.next_step_when_ready(&agent.id).await.expect("brief");
+        env.service.next_step_when_ready(&agent.id, false).await.expect("brief");
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
@@ -3673,7 +3701,7 @@ mod installing_the_dependencies_of_a_new_worktree {
         let env = Env::new();
         with_setup(&env, "exit 3").await;
         let agent = env.launch(building(&env)).await;
-        let brief = env.service.next_step_when_ready(&agent.id).await.expect("brief");
+        let brief = env.service.next_step_when_ready(&agent.id, false).await.expect("brief");
         assert!(brief.contains(&format!(
             "Installing the dependencies failed in {} (exit 3)",
             agent.worktree_path

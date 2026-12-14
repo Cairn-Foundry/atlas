@@ -1,10 +1,15 @@
 [
   {
     "name": "next_step",
-    "description": "Returns the current step of your Atlas workflow: the case file it needs, its instructions and the fields to hand in. To call at the start of the session, after each closed step, and as soon as you doubt what is expected.",
+    "description": "Returns the current step of your Atlas workflow: the case file it needs, its instructions and the fields to hand in. To call at the start of the session, after each closed step, and as soon as you doubt what is expected. A section of the case file your session already holds is named, not repeated.",
     "inputSchema": {
       "type": "object",
-      "properties": {}
+      "properties": {
+        "full": {
+          "type": "boolean",
+          "description": "True to receive the whole case file again, sections this session already holds included: when part of it is no longer in your context."
+        }
+      }
     }
   },
   {

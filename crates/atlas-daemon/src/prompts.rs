@@ -219,7 +219,12 @@ pub fn command_prompt(
 }
 
 /// The sections of the agent's file a brick reads, ready to hand to its session.
-fn dossier_lines(agent: &AgentRecord, brick: &Brick) -> Vec<String> {
+/// Stands for a section of the case file the session already holds, so a shared session is not
+/// handed the same text at every step.
+pub const SECTION_HELD_NOTICE: &str = "Already in this conversation: given or written earlier in this session. If it is no longer in your context, call next_step with full set to true.";
+
+/// The case file of a step; a section of `held` is named but not repeated.
+fn dossier_lines(agent: &AgentRecord, brick: &Brick, held: &[String]) -> Vec<String> {
     // The master's own words go to every step: no brick can do its work against them.
     let mut lines: Vec<String> = match agent.note.as_deref().filter(|note| !note.is_empty()) {
         Some(note) => vec!["## Note of the master".to_owned(), note.to_owned()],
@@ -240,6 +245,10 @@ fn dossier_lines(agent: &AgentRecord, brick: &Brick) -> Vec<String> {
             String::new()
         };
         lines.push(format!("## {}{pass}", source.name));
+        if held.contains(section) {
+            lines.push(SECTION_HELD_NOTICE.to_owned());
+            continue;
+        }
         match &source.output {
             Some(output) => lines.extend(output.iter().map(|(field, value)| format!("{field}: {value}"))),
             None => lines.push(
@@ -274,7 +283,8 @@ fn ticket_status_lines(agent: &AgentRecord, brick: &Brick) -> Vec<String> {
 }
 
 /// What `next_step` hands the agent: where it stands, its file, the instructions and the fields to return.
-pub fn step_brief(agent: &AgentRecord, step: &StepRecord, brick: &Brick) -> String {
+/// `held` names the sections of the file its session already holds.
+pub fn step_brief(agent: &AgentRecord, step: &StepRecord, brick: &Brick, held: &[String]) -> String {
     let review = looping_review(brick);
     let mut lines = vec![
         format!("Step: {}", step.name),
@@ -299,7 +309,7 @@ pub fn step_brief(agent: &AgentRecord, step: &StepRecord, brick: &Brick) -> Stri
             fail_on.join(", ")
         ));
     }
-    let dossier = dossier_lines(agent, brick);
+    let dossier = dossier_lines(agent, brick, held);
     if !dossier.is_empty() {
         lines.extend([String::new(), "Case file:".to_owned()]);
         lines.extend(dossier);
@@ -487,16 +497,31 @@ mod tests {
     fn briefs_a_later_review_pass_with_its_file() {
         let (agent, catalogue) = (review_agent(), shipped_catalogue());
         assert_fixture(
-            &step_brief(&agent, &agent.steps[5], &catalogue["review"]),
+            &step_brief(&agent, &agent.steps[5], &catalogue["review"], &[]),
             "step-brief-review.txt",
         );
+    }
+
+    #[test]
+    fn names_without_repeating_a_section_the_session_already_holds() {
+        let (agent, catalogue) = (review_agent(), shipped_catalogue());
+        let review = &catalogue["review"];
+        let full = step_brief(&agent, &agent.steps[5], review, &[]);
+        let brief = step_brief(&agent, &agent.steps[5], review, &["qualification".to_owned()]);
+        assert!(full.contains("need: Renommer le compte"), "{full}");
+        assert!(!brief.contains("need: Renommer le compte"), "{brief}");
+        assert!(
+            brief.contains(&format!("## Qualification\n{SECTION_HELD_NOTICE}")),
+            "{brief}"
+        );
+        assert!(brief.contains("findings: un finding"), "{brief}");
     }
 
     #[test]
     fn briefs_a_step_that_commits_without_a_branch_with_the_notice() {
         let (agent, catalogue) = (detached_agent(), shipped_catalogue());
         assert_fixture(
-            &step_brief(&agent, &agent.steps[0], &catalogue["implementation"]),
+            &step_brief(&agent, &agent.steps[0], &catalogue["implementation"], &[]),
             "step-brief-detached.txt",
         );
     }

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::brick::{Brick, BrickApproval};
+use crate::brick::{Brick, BrickApproval, NOTE_SECTION};
 use crate::claude::read_activity;
 use crate::clock::{elapsed_ms, iso};
 use crate::contract::{AgentStatus, MessageAction, MessageKind, PlannedStep, StepOutput, StepState};
@@ -147,13 +147,23 @@ impl AgentService {
             .collect()
     }
 
+    /// The brief of the current step, without the sections of the case file its session already holds.
     pub fn next_step(&self, agent_id: &str) -> Result<String> {
+        self.brief_current_step(agent_id, false)
+    }
+
+    fn brief_current_step(&self, agent_id: &str, is_full: bool) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
         let Some(step) = agent.current_step().filter(|_| agent.status != AgentStatus::Done) else {
             return Ok("The work is delivered: no step left. Answer the master if he asks you a question.".to_owned());
         };
         let brick = &self.brick(&step.brick_id)?;
-        let mut parts = vec![step_brief(&agent, step, brick)];
+        let held = if is_full {
+            Vec::new()
+        } else {
+            self.sections_held_by_session(&agent, brick)?
+        };
+        let mut parts = vec![step_brief(&agent, step, brick, &held)];
         if brick.needs_dependencies {
             parts.extend(self.setup_notices(&agent));
         }
@@ -167,8 +177,43 @@ impl AgentService {
         Ok(parts.join("\n\n"))
     }
 
+    /// The sections of the case file the agent's live session already holds: written there by the
+    /// `complete_step` of their own step, or handed there by the brief of a later step that reads
+    /// them. Each is the latest finished version, the one the case file would show.
+    fn sections_held_by_session(&self, agent: &AgentRecord, brick: &Brick) -> Result<Vec<String>> {
+        let Some(session) = agent.live_session_id.as_deref() else {
+            return Ok(Vec::new());
+        };
+        let in_session = |step: &StepRecord| step.session_id.as_deref() == Some(session);
+        let mut held = Vec::new();
+        for section in brick.reads.iter().filter(|section| *section != NOTE_SECTION) {
+            let Some(source) = agent
+                .steps
+                .iter()
+                .rposition(|step| step.brick_id == *section && step.is_finished())
+            else {
+                continue;
+            };
+            let mut is_held = in_session(&agent.steps[source]);
+            for later in agent.steps[source + 1..]
+                .iter()
+                .filter(|step| step.is_finished() && in_session(step))
+            {
+                if is_held {
+                    break;
+                }
+                is_held = self.brick(&later.brick_id)?.reads.contains(section);
+            }
+            if is_held {
+                held.push(section.clone());
+            }
+        }
+        Ok(held)
+    }
+
     /// `next_step` as the agent calls it: a step that builds first waits for the installs Atlas runs in its folders.
-    pub async fn next_step_when_ready(&self, agent_id: &str) -> Result<String> {
+    /// `is_full` hands the whole case file, for a session that lost part of it to a compaction.
+    pub async fn next_step_when_ready(&self, agent_id: &str, is_full: bool) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
         let needs_dependencies = match agent.current_step() {
             Some(step) => self.brick(&step.brick_id)?.needs_dependencies,
@@ -188,7 +233,7 @@ impl AgentService {
             };
             let _ = tokio::time::timeout(SETUP_WAIT, all_done).await;
         }
-        self.next_step(agent_id)
+        self.brief_current_step(agent_id, is_full)
     }
 
     fn read_fields(&self, brick: &Brick, fields: &HashMap<String, FieldValue>) -> Result<StepOutput> {
