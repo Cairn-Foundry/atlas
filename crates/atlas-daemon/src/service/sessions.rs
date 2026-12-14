@@ -24,10 +24,10 @@ use crate::prompts::{
 };
 use crate::server::agent_token;
 use crate::store::{AgentPatch, AgentRecord, NewSession, StepPatch, StepRecord};
-use crate::terminal::{INITIAL_SIZE, MAX_SIZE, SpawnRequest, Utf8Chunks};
+use crate::terminal::{INITIAL_SIZE, MAX_SIZE, SpawnRequest, TRUST_PROMPT_LINES, Utf8Chunks, shows_trust_prompt};
 use crate::text::strip_terminal_escapes;
 
-use super::{AgentService, Alert, Anomaly, LiveSession, LiveState, TerminalEvent, Wakeup};
+use super::{AgentService, Alert, Anomaly, LiveSession, LiveState, TerminalEvent, TrustPrompt, Wakeup};
 
 /// Why an agent that was at work is stopped once the daemon is back.
 fn restart_reason() -> String {
@@ -291,6 +291,7 @@ impl AgentService {
                 mirror: TerminalMirror::new(INITIAL_SIZE, TERMINAL_SCROLLBACK_LINES),
                 decoder: Utf8Chunks::default(),
                 is_idle_reported: false,
+                trust_prompt: TrustPrompt::Unseen,
                 pending_messages: Vec::new(),
             }),
         });
@@ -352,11 +353,19 @@ impl AgentService {
         let live = self.live(agent_id).filter(|live| live.token == token);
         match (event, live) {
             (PtyEvent::Data(data), Some(live)) => {
-                let text = {
+                let (text, is_trust_prompt_new) = {
                     let mut state = live.state();
                     state.mirror.write(&data);
-                    state.decoder.push(&data)
+                    let is_new = state.trust_prompt == TrustPrompt::Unseen
+                        && shows_trust_prompt(&state.mirror.text(TRUST_PROMPT_LINES));
+                    if is_new {
+                        state.trust_prompt = TrustPrompt::Settled;
+                    }
+                    (state.decoder.push(&data), is_new)
                 };
+                if is_trust_prompt_new && self.wait_for_trust(agent_id)? {
+                    live.state().trust_prompt = TrustPrompt::Shown;
+                }
                 if !text.is_empty() {
                     let _ = self.0.terminal.send(TerminalEvent::Output {
                         agent_id: agent_id.to_owned(),
@@ -379,6 +388,35 @@ impl AgentService {
                 Ok(())
             }
         }
+    }
+
+    /// Claude Code asks the master to trust the folder: the agent at work waits for the answer.
+    /// Tells whether it does: an agent that is not at work is left as it is.
+    fn wait_for_trust(&self, agent_id: &str) -> Result<bool> {
+        let agent = self.store().require_agent(agent_id)?;
+        if agent.status != AgentStatus::Working {
+            return Ok(false);
+        }
+        self.update(
+            agent_id,
+            AgentPatch {
+                status: Some(AgentStatus::Waiting),
+                status_reason: Some(Some(tr!(
+                    "Dossier à approuver dans le terminal",
+                    "Folder to trust in the terminal"
+                ))),
+                waiting_since: Some(Some(iso(self.now()))),
+                ..AgentPatch::default()
+            },
+        )?;
+        Ok(true)
+    }
+
+    /// The session got past the trust box. Tells whether the agent was waiting for it.
+    pub(super) fn settle_trust_prompt(&self, agent_id: &str) -> bool {
+        self.live(agent_id).is_some_and(|live| {
+            std::mem::replace(&mut live.state().trust_prompt, TrustPrompt::Settled) == TrustPrompt::Shown
+        })
     }
 
     /// A session that ended by itself: the agent loses it, and the orchestrator is woken if it was at work.

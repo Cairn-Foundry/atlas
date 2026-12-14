@@ -2765,6 +2765,60 @@ mod sessions {
         );
     }
 
+    const TRUST_BOX: &str =
+        "Do you trust the files in this folder?\r\n> 1. Yes, I trust this folder\r\n  2. No, exit\r\n";
+
+    #[tokio::test]
+    async fn waits_for_the_master_while_claude_asks_to_trust_the_folder_then_goes_back_to_work() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        let session = env.terminals.last();
+        let mut events = env.service.subscribe();
+        session.print(TRUST_BOX);
+        tick().await;
+        let waiting = env.agent(&agent.id);
+        assert_eq!(waiting.status, AgentStatus::Waiting);
+        assert_eq!(
+            waiting.status_reason.as_deref(),
+            Some("Dossier à approuver dans le terminal")
+        );
+        assert!(waiting.waiting_since.is_some());
+        assert!(matches!(events.try_recv(), Ok(Event::Agent(sent)) if sent.status == AgentStatus::Waiting));
+
+        // The box redrawn while it stays on screen writes nothing more.
+        session.print("\r\n");
+        tick().await;
+        assert!(events.try_recv().is_err());
+        assert_eq!(env.agent(&agent.id).waiting_since, waiting.waiting_since);
+
+        env.service.on_session_start(&agent.id).expect("start");
+        let working = env.agent(&agent.id);
+        assert_eq!(
+            (working.status, working.status_reason, working.waiting_since),
+            (AgentStatus::Working, None, None)
+        );
+
+        // Settled for the session: what is left of the box in the history is not a new one.
+        session.print("still here\r\n");
+        tick().await;
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Working);
+    }
+
+    #[tokio::test]
+    async fn leaves_an_agent_that_does_not_work_as_it_is_when_the_trust_box_shows() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.service.ask_user(&agent.id, "Question").expect("ask");
+        let asked = env.agent(&agent.id);
+        env.terminals.last().print(TRUST_BOX);
+        tick().await;
+        let after = env.agent(&agent.id);
+        assert_eq!((after.status, after.status_reason), (asked.status, asked.status_reason));
+        // Not waiting for the trust box: the session start does not lift the wait.
+        env.service.on_session_start(&agent.id).expect("start");
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Waiting);
+    }
+
     #[tokio::test]
     async fn tells_the_clients_what_a_session_prints_whole_characters_only_then_its_end() {
         let env = Env::new();
