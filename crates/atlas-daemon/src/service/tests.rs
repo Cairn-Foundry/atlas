@@ -2820,6 +2820,36 @@ mod sessions {
     }
 
     #[tokio::test]
+    async fn goes_back_to_work_when_the_master_answers_the_trust_box_in_the_terminal() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.terminals.last().print(TRUST_BOX);
+        tick().await;
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Waiting);
+        env.service.on_user_prompt(&agent.id, Some("go")).expect("prompt");
+        let working = env.agent(&agent.id);
+        assert_eq!((working.status, working.waiting_since), (AgentStatus::Working, None));
+        // Answered: the session start that follows has nothing left to lift.
+        env.service.on_session_start(&agent.id).expect("start");
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Working);
+    }
+
+    #[tokio::test]
+    async fn leaves_a_blocked_agent_as_it_is_when_the_trust_box_shows() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.service.block(&agent.id, "No access").expect("block");
+        let blocked = env.agent(&agent.id);
+        env.terminals.last().print(TRUST_BOX);
+        tick().await;
+        let after = env.agent(&agent.id);
+        assert_eq!(
+            (after.status, after.status_reason),
+            (blocked.status, blocked.status_reason)
+        );
+    }
+
+    #[tokio::test]
     async fn tells_the_clients_what_a_session_prints_whole_characters_only_then_its_end() {
         let env = Env::new();
         let agent = env.launch_default().await;
