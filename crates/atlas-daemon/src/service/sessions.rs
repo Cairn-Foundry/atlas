@@ -24,10 +24,10 @@ use crate::prompts::{
 };
 use crate::server::agent_token;
 use crate::store::{AgentPatch, AgentRecord, NewSession, StepPatch, StepRecord};
-use crate::terminal::{INITIAL_SIZE, MAX_SIZE, SpawnRequest, Utf8Chunks};
+use crate::terminal::{INITIAL_SIZE, MAX_SIZE, SpawnRequest, TRUST_PROMPT_LINES, Utf8Chunks, shows_trust_prompt};
 use crate::text::strip_terminal_escapes;
 
-use super::{AgentService, Alert, Anomaly, LiveSession, LiveState, TerminalEvent, Wakeup};
+use super::{AgentService, Alert, Anomaly, LiveSession, LiveState, TerminalEvent, TrustPrompt, Wakeup};
 
 /// Why an agent that was at work is stopped once the daemon is back.
 fn restart_reason() -> String {
@@ -36,6 +36,21 @@ fn restart_reason() -> String {
         "Atlas restarted: the session of the agent is closed, reopen it so that it resumes"
     )
 }
+fn trust_wait_reason() -> String {
+    tr!(
+        "Dossier à approuver dans le terminal",
+        "Folder to trust in the terminal"
+    )
+}
+
+/// Whether a reason is the one of the trust box wait, in whichever language it was written.
+fn is_trust_wait_reason(reason: &str) -> bool {
+    atlas_i18n::Language::ALL.into_iter().any(|language| {
+        let _scoped = atlas_i18n::scoped(language);
+        reason == trust_wait_reason()
+    })
+}
+
 /// Margin between a session's close and the opening of the next one.
 const REOPEN_MARGIN: Duration = Duration::from_millis(100);
 const BRACKETED_PASTE_START: &str = "\u{1b}[200~";
@@ -291,6 +306,7 @@ impl AgentService {
                 mirror: TerminalMirror::new(INITIAL_SIZE, TERMINAL_SCROLLBACK_LINES),
                 decoder: Utf8Chunks::default(),
                 is_idle_reported: false,
+                trust_prompt: TrustPrompt::Unseen,
                 pending_messages: Vec::new(),
             }),
         });
@@ -352,16 +368,25 @@ impl AgentService {
         let live = self.live(agent_id).filter(|live| live.token == token);
         match (event, live) {
             (PtyEvent::Data(data), Some(live)) => {
-                let text = {
+                let (text, is_trust_prompt_new) = {
                     let mut state = live.state();
                     state.mirror.write(&data);
-                    state.decoder.push(&data)
+                    let is_new = state.trust_prompt == TrustPrompt::Unseen
+                        && shows_trust_prompt(&state.mirror.text(TRUST_PROMPT_LINES));
+                    if is_new {
+                        state.trust_prompt = TrustPrompt::Settled;
+                    }
+                    (state.decoder.push(&data), is_new)
                 };
+                // Sent first: a failed registry write must not keep the box from the open terminals.
                 if !text.is_empty() {
                     let _ = self.0.terminal.send(TerminalEvent::Output {
                         agent_id: agent_id.to_owned(),
                         data: text,
                     });
+                }
+                if is_trust_prompt_new && self.wait_for_trust(agent_id)? {
+                    live.state().trust_prompt = TrustPrompt::Shown;
                 }
                 Ok(())
             }
@@ -381,6 +406,46 @@ impl AgentService {
         }
     }
 
+    /// Claude Code asks the master to trust the folder: the agent at work waits for the answer.
+    /// Tells whether it does: an agent that is not at work is left as it is.
+    fn wait_for_trust(&self, agent_id: &str) -> Result<bool> {
+        let agent = self.store().require_agent(agent_id)?;
+        if agent.status != AgentStatus::Working {
+            return Ok(false);
+        }
+        self.update(
+            agent_id,
+            AgentPatch {
+                status: Some(AgentStatus::Waiting),
+                status_reason: Some(Some(trust_wait_reason())),
+                waiting_since: Some(Some(iso(self.now()))),
+                ..AgentPatch::default()
+            },
+        )?;
+        Ok(true)
+    }
+
+    /// The session got past the trust box. Tells whether the agent was waiting for it.
+    pub(super) fn settle_trust_prompt(&self, agent_id: &str) -> bool {
+        self.live(agent_id).is_some_and(|live| {
+            std::mem::replace(&mut live.state().trust_prompt, TrustPrompt::Settled) == TrustPrompt::Shown
+        })
+    }
+
+    /// A session that ends with the trust box on screen: the agent stops waiting for it, so that
+    /// what follows the end of a session (stopped, delivered again, resumed) sees it at work.
+    fn release_trust_wait(&self, agent_id: &str, live: &LiveSession) -> Result<()> {
+        let was_shown = std::mem::replace(&mut live.state().trust_prompt, TrustPrompt::Settled) == TrustPrompt::Shown;
+        if !was_shown {
+            return Ok(());
+        }
+        let agent = self.store().require_agent(agent_id)?;
+        if agent.status == AgentStatus::Waiting {
+            self.update(agent_id, self.back_to_work_patch(&agent))?;
+        }
+        Ok(())
+    }
+
     /// A session that ended by itself: the agent loses it, and the orchestrator is woken if it was at work.
     fn handle_exit(&self, agent_id: &str, live: &LiveSession, code: Option<i32>) -> Result<()> {
         self.live_sessions().remove(agent_id);
@@ -388,6 +453,7 @@ impl AgentService {
             agent_id: agent_id.to_owned(),
             code,
         });
+        self.release_trust_wait(agent_id, live)?;
         let Some(agent) = self.store().get_agent(agent_id)? else {
             return Ok(());
         };
@@ -424,11 +490,13 @@ impl AgentService {
         };
         let session_id = live.session_id.clone();
         // Ended before the registry is written: a failed write must not leave a process nothing tracks.
+        let trust_box = live.clone();
         if delay.is_zero() {
             live.process.kill();
         } else {
             self.after(delay, move |_| live.process.kill());
         }
+        self.release_trust_wait(agent_id, &trust_box)?;
         self.store().end_session(&session_id, outcome)?;
         self.update(
             agent_id,
@@ -655,9 +723,9 @@ impl AgentService {
     /// Closes the session at the master's request. An agent at work is shown stopped: nothing
     /// would move it on, and its exit is no longer reported once Atlas closed the session itself.
     pub fn close(&self, agent_id: &str) -> Result<()> {
-        let agent = self.store().require_agent(agent_id)?;
         let has_session = self.has_live_session(agent_id);
         self.close_session(agent_id, "closed by the master", Duration::ZERO)?;
+        let agent = self.store().require_agent(agent_id)?;
         if agent.is_reopened() {
             self.delivered_again(agent_id)?;
         } else if has_session && agent.status == AgentStatus::Working && agent.current_step().is_some() {
@@ -715,7 +783,11 @@ impl AgentService {
         let is_watching = agent
             .current_step()
             .is_some_and(|step| self.brick(&step.brick_id).is_ok_and(|brick| brick.watch.is_some()));
-        (agent.status == AgentStatus::Working && agent.current_step().is_some() && !is_watching).then(|| AgentPatch {
+        // The box lives in the session only: once it is gone nobody answers it.
+        let is_at_work_or_trust_box = agent.status == AgentStatus::Working
+            || (agent.status == AgentStatus::Waiting
+                && agent.status_reason.as_deref().is_some_and(is_trust_wait_reason));
+        (is_at_work_or_trust_box && agent.current_step().is_some() && !is_watching).then(|| AgentPatch {
             status: Some(AgentStatus::Blocked),
             status_reason: Some(Some(reason)),
             waiting_since: Some(Some(iso(self.now()))),

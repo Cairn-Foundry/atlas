@@ -193,8 +193,20 @@ struct LiveState {
     decoder: Utf8Chunks,
     /// An idle session is reported once, until the agent shows signs of work again.
     is_idle_reported: bool,
+    /// Where the session stands with Claude Code's box asking to trust the folder.
+    trust_prompt: TrustPrompt,
     /// Messages sent while the session was closed, handed over by its start hook.
     pending_messages: Vec<String>,
+}
+
+/// The box shows before any hook runs: it is looked for until the session starts, and only once.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrustPrompt {
+    Unseen,
+    /// On screen, the agent waits for the master.
+    Shown,
+    /// Answered, or no longer expected.
+    Settled,
 }
 
 struct LiveSession {

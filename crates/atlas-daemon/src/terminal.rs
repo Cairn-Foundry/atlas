@@ -52,6 +52,14 @@ impl TerminalLauncher for PtyLauncher {
     }
 }
 
+/// Lines at the end of a screen that are read to tell whether Claude Code asks to trust the folder.
+pub const TRUST_PROMPT_LINES: usize = 20;
+
+/// Whether a screen shows the box Claude Code opens before it starts in a folder it does not know.
+pub fn shows_trust_prompt(screen: &str) -> bool {
+    screen.to_lowercase().contains("trust this folder")
+}
+
 /// Turns the bytes a terminal prints into text, a chunk at a time: a character cut between two
 /// chunks waits for its end, and bytes that are no text become the replacement character.
 #[derive(Debug, Default)]
@@ -93,6 +101,18 @@ impl Utf8Chunks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognises_the_trust_box_in_its_known_wordings() {
+        assert!(shows_trust_prompt(
+            "Do you trust the files in this folder?\n 1. Yes, I trust this folder"
+        ));
+        assert!(shows_trust_prompt(
+            "Quick safety check\n  YES, I TRUST THIS FOLDER\n  2. No, exit"
+        ));
+        assert!(!shows_trust_prompt("Reading the folder\n> fix the bug"));
+        assert!(!shows_trust_prompt(""));
+    }
 
     #[test]
     fn waits_for_the_end_of_a_character_cut_between_two_chunks() {

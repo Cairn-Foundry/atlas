@@ -33,6 +33,7 @@ impl AgentService {
 
     /// UserPromptSubmit: the master answered in the terminal, the agent is back to work.
     pub fn on_user_prompt(&self, agent_id: &str, prompt: Option<&str>) -> Result<()> {
+        self.settle_trust_prompt(agent_id);
         if let (Some(live), Some(prompt)) = (self.live(agent_id), prompt) {
             let mut state = live.state();
             if let Some(index) = state
@@ -114,7 +115,11 @@ impl AgentService {
 
     /// SessionStart: who the session is, where it stands in its workflow, and the standing rules.
     pub fn on_session_start(&self, agent_id: &str) -> Result<String> {
-        let agent = self.store().require_agent(agent_id)?;
+        let was_waiting_for_trust = self.settle_trust_prompt(agent_id);
+        let mut agent = self.store().require_agent(agent_id)?;
+        if was_waiting_for_trust && agent.status == AgentStatus::Waiting {
+            agent = self.update(agent_id, self.back_to_work_patch(&agent))?;
+        }
         let current = match agent.current_step() {
             Some(step) => Some((step, self.brick(&step.brick_id)?)),
             None => None,
