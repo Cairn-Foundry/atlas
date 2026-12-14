@@ -2835,8 +2835,9 @@ mod sessions {
     }
 
     #[tokio::test]
-    async fn stops_an_agent_whose_session_ends_at_the_trust_box() {
+    async fn reports_a_session_that_ends_at_the_trust_box_as_dead_and_not_waiting() {
         let env = Env::new();
+        let mut wakeups = env.wakeups();
         let agent = env.launch_default().await;
         let session = env.terminals.last();
         session.print(TRUST_BOX);
@@ -2846,8 +2847,15 @@ mod sessions {
         session.exit(Some(0));
         tick().await;
         let after = env.agent(&agent.id);
+        assert_eq!((after.status, after.waiting_since), (AgentStatus::Working, None));
         assert!(after.live_session_id.is_none());
-        assert_ne!(after.status, AgentStatus::Waiting);
+        assert_eq!(
+            wakeups.try_recv().ok(),
+            Some(Wakeup::Anomaly(Anomaly::SessionDied {
+                agent_id: agent.id.clone(),
+                exit_code: Some(0)
+            }))
+        );
     }
 
     #[tokio::test]
@@ -2860,6 +2868,21 @@ mod sessions {
         let after = env.agent(&agent.id);
         assert_eq!(after.status, AgentStatus::Blocked);
         assert!(after.live_session_id.is_none());
+    }
+
+    #[tokio::test]
+    async fn blocks_an_agent_left_waiting_at_the_trust_box_by_a_hard_stop() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        env.terminals.last().print(TRUST_BOX);
+        tick().await;
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Waiting);
+        // No shutdown: the daemon died with the box on screen.
+        env.service.recover_after_restart().expect("recover");
+        let stopped = env.agent(&agent.id);
+        assert_eq!(stopped.live_session_id, None);
+        assert_eq!(stopped.status, AgentStatus::Blocked);
+        assert!(stopped.status_reason.expect("reason").starts_with("Atlas a redémarré"));
     }
 
     #[tokio::test]

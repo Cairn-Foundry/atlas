@@ -36,6 +36,21 @@ fn restart_reason() -> String {
         "Atlas restarted: the session of the agent is closed, reopen it so that it resumes"
     )
 }
+fn trust_wait_reason() -> String {
+    tr!(
+        "Dossier à approuver dans le terminal",
+        "Folder to trust in the terminal"
+    )
+}
+
+/// Whether a reason is the one of the trust box wait, in whichever language it was written.
+fn is_trust_wait_reason(reason: &str) -> bool {
+    atlas_i18n::Language::ALL.into_iter().any(|language| {
+        let _scoped = atlas_i18n::scoped(language);
+        reason == trust_wait_reason()
+    })
+}
+
 /// Margin between a session's close and the opening of the next one.
 const REOPEN_MARGIN: Duration = Duration::from_millis(100);
 const BRACKETED_PASTE_START: &str = "\u{1b}[200~";
@@ -402,10 +417,7 @@ impl AgentService {
             agent_id,
             AgentPatch {
                 status: Some(AgentStatus::Waiting),
-                status_reason: Some(Some(tr!(
-                    "Dossier à approuver dans le terminal",
-                    "Folder to trust in the terminal"
-                ))),
+                status_reason: Some(Some(trust_wait_reason())),
                 waiting_since: Some(Some(iso(self.now()))),
                 ..AgentPatch::default()
             },
@@ -771,7 +783,11 @@ impl AgentService {
         let is_watching = agent
             .current_step()
             .is_some_and(|step| self.brick(&step.brick_id).is_ok_and(|brick| brick.watch.is_some()));
-        (agent.status == AgentStatus::Working && agent.current_step().is_some() && !is_watching).then(|| AgentPatch {
+        // The box lives in the session only: once it is gone nobody answers it.
+        let is_at_work_or_trust_box = agent.status == AgentStatus::Working
+            || (agent.status == AgentStatus::Waiting
+                && agent.status_reason.as_deref().is_some_and(is_trust_wait_reason));
+        (is_at_work_or_trust_box && agent.current_step().is_some() && !is_watching).then(|| AgentPatch {
             status: Some(AgentStatus::Blocked),
             status_reason: Some(Some(reason)),
             waiting_since: Some(Some(iso(self.now()))),
