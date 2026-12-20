@@ -3,8 +3,8 @@
 
 //! The HTTP API and the WebSockets of the daemon, on the loopback interface only.
 //!
-//! The daemon serves no page: the front ships inside the desktop shell, which holds the token every
-//! route but the health check asks for.
+//! The daemon serves no page: the desktop client holds the token every route but the health check
+//! asks for.
 
 use crate::language::tr;
 use std::sync::Arc;

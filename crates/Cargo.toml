@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["atlas-daemon", "atlas-desktop", "atlas-i18n", "atlas-link", "foundry-git", "foundry-pty"]
-# The desktop shell needs the system webview libraries: it is built on request, not by default.
+# The desktop client needs the graphics libraries of the system: it is built on request, not by default.
 default-members = ["atlas-daemon", "atlas-i18n", "atlas-link", "foundry-git", "foundry-pty"]
 
 [workspace.package]

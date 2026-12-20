@@ -23,11 +23,16 @@ const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(unix)]
 const PATH_MARKER: &str = "__ATLAS_PATH__";
 
+/// What an AppImage tells the application it starts. The agents would inherit it, and their zsh run
+/// every command under the name in ARGV0.
+#[cfg(target_os = "linux")]
+const APPIMAGE_VARIABLES: [&str; 4] = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"];
+
 pub fn log_path(home: &Path) -> PathBuf {
     home.join(LOG_FILE)
 }
 
-/// The daemon shipped with the shell: Tauri installs a sidecar next to the application's executable.
+/// The daemon shipped with the client: every package installs it next to the application's executable.
 pub fn daemon_binary() -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os(DAEMON_BINARY_VARIABLE) {
         return Ok(PathBuf::from(path));
@@ -54,6 +59,10 @@ pub fn spawn_detached(binary: &Path, home: &Path) -> io::Result<Child> {
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
+    #[cfg(target_os = "linux")]
+    for variable in APPIMAGE_VARIABLES {
+        command.env_remove(variable);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

@@ -1,0 +1,342 @@
+// Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The Markdown of the agents and the orchestrator, with the agents and projects it mentions brought out.
+
+use std::sync::Arc;
+
+use atlas_i18n::tr;
+use gpui_kit::component::input::{Copy, SelectAll};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::text::{
+    MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, TextViewStyle,
+    markdown_ast,
+};
+use gpui_kit::{
+    App, ClipboardItem, Div, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px, rems,
+};
+
+use crate::mentions::{MentionTarget, find_mentions};
+use crate::model::{AgentView, ProjectSummary};
+use crate::store::Store;
+use crate::theme::{MONO_FONT, Palette};
+use crate::ui::tip;
+
+const AGENT_SCHEME: &str = "atlas-agent:";
+/// Only marks the name of a project, which has no page to open.
+const PROJECT_LINK: &str = "atlas-project:";
+const WEB_SCHEMES: [&str; 3] = ["https://", "http://", "mailto:"];
+
+/// Whether a link leaves Atlas for the browser or the mail; every other one stays plain text.
+pub fn is_external_link(url: &str) -> bool {
+    WEB_SCHEMES.iter().any(|scheme| {
+        url.get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    })
+}
+
+/// Writes the mentions of `line` as links, its code spans and links left as they are.
+fn mark_line(line: &str, agents: &[Arc<AgentView>], projects: &[ProjectSummary], marked: &mut String) {
+    let mut written = 0;
+    for mention in find_mentions(line, agents, projects) {
+        let before = &line[..mention.range.start];
+        let is_in_code = before.matches('`').count() % 2 == 1;
+        let is_in_link = before.rfind('[').is_some_and(|open| !before[open..].contains(')'));
+        if is_in_code || is_in_link {
+            continue;
+        }
+        marked.push_str(&line[written..mention.range.start]);
+        let shown = &line[mention.range.clone()];
+        match &mention.target {
+            MentionTarget::Agent(agent) => marked.push_str(&format!("[{shown}]({AGENT_SCHEME}{})", agent.id)),
+            MentionTarget::Project(_) => marked.push_str(&format!("[{shown}]({PROJECT_LINK})")),
+        }
+        written = mention.range.end;
+    }
+    marked.push_str(&line[written..]);
+}
+
+fn mark_mentions(text: &str, agents: &[Arc<AgentView>], projects: &[ProjectSummary]) -> String {
+    if !text.contains('@') {
+        return text.to_owned();
+    }
+    let mut marked = String::with_capacity(text.len());
+    let mut fence = None;
+    for line in text.split_inclusive('\n') {
+        let start = line.trim_start();
+        let mark = ["```", "~~~"].into_iter().find(|mark| start.starts_with(mark));
+        match (fence, mark) {
+            (None, Some(mark)) => fence = Some(mark),
+            (Some(open), Some(mark)) if open == mark => fence = None,
+            (None, None) => {
+                mark_line(line, agents, projects, &mut marked);
+                continue;
+            }
+            _ => {}
+        }
+        marked.push_str(line);
+    }
+    marked
+}
+
+fn style(palette: &Palette) -> TextViewStyle {
+    let mut code_block = gpui_kit::StyleRefinement::default();
+    code_block.text.font_size = Some(px(12.0).into());
+    TextViewStyle {
+        is_dark: palette.is_dark,
+        ..TextViewStyle::default()
+    }
+    .paragraph_gap(rems(0.5))
+    // Every heading of a message weighs the same: a message is no document.
+    .heading_font_size(|_, base| base)
+    .code_block(code_block)
+}
+
+/// Draws the mentions of a text as chips; that of an agent opens its session.
+struct MentionChips {
+    store: Entity<Store>,
+}
+
+impl MarkdownPlugin for MentionChips {
+    fn name(&self) -> &str {
+        "mention"
+    }
+
+    fn parse(&self, node: &markdown_ast::Node, _: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let markdown_ast::Node::Link(link) = node else {
+            return None;
+        };
+        let agent_id = link.url.strip_prefix(AGENT_SCHEME).map(str::to_owned);
+        if agent_id.is_none() && link.url != PROJECT_LINK {
+            return None;
+        }
+        let shown = node.to_string();
+        Some(
+            MarkdownNode::new(self.name().to_owned(), agent_id)
+                .text(shown.clone())
+                .markdown(shown),
+        )
+    }
+
+    fn render(&self, node: &MarkdownNode, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let palette = Palette::of(cx);
+        let shown = node.as_text().to_owned();
+        let name = shown.trim_start_matches('@');
+        let chip = div()
+            .id("mention")
+            .rounded(px(5.0))
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.background.opacity(0.7))
+            .px_1()
+            .font_family(MONO_FONT)
+            .text_size(px(12.5))
+            .line_height(px(17.0))
+            .text_color(palette.foreground);
+        let Some(agent_id) = node.data::<Option<String>>().cloned().flatten() else {
+            return chip.tooltip(tip(tr!("Projet {name}", "Project {name}"))).child(shown);
+        };
+        let (store, hover) = (self.store.clone(), palette.background);
+        chip.cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .tooltip(tip(tr!("Ouvrir la session de {name}", "Open the session of {name}")))
+            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_agent(&agent_id, cx)))
+            .child(shown)
+    }
+}
+
+/// The address of the web link written at `offset` of a Markdown source, `[text](address)` or bare.
+fn link_at(source: &str, offset: usize) -> Option<&str> {
+    let (before, after) = source.split_at_checked(offset)?;
+    let start = before.rfind('\n').map_or(0, |at| at + 1);
+    let end = after.find('\n').map_or(source.len(), |at| offset + at);
+    let (line, at) = (&source[start..end], offset - start);
+    let mut read = 0;
+    while let Some(middle) = line[read..].find("](").map(|found| read + found) {
+        let close = line[middle..].find(')').map_or(line.len(), |found| middle + found);
+        let open = line[read..middle].rfind('[').map_or(middle, |found| read + found);
+        if (open..=close).contains(&at) {
+            let address = line[middle + 2..close].split_whitespace().next()?;
+            return Some(address.trim_matches(['<', '>'])).filter(|address| is_external_link(address));
+        }
+        read = close;
+    }
+    let is_around = |character: char| character.is_whitespace() || "<>()[]\"`".contains(character);
+    let word_end = line[at..].find(is_around).map_or(line.len(), |found| at + found);
+    let word = line[..word_end].rsplit(is_around).next()?;
+    let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    is_external_link(word).then_some(word)
+}
+
+#[derive(IntoElement)]
+struct Message {
+    id: SharedString,
+    source: SharedString,
+    store: Entity<Store>,
+}
+
+impl RenderOnce for Message {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let source = self.source;
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, cx| {
+            TextViewState::markdown(&source, cx).hit_testable(true)
+        });
+        state.update(cx, |state, cx| state.set_text(&source, cx));
+        let mentions = MarkdownExtensions::default()
+            .plugin(MentionChips { store: self.store })
+            // The same at each frame: the text is not read again.
+            .parser_revision(1);
+        let view = TextView::new(&state)
+            .style(style(&Palette::of(cx)))
+            .selectable(true)
+            .markdown_extensions(mentions)
+            .link(|link, _| is_external_link(&link.url).then(|| link.clone()))
+            .on_link_click(|url, click, _, cx| {
+                if !click.is_right_click() && is_external_link(url) {
+                    cx.open_url(url);
+                }
+            });
+        let menu_id = SharedString::from(format!("menu:{}", self.id));
+        div()
+            .id(menu_id)
+            .min_w_0()
+            .child(view)
+            .context_menu(move |menu, window, cx| {
+                let state = state.read(cx);
+                let hit = state.source_offset_for_point(window.mouse_position());
+                let link = hit.and_then(|hit| link_at(&source, hit.offset()));
+                let menu = menu
+                    .action_context(state.focus_handle().clone())
+                    .menu(tr!("Copier", "Copy"), Box::new(Copy))
+                    .menu(tr!("Tout sélectionner", "Select all"), Box::new(SelectAll));
+                let Some(link) = link.map(str::to_owned) else {
+                    return menu;
+                };
+                let copied = link.clone();
+                menu.separator()
+                    .item(
+                        PopupMenuItem::new(tr!("Ouvrir le lien", "Open link"))
+                            .on_click(move |_, _, cx| cx.open_url(&link)),
+                    )
+                    .item(
+                        PopupMenuItem::new(tr!("Copier l'adresse du lien", "Copy link address"))
+                            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))),
+                    )
+            })
+    }
+}
+
+/// `id` names the text for good: its selection is kept from one frame to the next.
+pub fn markdown(
+    id: impl Into<SharedString>,
+    text: &str,
+    mentionable: &[Arc<AgentView>],
+    projects: &[ProjectSummary],
+    store: &Entity<Store>,
+) -> Div {
+    div()
+        .min_w_0()
+        .text_size(px(13.0))
+        .line_height(px(20.0))
+        .child(Message {
+            id: id.into(),
+            source: mark_mentions(text, mentionable, projects).into(),
+            store: store.clone(),
+        })
+}
+
+/// Writes `text` so that Markdown shows it as it is, line breaks and indentation included.
+fn escape(text: &str, escaped: &mut String) {
+    let mut is_line_start = text.is_empty() || escaped.is_empty() || escaped.ends_with('\n');
+    for character in text.chars() {
+        match character {
+            '\n' => escaped.push_str("\\\n"),
+            ' ' if is_line_start => escaped.push('\u{a0}'),
+            _ if character.is_ascii_punctuation() => escaped.extend(['\\', character]),
+            _ => escaped.push(character),
+        }
+        is_line_start = character == '\n' || (is_line_start && character == ' ');
+    }
+}
+
+fn escape_but_mentions(text: &str, agents: &[Arc<AgentView>], projects: &[ProjectSummary]) -> String {
+    let mut escaped = String::with_capacity(text.len() * 2);
+    let mut written = 0;
+    for mention in find_mentions(text, agents, projects) {
+        escape(&text[written..mention.range.start], &mut escaped);
+        escaped.push('[');
+        escape(&text[mention.range.clone()], &mut escaped);
+        match &mention.target {
+            MentionTarget::Agent(agent) => escaped.push_str(&format!("]({AGENT_SCHEME}{})", agent.id)),
+            MentionTarget::Project(_) => escaped.push_str(&format!("]({PROJECT_LINK})")),
+        }
+        written = mention.range.end;
+    }
+    escape(&text[written..], &mut escaped);
+    escaped
+}
+
+/// What the master typed, shown as typed: only its mentions stand out.
+pub fn plain_text(
+    id: impl Into<SharedString>,
+    text: &str,
+    agents: &[Arc<AgentView>],
+    projects: &[ProjectSummary],
+    store: &Entity<Store>,
+) -> Div {
+    markdown(id, &escape_but_mentions(text, agents, projects), &[], &[], store)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::factory::tests::agent;
+
+    #[test]
+    fn mentions_become_links_but_not_in_code() {
+        let agents = [Arc::new(agent("app-1", json!({})))];
+        let projects = [ProjectSummary {
+            name: "shop".to_owned(),
+            path: "/projects/shop".to_owned(),
+        }];
+        let marked = |text| mark_mentions(text, &agents, &projects);
+        assert_eq!(
+            marked("see @APP-1 in @shop"),
+            "see [@APP-1](atlas-agent:app-1) in [@shop](atlas-project:)"
+        );
+        assert_eq!(marked("run `@APP-1`"), "run `@APP-1`");
+        assert_eq!(marked("```\n@APP-1\n```\n"), "```\n@APP-1\n```\n");
+    }
+
+    #[test]
+    fn typed_text_keeps_its_signs_and_its_lines() {
+        let agents = [Arc::new(agent("app-1", json!({})))];
+        let typed = |text| escape_but_mentions(text, &agents, &[]);
+        assert_eq!(typed("# a *b*"), "\\# a \\*b\\*");
+        assert_eq!(typed("a\n  b"), "a\\\n\u{a0}\u{a0}b");
+        assert_eq!(typed("see @APP-1 now"), "see [\\@APP\\-1](atlas-agent:app-1) now");
+    }
+
+    #[test]
+    fn the_link_under_a_place_of_the_text_is_found() {
+        let source = "first\nsee [the page](https://example.com/a \"t\") or https://example.com/b.\n[x](file:///c)";
+        let at = |word: &str| link_at(source, source.find(word).expect("the word"));
+        assert_eq!(at("page"), Some("https://example.com/a"));
+        assert_eq!(at("example.com/b"), Some("https://example.com/b"));
+        assert_eq!(at("see"), None);
+        assert_eq!(at("x]"), None);
+        assert_eq!(link_at(source, source.len() + 1), None);
+    }
+
+    #[test]
+    fn only_web_and_mail_links_leave_atlas() {
+        assert!(is_external_link("HTTPS://example.com"));
+        assert!(is_external_link("mailto:jane@example.com"));
+        for url in ["file:///etc/hosts", "/settings", "javascript:alert(1)", "vscode://open"] {
+            assert!(!is_external_link(url), "{url}");
+        }
+    }
+}

@@ -3,9 +3,8 @@
 
 //! The public contract of the daemon: what its HTTP API and WebSockets carry.
 //!
-//! These types are the only description of the contract. The tests write them for the front as
-//! `front/src/lib/contract.ts`, and one of everything the daemon sends as
-//! `front/src/lib/contract-sample.ts`, which the front's compiler checks against those types.
+//! These types are the only description of the contract. The tests write one of everything the
+//! daemon sends as `contract-sample.json`, which the tests of the desktop client read in full.
 
 use crate::brick::{CacheTtl, Effort};
 use crate::language::tr;
@@ -560,7 +559,7 @@ pub struct MessageCard {
     #[serde(default)]
     pub merge_requests: Vec<String>,
     /// The part of the card that changes from one message to the next: a reason, an error, the name
-    /// of a repository. The sentences around it are the front's.
+    /// of a repository. The sentences around it are the client's.
     #[serde(default)]
     pub detail: Option<String>,
 }
@@ -1525,12 +1524,11 @@ mod tests {
         }
     }
 
-    /// One of everything the daemon sends, written as a TypeScript value the front's compiler
-    /// checks against the generated types: what serde writes and what the types say cannot differ
-    /// without `pnpm typecheck` failing. `ATLAS_UPDATE_CONTRACT_SAMPLE=1 cargo test contract_sample`
-    /// rewrites it.
+    /// One of everything the daemon sends to the desktop client, every field filled in: a type
+    /// cannot change here without the sample changing, and the tests of the client reading it.
+    /// `ATLAS_UPDATE_CONTRACT_SAMPLE=1 cargo test -p atlas-daemon contract_sample` rewrites it.
     #[test]
-    fn contract_sample_is_what_the_front_compiles_against() {
+    fn contract_sample_is_what_the_client_reads() {
         use crate::catalogue::tests::shipped_catalogue;
         use crate::fixtures::review_agent;
         use crate::store::to_agent_view;
@@ -1550,15 +1548,37 @@ mod tests {
             .get_or_insert_default()
             .insert(REPORT_FIELD.to_owned(), "# Rapport".to_owned());
         let catalogue = shipped_catalogue();
-        let agent = to_agent_view(&record, &catalogue);
+        let mut agent = to_agent_view(&record, &catalogue);
+        agent.status_reason = Some("Attend une réponse.".into());
+        agent.waiting_since = Some("2026-01-01T11:40:00.000Z".into());
+        agent.live_session_id = Some("session-1".into());
+        agent.summary.tool_calls = Some(42);
+        agent.steps[0].findings = Some(2);
+        agent.merge_requests = vec![MergeRequestView {
+            url: "https://github.test/team/shop/pull/4".into(),
+            forge: Some(Forge::Github),
+            project: "team/shop".into(),
+            number: Some(4),
+            title: Some("Renommer le compte".into()),
+            state: Some(MergeRequestState::Open),
+            pipeline: Some(PipelineState::Running),
+            pending_threads: 1,
+            answered_threads: 2,
+            checked_at: Some("2026-01-01T11:45:00.000Z".into()),
+            read_error: Some("accès refusé".into()),
+        }];
+        let change = |change| MessageAction::ApplyCatalogueChange {
+            change,
+            decision: Some(CatalogueDecision::Applied),
+        };
         let message = ChatMessage {
             id: "message-1".into(),
             role: MessageRole::Assistant,
             kind: MessageKind::Launch,
             text: "Lancé avec le parcours par défaut.".into(),
             card: Some(MessageCard {
-                merge_requests: Vec::new(),
-                detail: None,
+                merge_requests: vec!["https://github.test/team/shop/pull/4".into()],
+                detail: Some("un test échoue".into()),
                 ticket_ref: Some(agent.ticket_ref.clone()),
                 steps: vec![CardStep {
                     name: "Review".into(),
@@ -1581,6 +1601,20 @@ mod tests {
                     repo: None,
                     note: "host".into(),
                 },
+                change(CatalogueChange::Brick {
+                    id: "review".into(),
+                    content: "name: Review".into(),
+                }),
+                change(CatalogueChange::Skill {
+                    name: "rust".into(),
+                    files: IndexMap::from([("SKILL.md".to_owned(), "# Rust".to_owned())]),
+                }),
+                change(CatalogueChange::Subagent {
+                    name: "relecteur".into(),
+                    content: "# Relecteur".into(),
+                }),
+                change(CatalogueChange::Disable { id: "review".into() }),
+                change(CatalogueChange::Enable { id: "review".into() }),
             ],
             agent_id: Some(agent.id.clone()),
             created_at: "2026-01-01T10:00:00.000Z".into(),
@@ -1643,24 +1677,28 @@ mod tests {
         };
         let sample = json!({
             "health": DaemonHealth { name: DAEMON_NAME, version: "0.1.0" },
-            "repos": [
-                RepoView {
-                    name: "shop".into(),
-                    path: "/repos/shop".into(),
-                    ticket_prefixes: vec!["SHOP".into()],
-                    base_branch: Some("develop".into()),
-                    notes: vec!["host".into()],
-                    setup: Some("pnpm install".into()),
-                },
-                RepoView {
-                    name: "libre".into(),
-                    path: "/repos/libre".into(),
-                    ticket_prefixes: Vec::new(),
-                    base_branch: None,
-                    notes: Vec::new(),
-                    setup: None,
-                },
-            ],
+            "names": {
+                "language": names_of::<Language>(),
+                "agentStatus": names_of::<AgentStatus>(),
+                "stepState": names_of::<StepState>(),
+                "forge": names_of::<Forge>(),
+                "mergeRequestState": names_of::<MergeRequestState>(),
+                "pipelineState": names_of::<PipelineState>(),
+                "messageKind": names_of::<MessageKind>(),
+                "messageRole": names_of::<MessageRole>(),
+                "catalogueDecision": names_of::<CatalogueDecision>(),
+                "toolId": names_of::<ToolId>(),
+                "toolState": names_of::<ToolState>(),
+            },
+            "tools": [ToolView { id: ToolId::Claude, state: ToolState::Ready, detail: Some("2.1.0".into()) }],
+            "archivedWorkflows": [ArchivedWorkflowView {
+                id: agent.id.clone(),
+                ticket_ref: agent.ticket_ref.clone(),
+                title: agent.title.clone(),
+                repo_name: agent.repo_name.clone(),
+                branch: agent.branch.clone(),
+                archived_at: "2026-01-02T09:00:00.000Z".into(),
+            }],
             "projects": [
                 ProjectView {
                     name: "shop".into(),
@@ -1677,28 +1715,6 @@ mod tests {
                     base_branch: None,
                     agent_count: 0,
                     notes: Vec::new(),
-                },
-            ],
-            "sessions": [
-                SessionView {
-                    id: "session-1".into(),
-                    agent_id: agent.id.clone(),
-                    group: "review".into(),
-                    model: "opus".into(),
-                    step_id: "review".into(),
-                    started_at: "2026-01-01T09:00:00.000Z".into(),
-                    ended_at: Some("2026-01-01T09:30:00.000Z".into()),
-                    outcome: Some("exited".into()),
-                },
-                SessionView {
-                    id: "session-2".into(),
-                    agent_id: agent.id.clone(),
-                    group: "review".into(),
-                    model: "sonnet".into(),
-                    step_id: "review".into(),
-                    started_at: "2026-01-01T09:31:00.000Z".into(),
-                    ended_at: None,
-                    outcome: None,
                 },
             ],
             "serverEvents": [
@@ -1743,17 +1759,21 @@ mod tests {
                 TerminalServerEvent::Exit { code: None },
             ],
         });
-        let generated = format!(
-            "// Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors\n\
-             // SPDX-License-Identifier: AGPL-3.0-or-later\n\n\
-             // Generated by the daemon's tests from what it serializes: do not edit.\n\
-             // To rewrite it: ATLAS_UPDATE_CONTRACT_SAMPLE=1 cargo test -p atlas-daemon contract_sample\n\
-             import type {{ DaemonHealth, ProjectView, RepoView, ServerEvent, SessionView, TerminalServerEvent, UsageReport }} from './contract';\n\n\
-             /** One of everything the daemon sends, checked here against the types the front reads. */\n\
-             export const contractSample = {} satisfies {{\n  health: DaemonHealth;\n  repos: RepoView[];\n  projects: ProjectView[];\n  sessions: SessionView[];\n  serverEvents: ServerEvent[];\n  usage: UsageReport[];\n  terminalEvents: TerminalServerEvent[];\n}};\n",
-            serde_json::to_string_pretty(&sample).expect("json")
-        );
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../front/src/lib/contract-sample.ts");
+        let generated = serde_json::to_string_pretty(&sample).expect("json") + "\n";
+        for variants in [
+            variants_of::<ServerEvent>(),
+            variants_of::<TerminalServerEvent>(),
+            variants_of::<MessageAction>(),
+            variants_of::<CatalogueChange>(),
+        ] {
+            for variant in variants {
+                assert!(
+                    generated.contains(&format!("\"type\": \"{variant}\"")),
+                    "the sample holds no {variant}"
+                );
+            }
+        }
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("contract-sample.json");
         if std::env::var_os("ATLAS_UPDATE_CONTRACT_SAMPLE").is_some() {
             std::fs::write(&path, &generated).expect("write");
         }
@@ -1765,93 +1785,21 @@ mod tests {
         );
     }
 
-    fn declare<T: ts_rs::TS>(config: &ts_rs::Config) -> String {
-        format!("{}export {}", T::docs().unwrap_or_default(), T::decl(config))
+    /// The names an enum takes on the wire, read from its type: none can be forgotten here.
+    fn names_of<T: ts_rs::TS>() -> Vec<String> {
+        T::inline(&ts_rs::Config::new())
+            .split(" | ")
+            .map(|name| name.trim_matches('"').to_owned())
+            .collect()
     }
 
-    /// The types of everything the daemon sends and receives, written for the front from the
-    /// Rust ones: nobody copies a field by hand. `ATLAS_UPDATE_CONTRACT=1 cargo test contract_types`
-    /// rewrites the file.
-    #[test]
-    fn contract_types_are_the_ones_the_front_compiles_against() {
-        let config = ts_rs::Config::new().with_large_int("number");
-        let declarations = [
-            declare::<Language>(&config),
-            declare::<LanguageInput>(&config),
-            declare::<AgentStatus>(&config),
-            declare::<StepState>(&config),
-            declare::<Effort>(&config),
-            declare::<CacheTtl>(&config),
-            declare::<StepUsage>(&config),
-            declare::<WorkflowSummary>(&config),
-            declare::<UsageTotals>(&config),
-            declare::<UsageLine>(&config),
-            declare::<UsageAgent>(&config),
-            declare::<UsageOrchestrator>(&config),
-            declare::<UsageReport>(&config),
-            declare::<StepField>(&config),
-            declare::<AgentStepView>(&config),
-            declare::<AgentReport>(&config),
-            declare::<FeatureView>(&config),
-            declare::<Forge>(&config),
-            declare::<MergeRequestState>(&config),
-            declare::<PipelineState>(&config),
-            declare::<MergeRequestView>(&config),
-            declare::<PendingPlanView>(&config),
-            declare::<AgentView>(&config),
-            declare::<ArchivedWorkflowView>(&config),
-            declare::<SessionView>(&config),
-            declare::<MessageKind>(&config),
-            declare::<CardStep>(&config),
-            declare::<MessageCard>(&config),
-            declare::<CatalogueChange>(&config),
-            declare::<CatalogueDecision>(&config),
-            declare::<CatalogueDecisionInput>(&config),
-            declare::<PlanDecision>(&config),
-            declare::<PlanDecisionInput>(&config),
-            declare::<MessageAction>(&config),
-            declare::<MessageRole>(&config),
-            declare::<ChatMessage>(&config),
-            declare::<BrickSummary>(&config),
-            declare::<BrickEnabledInput>(&config),
-            declare::<BrickCacheTtlInput>(&config),
-            declare::<ProjectSummary>(&config),
-            declare::<Snapshot>(&config),
-            declare::<ServerEvent>(&config),
-            declare::<TerminalServerEvent>(&config),
-            declare::<TerminalClientEvent>(&config),
-            declare::<DaemonHealth>(&config),
-            declare::<ToolId>(&config),
-            declare::<ToolState>(&config),
-            declare::<ToolView>(&config),
-            declare::<RepoView>(&config),
-            declare::<ProjectView>(&config),
-            declare::<PostMessageInput>(&config),
-        ];
-        let generated = format!(
-            "// Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors\n\
-             // SPDX-License-Identifier: AGPL-3.0-or-later\n\n\
-             // Generated by the daemon's tests from its Rust types (contract.rs): do not edit.\n\
-             // To rewrite it: ATLAS_UPDATE_CONTRACT=1 cargo test -p atlas-daemon contract_types\n\n\
-             {}\n\n\
-             /** Lines of history the daemon keeps for a session's terminal. */\n\
-             export const TERMINAL_SCROLLBACK_LINES = {TERMINAL_SCROLLBACK_LINES};\n",
-            declarations.join("\n\n")
-        );
-        assert_published("../../front/src/lib/contract.ts", &generated, "ATLAS_UPDATE_CONTRACT");
-    }
-
-    /// Compares a generated file with the one in the repository, rewriting it when `update` is set.
-    fn assert_published(relative_path: &str, generated: &str, update: &str) {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative_path);
-        if std::env::var_os(update).is_some() {
-            std::fs::write(&path, generated).expect("write");
-        }
-        let published = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            published == generated,
-            "{} is not what the daemon generates: rerun the tests with {update}=1",
-            path.display()
-        );
+    /// The variants of an enum sent with a `type`, read from its type too. One that holds another
+    /// such enum names the variants of both.
+    fn variants_of<T: ts_rs::TS>() -> Vec<String> {
+        T::inline(&ts_rs::Config::new())
+            .split("\"type\": \"")
+            .skip(1)
+            .filter_map(|rest| Some(rest.split_once('"')?.0.to_owned()))
+            .collect()
     }
 }

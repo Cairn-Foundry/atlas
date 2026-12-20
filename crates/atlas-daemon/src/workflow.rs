@@ -81,7 +81,7 @@ pub fn looping_review(brick: &Brick) -> Option<LoopingReview<'_>> {
 }
 
 /// Passes the loops of a workflow have run, a loop being what the board draws as one
-/// (`groupWorkflowLoops` of front/src/lib/workflow-loops.ts, which this must agree with).
+/// (`group_loops` of atlas-desktop/src/workflow.rs, which this must agree with).
 pub fn loop_pass_count(steps: &[StepRecord], catalogue: &Catalogue) -> u32 {
     let mut open: Option<&Brick> = None;
     let mut count = 0;

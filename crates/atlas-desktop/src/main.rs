@@ -1,317 +1,122 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Atlas desktop shell: a native window on the factory and an icon in the menu bar or tray.
+//! Atlas desktop: a native window on the factory, drawn with GPUI.
 //!
-//! The shell carries the front; the factory itself lives in the daemon, a separate process the
-//! shell starts when none runs and whose address and token it hands to its own page only.
-//! Closing the window hides it; the daemon and its agents carry on until asked to stop. On Linux,
-//! where a desktop may show no tray to bring it back, closing the window quits the shell instead.
+//! The factory itself lives in the daemon, a separate process started when none runs. Closing the
+//! window leaves the daemon and its agents at work until they are asked to stop.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod archives;
+mod board;
+mod board_view;
+mod card_effects;
+mod chat_card;
+mod client;
+mod composer;
+mod connection;
 mod daemon;
+mod factory;
+mod format;
+mod frames;
+mod icons;
+mod logger;
+mod markdown;
+mod mentions;
+mod merge_requests;
+mod message_history;
+mod model;
+mod orchestrator;
+mod plan_panel;
+mod points;
+mod preferences;
+mod recap;
+mod resident;
+mod session_sidebar;
+mod session_view;
+mod settings;
+mod settings_usage;
+mod shell;
+mod single_instance;
+mod sticky;
+mod store;
+mod terminal;
+mod terminal_keys;
+mod theme;
+mod tray;
+mod ui;
 mod update;
+mod updater;
+mod workflow;
 
-use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use async_channel::Receiver;
+use gpui_kit::{
+    App, AppContext as _, Bounds, QuitMode, TaskExt as _, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+};
 
-use atlas_i18n::{Language, tr};
-use atlas_link::CHANNEL;
-use serde::Serialize;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use crate::preferences::Preferences;
+use crate::shell::Shell;
+use crate::store::Store;
 
-const MAIN_WINDOW: &str = "main";
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
-/// Longest the shell waits for a daemon it asked to stop.
-const STOP_TIMEOUT: Duration = Duration::from_secs(10);
-/// Version of the daemon this shell ships: both are built from the same workspace.
-const SHIPPED_VERSION: &str = env!("CARGO_PKG_VERSION");
-const MENU_OPEN: &str = "open";
-const MENU_QUIT_SHELL: &str = "quit-shell";
-const MENU_STOP_DAEMON: &str = "stop-daemon";
-
-/// Held while the daemon is being started, so two callers do not start two.
-struct Startup(Mutex<()>);
-
-/// What the page needs to call the daemon: nothing else on this machine is told the token.
-#[derive(Serialize)]
-struct DaemonConnection {
-    url: String,
-    token: String,
+fn window_options(cx: &App) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(960.0), px(600.0))),
+        // The desktop entry names the executable: a Linux dock finds the icon of the window with it.
+        app_id: std::env::current_exe()
+            .ok()
+            .and_then(|binary| Some(binary.file_stem()?.to_string_lossy().into_owned())),
+        titlebar: Some(TitlebarOptions {
+            title: Some(atlas_link::CHANNEL.app_name().into()),
+            ..TitlebarOptions::default()
+        }),
+        ..WindowOptions::default()
+    }
 }
 
-/// Makes sure a daemon runs, starting one when none answers, and tells how to call it.
-fn connect(app: &AppHandle) -> Result<DaemonConnection, String> {
-    let startup = app.state::<Startup>();
-    let _starting = startup.0.lock().unwrap_or_else(PoisonError::into_inner);
-    let home = atlas_link::atlas_home();
-    let port = atlas_link::configured_port(&home).map_err(|error| error.to_string())?;
-    let startup = daemon::startup_for(atlas_link::running_version(port).as_deref(), SHIPPED_VERSION);
-    if startup == daemon::StartupPlan::Replace {
-        // Its agents lose their sessions: the new daemon shows them stopped, ready to be resumed.
-        atlas_link::stop(port, &home).map_err(|error| {
-            tr!(
-                "Le daemon d'une autre version d'Atlas n'a pas pu être arrêté : {error}",
-                "The daemon of another version of Atlas could not be stopped: {error}"
-            )
-        })?;
-        if !daemon::wait_until_stopped(port, STOP_TIMEOUT) {
-            return Err(tr!(
-                "Le daemon d'une autre version d'Atlas répond encore sur le port {port}.",
-                "The daemon of another version of Atlas still answers on port {port}."
-            ));
-        }
-    }
-    if startup != daemon::StartupPlan::Reuse {
-        let mut child = daemon::daemon_binary()
-            .and_then(|binary| daemon::spawn_detached(&binary, &home))
-            .map_err(|error| {
-                tr!(
-                    "Le daemon n'a pas pu démarrer : {error}",
-                    "The daemon could not start: {error}"
-                )
-            })?;
-        let is_running = daemon::wait_until_running(port, &mut child, STARTUP_TIMEOUT);
-        // Reaps the daemon if it ends before the shell; it is never killed from here.
-        std::thread::spawn(move || child.wait());
-        if !is_running {
-            return Err(tr!(
-                "Le daemon ne répond pas sur le port {port}.\nJournal : {}",
-                "The daemon does not answer on port {port}.\nLog: {}",
-                daemon::log_path(&home).display()
-            ));
-        }
-    }
-    let token = atlas_link::read_token(&home).map_err(|error| {
-        tr!(
-            "Jeton du daemon illisible : {error}",
-            "Token of the daemon unreadable: {error}"
-        )
-    })?;
-    Ok(DaemonConnection {
-        url: atlas_link::daemon_url(port),
-        token,
+fn start(preferences: Preferences, launches: Receiver<()>, cx: &mut App) {
+    gpui_kit::init(cx);
+    terminal::init(cx);
+    theme::load_fonts(cx);
+    store::speak(atlas_i18n::current());
+    let is_dark = preferences
+        .is_dark
+        .unwrap_or_else(|| theme::is_dark(cx.window_appearance()));
+    cx.set_global(preferences);
+    theme::show(is_dark, cx);
+    let store = cx.new(Store::new);
+    resident::start(&store, launches, cx);
+    let options = window_options(cx);
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        let shell = cx.new(|cx| Shell::new(store, window, cx));
+        resident::keep_window(shell.clone(), window, cx);
+        window
+            .observe_window_appearance(|window, cx| {
+                // The theme the master picked holds, whatever the system shows.
+                if Preferences::of(cx).is_dark.is_none() {
+                    theme::show(theme::is_dark(window.appearance()), cx);
+                }
+            })
+            .detach();
+        shell
     })
-}
-
-/// Called by the page when it loads, and again when the user retries after a failed start.
-#[tauri::command]
-async fn connect_to_daemon(app: AppHandle) -> Result<DaemonConnection, String> {
-    tauri::async_runtime::spawn_blocking(move || connect(&app))
-        .await
-        .map_err(|error| error.to_string())?
-}
-
-/// Brings the window back; a daemon stopped meanwhile is started again, and the page finds it by itself.
-fn show_factory(app: &AppHandle) {
-    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
-        return;
-    };
-    let _ = window.show();
-    let _ = window.unminimize();
-    let _ = window.set_focus();
-    // A port that cannot be read is reported by connect.
-    if !atlas_link::configured_port(&atlas_link::atlas_home()).is_ok_and(atlas_link::is_running) {
-        let app = app.clone();
-        std::thread::spawn(move || {
-            if let Err(error) = connect(&app) {
-                eprintln!("[atlas] {error}");
-            }
-        });
-    }
-}
-
-/// Stops the daemon of this machine and waits for it to be gone; the error says why it may still run.
-fn stop_daemon() -> Result<(), String> {
-    let home = atlas_link::atlas_home();
-    // Without its port the daemon cannot be found, let alone stopped.
-    let port = atlas_link::configured_port(&home).map_err(|error| error.to_string())?;
-    if let Err(error) = atlas_link::stop(port, &home) {
-        eprintln!(
-            "[atlas] {}",
-            tr!(
-                "arrêt du daemon impossible : {error}",
-                "the daemon could not be stopped: {error}"
-            )
-        );
-    }
-    if atlas_link::is_running(port) && !daemon::wait_until_stopped(port, STOP_TIMEOUT) {
-        return Err(tr!(
-            "le daemon répond encore sur le port {port}",
-            "the daemon still answers on port {port}"
-        ));
-    }
-    Ok(())
-}
-
-/// Stops the daemon, then quits. A daemon that would not stop keeps the shell open on the factory:
-/// quitting would tell the master that his agents stopped while they carry on.
-fn stop_daemon_and_quit(app: &AppHandle) {
-    match stop_daemon() {
-        Ok(()) => app.exit(0),
-        Err(error) => {
-            eprintln!(
-                "[atlas] {}",
-                tr!(
-                    "{error} : l'interface reste ouverte",
-                    "{error}: the interface stays open"
-                )
-            );
-            show_factory(app);
-        }
-    }
-}
-
-/// The items of the tray menu, kept so they can be worded again when the language changes.
-struct TrayLabels {
-    open: MenuItem<tauri::Wry>,
-    quit_shell: MenuItem<tauri::Wry>,
-    stop_daemon: MenuItem<tauri::Wry>,
-}
-
-fn open_label() -> String {
-    tr!("Ouvrir {}", "Open {}", CHANNEL.app_name())
-}
-
-fn quit_shell_label() -> String {
-    tr!(
-        "Quitter l'interface (les agents continuent)",
-        "Quit the interface (the agents carry on)"
-    )
-}
-
-fn stop_daemon_label() -> String {
-    tr!("Arrêter {} et ses agents", "Stop {} and its agents", CHANNEL.app_name())
-}
-
-/// Called by the page with the language the factory speaks, at start and each time the master
-/// changes it: the shell speaks the system's until then.
-#[tauri::command]
-fn set_language(app: AppHandle, language: Language) {
-    atlas_i18n::set_current(language);
-    // No tray on a machine that lacks its library: nothing to word again.
-    if let Some(labels) = app.try_state::<TrayLabels>() {
-        let _ = labels.open.set_text(open_label());
-        let _ = labels.quit_shell.set_text(quit_shell_label());
-        let _ = labels.stop_daemon.set_text(stop_daemon_label());
-    }
-}
-
-fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, MENU_OPEN, open_label(), true, None::<&str>)?;
-    let quit_shell = MenuItem::with_id(app, MENU_QUIT_SHELL, quit_shell_label(), true, None::<&str>)?;
-    let stop_daemon = MenuItem::with_id(app, MENU_STOP_DAEMON, stop_daemon_label(), true, None::<&str>)?;
-    let menu = Menu::with_items(
-        app,
-        &[&open, &PredefinedMenuItem::separator(app)?, &quit_shell, &stop_daemon],
-    )?;
-    let mut tray = TrayIconBuilder::with_id("atlas")
-        .tooltip(CHANNEL.app_name())
-        .menu(&menu)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            MENU_OPEN => show_factory(app),
-            MENU_QUIT_SHELL => app.exit(0),
-            MENU_STOP_DAEMON => stop_daemon_and_quit(app),
-            _ => {}
-        });
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
-    tray.build(app)?;
-    app.manage(TrayLabels {
-        open,
-        quit_shell,
-        stop_daemon,
-    });
-    Ok(())
+    .detach_and_log_err(cx);
+    cx.activate(true);
 }
 
 fn main() {
-    // The language of the system until the page tells which one the factory speaks.
-    atlas_i18n::set_current(Language::system());
-    let context = tauri::generate_context!();
-    let mut builder = tauri::Builder::default();
-    // A build the release job gave no source of updates runs without the plugin: it has nothing to
-    // check, and the plugin would refuse to start without its configuration.
-    let is_updatable = update::is_configured(context.config());
-    if is_updatable {
-        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
-    }
-    let app = builder
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_factory(app)))
-        // The page's context menu pastes through it: WebKit's own clipboard read asks for a second click.
-        .plugin(tauri_plugin_clipboard_manager::init())
-        .manage(Startup(Mutex::new(())))
-        .manage(update::PendingUpdate::new(is_updatable))
-        .invoke_handler(tauri::generate_handler![
-            connect_to_daemon,
-            set_language,
-            update::check_for_update,
-            update::install_update
-        ])
-        .setup(|app| {
-            let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::App("index.html".into()))
-                .title(CHANNEL.app_name())
-                .inner_size(1440.0, 900.0)
-                .min_inner_size(960.0, 600.0)
-                // A link of the page (a merge request, a link in a report) opens in the browser of
-                // the machine: the shell has no second window, and without this the click is lost.
-                .on_new_window(|url, _features| {
-                    if matches!(url.scheme(), "http" | "https")
-                        && let Err(error) = tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
-                    {
-                        eprintln!(
-                            "[atlas] {}",
-                            tr!(
-                                "ouverture de {url} impossible : {error}",
-                                "{url} could not be opened: {error}"
-                            )
-                        );
-                    }
-                    NewWindowResponse::Deny
-                })
-                .build()?;
-            let hidden = window.clone();
-            window.on_window_event(move |event| {
-                // The window is a view on the factory: closing it hides it, the tray brings it back.
-                // Not on Linux: stock GNOME shows no tray, and a hidden window would be out of reach.
-                // The shell quits there, the daemon carries on, and the next launch finds it.
-                if let WindowEvent::CloseRequested { api, .. } = event
-                    && cfg!(not(target_os = "linux"))
-                {
-                    api.prevent_close();
-                    let _ = hidden.hide();
-                }
-            });
-            let handle = app.handle().clone();
-            // The tray library of Linux is loaded when the icon is built and panics when the machine
-            // lacks it: the factory opens without its tray rather than not at all.
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build_tray(&handle))) {
-                Ok(built) => built?,
-                Err(_) => eprintln!(
-                    "[atlas] {}",
-                    tr!(
-                        "icône de la barre indisponible sur cette machine",
-                        "tray icon unavailable on this machine"
-                    )
-                ),
-            }
-            Ok(())
-        })
-        .build(context)
-        .expect("Atlas could not start");
-
-    app.run(|_app, _event| {
-        // A click on the Dock icon while the window is hidden.
-        #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Reopen { .. } = _event {
-            show_factory(_app);
-        }
-    });
+    logger::start();
+    let preferences = Preferences::load();
+    // Until the daemon tells which one the factory speaks.
+    atlas_i18n::set_current(preferences.language.unwrap_or_else(atlas_i18n::Language::system));
+    let Some(launches) = single_instance::claim(&atlas_link::atlas_home()) else {
+        return;
+    };
+    let application = gpui_kit::application().with_quit_mode(QuitMode::Explicit);
+    application.on_reopen(resident::show_factory);
+    application.run(move |cx| start(preferences, launches, cx));
 }
 
 #[cfg(test)]
@@ -323,7 +128,7 @@ mod tests {
 
     const STABLE_CONFIG: &str = include_str!("../tauri.conf.json");
     const BETA_OVERLAY: &str = include_str!("../tauri.beta.conf.json");
-    const SIDECAR_SCRIPT: &str = include_str!("../../../front/scripts/prepare-sidecar.mjs");
+    const PACKAGE_SCRIPT: &str = include_str!("../../../packaging/package.sh");
 
     fn parsed(source: &str) -> Value {
         serde_json::from_str(source).expect("json")
@@ -343,14 +148,14 @@ mod tests {
     }
 
     #[test]
-    fn each_channel_bundles_the_daemon_its_shell_looks_for() {
+    fn each_channel_bundles_the_daemon_its_client_looks_for() {
         for (config, channel) in [(STABLE_CONFIG, Channel::Stable), (BETA_OVERLAY, Channel::Beta)] {
             let stem = channel.daemon_binary_stem();
             assert_eq!(
                 parsed(config)["bundle"]["externalBin"],
                 json!([format!("binaries/{stem}")])
             );
-            assert!(SIDECAR_SCRIPT.contains(&format!("'{stem}'")), "{stem}");
+            assert!(PACKAGE_SCRIPT.contains(&format!("daemon={stem}\n")), "{stem}");
         }
     }
 
