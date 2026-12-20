@@ -1,0 +1,5 @@
+# GPUI 0.3 follows the latest stable Rust: it needs `std::mem::DropGuard`, stable since 1.100.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

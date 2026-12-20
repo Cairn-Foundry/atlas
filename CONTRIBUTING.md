@@ -42,23 +42,18 @@ The license covers the code, not the name or the logo. See
 Make the commands of the part you touched pass; the CI replays them.
 
 ```sh
-# Front
-cd front
-pnpm lint && pnpm typecheck && pnpm test
-
 # Daemon and shared crates
 cd crates
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 
-# Desktop shell
+# Client
 cargo clippy -p atlas-desktop --all-targets -- -D warnings
 cargo test -p atlas-desktop
 ```
 
-`cargo test` and `pnpm test` never touch your real `~/.atlas`. For a manual
-run, read "Never touch the real factory" in [AGENTS.md](AGENTS.md) first.
+`cargo test` never touches your real `~/.atlas`. For a manual run, read "Never touch the real factory" in [AGENTS.md](AGENTS.md) first.
 
 Every text the user reads is written in both French and English: see the
 conventions in [AGENTS.md](AGENTS.md).
@@ -70,8 +65,8 @@ own that installs and runs next to Atlas: see "Releases" in
 [AGENTS.md](AGENTS.md). Its tags are set on the branch `beta`.
 
 1. Advance `beta` from `develop`.
-2. On `beta`, commit the version bump to `X.Y.Z-beta.N` in `front/package.json`
-   and `crates/Cargo.toml`, with `crates/Cargo.lock` up to date.
+2. On `beta`, commit the version bump to `X.Y.Z-beta.N` in `crates/Cargo.toml`,
+   with `crates/Cargo.lock` up to date.
 3. Tag that commit `vX.Y.Z-beta.N` with an annotated tag, whose message opens
    the notes of the release.
 4. Push the branch and the tag.

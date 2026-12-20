@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The Atlas daemon: the registry of agents, their sessions, the orchestrator, the MCP servers
-//! and the HTTP API the clients (the front, Cairn, any tool) talk to.
+//! and the HTTP API the clients (the window, Cairn, any tool) talk to.
 //!
 //! Only what the `atlas-daemon` binary runs is public: the rest stays private, so the compiler
 //! reports whatever is no longer used.

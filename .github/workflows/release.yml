@@ -44,10 +44,9 @@ jobs:
           set -euo pipefail
           CHANNEL=$(.github/scripts/release-channel.sh "$TAG")
           VERSION="${TAG#v}"
-          PKG=$(node -p "require('./front/package.json').version")
           CARGO=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/Cargo.toml | head -1)
-          if [ "$VERSION" != "$PKG" ] || [ "$VERSION" != "$CARGO" ]; then
-            echo "version mismatch: tag=$VERSION front/package.json=$PKG crates/Cargo.toml=$CARGO" >&2
+          if [ "$VERSION" != "$CARGO" ]; then
+            echo "version mismatch: tag=$VERSION crates/Cargo.toml=$CARGO" >&2
             exit 1
           fi
           {
@@ -68,12 +67,12 @@ jobs:
         run: |
           set -euo pipefail
           FULL='[
-            {"artifact":"bundle-linux-x86_64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","bundles":"appimage,deb"},
-            {"artifact":"bundle-linux-aarch64","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu","bundles":"appimage,deb"},
-            {"artifact":"bundle-macos-aarch64","runner":"macos-latest","target":"aarch64-apple-darwin","bundles":"app,dmg"},
-            {"artifact":"bundle-macos-x86_64","runner":"macos-latest","target":"x86_64-apple-darwin","bundles":"app,dmg"},
-            {"artifact":"bundle-windows-x86_64","runner":"windows-latest","target":"x86_64-pc-windows-msvc","bundles":"nsis"},
-            {"artifact":"bundle-windows-aarch64","runner":"windows-11-arm","target":"aarch64-pc-windows-msvc","bundles":"nsis"}
+            {"artifact":"bundle-linux-x86_64","runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu"},
+            {"artifact":"bundle-linux-aarch64","runner":"ubuntu-22.04-arm","target":"aarch64-unknown-linux-gnu"},
+            {"artifact":"bundle-macos-aarch64","runner":"macos-latest","target":"aarch64-apple-darwin"},
+            {"artifact":"bundle-macos-x86_64","runner":"macos-latest","target":"x86_64-apple-darwin"},
+            {"artifact":"bundle-windows-x86_64","runner":"windows-latest","target":"x86_64-pc-windows-msvc"},
+            {"artifact":"bundle-windows-aarch64","runner":"windows-11-arm","target":"aarch64-pc-windows-msvc"}
           ]'
           if [ "${LINUX_ONLY:-}" = "true" ]; then
             VALUE=$(echo "$FULL" | jq -c '[.[] | select(.artifact == "bundle-linux-x86_64")]')
@@ -100,22 +99,17 @@ jobs:
         if: startsWith(matrix.runner, 'ubuntu')
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
         with:
-          packages: libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config patchelf xdg-utils
+          packages: libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev pkg-config patchelf
           version: 1
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: front/package.json
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: front/pnpm-lock.yaml
+          cache: npm
+          cache-dependency-path: packaging/package-lock.json
 
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
-        with:
-          targets: ${{ matrix.target }}
+      # The version comes from rust-toolchain.toml.
+      - run: rustup toolchain install && rustup target add ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -123,8 +117,8 @@ jobs:
           shared-key: ${{ matrix.artifact }}
           cache-on-failure: true
 
-      - run: pnpm install --frozen-lockfile
-        working-directory: front
+      - run: npm ci
+        working-directory: packaging
 
       - name: Enable Apple signing when the secrets are present
         if: runner.os == 'macOS'
@@ -155,13 +149,13 @@ jobs:
             } >> "$GITHUB_ENV"
           done
 
-      # One configuration is merged over the sources: the overlay that turns a beta into an
-      # application of its own, and the source of the updates. That source is not in the sources: it
-      # is merged here, with the key that checks the updates, and only where this repository holds
-      # the key that signs them. A fork without it builds an application that looks for no update,
-      # rather than for these. The beta reads a feed at an address of its own, which releases/latest
-      # never names: GitHub keeps prereleases out of it. Releases are immutable, so that feed is a
-      # file on a branch of its own rather than an asset rewritten on a release.
+      # Read when the client and the daemon compile, and by package.sh: the channel, which makes the
+      # beta an application of its own, and the source of the updates. That source is not in the
+      # sources: it is given here, with the key that checks the updates, and only where this
+      # repository holds the key that signs them. A fork without it builds an application that looks
+      # for no update, rather than for these. The beta reads a feed at an address of its own, which
+      # releases/latest never names: GitHub keeps prereleases out of it. Releases are immutable, so
+      # that feed is a file on a branch of its own rather than an asset rewritten on a release.
       - name: Compose the configuration of the channel
         shell: bash
         env:
@@ -170,43 +164,25 @@ jobs:
           PUBKEY: ${{ vars.ATLAS_UPDATE_PUBKEY }}
         run: |
           set -euo pipefail
-          OVERLAY=""
-          FEED="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/latest/download/latest.json"
+          ENDPOINT="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/latest/download/latest.json"
           if [ "$CHANNEL" = "beta" ]; then
-            OVERLAY=crates/atlas-desktop/tauri.beta.conf.json
-            FEED="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/beta-feed/latest-beta.json"
-            # Read when the shell and the daemon compile: folder, port and names of the beta.
+            ENDPOINT="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/beta-feed/latest-beta.json"
             echo "ATLAS_CHANNEL=beta" >> "$GITHUB_ENV"
           fi
-          ENDPOINT=""
           if [ -z "${SIGNING_KEY:-}" ] && [ -z "${PUBKEY:-}" ]; then
             echo "No update signing key configured: this build will look for no update."
           elif [ -z "${SIGNING_KEY:-}" ] || [ -z "${PUBKEY:-}" ]; then
             echo "TAURI_SIGNING_PRIVATE_KEY and the ATLAS_UPDATE_PUBKEY variable go together: refusing half of them" >&2
             exit 1
           else
-            ENDPOINT="$FEED"
+            echo "ATLAS_UPDATE_ENDPOINT=$ENDPOINT" >> "$GITHUB_ENV"
+            echo "ATLAS_UPDATE_PUBKEY=$PUBKEY" >> "$GITHUB_ENV"
             echo "Updates enabled from $ENDPOINT"
           fi
-          # node rather than jq: it is set up on every runner of the matrix, the Windows ones included.
-          CONFIG=$(node -e 'const [overlay, endpoint, pubkey] = process.argv.slice(1);
-            const config = overlay ? JSON.parse(require("node:fs").readFileSync(overlay, "utf8")) : {};
-            if (endpoint) {
-              config.bundle = { ...config.bundle, createUpdaterArtifacts: true };
-              config.plugins = { updater: { endpoints: [endpoint], pubkey } };
-            }
-            if (Object.keys(config).length > 0) console.log(JSON.stringify(config));' \
-            "$OVERLAY" "$ENDPOINT" "${PUBKEY:-}")
-          # Handed to the CLI with --config: it reads no TAURI_CONFIG, so the bundler would build no
-          # updater artifact while the application, compiled from it, would look for them.
-          if [ -n "$CONFIG" ]; then echo "CHANNEL_CONFIG=$CONFIG" >> "$GITHUB_ENV"; fi
 
-      # The build command of the shell builds the front, then the daemon for the same target, and
-      # hands it over as the sidecar.
       - name: Build
         shell: bash
-        run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} ${CHANNEL_CONFIG:+--config "$CHANNEL_CONFIG"}
-        working-directory: front
+        run: packaging/package.sh --target ${{ matrix.target }}
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -227,21 +203,6 @@ jobs:
             mv "$archive" "$renamed"
             if [ -f "$archive.sig" ]; then mv "$archive.sig" "$renamed.sig"; fi
           done
-
-      # An AppImage carries the libraries the app needs, and by inheriting LD_LIBRARY_PATH it
-      # imposes them on every process it launches too. The daemon starts git and Claude Code as
-      # its children, so a bundled libnghttp2 that is older than the host's libcurl breaks them:
-      #   git-remote-https: symbol lookup error: libcurl-gnutls.so.4:
-      #   undefined symbol: nghttp2_option_set_no_rfc9113_leading_and_trailing_ws_validation
-      # Atlas does not link it itself, so dropping it leaves the host's own copy to answer.
-      - name: Drop libnghttp2 from the AppImage
-        if: startsWith(matrix.runner, 'ubuntu')
-        shell: bash
-        run: .github/scripts/strip-appimage-libs.sh "crates/target/${{ matrix.target }}/release/bundle/appimage"
-        env:
-          APP_VERSION: ${{ needs.verify.outputs.version }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

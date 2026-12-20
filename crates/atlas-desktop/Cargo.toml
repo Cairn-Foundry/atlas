@@ -3,8 +3,8 @@ name = "atlas-desktop"
 description = "Atlas, by Cairn Foundry - desktop client of the agent factory"
 version.workspace = true
 edition.workspace = true
-# Tauri asks for a newer compiler than the daemon and its crates.
-rust-version = "1.90"
+# GPUI asks for a newer compiler than the daemon and its crates.
+rust-version = "1.100"
 license.workspace = true
 authors.workspace = true
 publish.workspace = true
@@ -13,25 +13,45 @@ publish.workspace = true
 name = "atlas-desktop"
 path = "src/main.rs"
 
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
-
 [lints]
 workspace = true
 
 [dependencies]
+alacritty_terminal = { version = "0.26", default-features = false }
+anyhow = "1"
+async-channel = "2"
 atlas-i18n = { path = "../atlas-i18n" }
 atlas-link = { path = "../atlas-link" }
-tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-single-instance = "2"
+base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre", "component", "x11"] }
+log = { version = "0.4", features = ["std"] }
+minisign-verify = "0.3"
+percent-encoding = "2"
+png = "0.18"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri-plugin-opener = "2"
-tauri-plugin-clipboard-manager = "2"
-tauri-plugin-updater = "2"
-
-[dev-dependencies]
 tempfile = "3"
+tungstenite = "0.30"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tray-icon = "0.28"
+
+[target."cfg(windows)".dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+serde_ignored = "0.1.14"

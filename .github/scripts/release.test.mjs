@@ -118,56 +118,43 @@ function composeConfig(channel, { signingKey = '', pubkey = '' } = {}) {
       .filter(Boolean)
       .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
   );
-  return { status, channel: env.ATLAS_CHANNEL, config: env.CHANNEL_CONFIG && JSON.parse(env.CHANNEL_CONFIG) };
+  return { status, env };
 }
 
-const overlay = JSON.parse(readFileSync(join(root, 'crates', 'atlas-desktop', 'tauri.beta.conf.json'), 'utf8'));
 const keys = { signingKey: 'secret', pubkey: 'public' };
 
-test('a signed stable build merges nothing but the stable feed', () => {
+test('a signed stable build reads the stable feed', () => {
   assert.deepEqual(composeConfig('stable', keys), {
     status: 0,
-    channel: undefined,
-    config: {
-      bundle: { createUpdaterArtifacts: true },
-      plugins: {
-        updater: {
-          endpoints: ['https://github.com/owner/atlas/releases/latest/download/latest.json'],
-          pubkey: 'public',
-        },
-      },
+    env: {
+      ATLAS_UPDATE_ENDPOINT: 'https://github.com/owner/atlas/releases/latest/download/latest.json',
+      ATLAS_UPDATE_PUBKEY: 'public',
     },
   });
 });
 
-test('a signed beta build merges its overlay and a feed releases/latest never names', () => {
+test('a signed beta build is of its own channel and reads a feed releases/latest never names', () => {
   assert.deepEqual(composeConfig('beta', keys), {
     status: 0,
-    channel: 'beta',
-    config: {
-      ...overlay,
-      bundle: { ...overlay.bundle, createUpdaterArtifacts: true },
-      plugins: {
-        updater: {
-          endpoints: ['https://raw.githubusercontent.com/owner/atlas/beta-feed/latest-beta.json'],
-          pubkey: 'public',
-        },
-      },
+    env: {
+      ATLAS_CHANNEL: 'beta',
+      ATLAS_UPDATE_ENDPOINT: 'https://raw.githubusercontent.com/owner/atlas/beta-feed/latest-beta.json',
+      ATLAS_UPDATE_PUBKEY: 'public',
     },
   });
 });
 
 test('without the signing key neither channel looks for updates', () => {
-  assert.deepEqual(composeConfig('stable'), { status: 0, channel: undefined, config: undefined });
-  assert.deepEqual(composeConfig('beta'), { status: 0, channel: 'beta', config: overlay });
+  assert.deepEqual(composeConfig('stable'), { status: 0, env: {} });
+  assert.deepEqual(composeConfig('beta'), { status: 0, env: { ATLAS_CHANNEL: 'beta' } });
 });
 
 test('half of the signing setup fails the build on both channels', () => {
   for (const channel of ['stable', 'beta']) {
     for (const half of [{ signingKey: 'secret' }, { pubkey: 'public' }]) {
-      const { status, config } = composeConfig(channel, half);
+      const { status, env } = composeConfig(channel, half);
       assert.notEqual(status, 0, channel);
-      assert.equal(config, undefined, channel);
+      assert.equal(env.ATLAS_UPDATE_ENDPOINT, undefined, channel);
     }
   }
 });

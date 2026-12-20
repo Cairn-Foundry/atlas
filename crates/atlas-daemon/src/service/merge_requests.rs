@@ -585,7 +585,7 @@ mod tests {
             last_note_at: "2026-01-01T10:00:00.000Z".to_owned(),
             notes: Vec::new(),
         }];
-        // front/src/lib/workflow-loops.ts looks for these two headings: change them there too.
+        // atlas-desktop/src/workflow.rs looks for these two headings: change them there too.
         let (text, _) = feedback(&[&merge_request], None);
         assert!(text.lines().any(|line| line.starts_with("Pipeline failed.")));
         assert!(text.lines().any(|line| line == "Threads waiting for an answer:"));
