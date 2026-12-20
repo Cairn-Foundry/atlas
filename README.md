@@ -26,11 +26,12 @@ warns you when an agent needs you.
 
 ## Requirements
 
-- Stable Rust: 1.89 or newer for the daemon, 1.90 for the desktop application
-- Node 22.13 or newer and pnpm 12, only to build the front: nothing runs on Node
-- On Linux, the libraries Tauri builds against (Debian and Ubuntu names):
-  `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev pkg-config`,
-  and `git` at run time
+- Rust: `rustup` installs the version pinned in `rust-toolchain.toml`; the daemon alone builds with
+  1.89 or newer
+- Node 22 or newer, only to package the application: nothing runs on Node
+- On Linux, the libraries the window builds against (Debian and Ubuntu names):
+  `libfontconfig-dev libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev pkg-config cmake`,
+  with `jq` and `patchelf` to package, and `git` at run time
 - Claude Code installed and signed in to your subscription (`claude`); no API key is used
 - The MCP servers of your forges (GitLab, Jira...) configured in Claude Code: the agents use them
   to read tickets and open merge requests
@@ -38,16 +39,15 @@ warns you when an agent needs you.
 ## Getting started
 
 ```sh
-git clone <repository-url> atlas && cd atlas/front
-pnpm install
-pnpm dev            # opens Atlas in its window, the front hot-reloaded
-pnpm build          # builds the installable application, daemon included
+git clone <repository-url> atlas && cd atlas
+(cd crates && cargo build -p atlas-daemon && cargo run -p atlas-desktop)   # opens Atlas in its window
+npm ci --prefix packaging && packaging/package.sh                          # builds the installable application
 ```
 
-Atlas is a desktop application (Tauri): there is no web version. The shell carries the front,
-starts the daemon when none runs, waits for it to answer, then gives its page the address of the
-daemon and the token it asks for. The daemon serves no page: opened in a browser, it answers
-nothing useful.
+Atlas is a native desktop application, drawn with [GPUI](https://gpui.rs): there is no web version
+and no web view. The client starts the daemon when none runs, waits for it to answer, then follows
+it over its local API with the token it asks for. The daemon serves no page: opened in a browser,
+it answers nothing useful.
 
 The daemon is a process separate from the window: closing it does not kill the running agents.
 Atlas stays in the menu bar (or the notification area), from which you can:
@@ -56,7 +56,7 @@ Atlas stays in the menu bar (or the notification area), from which you can:
 - quit the interface while the daemon and its agents keep working;
 - stop Atlas for good, which closes the agents' sessions.
 
-The daemon started by the shell writes to `~/.atlas/daemon.log`.
+The daemon started by the client writes to `~/.atlas/daemon.log`.
 
 On first run, Atlas creates `~/.atlas/` (or `$ATLAS_HOME`):
 
@@ -71,7 +71,8 @@ On first run, Atlas creates `~/.atlas/` (or `$ATLAS_HOME`):
 | `agents/<id>/` | What Atlas hands to an agent's sessions: its MCP configuration, its hooks and the plugin holding its brick's skills and subagents |
 | `orchestrator/` | The system prompt and the MCP configuration of the orchestrator |
 | `token` | Secret shared between the daemon, the desktop application, the hooks and the agents' MCP clients |
-| `daemon.log` | Output of the daemon started by the shell |
+| `daemon.log` | Output of the daemon started by the client |
+| `desktop.json` | Language, theme and panel width the client opens with |
 
 The shipped catalogue holds twelve bricks: `qualification`, `plan`, `implementation`, `tests`,
 `review`, `correction`, `ship`, `review-mr` (reviewing someone else's merge request), `tache` (free
@@ -174,7 +175,7 @@ launches.
 | OS | Specifics |
 | --- | --- |
 | macOS | Native notifications through `osascript`: macOS attributes them to Script Editor, which may have to be allowed in the notification settings. While an agent is still in its workflow, `caffeinate` keeps the Mac from sleeping on idle, and a cup of coffee in the header says so |
-| Linux | Packaged as `.deb` and `.rpm` (no AppImage: the daemon outlives the shell, an AppImage's mount does not). Notifications through `notify-send` (package `libnotify-bin`). While an agent is still in its workflow, `caffeinate` (package `caffeine`), when installed, keeps the machine awake. Closing the window quits the interface, the daemon and its agents carry on: a desktop without a tray (stock GNOME) would have no way to bring a hidden window back. A `setup` command runs under `sh`, which is `dash` on Debian and Ubuntu: no `source`, no `[[ ]]`. Started from the desktop menu, Atlas may not see the `PATH` of your terminal: give `claudeCommand` an absolute path if `claude` is not found |
+| Linux | Packaged as `.deb` and AppImage, for glibc 2.35 or newer (Ubuntu 22.04, Debian 12). The window is drawn through Vulkan, or OpenGL without it, on X11 or XWayland. Without a graphics card, the software Vulkan of an old Mesa (23.2, the one of Ubuntu 22.04) leaves it black: start Atlas with `VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent` to draw through OpenGL. Notifications through `notify-send` (package `libnotify-bin`). While an agent is still in its workflow, `caffeinate` (package `caffeine`), when installed, keeps the machine awake. Closing the window quits the interface, the daemon and its agents carry on: a desktop without a tray (stock GNOME) would have no way to bring a hidden window back. A `setup` command runs under `sh`, which is `dash` on Debian and Ubuntu: no `source`, no `[[ ]]`. Started from the desktop menu, Atlas may not see the `PATH` of your terminal: give `claudeCommand` an absolute path if `claude` is not found |
 | Windows | Terminal through ConPTY; `claude.exe` (native installer) is started directly, a `claude.cmd` (npm) goes through `cmd.exe` |
 
 ## Layout
@@ -185,29 +186,29 @@ launches.
 | `crates/atlas-link` | How a local program finds and reaches the daemon: folder, port, token, local HTTP requests |
 | `crates/foundry-git` | Git working folders (worktrees), a crate shared by the Cairn Foundry suite |
 | `crates/foundry-pty` | Processes on a pseudo-terminal and screen mirror, a crate shared by the Cairn Foundry suite |
-| `crates/atlas-desktop` | Tauri desktop shell: the native window that carries the front, the menu bar icon and the start of the daemon |
-| `front` | React, Vite and shadcn/ui front, shown by the shell: the factory, the orchestrator's chat, the agents' terminal |
+| `crates/atlas-desktop` | The client, drawn with GPUI: the factory, the orchestrator's chat, the agents' terminal, the menu bar icon, the updates and the start of the daemon |
+| `packaging` | The scripts that make the installable packages; the Tauri bundler makes those of macOS and Windows |
 
-All the Rust lives in `crates/` (a single Cargo workspace), all the TypeScript in `front/`. The
-Rust is the only description of the contract between the two: the daemon's tests write
-`front/src/lib/contract.ts` (the types the front compiles) from `contract.rs`, and the daemon
+All the Rust lives in `crates/` (a single Cargo workspace). What the daemon sends is described by
+its `contract.rs` only: its tests write `crates/atlas-daemon/contract-sample.json`, a sample with
+every field and every name, and those of the client check that it reads all of it. The daemon
 derives `brick.schema.json` from its `Brick` type. After a contract change:
 
 ```sh
-cd crates && ATLAS_UPDATE_CONTRACT=1 ATLAS_UPDATE_CONTRACT_SAMPLE=1 cargo test contract
+cd crates && ATLAS_UPDATE_CONTRACT_SAMPLE=1 cargo test -p atlas-daemon contract_sample && cargo test -p atlas-desktop model
 ```
 
 ## Checking
 
 ```sh
-cd front && pnpm lint && pnpm typecheck && pnpm test                                          # front
 cd crates && cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test   # daemon and crates
-cd crates && cargo clippy -p atlas-desktop --all-targets -- -D warnings && cargo test -p atlas-desktop   # shell
+cd crates && cargo clippy -p atlas-desktop --all-targets -- -D warnings && cargo test -p atlas-desktop   # client
+node --test .github/scripts/release.test.mjs                                                         # release scripts
 ```
 
-The shell is outside the default members of the workspace: it needs the system webview libraries,
-so it is checked apart. The CI (`.github/workflows/ci.yml`) replays these commands, builds the
-front and compiles the daemon with the oldest Rust promised (1.89).
+The client is outside the default members of the workspace: on Linux it needs the libraries of the
+window, so it is checked apart. The CI (`.github/workflows/ci.yml`) replays these commands and
+compiles the daemon with the oldest Rust promised (1.89).
 
 To run Atlas without touching your real factory, point `ATLAS_HOME` at a throwaway folder whose
 `config.yml` sets another `port`.
@@ -218,10 +219,10 @@ the sign-off and the license of a contribution are in [CONTRIBUTING.md](CONTRIBU
 ## Security
 
 The daemon only listens on `127.0.0.1`. It refuses requests whose host is not local (DNS
-rebinding) and all those, HTTP as well as WebSocket, sent by another page than the application's.
+rebinding) and all those, HTTP as well as WebSocket, sent by a web page it does not know.
 Every route but the health check `/api/health` asks for the token of `~/.atlas/token`, readable by
 its owner only like the files that copy it: a browser or another local program that does not hold
-it gets nothing. The shell gives it to its own page only.
+it gets nothing.
 
 ## License
 
