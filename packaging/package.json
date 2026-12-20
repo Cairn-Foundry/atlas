@@ -1,0 +1,9 @@
+{
+  "name": "atlas-packaging",
+  "description": "The tool that packages Atlas and signs its updates",
+  "license": "AGPL-3.0-or-later",
+  "private": true,
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6"
+  }
+}
