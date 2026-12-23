@@ -321,7 +321,7 @@ jobs:
 
       # Releases are immutable: assets can only be added before a release is published, and a
       # prerelease the action publishes itself gets none. So it is drafted, filled, then published.
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           tag_name: ${{ needs.verify.outputs.tag }}
           name: ${{ needs.verify.outputs.tag }}
