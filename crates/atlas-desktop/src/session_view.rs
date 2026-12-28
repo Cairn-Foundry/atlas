@@ -5,10 +5,13 @@
 
 use std::sync::Arc;
 
+use adret::components::navigation::Tabs;
+use adret::components::window::ViewHeader;
+use adret::metrics::space;
 use atlas_i18n::tr;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::format;
@@ -21,7 +24,7 @@ use crate::recap::{pass_label, step_recap};
 use crate::store::Store;
 use crate::terminal::TerminalView;
 use crate::theme::{MONO_FONT, Palette};
-use crate::ui::{ButtonLook, KeyboardStop as _, button, call_button, dot, icon_button};
+use crate::ui::{ButtonVariant, button, call_button, icon_button};
 
 /// The step after which the master may go on without waiting for the threads.
 const SKIPPABLE_BRICK: &str = "address-threads";
@@ -200,13 +203,41 @@ impl SessionView {
         .detach();
     }
 
-    fn actions(&self, agent: &AgentView, palette: &Palette, cx: &Context<Self>) -> Div {
+    /// The top of the window while the session is open; none once its agent is gone.
+    pub(crate) fn view_header(&self, cx: &Context<Self>) -> Option<ViewHeader> {
+        let agent = self.agent(cx)?;
+        let header = ViewHeader::new(agent.title.clone()).aside(self.actions(&agent, cx));
+        let panes = self.panes(&agent);
+        if panes.len() < 2 {
+            return Some(header);
+        }
+        let labels: Vec<_> = panes.iter().map(|pane| self.pane_label(*pane, &agent)).collect();
+        let shown = self.pane(&agent);
+        let picked = panes.iter().position(|pane| *pane == shown).unwrap_or_default();
+        let session = cx.entity();
+        let tabs = Tabs::new("panes", tr!("Contenu de la session", "Session content"), labels, picked).on_change(
+            move |index, window, cx| {
+                session.update(cx, |session, cx| session.choose(Some(panes[index]), window, cx));
+            },
+        );
+        Some(header.tabs(tabs))
+    }
+
+    fn pane_label(&self, pane: Pane, agent: &AgentView) -> String {
+        match pane {
+            Pane::Plan => tr!("Plan à valider", "Plan to review"),
+            Pane::Report => tr!("Rapport", "Report"),
+            Pane::Terminal => "Terminal".to_owned(),
+            Pane::Step => self.selected_step(agent).map_or_else(String::new, |step| {
+                pass_label(step.pass).map_or_else(|| step.name.clone(), |pass| format!("{}, {pass}", step.name))
+            }),
+        }
+    }
+
+    fn actions(&self, agent: &AgentView, cx: &Context<Self>) -> Div {
         let call = |action: &'static str, label: String, failure: String, look| {
             let on_click = cx.listener(move |this: &mut Self, _, _, cx| this.run(action, failure.clone(), cx));
-            button(action, label, look, self.is_pending, palette, on_click)
-                .h(px(36.0))
-                .px(px(14.0))
-                .text_size(px(13.0))
+            button(action, label, look, self.is_pending, on_click).on_glass()
         };
         let is_done = agent.status == AgentStatus::Done;
         let is_skippable = crate::workflow::current_step(agent).is_some_and(|step| step.brick_id == SKIPPABLE_BRICK);
@@ -215,7 +246,7 @@ impl SessionView {
                 "close",
                 tr!("Fermer la session", "Close the session"),
                 tr!("La fermeture n'a pas abouti.", "Closing did not work."),
-                ButtonLook::Outline,
+                ButtonVariant::Outline,
             )
         } else {
             call(
@@ -223,9 +254,9 @@ impl SessionView {
                 tr!("Relancer", "Resume"),
                 tr!("La relance n'a pas abouti.", "Resuming did not work."),
                 if is_done {
-                    ButtonLook::Outline
+                    ButtonVariant::Outline
                 } else {
-                    ButtonLook::Primary
+                    ButtonVariant::Primary
                 },
             )
         };
@@ -233,8 +264,7 @@ impl SessionView {
             .flex()
             .flex_none()
             .items_center()
-            .gap_2()
-            .py_2()
+            .gap(space::S2)
             .when(is_skippable, |actions| {
                 actions.child(call(
                     "skip-step",
@@ -243,7 +273,7 @@ impl SessionView {
                         "Impossible de forcer l'étape suivante.",
                         "Could not force the next step."
                     ),
-                    ButtonLook::Outline,
+                    ButtonVariant::Outline,
                 ))
             })
             .child(main)
@@ -253,10 +283,9 @@ impl SessionView {
                 let archive = call_button(
                     key,
                     tr!("Archiver", "Archive"),
-                    ButtonLook::Primary,
+                    ButtonVariant::Primary,
                     true,
                     self.store.read(cx),
-                    palette,
                     move |_, _, cx| {
                         let agent_id = agent_id.clone();
                         store.update(cx, |store, cx| {
@@ -266,71 +295,8 @@ impl SessionView {
                         });
                     },
                 );
-                actions.child(archive.h(px(36.0)).px(px(14.0)).text_size(px(13.0)))
+                actions.child(archive.on_glass())
             })
-    }
-
-    fn tabs(&self, agent: &AgentView, shown: Pane, palette: &Palette, cx: &Context<Self>) -> Div {
-        let panes = self.panes(agent);
-        let tabs = div().flex().min_w_0().items_end().gap_5();
-        if panes.len() < 2 {
-            return tabs;
-        }
-        tabs.children(panes.into_iter().enumerate().map(|(index, pane)| {
-            let label = match pane {
-                Pane::Plan => tr!("Plan à valider", "Plan to review"),
-                Pane::Report => tr!("Rapport", "Report"),
-                Pane::Terminal => "Terminal".to_owned(),
-                Pane::Step => self.selected_step(agent).map_or_else(String::new, |step| {
-                    pass_label(step.pass).map_or_else(|| step.name.clone(), |pass| format!("{}, {pass}", step.name))
-                }),
-            };
-            let (is_shown, strong) = (pane == shown, palette.foreground);
-            let tab = div()
-                .id(("pane", index))
-                .flex()
-                .min_h(px(44.0))
-                .items_center()
-                .gap_2()
-                .border_b_2()
-                .px(px(2.0))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .keyboard_stop(palette)
-                .map(|tab| {
-                    if is_shown {
-                        tab.border_color(strong).text_color(strong)
-                    } else {
-                        tab.border_color(gpui_kit::transparent_black())
-                            .text_color(palette.muted_foreground)
-                            .hover(move |style| style.text_color(strong))
-                    }
-                })
-                .on_click(cx.listener(move |this, _, window, cx| this.choose(Some(pane), window, cx)))
-                .when(pane == Pane::Plan, |tab| tab.child(dot(6.0, palette.waiting)))
-                .child(label);
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .child(tab)
-                .when(pane == Pane::Step, |line| {
-                    line.child(icon_button(
-                        "close-step",
-                        icons::CLOSE,
-                        12.0,
-                        28.0,
-                        tr!("Fermer le récapitulatif", "Close the recap"),
-                        palette,
-                        cx.listener(|this, _, window, cx| {
-                            this.selected_step_id = None;
-                            this.choose(None, window, cx);
-                        }),
-                    ))
-                })
-        }))
     }
 
     fn report(&self, agent: &AgentView, report: &AgentReport, palette: &Palette, cx: &Context<Self>) -> AnyElement {
@@ -381,6 +347,16 @@ impl SessionView {
                         .px_8()
                         .pt_6()
                         .pb_12()
+                        .child(div().flex().justify_end().child(icon_button(
+                            "close-step",
+                            icons::CLOSE,
+                            tr!("Fermer le récapitulatif", "Close the recap"),
+                            palette,
+                            cx.listener(|this, _, window, cx| {
+                                this.selected_step_id = None;
+                                this.choose(None, window, cx);
+                            }),
+                        )))
                         .child(step_recap(agent, step, &self.store, cx)),
                 )
                 .into_any_element(),
@@ -420,21 +396,6 @@ impl Render for SessionView {
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_end()
-                        .justify_between()
-                        .gap_4()
-                        .border_b_1()
-                        .border_color(palette.line)
-                        .pl_7()
-                        .pr_3()
-                        .pt_2()
-                        .child(self.tabs(&agent, pane, &palette, cx))
-                        .child(self.actions(&agent, &palette, cx)),
-                )
                 .children(self.error.clone().map(|error| {
                     div()
                         .border_b_1()

@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use adret::metrics::radius;
 use atlas_i18n::tr;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, DispatchPhase, Div, Entity, EventEmitter, FontWeight,
@@ -253,7 +254,7 @@ impl Thread {
                 div()
                     .max_w(gpui_kit::relative(0.85))
                     .min_w_0()
-                    .rounded(px(18.0))
+                    .rounded(radius::CONTROL)
                     .bg(palette.secondary)
                     .px(px(14.0))
                     .py(px(10.0))
@@ -588,8 +589,6 @@ impl Render for OrchestratorPanel {
         let new_conversation = icon_button(
             "new-conversation",
             icons::NEW_CONVERSATION,
-            16.0,
-            36.0,
             tr!("Nouvelle conversation", "New conversation"),
             &palette,
             cx.listener(move |this, _, _, cx| {

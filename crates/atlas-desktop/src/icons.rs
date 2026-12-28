@@ -66,9 +66,6 @@ pub const ZOOM_OUT: Icon = icon_14("M2 7h10");
 pub const SHOW_ALL: Icon = icon_14("M2 5V2h3M9 2h3v3M12 9v3H9M5 12H2V9");
 pub const ARCHIVES: Icon = icon_14("M1.5 2.5h11v3h-11zM2.5 5.5v6h9v-6M5.5 8h3");
 pub const CLOSE: Icon = icon_14("M3.5 3.5l7 7M10.5 3.5l-7 7");
-pub const SETTINGS: Icon = icon_14(
-    "M2 4h6M11 4h1M2 10h1M6 10h6M8 4a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M3 10a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0",
-);
 pub const REPORT: Icon = Icon {
     path: "M3 1.5h4.5L9.5 3.5v7H3zM7.5 1.5v2h2M4.75 6h3M4.75 8h3",
     side: 12.0,
@@ -369,7 +366,6 @@ mod tests {
             SHOW_ALL,
             ARCHIVES,
             CLOSE,
-            SETTINGS,
             REPORT,
             THREAD,
         ];

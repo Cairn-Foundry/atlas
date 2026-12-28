@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use adret::metrics::radius;
 use atlas_i18n::tr;
 use gpui_kit::{
     AnyElement, Bounds, Context, Div, Entity, FontWeight, HighlightStyle, InteractiveElement, IntoElement, MouseButton,
@@ -21,7 +22,7 @@ use crate::board::{
     BoardGroup, BoardLayout, COLUMN_GAP, COLUMN_WIDTH, FRAME_HEADER_HEIGHT, LOOP_BAND_HEIGHT, LOOP_CELL_GAP,
     LOOP_PADDING, LOOP_TOP_OFFSET, Viewport, count_with, group_rows, layout_board, loop_width,
 };
-use crate::card_effects::{self, card_effects};
+use crate::card_effects::{self, CORNER, card_effects};
 use crate::format;
 use crate::frames;
 use crate::icons::{self, icon};
@@ -31,7 +32,7 @@ use crate::points::{PointCloud, SharedCloud, point_cloud, status_look};
 use crate::recap::{pass_label, pipeline_dot, step_recap, tokens_title, workflow_summary};
 use crate::store::{Store, animation_now};
 use crate::theme::{MONO_FONT, Palette};
-use crate::ui::{ButtonLook, KeyboardStop as _, button, call_button, dot, icon_button, is_still, popover, tip};
+use crate::ui::{ButtonVariant, KeyboardStop as _, button, call_button, dot, icon_button, is_still, popover, tip};
 use crate::workflow::{
     IterationState, LoopIteration, PassReason, RowItem, WorkflowLoop, active_ms, current_step, elapsed_label,
     group_loops, pass_reason, weighted_tokens,
@@ -41,6 +42,8 @@ const CARD_HEIGHT: f32 = 104.0;
 const ROW_HEADER_HEIGHT: f32 = 24.0;
 const ROW_HEADER_GAP: f32 = 8.0;
 const DOT_GAP: f32 = 20.0;
+const LOOP_CORNER: f32 = 8.0;
+const FRAME_CORNER: f32 = 8.0;
 const ZOOM_STEP: f32 = 1.2;
 /// Rows are drawn a little before they enter the canvas: a halo and a popover reach out of them.
 const ROW_OVERSCAN: f32 = 12.0;
@@ -472,7 +475,7 @@ impl BoardView {
             .justify_between()
             .w_full()
             .h(scene.z(CARD_HEIGHT))
-            .rounded(scene.z(10.0))
+            .rounded(scene.z(CORNER))
             .border_1()
             .border_color(palette.tone_border(agent.status))
             .bg(palette.card.blend(tone.opacity(tint)))
@@ -537,7 +540,7 @@ impl BoardView {
             .justify_between()
             .w_full()
             .h(scene.z(CARD_HEIGHT))
-            .rounded(scene.z(10.0))
+            .rounded(scene.z(CORNER))
             .border_1()
             .border_color(palette.border)
             .bg(if palette.is_dark {
@@ -632,7 +635,7 @@ impl BoardView {
                 .border_2()
                 .border_color(palette.working)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.working),
+                .text_color(palette.foreground),
             IterationState::Upcoming => base
                 .border_dashed()
                 .border_color(palette.slot)
@@ -714,7 +717,7 @@ impl BoardView {
                 .min_w_0()
                 .items_center()
                 .gap(scene.z(4.0))
-                .rounded(scene.z(6.0))
+                .rounded(scene.z(CORNER))
                 .border_1()
                 .border_color(palette.border)
                 .bg(palette.card)
@@ -810,7 +813,7 @@ impl BoardView {
             .flex_col()
             .flex_none()
             .w(scene.z(loop_width(found.column_count())))
-            .rounded(scene.z(14.0))
+            .rounded(scene.z(LOOP_CORNER))
             .border_1()
             .border_color(palette.border)
             .bg(palette.loop_box)
@@ -881,7 +884,7 @@ impl BoardView {
         let archive = |look| {
             let (agent_id, handle, key) = (agent.id.clone(), self.store.clone(), key.clone());
             let label = tr!("Archiver", "Archive");
-            call_button(key.clone(), label, look, true, store, &palette, move |_, _, cx| {
+            call_button(key.clone(), label, look, true, store, move |_, _, cx| {
                 let agent_id = agent_id.clone();
                 handle.update(cx, |store, cx| {
                     store.act(key.clone(), cx, move |client| client.agent_action(&agent_id, "archive"));
@@ -890,7 +893,7 @@ impl BoardView {
         };
         let is_confirming = self.confirming_archive.as_ref() == Some(&agent.id);
         let actions = if agent.status == AgentStatus::Done {
-            archive(ButtonLook::Outline).into_any_element()
+            archive(ButtonVariant::Outline).into_any_element()
         } else if !is_confirming {
             let agent_id = agent.id.clone();
             let ask = cx.listener(move |board: &mut Self, _, _, cx| {
@@ -898,7 +901,7 @@ impl BoardView {
                 cx.notify();
             });
             let label = tr!("Archiver", "Archive");
-            button("ask-archive", label, ButtonLook::Outline, false, &palette, ask).into_any_element()
+            button("ask-archive", label, ButtonVariant::Outline, false, ask).into_any_element()
         } else {
             let cancel = cx.listener(|board: &mut Self, _, _, cx| {
                 board.confirming_archive = None;
@@ -917,15 +920,8 @@ impl BoardView {
                         .flex()
                         .justify_end()
                         .gap_2()
-                        .child(button(
-                            "cancel-archive",
-                            tr!("Annuler", "Cancel"),
-                            ButtonLook::Ghost,
-                            false,
-                            &palette,
-                            cancel,
-                        ))
-                        .child(archive(ButtonLook::Primary)),
+                        .child(button("cancel-archive", tr!("Annuler", "Cancel"), ButtonVariant::Ghost, false, cancel))
+                        .child(archive(ButtonVariant::Primary)),
                 )
                 .into_any_element()
         };
@@ -997,7 +993,7 @@ impl BoardView {
             .children(std::iter::once(&agent.repo_name).chain(&agent.extra_repos).map(|name| {
                 div()
                     .flex_none()
-                    .rounded(scene.z(5.0))
+                    .rounded(scene.z(CORNER))
                     .bg(palette.secondary)
                     .px(scene.z(6.0))
                     .py(scene.z(1.0))
@@ -1075,7 +1071,7 @@ impl BoardView {
                         .h(scene.z(40.0))
                         .items_center()
                         .gap(scene.z(8.0))
-                        .rounded(scene.z(10.0))
+                        .rounded(scene.z(CORNER))
                         .px(scene.z(8.0))
                         .cursor_pointer()
                         .keyboard_stop(palette)
@@ -1147,7 +1143,7 @@ impl BoardView {
                 .bottom_4()
                 .flex()
                 .gap(px(2.0))
-                .rounded(px(12.0))
+                .rounded(radius::CONTROL)
                 .border_1()
                 .border_color(palette.border)
                 .bg(palette.background)
@@ -1166,8 +1162,6 @@ impl BoardView {
                     .child(icon_button(
                         "zoom-in",
                         icons::ZOOM_IN,
-                        14.0,
-                        40.0,
                         tr!("Zoomer", "Zoom in"),
                         palette,
                         cx.listener(|board, _, _, cx| board.zoom_from_center(ZOOM_STEP, cx)),
@@ -1175,8 +1169,6 @@ impl BoardView {
                     .child(icon_button(
                         "zoom-out",
                         icons::ZOOM_OUT,
-                        14.0,
-                        40.0,
                         tr!("Dézoomer", "Zoom out"),
                         palette,
                         cx.listener(|board, _, _, cx| board.zoom_from_center(1.0 / ZOOM_STEP, cx)),
@@ -1184,8 +1176,6 @@ impl BoardView {
                     .child(icon_button(
                         "show-all",
                         icons::SHOW_ALL,
-                        14.0,
-                        40.0,
                         tr!("Tout afficher", "Show all"),
                         palette,
                         cx.listener(|board, _, _, cx| board.show_all(cx)),
@@ -1194,8 +1184,6 @@ impl BoardView {
             .child(group().right_4().child(icon_button(
                 "archives",
                 icons::ARCHIVES,
-                14.0,
-                40.0,
                 tr!("Archives", "Archives"),
                 palette,
                 move |_, window, cx| on_archives(window, cx),
@@ -1225,7 +1213,7 @@ fn chip(scene: &Scene<'_>) -> Div {
         .flex_none()
         .items_center()
         .gap(scene.z(4.0))
-        .rounded(scene.z(5.0))
+        .rounded(scene.z(CORNER))
         .border_1()
         .border_color(scene.palette.border)
         .px(scene.z(6.0))
@@ -1287,7 +1275,7 @@ fn empty_slot(step: &AgentStepView, scene: &Scene<'_>) -> AnyElement {
         .h(scene.z(CARD_HEIGHT))
         .items_start()
         .gap(scene.z(8.0))
-        .rounded(scene.z(10.0))
+        .rounded(scene.z(CORNER))
         .border_1()
         .border_dashed()
         .border_color(scene.palette.slot)
@@ -1382,7 +1370,7 @@ impl Render for BoardView {
                     .top(top)
                     .w(scene.z(frame.rect.width))
                     .h(scene.z(frame.rect.height))
-                    .rounded(scene.z(16.0))
+                    .rounded(scene.z(FRAME_CORNER))
                     .border_1()
                     .border_color(palette.border)
                     .bg(palette.background.opacity(0.6))
@@ -1404,7 +1392,7 @@ impl Render for BoardView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(palette.board)
+            .bg(palette.background)
             .on_scroll(cx.listener(Self::scroll))
             .on_pinch(cx.listener(Self::pinch))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::start_drag))

@@ -3,6 +3,7 @@
 
 //! The plan an agent submitted, and the decision on it: approve it, or send it back with what to change.
 
+use adret::metrics::radius;
 use atlas_i18n::tr;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::{
@@ -19,7 +20,7 @@ use crate::model::PendingPlanView;
 use crate::recap::field_title;
 use crate::store::Store;
 use crate::theme::Palette;
-use crate::ui::{ButtonLook, button};
+use crate::ui::{ButtonVariant, button};
 
 const COMMENT_MIN_ROWS: usize = 4;
 const COMMENT_MAX_ROWS: usize = 13;
@@ -131,9 +132,8 @@ impl Render for PlanPanel {
         let ask = button(
             "request-changes",
             tr!("Demander des changements", "Request changes"),
-            ButtonLook::Outline,
+            ButtonVariant::Outline,
             is_busy || comment.is_empty(),
-            &palette,
             cx.listener(move |this, _, _, cx| {
                 let decision = json!({ "type": "request-changes", "comment": this.comment(cx) });
                 this.decide(&decision, cx);
@@ -142,14 +142,10 @@ impl Render for PlanPanel {
         let approve = button(
             "approve-plan",
             tr!("Approuver", "Approve"),
-            ButtonLook::Primary,
+            ButtonVariant::Primary,
             is_busy,
-            &palette,
             cx.listener(|this, _, _, cx| this.decide(&json!({ "type": "approve" }), cx)),
         );
-        let tall = |look: gpui_kit::Stateful<gpui_kit::Div>| {
-            look.h(px(44.0)).rounded(px(10.0)).px(px(14.0)).text_size(px(13.0))
-        };
         div()
             .flex()
             .flex_col()
@@ -175,7 +171,7 @@ impl Render for PlanPanel {
                         .mx_auto()
                         .w_full()
                         .max_w(px(720.0))
-                        .rounded(px(14.0))
+                        .rounded(radius::CONTROL)
                         .border_1()
                         .border_color(if is_focused {
                             palette.ring.opacity(0.6)
@@ -202,7 +198,7 @@ impl Render for PlanPanel {
                                 .pt_2()
                                 .pb_3()
                                 .child(div().text_size(px(12.0)).text_color(status_color).child(status))
-                                .child(div().ml_auto().flex().gap_2().child(tall(ask)).child(tall(approve))),
+                                .child(div().ml_auto().flex().gap_2().child(ask).child(approve)),
                         ),
                 ),
             )

@@ -14,7 +14,7 @@ use crate::format;
 use crate::model::ArchivedWorkflowView;
 use crate::store::{Call, Store};
 use crate::theme::Palette;
-use crate::ui::{ButtonLook, button};
+use crate::ui::{ButtonVariant, button};
 
 enum Archives {
     Loading,
@@ -122,9 +122,8 @@ impl ArchivesView {
                     .child(button(
                         SharedString::from(key.clone()),
                         tr!("Restaurer", "Restore"),
-                        ButtonLook::Outline,
+                        ButtonVariant::Outline,
                         store.is_pending(&key),
-                        &palette,
                         move |_, _, cx| {
                             let id = id.clone();
                             handle.update(cx, |store, cx| {
@@ -170,9 +169,8 @@ impl Render for ArchivesView {
                 .child(button(
                     "retry-archives",
                     tr!("Réessayer", "Retry"),
-                    ButtonLook::Outline,
+                    ButtonVariant::Outline,
                     false,
-                    &palette,
                     cx.listener(|this, _, _, cx| this.load(cx)),
                 ))
                 .into_any_element(),

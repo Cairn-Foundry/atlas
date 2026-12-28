@@ -3,6 +3,7 @@
 
 //! What the factory consumed over a period the master picks, added up by the daemon.
 
+use adret::metrics::radius;
 use atlas_i18n::tr;
 use gpui_kit::{
     Context, Div, Entity, FontWeight, IntoElement, ParentElement, Render, Styled, Task, Window, div,
@@ -103,10 +104,10 @@ fn breakdown(title: String, lines: &[UsageLine], palette: &Palette) -> Div {
                 .gap_1()
                 .child(counted(line.label.clone(), total))
                 .child(
-                    div().h(px(6.0)).rounded_full().bg(palette.secondary).child(
+                    div().h(px(6.0)).rounded(radius::MARK).bg(palette.secondary).child(
                         div()
                             .h_full()
-                            .rounded_full()
+                            .rounded(radius::MARK)
                             .bg(palette.foreground.opacity(0.6))
                             .w(relative(format::bar_share(total, largest))),
                     ),
@@ -182,7 +183,7 @@ fn tiles(report: &UsageReport, palette: &Palette) -> Div {
                 .flex()
                 .flex_col()
                 .min_w_0()
-                .rounded(px(8.0))
+                .rounded(radius::CONTROL)
                 .bg(palette.secondary.opacity(0.5))
                 .px_3()
                 .py_2()
@@ -314,16 +315,10 @@ impl Render for UsageView {
                     .border_color(palette.line)
                     .px_6()
                     .py_3()
-                    .child(segments(
-                        "period",
-                        periods,
-                        Some(self.period),
-                        &palette,
-                        cx.listener(|this, picked: &usize, _, cx| {
-                            this.period = *picked;
-                            this.read(cx);
-                        }),
-                    ))
+                    .child(segments("period", tr!("Période", "Period"), periods, Some(self.period), cx.listener(|this, picked: &usize, _, cx| {
+                        this.period = *picked;
+                        this.read(cx);
+                    })))
                     .child(muted_line(
                         tr!(
                             "Sont comptés l'orchestrateur et les étapes terminées des agents. Les étapes en cours, sautées ou interrompues et les sessions rouvertes après la fin d'un workflow ne le sont pas. Les jours sont ceux de cette machine.",

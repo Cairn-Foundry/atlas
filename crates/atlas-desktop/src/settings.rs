@@ -7,8 +7,10 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use adret::components::choice::Switch;
+use adret::metrics::radius;
 use atlas_i18n::{Language, tr};
-use gpui_kit::component::switch::Switch;
+
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Pixels, Render, Role, SharedString, StatefulInteractiveElement, Styled, Task, TextRun,
@@ -25,7 +27,7 @@ use crate::preferences::Preferences;
 use crate::settings_usage::UsageView;
 use crate::store::Store;
 use crate::theme::{self, MONO_FONT, Palette, SANS_FONT};
-use crate::ui::{ButtonLook, KeyboardStop as _, button, dot, segments, tag, tip};
+use crate::ui::{ButtonVariant, KeyboardStop as _, button, dot, segments, tag, tip};
 use crate::updater::{Phase, Updater};
 
 const CACHE_TTLS: [&str; 2] = ["5m", "1h"];
@@ -134,9 +136,8 @@ pub fn failed_line(
         .child(button(
             "retry",
             tr!("Réessayer", "Try again"),
-            ButtonLook::Outline,
+            ButtonVariant::Outline,
             false,
-            palette,
             on_retry,
         ))
 }
@@ -613,7 +614,7 @@ impl SettingsView {
             .available
             .as_ref()
             .and_then(|available| available.release_page.clone());
-        let hover = palette.working;
+        let hover = palette.muted_foreground;
         let about = div()
             .flex()
             .flex_col()
@@ -648,18 +649,16 @@ impl SettingsView {
             button(
                 "install-update",
                 tr!("Installer et redémarrer", "Install and restart"),
-                ButtonLook::Primary,
+                ButtonVariant::Primary,
                 !is_idle,
-                palette,
                 cx.listener(|this, _, _, cx| this.updater.update(cx, Updater::install)),
             )
         } else {
             button(
                 "check-update",
                 tr!("Rechercher", "Check now"),
-                ButtonLook::Outline,
+                ButtonVariant::Outline,
                 !is_idle,
-                palette,
                 cx.listener(|this, _, _, cx| this.updater.update(cx, |updater, cx| updater.check(false, cx))),
             )
         };
@@ -675,19 +674,18 @@ impl SettingsView {
     fn general(&self, palette: &Palette, cx: &Context<Self>) -> Div {
         let languages = segments(
             "language",
-            // Each language is named in its own words, so that the master finds theirs.
+            tr!("Langue", "Language"),
             ["Français".to_owned(), "English".to_owned()],
             Language::ALL
                 .iter()
                 .position(|language| *language == atlas_i18n::current()),
-            palette,
             cx.listener(|this, picked: &usize, _, cx| this.choose_language(Language::ALL[*picked], cx)),
         );
         let themes = segments(
             "theme",
+            tr!("Thème", "Theme"),
             [tr!("Clair", "Light"), tr!("Sombre", "Dark")],
             Some(usize::from(palette.is_dark)),
-            palette,
             |picked, _, cx| {
                 let is_dark = *picked == 1;
                 Preferences::change(cx, |preferences| preferences.is_dark = Some(is_dark));
@@ -908,16 +906,16 @@ impl SettingsView {
                 )
                 .child(segments(
                     SharedString::from(format!("cache:{}", brick.id)),
+                    tr!("Durée du cache", "Cache lifetime"),
                     ["5 min".to_owned(), "1 h".to_owned()],
                     CACHE_TTLS.iter().position(|option| option == ttl),
-                    palette,
                     cx.listener(move |this, picked: &usize, _, cx| {
                         let body = json!({ "cacheTtl": CACHE_TTLS[*picked] });
                         this.change_brick(&brick_id, "cache-ttl", body, cx);
                     }),
                 ))
         });
-        let brick_id = brick.id.clone();
+        let (brick_id, settings) = (brick.id.clone(), cx.entity());
         div()
             .flex()
             .items_start()
@@ -961,12 +959,17 @@ impl SettingsView {
             )
             .children(cache)
             .child(
-                Switch::new(SharedString::from(format!("brick:{}", brick.id)))
-                    .checked(!brick.is_disabled)
-                    .accessibility_label(brick.name.clone())
-                    .on_click(cx.listener(move |this, is_enabled: &bool, _, cx| {
+                Switch::new(
+                    SharedString::from(format!("brick:{}", brick.id)),
+                    brick.name.clone(),
+                    !brick.is_disabled,
+                )
+                .without_label()
+                .on_change(move |is_enabled, _, cx| {
+                    settings.update(cx, |this, cx| {
                         this.change_brick(&brick_id, "enabled", json!({ "isEnabled": is_enabled }), cx);
-                    })),
+                    });
+                }),
             )
     }
 
@@ -1018,9 +1021,8 @@ impl SettingsView {
                     } else {
                         tr!("Vérifier à nouveau", "Check again")
                     },
-                    ButtonLook::Outline,
+                    ButtonVariant::Outline,
                     is_checking,
-                    palette,
                     cx.listener(|this, _, _, cx| this.check_tools(cx)),
                 )),
             )
@@ -1062,7 +1064,7 @@ impl Render for SettingsView {
                 .flex()
                 .h(px(32.0))
                 .items_center()
-                .rounded(px(8.0))
+                .rounded(radius::CONTROL)
                 .px_3()
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
@@ -1105,8 +1107,7 @@ impl Render for SettingsView {
                     .border_r_1()
                     .border_color(palette.line)
                     .bg(palette.secondary.opacity(0.5))
-                    // The dialog clips its content to a rectangle, not to its round corners.
-                    .rounded_bl(px(13.0))
+                    .rounded_bl(radius::FLOAT)
                     .p_3()
                     .children(tabs),
             )

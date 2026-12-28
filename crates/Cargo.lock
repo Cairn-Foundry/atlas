@@ -178,6 +178,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "adret"
+version = "0.4.0"
+source = "git+ssh://git@github.com/Cairn-Foundry/adret.git?rev=5d071da7cadcf89ae4ebf79be0966365b24ac100#5d071da7cadcf89ae4ebf79be0966365b24ac100"
+dependencies = [
+ "gpui",
+ "image",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "aes"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -609,6 +619,7 @@ dependencies = [
 name = "atlas-desktop"
 version = "1.2.0"
 dependencies = [
+ "adret",
  "alacritty_terminal",
  "anyhow",
  "async-channel",

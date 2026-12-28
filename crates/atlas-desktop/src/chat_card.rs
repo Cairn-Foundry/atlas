@@ -3,9 +3,10 @@
 
 //! The cards of the thread: what an agent asks, delivers or is blocked on, its merge requests, a catalogue change.
 
+use adret::metrics::radius;
 use atlas_i18n::tr;
 use gpui_kit::{
-    AnyElement, App, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px,
 };
 
@@ -20,7 +21,7 @@ use crate::orchestrator::Thread;
 use crate::recap::{feedback_loop_line, pipeline_dot};
 use crate::store::{Call, Store};
 use crate::theme::{MONO_FONT, Palette};
-use crate::ui::{ButtonLook, KeyboardStop as _, button, call_button, pulsing_dot, tip};
+use crate::ui::{ButtonVariant, KeyboardStop as _, button, call_button, pulsing_dot, tip};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tone {
@@ -122,7 +123,7 @@ impl Card {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .rounded(px(12.0))
+            .rounded(radius::CONTROL)
             .border_1()
             .border_color(palette.border)
             .bg(palette.card)
@@ -154,7 +155,6 @@ impl Card {
                         .gap_1()
                         .border_t_1()
                         .border_color(palette.line)
-                        .bg(palette.card_foot)
                         .py(px(7.0))
                         .pl_3()
                         .pr_2()
@@ -176,16 +176,6 @@ fn card_title(text: String) -> AnyElement {
 
 fn card_text(text: String, palette: &Palette) -> AnyElement {
     div().text_color(palette.subtle).child(text).into_any_element()
-}
-
-/// The size of a button at the foot of a card.
-fn small(button: gpui_kit::Stateful<Div>) -> AnyElement {
-    button
-        .h(px(28.0))
-        .rounded(px(7.0))
-        .px(px(10.0))
-        .text_size(px(12.5))
-        .into_any_element()
 }
 
 fn look(kind: MessageKind) -> (Icon, Tone) {
@@ -366,9 +356,9 @@ fn step_progress(message_id: &str, steps: &[CardStep], palette: &Palette) -> Any
             .min_w_0()
             .tooltip(tip(format!("{} ({state})", step.name)));
         match step.state {
-            StepState::Upcoming => segment.rounded(px(2.0)).bg(palette.line),
-            StepState::Current => segment.rounded(px(2.0)).bg(palette.working),
-            StepState::Done | StepState::External => segment.rounded(px(2.0)).bg(palette.slot),
+            StepState::Upcoming => segment.rounded(radius::MARK).bg(palette.line),
+            StepState::Current => segment.rounded(radius::MARK).bg(palette.working),
+            StepState::Done | StepState::External => segment.rounded(radius::MARK).bg(palette.slot),
             StepState::Skipped => segment.border_t(px(3.0)).border_dashed().border_color(palette.slot),
         }
     });
@@ -415,13 +405,7 @@ fn session_call(kind: MessageKind) -> Option<String> {
 
 /// The actions at the foot of a card, the one that moves forward last and set apart. Opening the
 /// session is the header's, except where the card calls the master into it.
-fn actions(
-    message: &ChatMessage,
-    kind: MessageKind,
-    store: &Entity<Store>,
-    palette: &Palette,
-    cx: &App,
-) -> Vec<AnyElement> {
+fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: &App) -> Vec<AnyElement> {
     let mut shown: Vec<_> = message
         .actions
         .iter()
@@ -439,9 +423,9 @@ fn actions(
         .filter_map(|(index, action)| {
             let is_main = index == last && !matches!(action, MessageAction::Archive);
             let look = if is_main {
-                ButtonLook::Primary
+                ButtonVariant::Secondary
             } else {
-                ButtonLook::Ghost
+                ButtonVariant::Ghost
             };
             let id = SharedString::from(format!("action:{}:{index}", message.id));
             let handle = store.clone();
@@ -457,35 +441,20 @@ fn actions(
                         });
                     }
                 };
-                Some(call_button(
-                    key,
-                    label,
-                    look,
-                    is_single_use,
-                    store.read(cx),
-                    palette,
-                    on_click,
-                ))
+                Some(call_button(key, label, look, is_single_use, store.read(cx), on_click))
             };
             let shown = match action {
                 MessageAction::Link { label, url } => {
                     let url = url.clone();
-                    button(
-                        id,
-                        label.clone(),
-                        look,
-                        !is_external_link(&url),
-                        palette,
-                        move |_, _, cx| {
-                            cx.open_url(&url);
-                        },
-                    )
+                    button(id, label.clone(), look, !is_external_link(&url), move |_, _, cx| {
+                        cx.open_url(&url);
+                    })
                 }
                 MessageAction::SaveNote { repo, note } => {
                     let (key, repo, note) = (format!("note:{}", message.id), repo.clone(), note.clone());
                     let call_key = key.clone();
                     let label = tr!("Retenir", "Remember");
-                    call_button(key, label, look, true, store.read(cx), palette, move |_, _, cx| {
+                    call_button(key, label, look, true, store.read(cx), move |_, _, cx| {
                         let (repo, note) = (repo.clone(), note.clone());
                         handle.update(cx, |store, cx| {
                             store.act(call_key.clone(), cx, move |client| {
@@ -496,7 +465,7 @@ fn actions(
                 }
                 MessageAction::Session => {
                     let agent_id = message.agent_id.clone()?;
-                    button(id, session_call(kind)?, look, false, palette, move |_, _, cx| {
+                    button(id, session_call(kind)?, look, false, move |_, _, cx| {
                         handle.update(cx, |store, cx| store.open_agent(&agent_id, cx));
                     })
                 }
@@ -509,7 +478,7 @@ fn actions(
                 MessageAction::Archive => call_agent("archive", "archive", tr!("Archiver", "Archive"), true)?,
                 MessageAction::ApplyCatalogueChange { .. } => return None,
             };
-            Some(small(shown))
+            Some(shown.into_any_element())
         })
         .collect()
 }
@@ -550,7 +519,7 @@ fn plain_card(message: &ChatMessage, store: &Entity<Store>, palette: &Palette, c
         copy.quote.map(|quote| {
             div()
                 .mt_1()
-                .rounded(px(8.0))
+                .rounded(radius::CONTROL)
                 .bg(palette.secondary)
                 .px(px(10.0))
                 .py(px(6.0))
@@ -579,7 +548,7 @@ fn plain_card(message: &ChatMessage, store: &Entity<Store>, palette: &Palette, c
         agent_id: message.agent_id.clone().filter(|_| kind != MessageKind::SessionFailed),
         body: body.into_iter().flatten().collect(),
         rows: Vec::new(),
-        footer: actions(message, kind, store, palette, cx),
+        footer: actions(message, kind, store, cx),
     }
 }
 
@@ -815,19 +784,20 @@ fn catalogue_card(
             tr!("Catalogue refusé", "Catalogue refused"),
         ),
     };
-    let decide = |label: String, look: ButtonLook, wanted: CatalogueDecision, name: &str| {
+    let decide = |label: String, look: ButtonVariant, wanted: CatalogueDecision, name: &str| {
         let (handle, call_key, message_id) = (store.clone(), key.clone(), message.id.clone());
         // Done too: the message is about to come back with the decision.
         let is_disabled = matches!(call, Some(Call::Pending | Call::Done));
         let id = SharedString::from(format!("{name}:{}", message.id));
-        small(button(id, label, look, is_disabled, palette, move |_, _, cx| {
+        button(id, label, look, is_disabled, move |_, _, cx| {
             let message_id = message_id.clone();
             handle.update(cx, |store, cx| {
                 store.act(call_key.clone(), cx, move |client| {
                     client.decide_catalogue_change(&message_id, wanted)
                 });
             });
-        }))
+        })
+        .into_any_element()
     };
     let footer = if decision.is_some() {
         Vec::new()
@@ -845,13 +815,13 @@ fn catalogue_card(
                 .into_any_element(),
             decide(
                 tr!("Refuser", "Refuse"),
-                ButtonLook::Ghost,
+                ButtonVariant::Ghost,
                 CatalogueDecision::Refused,
                 "refuse",
             ),
             decide(
                 tr!("Valider", "Approve"),
-                ButtonLook::Primary,
+                ButtonVariant::Primary,
                 CatalogueDecision::Applied,
                 "approve",
             ),

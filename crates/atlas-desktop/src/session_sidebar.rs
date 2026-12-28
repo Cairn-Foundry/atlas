@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use adret::metrics::radius;
 use atlas_i18n::tr;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
@@ -93,7 +94,7 @@ fn tone(status: AgentStatus, palette: &Palette) -> (Hsla, Hsla, Hsla) {
         AgentStatus::Working => (
             palette.working.opacity(0.1),
             palette.working.opacity(0.3),
-            palette.working,
+            palette.foreground,
         ),
         AgentStatus::Waiting => (
             palette.waiting.opacity(0.1),
@@ -125,7 +126,7 @@ fn status_pill(agent: &AgentView, now: chrono::DateTime<chrono::Utc>, palette: &
         .h(px(28.0))
         .items_center()
         .gap_2()
-        .rounded_full()
+        .rounded(radius::CONTROL)
         .border_1()
         .border_color(border)
         .bg(ground)
@@ -212,7 +213,7 @@ fn current_step_card(
         .min_w_0()
         .my(px(-4.0))
         .gap(px(6.0))
-        .rounded(px(8.0))
+        .rounded(radius::CONTROL)
         .border_1()
         .border_color(border)
         .bg(ground)
@@ -276,7 +277,7 @@ fn merge_request_line(request: &MergeRequestView, index: usize, palette: &Palett
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .rounded(px(8.0))
+        .rounded(radius::CONTROL)
         .px(px(10.0))
         .py_2()
         .text_size(px(12.0))
@@ -426,7 +427,7 @@ impl SessionView {
             .mx(px(-8.0))
             .my(px(-4.0))
             .gap(px(2.0))
-            .rounded(px(6.0))
+            .rounded(radius::CONTROL)
             .px_2()
             .py_1()
             .cursor_pointer()
@@ -489,7 +490,7 @@ impl SessionView {
                 .justify_center()
                 .rounded_full()
                 .border(px(1.5))
-                .border_color(accent)
+                .border_color(palette.tone(agent.status))
                 .bg(palette.background)
                 .text_color(accent)
                 .child(icon(icons::LOOP, 10.0))
@@ -603,7 +604,7 @@ impl SessionView {
                     .my(px(-4.0))
                     .items_center()
                     .gap_3()
-                    .rounded(px(6.0))
+                    .rounded(radius::CONTROL)
                     .px_2()
                     .py_1()
                     .text_size(px(13.0))
@@ -717,7 +718,7 @@ impl SessionView {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .rounded(px(8.0))
+                .rounded(radius::CONTROL)
                 .border_1()
                 .border_color(palette.line)
                 .py(px(2.0))
@@ -737,8 +738,6 @@ impl SessionView {
                 .child(icon_button(
                     "copy-branch",
                     mark,
-                    14.0,
-                    36.0,
                     label,
                     palette,
                     cx.listener(move |this, _, _, cx| this.copy_branch(&branch, cx)),
@@ -800,15 +799,6 @@ impl SessionView {
                             .child(agent.ticket_ref.clone()),
                     ),
             )
-            .when(agent.title != agent.ticket_ref, |head| {
-                head.child(
-                    div()
-                        .text_size(px(19.0))
-                        .line_height(px(25.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(agent.title.clone()),
-                )
-            })
             .child(status_pill(agent, now, palette));
 
         let summary = &agent.summary;

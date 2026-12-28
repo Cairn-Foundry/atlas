@@ -17,6 +17,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+adret = { git = "ssh://git@github.com/Cairn-Foundry/adret.git", rev = "5d071da7cadcf89ae4ebf79be0966365b24ac100" }
 alacritty_terminal = { version = "0.26", default-features = false }
 anyhow = "1"
 async-channel = "2"

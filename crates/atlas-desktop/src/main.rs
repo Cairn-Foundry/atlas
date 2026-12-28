@@ -51,9 +51,7 @@ mod updater;
 mod workflow;
 
 use async_channel::Receiver;
-use gpui_kit::{
-    App, AppContext as _, Bounds, QuitMode, TaskExt as _, TitlebarOptions, WindowBounds, WindowOptions, px, size,
-};
+use gpui_kit::{App, AppContext as _, Bounds, QuitMode, TaskExt as _, WindowBounds, WindowOptions, px, size};
 
 use crate::preferences::Preferences;
 use crate::shell::Shell;
@@ -61,6 +59,7 @@ use crate::store::Store;
 
 fn window_options(cx: &App) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+    let name = atlas_link::CHANNEL.app_name();
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(960.0), px(600.0))),
@@ -68,19 +67,15 @@ fn window_options(cx: &App) -> WindowOptions {
         app_id: std::env::current_exe()
             .ok()
             .and_then(|binary| Some(binary.file_stem()?.to_string_lossy().into_owned())),
-        titlebar: Some(TitlebarOptions {
-            title: Some(atlas_link::CHANNEL.app_name().into()),
-            ..TitlebarOptions::default()
-        }),
-        ..WindowOptions::default()
+        ..adret::window_options(name, cx)
     }
 }
 
 fn start(preferences: Preferences, launches: Receiver<()>, cx: &mut App) {
     gpui_kit::init(cx);
     terminal::init(cx);
-    theme::load_fonts(cx);
-    store::speak(atlas_i18n::current());
+    theme::init(cx);
+    store::speak(atlas_i18n::current(), cx);
     let is_dark = preferences
         .is_dark
         .unwrap_or_else(|| theme::is_dark(cx.window_appearance()));

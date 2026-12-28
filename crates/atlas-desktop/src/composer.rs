@@ -7,6 +7,8 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
+use adret::metrics::radius;
+use adret::theme::ActiveTheme as _;
 use atlas_i18n::tr;
 use gpui_kit::component::input::{Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState};
 use gpui_kit::{
@@ -23,7 +25,7 @@ use crate::message_history::{Browse, recall_next, recall_previous};
 use crate::model::MessageRole;
 use crate::store::{LanguageChanged, Store};
 use crate::theme::{MONO_FONT, Palette, SANS_FONT};
-use crate::ui::{KeyboardStop as _, soft_shadow, tip};
+use crate::ui::{KeyboardStop as _, tip};
 
 const TEXT_SIZE: Pixels = px(14.0);
 const LINE_HEIGHT: Pixels = px(21.0);
@@ -32,7 +34,7 @@ const FIELD_PADDING_X: Pixels = px(10.0);
 const FIELD_PADDING_Y: Pixels = px(8.0);
 const MIN_ROWS: usize = 2;
 const MAX_ROWS: usize = 16;
-const BUTTON_SIDE: f32 = 44.0;
+const BUTTON_SIDE: f32 = 32.0;
 
 /// What the mention being typed may name.
 struct Suggestions {
@@ -339,7 +341,7 @@ impl Composer {
             .min_h(px(40.0))
             .items_center()
             .gap(px(10.0))
-            .rounded(px(10.0))
+            .rounded(radius::CONTROL)
             .px(px(10.0))
             .text_size(px(13.0))
             .when(index == self.highlighted, |line| line.bg(palette.secondary))
@@ -406,11 +408,11 @@ impl Composer {
             .max_h(px(320.0))
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll)
-            .rounded(px(14.0))
+            .rounded(radius::FLOAT)
             .border_1()
             .border_color(palette.border)
             .bg(palette.card)
-            .shadow(soft_shadow())
+            .shadow(vec![cx.theme().shadow_float()])
             .p(px(6.0))
             .children(group("Agents".to_owned(), 0..agent_count))
             .children(group(tr!("Projets", "Projects"), agent_count..targets.len()))
@@ -432,7 +434,7 @@ impl Composer {
                 .size(px(BUTTON_SIDE))
                 .items_center()
                 .justify_center()
-                .rounded_full()
+                .rounded(radius::CONTROL)
                 .bg(palette.primary)
                 .text_color(palette.primary_foreground)
                 .keyboard_stop(palette)
@@ -483,7 +485,7 @@ impl Render for Composer {
             .h(px(BUTTON_SIDE))
             .items_center()
             .gap(px(6.0))
-            .rounded(px(10.0))
+            .rounded(radius::CONTROL)
             .px(px(10.0))
             .text_size(px(13.0))
             .cursor_pointer()
@@ -515,7 +517,7 @@ impl Render for Composer {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .rounded(px(18.0))
+                    .rounded(radius::CONTROL)
                     .border_1()
                     .border_color(if is_focused { palette.ring } else { palette.border })
                     .bg(palette.background)

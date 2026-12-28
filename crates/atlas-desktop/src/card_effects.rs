@@ -15,7 +15,7 @@ use crate::points::paint_dot;
 
 const DOT_GAP: f32 = 8.0;
 const DOT_RADIUS: f32 = 1.0;
-const CORNER: f32 = 10.0;
+pub const CORNER: f32 = 5.0;
 const FLASH_MS: f64 = 900.0;
 const SWEEP_MS: f64 = 2800.0;
 const ORBIT_MS: f64 = 3200.0;

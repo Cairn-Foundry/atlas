@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use async_channel::Sender;
 use chrono::{DateTime, Utc};
-use gpui_kit::{AppContext as _, Context, EventEmitter, Task};
+use gpui_kit::{App, AppContext as _, Context, EventEmitter, Task};
 
 use crate::client::{ApiError, DaemonClient};
 use crate::connection;
@@ -187,7 +187,7 @@ impl Store {
             Preferences::change(cx, |preferences| preferences.language = Some(language));
         }
         if language != atlas_i18n::current() {
-            speak(language);
+            speak(language, cx);
             cx.emit(LanguageChanged);
             cx.refresh_windows();
         }
@@ -290,10 +290,11 @@ impl Store {
 }
 
 /// Milliseconds since the client started: the clock of everything that moves.
-/// Sets the language of every text, the menus of the toolkit's fields included.
-pub fn speak(language: atlas_i18n::Language) {
+/// Sets the language of every text, the components and the menus of the toolkit's fields included.
+pub fn speak(language: atlas_i18n::Language, cx: &mut App) {
     atlas_i18n::set_current(language);
     gpui_kit::component::set_locale(language.as_str());
+    crate::theme::reword(cx);
 }
 
 pub fn animation_now() -> f64 {

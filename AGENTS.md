@@ -10,7 +10,7 @@ Atlas is a native desktop application that supervises Claude Code agents. Two pa
 - the **daemon** (`crates/atlas-daemon`): HTTP and WebSocket API on `127.0.0.1`, SQLite registry,
   PTY sessions, supervisor, orchestrator (`claude -p`), MCP servers, `hook` command;
 - the **client** (`crates/atlas-desktop`): the window drawn with GPUI (`gpui`, `gpui-component`,
-  `gpui-kit`), the menu bar icon, the updates, the start of the daemon shipped beside it.
+  `gpui-kit`) and the Adret design system (`adret`), the menu bar icon, the updates, the start of the daemon shipped beside it.
 
 All the Rust lives in `crates/` (one Cargo workspace): run `cargo` from there. `packaging/` makes the
 installable packages. Tauri is there only, for its bundler: nothing of it is in the application.
@@ -36,7 +36,7 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | `crates/atlas-desktop/src/store.rs`, `connection.rs`, `client.rs` | The state of the factory the views read, and the link that keeps it up to date |
 | `crates/atlas-desktop/src/model.rs` | What the client reads of the contract |
 | `crates/atlas-desktop/src/shell.rs` | The window: header, board or session, orchestrator |
-| `crates/atlas-desktop/src/theme.rs`, `ui.rs` | Colours of both themes, fonts, shared elements |
+| `crates/atlas-desktop/src/theme.rs`, `ui.rs` | The colours the views read, taken from Adret for both themes; the elements they share on top of its components |
 | `crates/atlas-desktop/src/resident.rs`, `tray.rs`, `single_instance.rs`, `update.rs` | Life without a window, menu bar icon, second launch, updates |
 | `crates/atlas-desktop/tauri*.conf.json` | What the bundler reads: names, identifiers, icons |
 | `packaging/package.sh`, `linux.sh` | The packages of one system; the AppImage and the deb |

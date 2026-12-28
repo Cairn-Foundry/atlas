@@ -1,0 +1,3 @@
+# Adret is fetched over SSH: only the git command reads the keys and the configuration of the user.
+[net]
+git-fetch-with-cli = true

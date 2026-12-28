@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use adret::metrics::radius;
 use atlas_i18n::tr;
 use gpui_kit::component::input::{Copy, SelectAll};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
@@ -125,7 +126,7 @@ impl MarkdownPlugin for MentionChips {
         let name = shown.trim_start_matches('@');
         let chip = div()
             .id("mention")
-            .rounded(px(5.0))
+            .rounded(radius::CONTROL)
             .border_1()
             .border_color(palette.border)
             .bg(palette.background.opacity(0.7))
