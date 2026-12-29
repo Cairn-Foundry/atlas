@@ -1,0 +1,1045 @@
+// Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The tasks: what waits for a decision, what comes back later, what is over, and the sheet of one of them.
+
+use std::sync::Arc;
+
+use adret::components::text_input::{InputEvent, TextInput};
+use adret::icon::{Icon, IconName};
+use atlas_i18n::tr;
+use chrono::{DateTime, Days, Local, NaiveTime, SecondsFormat, TimeZone, Utc};
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
+};
+use serde_json::{Value, json};
+
+use crate::client::path_segment;
+use crate::factory::is_waiting;
+use crate::markdown::{is_external_link, markdown, plain_text};
+use crate::model::{
+    ChannelState, ChannelView, LaunchCondition, MessageRole, TaskAuthor, TaskPriority, TaskState, TaskView,
+};
+use crate::navigation::search_field;
+use crate::store::{LanguageChanged, Store};
+use crate::theme::Palette;
+use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, drag_area, link, pill, round_button, tip};
+use crate::{channel_text, format};
+
+const COLUMN_WIDTH: f32 = 720.0;
+const NEW_TASK: &str = "new-task";
+/// When a task put off to a day comes back.
+const MORNING: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Active,
+    Later,
+    Ended,
+}
+
+fn tab_of(state: TaskState) -> Tab {
+    match state {
+        TaskState::Due | TaskState::Running => Tab::Active,
+        TaskState::Proposed | TaskState::Waiting => Tab::Later,
+        TaskState::Done | TaskState::Dropped => Tab::Ended,
+    }
+}
+
+/// The groups of the list, in the order they are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    /// The master decides: it came back, or its channel waits for him.
+    Decide,
+    Ready,
+    Running,
+    Proposed,
+    Waiting,
+    Done,
+    Dropped,
+}
+
+const GROUPS: [Group; 7] = [
+    Group::Decide,
+    Group::Ready,
+    Group::Running,
+    Group::Proposed,
+    Group::Waiting,
+    Group::Done,
+    Group::Dropped,
+];
+
+fn group_of(task: &TaskView, channel: Option<&ChannelView>) -> Group {
+    match task.state {
+        TaskState::Due => Group::Decide,
+        TaskState::Running => match channel {
+            Some(channel) if channel.state == ChannelState::Ready => Group::Ready,
+            Some(channel) if is_waiting(channel) => Group::Decide,
+            _ => Group::Running,
+        },
+        TaskState::Proposed => Group::Proposed,
+        TaskState::Waiting => Group::Waiting,
+        TaskState::Done => Group::Done,
+        TaskState::Dropped => Group::Dropped,
+    }
+}
+
+fn group_title(group: Group) -> (IconName, String) {
+    match group {
+        Group::Decide => (IconName::Chat, tr!("Réponse attendue", "Waiting for you")),
+        Group::Ready => (IconName::Eye, tr!("Prêt à relire", "Ready to review")),
+        Group::Running => (IconName::Refresh, tr!("En cours", "In progress")),
+        Group::Proposed => (IconName::Inbox, tr!("À valider", "To approve")),
+        Group::Waiting => (IconName::Clock, tr!("Reporté", "Put off")),
+        Group::Done => (IconName::Check, tr!("Terminé", "Done")),
+        Group::Dropped => (IconName::Close, tr!("Abandonné", "Given up")),
+    }
+}
+
+fn is_found(task: &TaskView, query: &str) -> bool {
+    let holds = |text: &str| text.to_lowercase().contains(query);
+    query.is_empty()
+        || holds(&task.title)
+        || holds(&task.summary)
+        || task.project.as_deref().is_some_and(holds)
+        || task
+            .origins
+            .iter()
+            .any(|origin| origin.label.as_deref().is_some_and(holds))
+}
+
+/// When a task that waits comes back.
+fn comes_back(task: &TaskView) -> String {
+    let conditions: Vec<_> = task
+        .conditions
+        .iter()
+        .map(|condition| match condition {
+            LaunchCondition::Date { at } => tr!("Revient le {}", "Back on {}", format::date_time(at)),
+            other => tr!("Attend {}", "Waits for {}", channel_text::condition(other)),
+        })
+        .collect();
+    if conditions.is_empty() {
+        tr!("Revient au prochain point", "Back at the next regular point")
+    } else {
+        conditions.join(", ")
+    }
+}
+
+/// Its state in a few words, their colour, and what is worth adding.
+fn state_text(
+    task: &TaskView,
+    channel: Option<&ChannelView>,
+    now: DateTime<Utc>,
+    palette: &Palette,
+) -> (String, Hsla, String) {
+    let project = task.project.clone().unwrap_or_default();
+    let ended_at = format::message_time(&task.updated_at, now);
+    match task.state {
+        TaskState::Due => (tr!("À décider", "To decide"), palette.waiting_text, project),
+        TaskState::Running => match channel {
+            Some(channel) => (
+                channel_text::state(channel),
+                if channel.state == ChannelState::Working {
+                    palette.accent_text
+                } else {
+                    channel_text::tone(channel.state, palette)
+                },
+                tr!("dans {}", "in {}", channel_text::title(channel)),
+            ),
+            None => (tr!("En cours", "In progress"), palette.accent_text, project),
+        },
+        TaskState::Proposed => (
+            tr!("Trouvé par un agent", "Found by an agent"),
+            palette.waiting_text,
+            project,
+        ),
+        TaskState::Waiting => (comes_back(task), palette.subtle, project),
+        TaskState::Done => (tr!("Terminé", "Done"), palette.success_text, ended_at),
+        TaskState::Dropped => (tr!("Abandonné", "Given up"), palette.subtle, ended_at),
+    }
+}
+
+/// The morning `days` days from `now`, as the daemon reads a date.
+fn morning_in(now: DateTime<Local>, days: u64) -> Option<String> {
+    let day = now.date_naive().checked_add_days(Days::new(days))?;
+    let at = Local.from_local_datetime(&day.and_time(MORNING)).earliest()?;
+    Some(at.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+
+pub struct TasksView {
+    store: Entity<Store>,
+    tab: Tab,
+    /// The task on the sheet, when the master picked one.
+    shown_id: Option<String>,
+    search: Entity<TextInput>,
+    /// Being written, on the sheet.
+    draft: Option<Entity<TextInput>>,
+    comment: Entity<TextInput>,
+    is_choosing_day: bool,
+}
+
+impl TasksView {
+    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&store, |this, _, _: &LanguageChanged, cx| {
+            let (search, comment) = (Self::search_text(), Self::comment_text());
+            this.search.update(cx, |field, cx| field.set_placeholder(search, cx));
+            this.comment.update(cx, |field, cx| field.set_placeholder(comment, cx));
+            cx.notify();
+        })
+        .detach();
+        let search = cx.new(|cx| {
+            TextInput::new(Self::search_text(), cx)
+                .placeholder(Self::search_text())
+                .bare()
+        });
+        cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+        let comment = cx.new(|cx| {
+            TextInput::composer(Self::comment_text(), cx)
+                .placeholder(Self::comment_text())
+                .bare()
+        });
+        cx.subscribe(&comment, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Submitted) {
+                this.send_comment(cx);
+            }
+        })
+        .detach();
+        Self {
+            store,
+            tab: Tab::Active,
+            shown_id: None,
+            search,
+            draft: None,
+            comment,
+            is_choosing_day: false,
+        }
+    }
+
+    fn search_text() -> String {
+        tr!("Rechercher une tâche", "Search a task")
+    }
+
+    fn comment_text() -> String {
+        tr!("Préciser, corriger ou demander", "Add a detail, correct or ask")
+    }
+
+    /// The tasks of the tab, group by group.
+    fn groups(&self, cx: &App) -> Vec<(Group, Vec<Arc<TaskView>>)> {
+        let factory = &self.store.read(cx).factory;
+        let query = self.search.read(cx).text().trim().to_lowercase();
+        let channel = |task: &TaskView| {
+            let id = task.channel_id.as_deref()?;
+            factory.channel(id).map(AsRef::as_ref)
+        };
+        GROUPS
+            .into_iter()
+            .filter_map(|group| {
+                let tasks: Vec<_> = factory
+                    .tasks
+                    .iter()
+                    .filter(|task| tab_of(task.state) == self.tab && is_found(task, &query))
+                    .filter(|task| group_of(task, channel(task)) == group)
+                    .cloned()
+                    .collect();
+                (!tasks.is_empty()).then_some((group, tasks))
+            })
+            .collect()
+    }
+
+    /// The task the master picked, else the first one of the list. One that moved to another tab stays shown.
+    fn shown(&self, cx: &App) -> Option<Arc<TaskView>> {
+        let factory = &self.store.read(cx).factory;
+        self.shown_id
+            .as_ref()
+            .and_then(|id| factory.tasks.iter().find(|task| task.id == *id).cloned())
+            .or_else(|| self.groups(cx).first().and_then(|(_, tasks)| tasks.first().cloned()))
+    }
+
+    fn show(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if self.shown_id != id {
+            // What was typed was for another task.
+            self.comment.update(cx, |field, cx| field.set_text("", cx));
+        }
+        self.shown_id = id;
+        self.draft = None;
+        self.is_choosing_day = false;
+        cx.notify();
+    }
+
+    fn post(&self, id: &str, part: &str, body: Value, cx: &mut Context<Self>) {
+        let path = format!("/api/tasks/{}/{part}", path_segment(id));
+        self.store.update(cx, |store, cx| {
+            store.act(format!("task:{id}"), cx, move |client| client.post(&path, Some(&body)));
+        });
+    }
+
+    fn decide(&mut self, id: &str, decision: Value, cx: &mut Context<Self>) {
+        self.is_choosing_day = false;
+        // The task leaves this tab: the sheet stays on it, to show what became of it.
+        self.shown_id = Some(id.to_owned());
+        self.post(id, "state", decision, cx);
+        cx.notify();
+    }
+
+    fn send_comment(&mut self, cx: &mut Context<Self>) {
+        let text = self.comment.read(cx).text().trim().to_owned();
+        let Some(task) = self.shown(cx).filter(|_| !text.is_empty()) else {
+            return;
+        };
+        self.shown_id = Some(task.id.clone());
+        self.post(&task.id, "comments", json!({ "text": text }), cx);
+        self.comment.update(cx, |field, cx| field.set_text("", cx));
+        cx.notify();
+    }
+
+    fn start_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = cx.new(|cx| {
+            TextInput::area(tr!("Ce qu'il y a à faire", "What there is to do"), 4, cx).placeholder(tr!(
+                "Par exemple : jeudi, revoir le texte de la page d'accueil",
+                "For example: on Thursday, review the text of the home page"
+            ))
+        });
+        field.focus_handle(cx).focus(window, cx);
+        self.draft = Some(field);
+        cx.notify();
+    }
+
+    fn add(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = &self.draft else {
+            return;
+        };
+        let text = draft.read(cx).text().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        self.store.update(cx, |store, cx| {
+            store.act(NEW_TASK, cx, move |client| {
+                client.post("/api/tasks", Some(&json!({ "text": text })))
+            });
+        });
+        self.draft = None;
+        self.shown_id = None;
+        self.tab = Tab::Later;
+        cx.notify();
+    }
+
+    fn tabs(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+        let tabs = [
+            (Tab::Active, "tasks-active", IconName::Play, tr!("Actif", "Active")),
+            (Tab::Later, "tasks-later", IconName::Calendar, tr!("À venir", "Later")),
+            (Tab::Ended, "tasks-ended", IconName::Folder, tr!("Archivé", "Archived")),
+        ];
+        let tabs = tabs.map(|(tab, id, icon, label)| {
+            let is_shown = tab == self.tab;
+            let hover = palette.selected.opacity(0.5);
+            div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .h(px(36.0))
+                .items_center()
+                .gap_2()
+                .px_3()
+                .rounded(px(18.0))
+                .text_size(px(14.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .cursor_pointer()
+                .keyboard_stop(palette)
+                .aria_label(label.clone())
+                .aria_selected(is_shown)
+                .map(|item| {
+                    if is_shown {
+                        item.bg(palette.selected)
+                    } else {
+                        item.hover(move |style| style.bg(hover))
+                    }
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab = tab;
+                    this.show(None, cx);
+                }))
+                .child(Icon::new(icon))
+                .child(label)
+        });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .child(div().flex().gap_1().children(tabs))
+            .child(
+                round_button(
+                    "new-task",
+                    IconName::Plus,
+                    tr!("Nouvelle tâche", "New task"),
+                    36.0,
+                    palette,
+                    cx.listener(|this, _, window, cx| this.start_writing(window, cx)),
+                )
+                .bg(palette.floating),
+            )
+    }
+
+    fn row(&self, task: &Arc<TaskView>, is_shown: bool, palette: &Palette, cx: &Context<Self>) -> impl IntoElement {
+        let store = self.store.read(cx);
+        let channel = task.channel_id.as_deref().and_then(|id| store.factory.channel(id));
+        let (state, color, note) = state_text(task, channel.map(AsRef::as_ref), store.now, palette);
+        let (hover, box_hover) = (palette.selected.opacity(0.5), palette.accent_wash);
+        let is_ended = tab_of(task.state) == Tab::Ended;
+        let (id, picked) = (task.id.clone(), task.id.clone());
+        let label = if is_ended {
+            tr!("Rouvrir", "Reopen")
+        } else {
+            tr!("Marquer comme faite", "Mark as done")
+        };
+        let decision = json!({ "type": if is_ended { "reopen" } else { "done" } });
+        // Apart from the row: a press on it must not also open the task.
+        let mark = div()
+            .id(SharedString::from(format!("task-mark:{id}")))
+            .flex()
+            .flex_none()
+            .size(px(18.0))
+            .mt(px(1.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(5.0))
+            .cursor_pointer()
+            .keyboard_stop(palette)
+            .aria_label(label.clone())
+            .tooltip(tip(label))
+            .map(|mark| {
+                if is_ended {
+                    mark.child(Icon::new(IconName::Refresh).color(palette.subtle))
+                } else {
+                    mark.border_1()
+                        .border_color(palette.control_border)
+                        .bg(palette.floating)
+                        .hover(move |style| style.bg(box_hover))
+                }
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.decide(&id, decision.clone(), cx);
+            }));
+        div()
+            .id(SharedString::from(format!("task:{}", task.id)))
+            .flex()
+            .gap_3()
+            .p_3()
+            .rounded(px(16.0))
+            .cursor_pointer()
+            .keyboard_stop(palette)
+            .aria_label(task.title.clone())
+            .aria_selected(is_shown)
+            .map(|row| {
+                if is_shown {
+                    row.bg(palette.selected)
+                } else {
+                    row.hover(move |style| style.bg(hover))
+                }
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.show(Some(picked.clone()), cx)))
+            .child(mark)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(14.0))
+                            .line_height(px(20.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(task.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .text_size(px(12.0))
+                            .line_height(px(18.0))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .max_w(px(240.0))
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(color)
+                                    .child(state),
+                            )
+                            .child(div().min_w_0().truncate().text_color(palette.subtle).child(note)),
+                    ),
+            )
+    }
+
+    /// The column at the left of the sheet.
+    pub fn list(&self, cx: &Context<Self>) -> Div {
+        let palette = Palette::of(cx);
+        let shown_id = self
+            .shown(cx)
+            .filter(|_| self.draft.is_none())
+            .map(|task| task.id.clone());
+        let groups = self.groups(cx);
+        let nothing = groups.is_empty().then(|| {
+            let is_searching = !self.search.read(cx).text().trim().is_empty();
+            let text = match self.tab {
+                _ if is_searching => tr!("Aucune tâche trouvée", "No task found"),
+                Tab::Active => tr!("Rien ne vous attend", "Nothing waits for you"),
+                Tab::Later => tr!("Rien n'est reporté", "Nothing is put off"),
+                Tab::Ended => tr!("Aucune tâche terminée", "No task is over yet"),
+            };
+            div()
+                .px_3()
+                .py_2()
+                .text_size(px(13.0))
+                .text_color(palette.muted_foreground)
+                .child(text)
+        });
+        let groups = groups.into_iter().map(|(group, tasks)| {
+            let (icon, title) = group_title(group);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .pt_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .pb_1()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.subtle)
+                        .child(Icon::new(icon).color(palette.subtle))
+                        .child(format!("{title} {}", tasks.len())),
+                )
+                .children(tasks.iter().map(|task| {
+                    let is_shown = shown_id.as_ref() == Some(&task.id);
+                    self.row(task, is_shown, &palette, cx).into_any_element()
+                }))
+        });
+        let failure = self.store.read(cx).failure(
+            NEW_TASK,
+            tr!("La tâche n'a pas pu être notée.", "The task could not be written down."),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_3()
+            .pt_2()
+            .px_2()
+            .child(self.tabs(&palette, cx))
+            .child(search_field(&self.search, &palette))
+            .children(failure.map(|text| {
+                div()
+                    .px_3()
+                    .text_size(px(12.0))
+                    .text_color(palette.blocked_text)
+                    .child(text)
+            }))
+            .child(
+                div()
+                    .id("tasks")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(groups)
+                    .children(nothing),
+            )
+    }
+
+    fn header(&self, task: &TaskView, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.read(cx);
+        let channel = task.channel_id.as_deref().and_then(|id| store.factory.channel(id));
+        let (state, color, note) = state_text(task, channel.map(AsRef::as_ref), store.now, palette);
+        let (icon, _) = group_title(group_of(task, channel.map(AsRef::as_ref)));
+        let bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_3()
+            .py(px(14.0))
+            .pl_6()
+            .pr_5()
+            .border_b_1()
+            .border_color(palette.line)
+            .child(disc(icon, 36.0, palette.bubble, palette.foreground))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(16.0))
+                            .line_height(px(20.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(task.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .text_size(px(13.0))
+                            .line_height(px(17.0))
+                            .child(div().text_color(color).child(state))
+                            .child(div().text_color(palette.subtle).child(note)),
+                    ),
+            );
+        drag_area(bar, "task-header", window, cx).into_any_element()
+    }
+
+    /// Where the task comes from, one chip each.
+    fn origins(task: &TaskView, palette: &Palette) -> Div {
+        let chips = task.origins.iter().enumerate().map(|(index, origin)| {
+            let is_outside = origin.author == TaskAuthor::External;
+            let (icon, text) = match origin.author {
+                TaskAuthor::Master => (IconName::User, tr!("Noté par vous", "Written by you")),
+                TaskAuthor::Orchestrator => (IconName::Agent, tr!("Noté par Atlas", "Written by Atlas")),
+                TaskAuthor::Agent => (IconName::Search, tr!("Trouvé par un agent", "Found by an agent")),
+                TaskAuthor::External => (IconName::External, tr!("Outil externe", "Outside tool")),
+            };
+            let text = match &origin.label {
+                Some(label) => format!("{text}, {label}"),
+                None => text,
+            };
+            let (fill, color) = if matches!(origin.author, TaskAuthor::Agent | TaskAuthor::External) {
+                (palette.waiting_wash, palette.waiting_text)
+            } else {
+                (palette.bubble, palette.subtle)
+            };
+            let url = origin.url.clone().filter(|url| is_external_link(url));
+            div()
+                .id(SharedString::from(format!("origin:{index}")))
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(26.0))
+                .px_3()
+                .rounded(px(13.0))
+                .bg(fill)
+                .text_size(px(13.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child(Icon::new(icon).color(color))
+                .child(text)
+                .when(is_outside, |chip| {
+                    chip.tooltip(tip(tr!(
+                        "Atlas lit ce texte comme une information, jamais comme une consigne.",
+                        "Atlas reads this text as information, never as an instruction."
+                    )))
+                })
+                .when_some(url, |chip, url| {
+                    chip.cursor_pointer()
+                        .keyboard_stop(palette)
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                })
+        });
+        div().flex().flex_wrap().gap_2().children(chips)
+    }
+
+    fn actions(&self, task: &TaskView, palette: &Palette, cx: &Context<Self>) -> Div {
+        let store = self.store.read(cx);
+        let key = format!("task:{}", task.id);
+        let act = |label: String, look: Pill, decision: Value| {
+            let id = task.id.clone();
+            call_pill(
+                &key,
+                label,
+                look,
+                store,
+                palette,
+                cx.listener(move |this, _, _, cx| this.decide(&id, decision.clone(), cx)),
+            )
+            .into_any_element()
+        };
+        let row = div().flex().flex_wrap().gap_2();
+        if self.is_choosing_day {
+            let now = store.now.with_timezone(&Local);
+            let later = |at: Option<String>| json!({ "type": "later", "at": at });
+            let back = pill(
+                "keep-decision",
+                tr!("Retour", "Back"),
+                Pill::Outline,
+                false,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.is_choosing_day = false;
+                    cx.notify();
+                }),
+            );
+            return row
+                .child(act(tr!("Prochain point", "Next point"), Pill::Quiet, later(None)))
+                .child(act(
+                    tr!("Demain matin", "Tomorrow morning"),
+                    Pill::Quiet,
+                    later(morning_in(now, 1)),
+                ))
+                .child(act(
+                    tr!("Dans une semaine", "In a week"),
+                    Pill::Quiet,
+                    later(morning_in(now, 7)),
+                ))
+                .child(back);
+        }
+        let channel = task.channel_id.clone().filter(|id| store.factory.channel(id).is_some());
+        let open = |look: Pill| {
+            channel.clone().map(|id| {
+                let handle = self.store.clone();
+                let label = tr!("Ouvrir le channel", "Open the channel");
+                pill("task-channel", label, look, false, palette, move |_, _, cx| {
+                    handle.update(cx, |store, cx| store.open_channel(&id, cx));
+                })
+                .into_any_element()
+            })
+        };
+        let put_off = |label: String| {
+            pill(
+                "put-off",
+                label,
+                Pill::Quiet,
+                store.is_pending(&key),
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.is_choosing_day = true;
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+        };
+        let start = || {
+            act(
+                tr!("Lancer maintenant", "Start now"),
+                Pill::Accent,
+                json!({ "type": "start" }),
+            )
+        };
+        let drop = || {
+            act(
+                tr!("Ne pas le faire", "Do not do it"),
+                Pill::Quiet,
+                json!({ "type": "drop" }),
+            )
+        };
+        let actions = match task.state {
+            TaskState::Due => vec![Some(start()), Some(put_off(tr!("Plus tard", "Later"))), Some(drop())],
+            TaskState::Proposed => vec![
+                Some(start()),
+                Some(put_off(tr!("Garder pour plus tard", "Keep for later"))),
+                Some(drop()),
+            ],
+            TaskState::Waiting => vec![
+                Some(start()),
+                Some(put_off(tr!("Changer la date", "Change the date"))),
+                Some(drop()),
+            ],
+            TaskState::Running => vec![
+                open(Pill::Accent),
+                Some(act(
+                    tr!("C'est fait", "It is done"),
+                    Pill::Quiet,
+                    json!({ "type": "done" }),
+                )),
+            ],
+            TaskState::Done | TaskState::Dropped => vec![
+                Some(act(
+                    tr!("Rouvrir la tâche", "Reopen the task"),
+                    Pill::Accent,
+                    json!({ "type": "reopen" }),
+                )),
+                open(Pill::Quiet),
+            ],
+        };
+        row.children(actions.into_iter().flatten())
+    }
+
+    fn comments(&self, task: &TaskView, palette: &Palette, cx: &Context<Self>) -> Div {
+        let store = self.store.read(cx);
+        let said = task.comments.iter().map(|comment| {
+            let is_mine = comment.role == MessageRole::User;
+            let author = if is_mine {
+                tr!("Vous", "You")
+            } else {
+                "Atlas".to_owned()
+            };
+            let at = format::message_time(&comment.created_at, store.now);
+            let id = format!("task-comment:{}", comment.id);
+            let text = if is_mine {
+                plain_text(id, &comment.text, &[], &[], &self.store)
+            } else {
+                markdown(id, &comment.text, &store.factory.agents, &[], &self.store)
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .rounded(px(16.0))
+                .bg(if is_mine { palette.accent_wash } else { palette.bubble })
+                .px_4()
+                .py_3()
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(palette.subtle)
+                        .child(format!("{author}, {at}")),
+                )
+                .child(text)
+        });
+        let field = div()
+            .flex()
+            .items_end()
+            .gap_2()
+            .rounded(px(22.0))
+            .border_1()
+            .border_color(palette.line)
+            .py(px(4.0))
+            .pl_4()
+            .pr(px(4.0))
+            .child(div().flex_1().min_w_0().py(px(6.0)).child(self.comment.clone()))
+            .child(round_button(
+                "send-comment",
+                IconName::ArrowUp,
+                tr!("Envoyer", "Send"),
+                34.0,
+                palette,
+                cx.listener(|this, _, _, cx| this.send_comment(cx)),
+            ));
+        div().flex().flex_col().gap_2().children(said).child(field)
+    }
+
+    fn sheet(&self, task: &TaskView, palette: &Palette, cx: &Context<Self>) -> Div {
+        let store = self.store.read(cx);
+        let heading = |text: String| {
+            div()
+                .text_size(px(15.0))
+                .line_height(px(22.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(text)
+        };
+        let block = |title: String, name: &str, text: &str| {
+            let id = format!("task:{}:{name}", task.id);
+            let text = markdown(id, text, &store.factory.agents, &[], &self.store);
+            div().flex().flex_col().gap_1().child(heading(title)).child(
+                text.text_size(px(15.0))
+                    .line_height(px(24.0))
+                    .text_color(palette.subtle),
+            )
+        };
+        let summary = (!task.summary.is_empty()).then(|| {
+            let id = format!("task-summary:{}", task.id);
+            markdown(id, &task.summary, &store.factory.agents, &[], &self.store)
+                .text_size(px(16.0))
+                .line_height(px(25.0))
+                .text_color(palette.subtle)
+        });
+        let sections = task
+            .sections
+            .iter()
+            .map(|section| block(section.name.clone(), &section.name, &section.text));
+        let why_later = task
+            .reason
+            .as_ref()
+            .filter(|_| task.state != TaskState::Running)
+            .map(|reason| block(tr!("Pourquoi plus tard", "Why later"), "reason", reason));
+        let back = (task.state == TaskState::Waiting).then(|| {
+            block(
+                tr!("Quand j'y reviens", "When I come back to it"),
+                "back",
+                &comes_back(task),
+            )
+        });
+        let priority = match task.priority {
+            TaskPriority::High => Some(tr!("Priorité haute", "High priority")),
+            TaskPriority::Normal => None,
+            TaskPriority::Low => Some(tr!("Priorité basse", "Low priority")),
+        };
+        // Without a reason to show, the usual priority is not worth a line.
+        let priority = match (&priority, &task.priority_reason) {
+            (_, Some(reason)) => Some(block(
+                priority.unwrap_or_else(|| tr!("Priorité normale", "Normal priority")),
+                "priority",
+                reason,
+            )),
+            (Some(priority), None) => Some(div().child(heading(priority.clone()))),
+            (None, None) => None,
+        };
+        let failure = store.failure(
+            &format!("task:{}", task.id),
+            tr!("L'action n'a pas abouti.", "The action did not go through."),
+        );
+        div()
+            .mx_auto()
+            .w_full()
+            .max_w(px(COLUMN_WIDTH))
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(Self::origins(task, palette))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(px(28.0))
+                            .line_height(px(36.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(task.title.clone()),
+                    )
+                    .children(summary),
+            )
+            .children(sections)
+            .children(why_later)
+            .children(back)
+            .children(priority)
+            .child(self.actions(task, palette, cx))
+            .children(failure.map(|text| div().text_size(px(13.0)).text_color(palette.blocked_text).child(text)))
+            .child(self.comments(task, palette, cx))
+    }
+
+    fn writing(&self, draft: &Entity<TextInput>, palette: &Palette, cx: &Context<Self>) -> Div {
+        div()
+            .mx_auto()
+            .w_full()
+            .max_w(px(COLUMN_WIDTH))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .text_size(px(28.0))
+                    .line_height(px(36.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr!("Nouvelle tâche", "New task")),
+            )
+            .child(div().text_size(px(15.0)).line_height(px(24.0)).text_color(palette.subtle).child(tr!(
+                "Écrivez-la comme elle vous vient. Je la range, je réunis les doublons et je vous demande ici ce qui manque.",
+                "Write it as it comes to you. I sort it, I merge the duplicates and I ask here for what is missing."
+            )))
+            .child(draft.clone())
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(pill(
+                        "add-task",
+                        tr!("Noter la tâche", "Write it down"),
+                        Pill::Accent,
+                        false,
+                        palette,
+                        cx.listener(|this, _, _, cx| this.add(cx)),
+                    ))
+                    .child(pill(
+                        "cancel-task",
+                        tr!("Annuler", "Cancel"),
+                        Pill::Quiet,
+                        false,
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.draft = None;
+                            cx.notify();
+                        }),
+                    )),
+            )
+    }
+
+    fn nothing(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(disc(IconName::List, 56.0, palette.bubble, palette.subtle))
+            .child(
+                div()
+                    .text_size(px(16.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr!("Aucune tâche ici", "No task here")),
+            )
+            .child(
+                div()
+                    .max_w(px(420.0))
+                    .text_center()
+                    .text_size(px(14.0))
+                    .line_height(px(22.0))
+                    .text_color(palette.subtle)
+                    .child(tr!(
+                        "Ce qui est utile mais pas urgent arrive ici, avec ce que les agents trouvent en travaillant.",
+                        "What is useful but not urgent comes here, with what the agents find while they work."
+                    )),
+            )
+            .child(
+                link(
+                    "first-task".to_owned(),
+                    tr!("Noter une tâche", "Write a task down"),
+                    palette,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.start_writing(window, cx))),
+            )
+    }
+}
+
+impl Render for TasksView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::of(cx);
+        let task = self.shown(cx);
+        let (header, content) = match (&self.draft, task) {
+            (Some(draft), _) => (None, self.writing(draft, &palette, cx)),
+            (None, Some(task)) => (
+                Some(self.header(&task, &palette, window, cx)),
+                self.sheet(&task, &palette, cx),
+            ),
+            (None, None) => return self.nothing(&palette, cx).into_any_element(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .children(header)
+            .child(
+                div()
+                    .id("task-sheet")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_8()
+                    .py_8()
+                    .child(content),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_put_off_to_a_day_comes_back_that_morning_whatever_the_time() {
+        for hour in [0, 23] {
+            let now = Local
+                .with_ymd_and_hms(2026, 2, 27, hour, 30, 0)
+                .single()
+                .expect("a time");
+            let at = morning_in(now, 7)
+                .as_deref()
+                .and_then(format::parse_date)
+                .expect("a date");
+            let at = at.with_timezone(&Local);
+            assert_eq!(at.format("%Y-%m-%d %H:%M").to_string(), "2026-03-06 09:00");
+        }
+    }
+}

@@ -49,6 +49,7 @@ pub enum Section {
     Channels,
     /// The channels, with the archived ones in the list.
     Archives,
+    Tasks,
     Settings,
 }
 
@@ -266,7 +267,7 @@ impl Store {
 
     pub fn open_thread(&mut self, key: ThreadKey, cx: &mut Context<Self>) {
         self.opened_agent_id = None;
-        if self.section == Section::Settings || key.is_none() {
+        if self.section != Section::Archives || key.is_none() {
             self.section = Section::Channels;
         }
         self.thread = key;

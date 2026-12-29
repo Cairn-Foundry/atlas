@@ -56,6 +56,18 @@ fn step(name: &str, state: &str) -> Value {
         "toolCalls": 12, "findings": null, "delivered": [] })
 }
 
+fn task(id: &str, state: &str, author: &str, title: &str, channel: Option<&str>) -> Value {
+    json!({ "id": id, "title": title, "state": state, "project": "shop", "channelId": channel,
+        "summary": "Quand la banque refuse une carte, la page revient au panier sans un mot.",
+        "sections": [{ "name": "Pourquoi le faire", "text": "Des clients prêts à payer sont bloqués." },
+            { "name": "Ce dont je ne suis pas sûr", "text": "Toutes les banques ne donnent pas la raison." }],
+        "origins": [{ "author": author, "label": (author == "external").then_some("Jira, SHOP-14"), "url": null }],
+        "reason": null, "conditions": [], "priority": "normal",
+        "priorityReason": "Le support reçoit la même question chaque jour.",
+        "comments": [{ "id": "c1", "role": "assistant", "text": "Faut-il aussi un e-mail ?", "createdAt": ago(30) }],
+        "createdAt": ago(300), "updatedAt": ago(30) })
+}
+
 fn settings() -> Value {
     let values = [
         ("tone.style", "direct"),
@@ -128,6 +140,15 @@ fn factory(onboarding: &str) -> Factory {
                 "sections": [{ "name": "approach", "text": "Copier les tables, vérifier, basculer." },
                     { "name": "risks", "text": "Une minute de lecture seule." }],
                 "suggestions": ["C'est trop risqué"] })),
+        ],
+        "tasks": [
+            task("t1", "due", "external", "Dire au client pourquoi son paiement est refusé", None),
+            task("t2", "running", "master", "Filtrer l'export par date", Some("export")),
+            task("t3", "running", "orchestrator", "Limiter les reprises de paiement", Some("payment")),
+            task("t4", "proposed", "agent", "Accélérer la recherche produits", None),
+            task("t5", "waiting", "master", "Compte rendu de réunion", None),
+            task("t6", "done", "master", "Recherche produits", None),
+            task("t7", "dropped", "agent", "Changer de police", None),
         ],
         "activities": [], "onboarding": onboarding, "settings": settings(), "isKeepingAwake": true
     }})));
@@ -207,7 +228,8 @@ const fn scene(name: &'static str, onboarding: &'static str, section: Section, t
     }
 }
 
-const SCENES: [Scene; 10] = [
+const SCENES: [Scene; 11] = [
+    scene("tasks", "done", Section::Tasks, None),
     scene("main", "done", Section::Channels, None),
     scene("question", "done", Section::Channels, Some("payment")),
     scene("plan", "done", Section::Channels, Some("migration")),

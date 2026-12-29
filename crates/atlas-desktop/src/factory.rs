@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use crate::model::{
     AgentStatus, AgentView, BrickSummary, CardState, CardView, ChannelState, ChannelView, ChatMessage, DecisionView,
-    OnboardingStep, PlannedLaunchView, ProjectSummary, ServerEvent, SettingScope, SettingView, ThreadActivity,
-    ThreadView,
+    OnboardingStep, PlannedLaunchView, ProjectSummary, ServerEvent, SettingScope, SettingView, TaskView,
+    ThreadActivity, ThreadView,
 };
 
 /// Names a thread: the id of its channel, none for the main one.
@@ -44,6 +44,8 @@ pub struct Factory {
     pub archived_channels: Vec<Arc<ChannelView>>,
     pub archived_channel_count: u32,
     pub cards: HashMap<String, Arc<CardView>>,
+    /// Every open task, and the last ones that ended.
+    pub tasks: Vec<Arc<TaskView>>,
     pub onboarding: OnboardingStep,
     pub settings: Vec<SettingView>,
     pub is_keeping_awake: bool,
@@ -207,6 +209,7 @@ impl Factory {
             self.channels = shared(snapshot.channels);
             self.sort_channels();
             self.archived_channel_count = snapshot.archived_channel_count;
+            self.tasks = shared(snapshot.tasks);
             self.onboarding = snapshot.onboarding;
             self.settings = snapshot.settings;
             self.is_keeping_awake = snapshot.is_keeping_awake;
@@ -245,6 +248,9 @@ impl Factory {
                         one.id == other.id
                     });
                 }
+            }
+            ServerEvent::Task { task } => {
+                upsert(&mut self.tasks, Arc::new(*task), |one, other| one.id == other.id);
             }
             ServerEvent::Activity { activity } => {
                 self.activities.insert(activity.channel_id.clone(), activity);
@@ -377,7 +383,8 @@ pub mod tests {
             "channels": [channel_json("c1", "2026-01-01", None), channel_json("c2", "2026-01-02", None)],
             "archivedChannelCount": 0,
             "messages": [message_json("m1", "one", None), message_json("m2", "two", None)], "cards": [],
-            "activities": [{ "channelId": null, "isBusy": true, "queuedMessageIds": ["m2"], "stoppableRunId": "r1" }],
+            "tasks": [],
+            "activities": [{ "channelId": null,"isBusy": true, "queuedMessageIds": ["m2"], "stoppableRunId": "r1" }],
             "onboarding": "done", "settings": [], "isKeepingAwake": false
         }}))
     }

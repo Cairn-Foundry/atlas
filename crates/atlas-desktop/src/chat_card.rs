@@ -18,7 +18,7 @@ use crate::model::{
     MessageAction, MessageKind, PipelineState, StepState,
 };
 use crate::recap::{feedback_loop_line, pipeline_dot};
-use crate::store::{Call, Store};
+use crate::store::{Call, Section, Store};
 use crate::theme::{MONO_FONT, Palette};
 use crate::thread::Thread;
 use crate::ui::{ButtonVariant, KeyboardStop as _, button, call_button, pulsing_dot, tip};
@@ -483,6 +483,12 @@ fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: 
                     let label = tr!("Ouvrir le channel", "Open the channel");
                     button(id, label, look, false, move |_, _, cx| {
                         handle.update(cx, |store, cx| store.open_channel(&channel_id, cx));
+                    })
+                }
+                MessageAction::Tasks => {
+                    let label = tr!("Voir les tâches", "See the tasks");
+                    button(id, label, look, false, move |_, _, cx| {
+                        handle.update(cx, |store, cx| store.show_section(Section::Tasks, cx));
                     })
                 }
                 MessageAction::ApplyCatalogueChange { .. } | MessageAction::Undo { .. } => return None,

@@ -265,6 +265,74 @@ pub struct PlannedLaunchView {
     pub problem: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskState {
+    /// Found by an agent: the master has not said yet whether it is worth doing.
+    Proposed,
+    Waiting,
+    /// It came back: the master decides what becomes of it.
+    Due,
+    Running,
+    Done,
+    Dropped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskAuthor {
+    Master,
+    Orchestrator,
+    Agent,
+    External,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskPriority {
+    High,
+    Normal,
+    Low,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TaskOrigin {
+    pub author: TaskAuthor,
+    pub label: Option<String>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskComment {
+    pub id: String,
+    pub role: MessageRole,
+    pub text: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskView {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    pub sections: Vec<StepField>,
+    pub state: TaskState,
+    pub project: Option<String>,
+    pub channel_id: Option<String>,
+    /// The first one is its own; the others were left by the tasks merged into it.
+    pub origins: Vec<TaskOrigin>,
+    pub reason: Option<String>,
+    /// None: it comes back at the next regular point.
+    pub conditions: Vec<LaunchCondition>,
+    pub priority: TaskPriority,
+    pub priority_reason: Option<String>,
+    pub comments: Vec<TaskComment>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadView {
@@ -484,6 +552,7 @@ pub enum CatalogueDecision {
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum MessageAction {
     Session,
+    Tasks,
     Link {
         label: String,
         url: String,
@@ -566,6 +635,7 @@ pub struct Snapshot {
     pub messages: Vec<ChatMessage>,
     pub cards: Vec<CardView>,
     pub activities: Vec<ThreadActivity>,
+    pub tasks: Vec<TaskView>,
     pub onboarding: OnboardingStep,
     pub settings: Vec<SettingView>,
     pub is_keeping_awake: bool,
@@ -599,6 +669,9 @@ pub enum ServerEvent {
     },
     Card {
         card: Box<CardView>,
+    },
+    Task {
+        task: Box<TaskView>,
     },
     Notes {
         channel_id: String,
@@ -753,5 +826,8 @@ mod tests {
         read::<Vec<CardState>>(&names["cardState"]);
         read::<Vec<DecisionAuthor>>(&names["decisionAuthor"]);
         read::<Vec<OnboardingStep>>(&names["onboardingStep"]);
+        read::<Vec<TaskState>>(&names["taskState"]);
+        read::<Vec<TaskAuthor>>(&names["taskAuthor"]);
+        read::<Vec<TaskPriority>>(&names["taskPriority"]);
     }
 }

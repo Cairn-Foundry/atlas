@@ -24,6 +24,7 @@ use crate::resident::close_window;
 use crate::session_view::SessionView;
 use crate::settings::SettingsView;
 use crate::store::{Gate, Section, Store};
+use crate::tasks::TasksView;
 use crate::theme::Palette;
 use crate::ui::{ButtonVariant, KeyboardStop as _, Pill, button, drag_area, pill, tip};
 use crate::updater::Updater;
@@ -34,6 +35,8 @@ const STARTUP_LOGO_HEIGHT: f32 = 14.0;
 const MARGIN: f32 = 10.0;
 const RAIL_WIDTH: f32 = 60.0;
 const LIST_WIDTH: f32 = 288.0;
+/// For the lists whose rows say more than a name.
+const WIDE_LIST_WIDTH: f32 = 396.0;
 /// Where the rail starts: on macOS the buttons of the window are above it.
 const RAIL_TOP: f32 = if cfg!(target_os = "macos") { 38.0 } else { 0.0 };
 
@@ -45,6 +48,7 @@ pub struct Shell {
     conversations: HashMap<ThreadKey, Entity<ConversationView>>,
     session: Option<Entity<SessionView>>,
     settings: Option<Entity<SettingsView>>,
+    tasks: Entity<TasksView>,
 }
 
 impl Shell {
@@ -56,8 +60,11 @@ impl Shell {
         .detach();
         let updater = cx.new(Updater::new);
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
+        let tasks = cx.new(|cx| TasksView::new(store.clone(), cx));
+        cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
         let mut shell = Self {
             list: cx.new(|cx| ChannelList::new(store.clone(), cx)),
+            tasks,
             store,
             updater,
             conversations: HashMap::new(),
@@ -200,6 +207,14 @@ impl Shell {
             palette,
             cx,
         );
+        let tasks = self.rail_item(
+            "rail-tasks",
+            IconName::List,
+            tr!("Tâches", "Tasks"),
+            Section::Tasks,
+            palette,
+            cx,
+        );
         let settings = self.rail_item(
             "rail-settings",
             IconName::Settings,
@@ -229,7 +244,7 @@ impl Shell {
             .justify_between()
             .h_full()
             .pt(px(RAIL_TOP))
-            .child(group().child(channels))
+            .child(group().child(channels).child(tasks))
             .child(group().children(awake).child(settings));
         drag_area(column, "rail", window, cx)
     }
@@ -248,8 +263,12 @@ impl Shell {
     fn list(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let store = self.store.read(cx);
         let is_welcome = store.factory.is_loaded && store.factory.onboarding != OnboardingStep::Done;
+        let is_tasks = store.section == Section::Tasks;
+        let width = if is_tasks { WIDE_LIST_WIDTH } else { LIST_WIDTH };
         let content = if let Some(settings) = &self.settings {
             settings.update(cx, |settings, cx| settings.tab_list(cx).into_any_element())
+        } else if is_tasks {
+            self.tasks.update(cx, |tasks, cx| tasks.list(cx).into_any_element())
         } else if is_welcome {
             welcome::step_list(&self.store, palette, cx).into_any_element()
         } else {
@@ -260,7 +279,7 @@ impl Shell {
             .flex_none()
             .flex_col()
             .gap_2()
-            .w(px(LIST_WIDTH + COVERED))
+            .w(px(width + COVERED))
             .h_full()
             .rounded(px(22.0))
             .bg(palette.sidebar)
@@ -274,6 +293,8 @@ impl Shell {
         let filling = StyleRefinement::default().size_full();
         let content: AnyElement = if let Some(settings) = &self.settings {
             settings.clone().into_any_element()
+        } else if self.store.read(cx).section == Section::Tasks {
+            self.tasks.clone().into_any_element()
         } else if let Some(session) = &self.session {
             let header = session.update(cx, |session, cx| session.view_header(cx));
             // Cached: what moves elsewhere in the window would lay the terminal out again.
