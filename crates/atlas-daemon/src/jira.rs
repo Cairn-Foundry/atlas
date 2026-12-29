@@ -5,14 +5,12 @@
 //! Jira Data Center alike.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use ureq::tls::{RootCerts, TlsConfig};
 
 use crate::claude::write_secret;
 use crate::contract::JiraInput;
@@ -169,13 +167,7 @@ impl JiraConnection {
     }
 
     fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
-        let tls = TlsConfig::builder()
-            .root_certs(RootCerts::PlatformVerifier)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-            .build();
-        let agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .user_agent(concat!("atlas/", env!("CARGO_PKG_VERSION")))
+        let agent = atlas_link::https::client()
             .timeout_global(Some(TIMEOUT))
             // A page to sign in is where a wrong address leads: the token does not follow.
             .max_redirects(0)

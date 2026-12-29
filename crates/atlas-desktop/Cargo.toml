@@ -29,13 +29,12 @@ gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre"
 log = { version = "0.4", features = ["std"] }
 minisign-verify = "0.3"
 png = "0.18"
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 tungstenite = "0.30"
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
+ureq.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

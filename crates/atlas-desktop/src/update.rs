@@ -12,7 +12,6 @@
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -22,7 +21,6 @@ use base64::engine::general_purpose::STANDARD;
 use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use serde::Deserialize;
-use ureq::tls::{RootCerts, TlsConfig};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// A manifest is a few kilobytes: one that takes longer will not come.
@@ -109,13 +107,7 @@ pub enum Restart {
 }
 
 fn agent(timeout: Option<Duration>) -> ureq::Agent {
-    let tls = TlsConfig::builder()
-        .root_certs(RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-        .build();
-    ureq::Agent::config_builder()
-        .tls_config(tls)
-        .user_agent(concat!("atlas/", env!("CARGO_PKG_VERSION")))
+    atlas_link::https::client()
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_global(timeout)
         .build()

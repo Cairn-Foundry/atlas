@@ -658,7 +658,6 @@ dependencies = [
  "indexmap",
  "notify-rust",
  "rusqlite",
- "rustls",
  "schemars",
  "serde",
  "serde_json",
@@ -698,7 +697,6 @@ dependencies = [
  "minisign-verify",
  "png",
  "raw-window-handle",
- "rustls",
  "semver",
  "serde",
  "serde_ignored",
@@ -727,10 +725,12 @@ dependencies = [
  "atlas-i18n",
  "dirs 6.0.0",
  "percent-encoding",
+ "rustls",
  "serde",
  "serde_json",
  "serde_yaml_ng",
  "thiserror 2.0.21",
+ "ureq",
 ]
 
 [[package]]

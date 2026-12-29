@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use atlas_i18n::tr;
 
+pub mod https;
 pub mod routes;
 pub mod settings;
 
