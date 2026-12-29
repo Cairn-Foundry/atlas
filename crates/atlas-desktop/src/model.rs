@@ -663,6 +663,89 @@ pub struct ProjectSummary {
     pub path: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RiskLevel {
+    VeryLow,
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeliveryKind {
+    Feature,
+    Fix,
+    Docs,
+    Tests,
+    Config,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeliveryApproval {
+    Master,
+    Atlas,
+    /// Atlas would have approved it, and did not.
+    Suggested,
+}
+
+/// An open merge request of an agent.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryView {
+    pub agent_id: String,
+    pub url: String,
+    pub head_sha: Option<String>,
+    pub title: String,
+    pub project: String,
+    pub channel_id: Option<String>,
+    pub state: MergeRequestState,
+    pub pipeline: PipelineState,
+    pub kind: DeliveryKind,
+    /// None until its changes were read.
+    pub risk: Option<RiskLevel>,
+    pub reasons: Vec<String>,
+    pub added: u32,
+    pub removed: u32,
+    /// What must end before it is merged without a look.
+    pub blocker: Option<String>,
+    pub approval: Option<DeliveryApproval>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub added: u32,
+    pub removed: u32,
+    /// None for a file that is binary or too large to show.
+    pub patch: Option<String>,
+    pub is_test: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DeliverySection {
+    pub title: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DeliveryDetail {
+    pub sections: Vec<DeliverySection>,
+    pub files: Vec<FileChange>,
+}
+
+/// How often the master decided as Atlas would have.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct ApprovalRecord {
+    pub agreed: u32,
+    pub disagreed: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
@@ -679,6 +762,8 @@ pub struct Snapshot {
     pub tasks: Vec<TaskView>,
     pub habits: Vec<HabitView>,
     pub quota: QuotaView,
+    pub deliveries: Vec<DeliveryView>,
+    pub approval_record: ApprovalRecord,
     pub onboarding: OnboardingStep,
     pub settings: Vec<SettingView>,
     pub is_keeping_awake: bool,
@@ -721,6 +806,10 @@ pub enum ServerEvent {
     },
     Quota {
         quota: QuotaView,
+    },
+    Deliveries {
+        deliveries: Vec<DeliveryView>,
+        approval_record: ApprovalRecord,
     },
     Notes {
         channel_id: String,
@@ -845,6 +934,7 @@ mod tests {
             .collect();
         assert_eq!(read::<ThreadView>(&sample["thread"]), page);
         assert_eq!(read::<ChannelDeletionView>(&sample["channelDeletion"]), left_aside(&[]));
+        assert_eq!(read::<DeliveryDetail>(&sample["deliveryDetail"]), left_aside(&[]));
         assert_eq!(read::<DaemonHealth>(&sample["health"]), left_aside(&["name"]));
     }
 
@@ -879,5 +969,8 @@ mod tests {
         read::<Vec<TaskAuthor>>(&names["taskAuthor"]);
         read::<Vec<TaskPriority>>(&names["taskPriority"]);
         read::<Vec<HabitState>>(&names["habitState"]);
+        read::<Vec<RiskLevel>>(&names["riskLevel"]);
+        read::<Vec<DeliveryKind>>(&names["deliveryKind"]);
+        read::<Vec<DeliveryApproval>>(&names["deliveryApproval"]);
     }
 }

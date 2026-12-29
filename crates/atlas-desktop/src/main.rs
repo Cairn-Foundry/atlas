@@ -18,6 +18,7 @@ mod composer;
 mod connection;
 mod conversation;
 mod daemon;
+mod deliveries;
 mod factory;
 mod format;
 mod frames;

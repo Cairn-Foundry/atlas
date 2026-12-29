@@ -16,7 +16,7 @@ use serde::Deserialize;
 use crate::client::{ApiError, DaemonClient, path_segment};
 use crate::connection;
 use crate::factory::{Factory, ThreadKey};
-use crate::model::{AgentView, ChannelView, OnboardingStep, ServerEvent, ThreadView};
+use crate::model::{AgentView, ChannelView, DeliveryDetail, DeliveryView, OnboardingStep, ServerEvent, ThreadView};
 use crate::preferences::Preferences;
 use crate::settings::Tab;
 
@@ -51,6 +51,8 @@ pub enum Section {
     /// The channels, with the archived ones in the list.
     Archives,
     Tasks,
+    /// The merge requests to read and merge.
+    Deliveries,
     /// The settings, opened on that tab.
     Settings(Tab),
 }
@@ -70,6 +72,14 @@ struct CreatedChannel {
     id: String,
 }
 
+/// The changes of a merge request at one of its commits.
+pub struct ReadDelivery {
+    pub url: String,
+    pub head_sha: Option<String>,
+    /// None while it is being read, else what was read or why it could not be.
+    pub detail: Option<Result<Arc<DeliveryDetail>, String>>,
+}
+
 pub struct Store {
     pub factory: Factory,
     pub gate: Gate,
@@ -82,6 +92,8 @@ pub struct Store {
     pub opened_agent_id: Option<String>,
     /// Why the shown thread could not be read, none while it can.
     pub thread_failure: Option<String>,
+    /// What was read of the delivery that is shown, none until it is.
+    pub delivery: Option<ReadDelivery>,
     client: Option<DaemonClient>,
     calls: HashMap<String, Call>,
     _clock: Task<()>,
@@ -163,6 +175,7 @@ impl Store {
             thread: None,
             opened_agent_id: None,
             thread_failure: None,
+            delivery: None,
             client: None,
             calls: HashMap::new(),
             _clock: clock,
@@ -183,6 +196,7 @@ impl Store {
             thread,
             opened_agent_id: None,
             thread_failure: None,
+            delivery: None,
             client: None,
             calls: HashMap::new(),
             _clock: Task::ready(()),
@@ -400,6 +414,45 @@ impl Store {
     ) -> Task<Result<T, ApiError>> {
         let client = self.client();
         cx.background_spawn(async move { call(&client.ok_or(ApiError::Unreachable)?) })
+    }
+
+    /// Reads the changes of a delivery, unless they are those already read.
+    pub fn read_delivery(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
+        let is_same = |read: &ReadDelivery| read.url == delivery.url && read.head_sha == delivery.head_sha;
+        if self.delivery.as_ref().is_some_and(is_same) {
+            return;
+        }
+        let (url, head_sha) = (delivery.url.clone(), delivery.head_sha.clone());
+        self.delivery = Some(ReadDelivery {
+            url: url.clone(),
+            head_sha: head_sha.clone(),
+            detail: None,
+        });
+        let path = format!(
+            "/api/deliveries?agentId={}&url={}",
+            path_segment(&delivery.agent_id),
+            path_segment(&url)
+        );
+        let answer = self.request(cx, move |client| client.get::<DeliveryDetail>(&path));
+        cx.spawn(async move |this, cx| {
+            let detail = answer.await.map(Arc::new).map_err(|error| {
+                error.message_or(tr!(
+                    "Les changements n'ont pas pu être lus.",
+                    "The changes could not be read."
+                ))
+            });
+            let _ = this.update(cx, |this, cx| {
+                // Another one may be shown by now.
+                if let Some(read) = &mut this.delivery
+                    && read.url == url
+                    && read.head_sha == head_sha
+                {
+                    read.detail = Some(detail);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Runs the call behind a button and remembers, under `key`, where it stands. A second click

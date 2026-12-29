@@ -16,6 +16,7 @@ use gpui_kit::{
 };
 
 use crate::conversation::ConversationView;
+use crate::deliveries::DeliveriesView;
 use crate::factory::ThreadKey;
 use crate::icons::{self, icon, logo};
 use crate::model::OnboardingStep;
@@ -50,6 +51,7 @@ pub struct Shell {
     session: Option<Entity<SessionView>>,
     settings: Option<Entity<SettingsView>>,
     tasks: Entity<TasksView>,
+    deliveries: Entity<DeliveriesView>,
     quota: Entity<QuotaMeter>,
 }
 
@@ -64,10 +66,13 @@ impl Shell {
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         let tasks = cx.new(|cx| TasksView::new(store.clone(), cx));
         cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
+        let deliveries = cx.new(|cx| DeliveriesView::new(store.clone(), cx));
+        cx.observe(&deliveries, |_, _, cx| cx.notify()).detach();
         let mut shell = Self {
             list: cx.new(|cx| ChannelList::new(store.clone(), cx)),
             quota: cx.new(|cx| QuotaMeter::new(store.clone(), cx)),
             tasks,
+            deliveries,
             store,
             updater,
             conversations: HashMap::new(),
@@ -226,6 +231,14 @@ impl Shell {
             palette,
             cx,
         );
+        let deliveries = self.rail_item(
+            "rail-deliveries",
+            IconName::Merge,
+            tr!("Livraison", "Delivery"),
+            Section::Deliveries,
+            palette,
+            cx,
+        );
         let settings = self.rail_item(
             "rail-settings",
             IconName::Settings,
@@ -255,7 +268,7 @@ impl Shell {
             .justify_between()
             .h_full()
             .pt(px(RAIL_TOP))
-            .child(group().child(channels).child(tasks))
+            .child(group().child(channels).child(tasks).child(deliveries))
             .child(group().children(awake).child(self.quota.clone()).child(settings));
         drag_area(column, "rail", window, cx)
     }
@@ -275,11 +288,19 @@ impl Shell {
         let store = self.store.read(cx);
         let is_welcome = store.factory.is_loaded && store.factory.onboarding != OnboardingStep::Done;
         let is_tasks = store.section == Section::Tasks;
-        let width = if is_tasks { WIDE_LIST_WIDTH } else { LIST_WIDTH };
+        let is_deliveries = store.section == Section::Deliveries;
+        let width = if is_tasks || is_deliveries {
+            WIDE_LIST_WIDTH
+        } else {
+            LIST_WIDTH
+        };
         let content = if let Some(settings) = &self.settings {
             settings.update(cx, |settings, cx| settings.tab_list(cx).into_any_element())
         } else if is_tasks {
             self.tasks.update(cx, |tasks, cx| tasks.list(cx).into_any_element())
+        } else if is_deliveries {
+            let deliveries = self.deliveries.clone();
+            deliveries.update(cx, |deliveries, cx| deliveries.list(cx).into_any_element())
         } else if is_welcome {
             welcome::step_list(&self.store, palette, cx).into_any_element()
         } else {
@@ -306,6 +327,8 @@ impl Shell {
             settings.clone().into_any_element()
         } else if self.store.read(cx).section == Section::Tasks {
             self.tasks.clone().into_any_element()
+        } else if self.store.read(cx).section == Section::Deliveries {
+            self.deliveries.clone().into_any_element()
         } else if let Some(session) = &self.session {
             let header = session.update(cx, |session, cx| session.view_header(cx));
             // Cached: what moves elsewhere in the window would lay the terminal out again.

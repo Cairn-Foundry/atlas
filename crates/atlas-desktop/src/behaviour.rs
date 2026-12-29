@@ -13,6 +13,7 @@ use gpui_kit::{
     Styled, div, prelude::FluentBuilder, px,
 };
 
+use crate::model::ApprovalRecord;
 use crate::store::Store;
 use crate::theme::Palette;
 use crate::thread_card::{frame, option_row};
@@ -122,6 +123,11 @@ pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
                 "The work starts again where it stopped"
             ),
         ),
+        (
+            "autonomy.approve",
+            tr!("Approuver les MR à faible risque", "Approve low-risk MRs"),
+            approval_text(store.read(cx).factory.approval_record),
+        ),
     ];
     frame(palette)
         .child(card_title(tr!("Sans vous demander", "Without asking you")))
@@ -129,6 +135,22 @@ pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
             let control = switch(store, key, &title, ["off", "on"], cx);
             card_row(title, Some(detail), Some(control), palette)
         }))
+}
+
+/// How far the master can trust the approvals of Atlas, from those it only noted.
+fn approval_text(record: ApprovalRecord) -> String {
+    let (agreed, count) = (record.agreed, record.agreed + record.disagreed);
+    if count == 0 {
+        tr!(
+            "Éteint, Atlas note seulement ce qu'il aurait approuvé, pour comparer avec vous",
+            "Off, Atlas only notes what it would have approved, to compare with you"
+        )
+    } else {
+        tr!(
+            "Vous avez décidé comme Atlas {agreed} fois sur {count}. L'approbation reste dans Atlas",
+            "You decided as Atlas {agreed} times out of {count}. The approval stays in Atlas"
+        )
+    }
 }
 
 fn permission_label(key: &str) -> String {
@@ -419,6 +441,7 @@ pub fn failure(store: &Store) -> Option<String> {
             "autonomy.fixes",
             "autonomy.advised",
             "autonomy.resume",
+            "autonomy.approve",
         ])
         .find_map(|key| store.failure(&format!("setting:{key}"), fallback()))
 }

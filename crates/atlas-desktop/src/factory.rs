@@ -7,9 +7,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::model::{
-    AgentStatus, AgentView, BrickSummary, CardState, CardView, ChannelState, ChannelView, ChatMessage, DecisionView,
-    HabitView, OnboardingStep, PlannedLaunchView, ProjectSummary, QuotaView, ServerEvent, SettingScope, SettingView,
-    TaskView, ThreadActivity, ThreadView,
+    AgentStatus, AgentView, ApprovalRecord, BrickSummary, CardState, CardView, ChannelState, ChannelView, ChatMessage,
+    DecisionView, DeliveryView, HabitView, OnboardingStep, PlannedLaunchView, ProjectSummary, QuotaView, ServerEvent,
+    SettingScope, SettingView, TaskView, ThreadActivity, ThreadView,
 };
 
 /// Names a thread: the id of its channel, none for the main one.
@@ -48,6 +48,9 @@ pub struct Factory {
     pub tasks: Vec<Arc<TaskView>>,
     pub habits: Vec<HabitView>,
     pub quota: QuotaView,
+    /// The open merge requests of the agents, the safest to merge first.
+    pub deliveries: Vec<DeliveryView>,
+    pub approval_record: ApprovalRecord,
     pub onboarding: OnboardingStep,
     pub settings: Vec<SettingView>,
     pub is_keeping_awake: bool,
@@ -214,6 +217,8 @@ impl Factory {
             self.tasks = shared(snapshot.tasks);
             self.habits = snapshot.habits;
             self.quota = snapshot.quota;
+            self.deliveries = snapshot.deliveries;
+            self.approval_record = snapshot.approval_record;
             self.onboarding = snapshot.onboarding;
             self.settings = snapshot.settings;
             self.is_keeping_awake = snapshot.is_keeping_awake;
@@ -292,6 +297,13 @@ impl Factory {
             }
             ServerEvent::Habits { habits } => self.habits = habits,
             ServerEvent::Quota { quota } => self.quota = quota,
+            ServerEvent::Deliveries {
+                deliveries,
+                approval_record,
+            } => {
+                self.deliveries = deliveries;
+                self.approval_record = approval_record;
+            }
             ServerEvent::Settings { settings } => self.settings = settings,
             ServerEvent::Onboarding { step } => self.onboarding = step,
             ServerEvent::MessagesRemoved { message_ids } => {
@@ -389,7 +401,7 @@ pub mod tests {
             "channels": [channel_json("c1", "2026-01-01", None), channel_json("c2", "2026-01-02", None)],
             "archivedChannelCount": 0,
             "messages": [message_json("m1", "one", None), message_json("m2", "two", None)], "cards": [],
-            "tasks": [], "habits": [], "quota": {},
+            "tasks": [], "habits": [], "quota": {}, "deliveries": [], "approvalRecord": { "agreed": 0, "disagreed": 0 },
             "activities": [{ "channelId": null,"isBusy": true, "queuedMessageIds": ["m2"], "stoppableRunId": "r1" }],
             "onboarding": "done", "settings": [], "isKeepingAwake": false
         }}))

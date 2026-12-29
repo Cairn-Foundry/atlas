@@ -18,7 +18,7 @@ use crate::factory::{Factory, ThreadKey};
 use crate::preferences::Preferences;
 use crate::settings::Tab;
 use crate::shell::Shell;
-use crate::store::{Section, Store};
+use crate::store::{ReadDelivery, Section, Store};
 use crate::{terminal, theme};
 
 const WIDTH: f32 = 1440.0;
@@ -39,6 +39,38 @@ fn message(id: &str, role: &str, text: &str, channel: Option<&str>, card: Option
     json!({ "id": id, "role": role, "kind": if card.is_some() { "card" } else { "text" }, "text": text, "card": null,
         "actions": [], "agentId": null, "channelId": channel, "cardId": card, "suggestions": [],
         "createdAt": ago(minutes) })
+}
+
+const DELIVERY_URL: &str = "https://example.com/shop/pull/";
+
+fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, blocker: Option<&str>) -> Value {
+    json!({ "agentId": "a", "url": format!("{DELIVERY_URL}{title}"), "headSha": "abc", "title": title,
+        "project": "example/shop", "channelId": channel, "state": "open", "pipeline": "success", "kind": kind,
+        "risk": risk, "reasons": if risk == Some("high") { json!(["touche aux données"]) } else { json!([]) },
+        "added": 4, "removed": 1, "blocker": blocker,
+        "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested") })
+}
+
+fn read_delivery() -> ReadDelivery {
+    let detail = json!({
+        "sections": [
+            { "title": "Ce qui change",
+              "text": "La liste des factures s'exporte en CSV, avec les filtres affichés à l'écran." },
+            { "title": "Vérifié", "text": "- L'export suit les filtres choisis\n- Une liste vide donne un fichier valide" },
+            { "title": "Review de l'agent", "text": "Rien de bloquant. Le changement est isolé et facile à annuler." },
+        ],
+        "files": [
+            { "path": "src/invoices/invoice-list.tsx", "previousPath": null, "added": 2, "removed": 1, "isTest": false,
+              "patch": "@@ -12,3 +12,4 @@ export function InvoiceList() {\n   <Toolbar>\n-    <Filters value={filters} />\n+    <Filters value={filters} onChange={setFilters} />\n+    <ExportButton filters={filters} />\n   </Toolbar>" },
+            { "path": "tests/export.test.ts", "previousPath": null, "added": 2, "removed": 0, "isTest": true,
+              "patch": "@@ -0,0 +1,2 @@\n+it('exports the filtered list', () => {\n+});" },
+        ],
+    });
+    ReadDelivery {
+        url: format!("{DELIVERY_URL}feat: un bouton pour exporter les factures"),
+        head_sha: Some("abc".to_owned()),
+        detail: Some(Ok(Arc::new(serde_json::from_value(detail).expect("a delivery")))),
+    }
 }
 
 fn card(id: &str, channel: Option<&str>, kind: &str, content: Value) -> Value {
@@ -164,6 +196,14 @@ fn factory(onboarding: &str) -> Factory {
             habit("h4", "reading", "Le premier du mois, regarde les dépendances.", ""),
             habit("h5", "unclear", "Préviens-moi si ça chauffe.", ""),
         ],
+        "approvalRecord": { "agreed": 11, "disagreed": 1 },
+        "deliveries": [
+            delivery("feat: un bouton pour exporter les factures", Some("export"), "feature", Some("very-low"), None),
+            delivery("fix: un accent mal affiché", None, "fix", Some("very-low"), None),
+            delivery("docs: une étape manquait", None, "docs", Some("very-low"), Some("pipeline en cours")),
+            delivery("test: cas de la carte expirée", None, "tests", Some("low"), None),
+            delivery("feat: adresse de livraison", None, "feature", Some("high"), None),
+        ],
         "quota": {
             "fiveHour": { "usedPercent": 42, "limitPercent": 80, "resetsAt": (Utc::now() + TimeDelta::hours(2)).to_rfc3339() },
             "week": { "usedPercent": 31, "limitPercent": 50, "resetsAt": (Utc::now() + TimeDelta::days(4)).to_rfc3339() },
@@ -246,7 +286,8 @@ const fn scene(name: &'static str, onboarding: &'static str, section: Section, t
     }
 }
 
-const SCENES: [Scene; 13] = [
+const SCENES: [Scene; 14] = [
+    scene("deliveries", "done", Section::Deliveries, None),
     scene("usage", "done", Section::Settings(Tab::Usage), None),
     scene("habits", "done", Section::Settings(Tab::Habits), None),
     scene("tasks", "done", Section::Tasks, None),
@@ -279,7 +320,11 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
     let window = cx
         .open_window(size(px(WIDTH), px(HEIGHT)), |window, cx| {
             let thread: ThreadKey = scene.thread.map(str::to_owned);
-            let store = cx.new(|_| Store::showing(factory(scene.onboarding), scene.section, thread));
+            let store = cx.new(|_| {
+                let mut store = Store::showing(factory(scene.onboarding), scene.section, thread);
+                store.delivery = Some(read_delivery());
+                store
+            });
             cx.new(|cx| Shell::new(store, window, cx))
         })
         .expect("a window");
