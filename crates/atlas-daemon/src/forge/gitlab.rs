@@ -1,0 +1,240 @@
+// Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The merge requests of GitLab, through `glab`.
+
+use serde_json::{Value, json};
+
+use super::{
+    Api, Changes, FailedJob, ForgeReading, ForgeThread, MergeRequestRef, PAGE_SIZE, ThreadNote, excerpt, is_before,
+    text_at,
+};
+use crate::clock::parse_iso;
+use crate::contract::{FileChange, MergeRequestState, PipelineState};
+use crate::risk::is_test;
+
+/// A project as the API names it: its path, encoded.
+pub(super) fn project_path(project: &str) -> String {
+    format!("projects/{}", project.replace('/', "%2F"))
+}
+
+fn merge_request_path(merge_request: &MergeRequestRef) -> String {
+    let project = project_path(&merge_request.project);
+    format!("{project}/merge_requests/{}", merge_request.number)
+}
+
+async fn send(api: &Api<'_>, method: &str, path: &str, request: Value) -> Result<Value, String> {
+    let args = [
+        "-X",
+        method,
+        path,
+        "--input",
+        "-",
+        "-H",
+        "Content-Type: application/json",
+    ];
+    api.run(&args, Some(&request)).await
+}
+
+pub async fn read(api: &Api<'_>, merge_request: &MergeRequestRef) -> Result<ForgeReading, String> {
+    let base = merge_request_path(merge_request);
+    let details = api.get(&base).await?;
+    let discussions = api.get(&format!("{base}/discussions?per_page={PAGE_SIZE}")).await?;
+    let pipeline_id = details.pointer("/head_pipeline/id").and_then(Value::as_u64);
+    let is_failed = details.pointer("/head_pipeline/status").and_then(Value::as_str) == Some("failed");
+    let jobs = match pipeline_id.filter(|_| is_failed) {
+        Some(id) => {
+            let project = project_path(&merge_request.project);
+            let path = format!("{project}/pipelines/{id}/jobs?scope[]=failed&per_page={PAGE_SIZE}");
+            Some(api.get(&path).await?)
+        }
+        None => None,
+    };
+    let viewer = text_at(&api.get("user").await?, "/username");
+    let versions = api.get(&format!("{base}/versions?per_page={PAGE_SIZE}")).await?;
+    parse(&details, &discussions, jobs.as_ref(), viewer.as_deref(), &versions).ok_or_else(|| api.unexpected_answer())
+}
+
+pub async fn reply(
+    api: &Api<'_>,
+    merge_request: &MergeRequestRef,
+    thread_id: &str,
+    body: &str,
+) -> Result<String, String> {
+    let path = format!("{}/discussions/{thread_id}/notes", merge_request_path(merge_request));
+    let answer = send(api, "POST", &path, json!({ "body": body })).await?;
+    id_at(&answer, "/id").ok_or_else(|| api.unexpected_answer())
+}
+
+pub async fn changes(api: &Api<'_>, merge_request: &MergeRequestRef) -> Result<Changes, String> {
+    let path = format!("{}/diffs?per_page={PAGE_SIZE}", merge_request_path(merge_request));
+    parse_changes(&api.get(&path).await?).ok_or_else(|| api.unexpected_answer())
+}
+
+pub async fn merge(
+    api: &Api<'_>,
+    merge_request: &MergeRequestRef,
+    head_sha: &str,
+    is_draft: bool,
+) -> Result<(), String> {
+    let path = merge_request_path(merge_request);
+    if is_draft {
+        let details = api.get(&path).await?;
+        let title = text_at(&details, "/title").ok_or_else(|| api.unexpected_answer())?;
+        send(api, "PUT", &path, json!({ "title": without_draft_prefix(&title) })).await?;
+    }
+    send(api, "PUT", &format!("{path}/merge"), json!({ "sha": head_sha })).await?;
+    Ok(())
+}
+
+/// The title of a draft without what makes it one.
+pub(super) fn without_draft_prefix(title: &str) -> &str {
+    let mut title = title.trim();
+    for prefix in ["Draft:", "[Draft]", "(Draft)"] {
+        let start = title.get(..prefix.len());
+        if start.is_some_and(|start| start.eq_ignore_ascii_case(prefix)) {
+            title = title[prefix.len()..].trim_start();
+        }
+    }
+    title
+}
+
+/// The lines a patch adds and removes.
+fn count_lines(patch: &str) -> (u32, u32) {
+    let count = |sign: char| {
+        let lines = patch.lines().filter(|line| line.starts_with(sign)).count();
+        u32::try_from(lines).unwrap_or(u32::MAX)
+    };
+    (count('+'), count('-'))
+}
+
+pub(super) fn parse_changes(answer: &Value) -> Option<Changes> {
+    let files = answer.as_array()?.iter().map(|file| {
+        let path = file["new_path"].as_str()?.to_owned();
+        // A diff GitLab holds back comes empty.
+        let patch = text_at(file, "/diff").filter(|diff| !diff.is_empty());
+        let (added, removed) = patch.as_deref().map_or((0, 0), count_lines);
+        Some(FileChange {
+            is_test: is_test(&path),
+            previous_path: text_at(file, "/old_path").filter(|previous| *previous != path),
+            path,
+            added,
+            removed,
+            patch,
+        })
+    });
+    Some(Changes::new(files.collect::<Option<_>>()?))
+}
+
+/// An id, a number for most objects and a text for some, read as text.
+fn id_at(value: &Value, pointer: &str) -> Option<String> {
+    match value.pointer(pointer)? {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+/// The API does not flag bots: the token and service accounts are told by their names.
+pub(super) fn is_bot_username(username: &str) -> bool {
+    let is_token = (username.starts_with("project_") || username.starts_with("group_")) && username.contains("_bot");
+    is_token
+        || ["[bot]", "-bot", "_bot"]
+            .iter()
+            .any(|suffix| username.ends_with(suffix))
+        || username.starts_with("coderabbit")
+}
+
+pub(super) fn parse(
+    details: &Value,
+    discussions: &Value,
+    jobs: Option<&Value>,
+    viewer: Option<&str>,
+    versions: &Value,
+) -> Option<ForgeReading> {
+    let state = match (details["state"].as_str()?, details["draft"].as_bool().unwrap_or(false)) {
+        ("merged", _) => MergeRequestState::Merged,
+        ("closed" | "locked", _) => MergeRequestState::Closed,
+        (_, true) => MergeRequestState::Draft,
+        _ => MergeRequestState::Open,
+    };
+    let head_sha = details["sha"].as_str().unwrap_or_default().to_owned();
+    let head_pipeline = details.get("head_pipeline").filter(|pipeline| !pipeline.is_null());
+    // A pipeline of an earlier commit says nothing of the last one, which may get none.
+    let pipeline = match head_pipeline.filter(|pipeline| pipeline["sha"].as_str() == Some(head_sha.as_str())) {
+        None => PipelineState::None,
+        Some(pipeline) => match pipeline["status"].as_str().unwrap_or_default() {
+            "success" | "manual" | "skipped" => PipelineState::Success,
+            "failed" => PipelineState::Failed,
+            "canceled" | "canceling" => PipelineState::Canceled,
+            _ => PipelineState::Running,
+        },
+    };
+    let failed_jobs = match (pipeline, jobs.and_then(Value::as_array)) {
+        (PipelineState::Failed, Some(jobs)) => jobs
+            .iter()
+            .filter(|job| job["allow_failure"].as_bool() != Some(true))
+            .map(|job| FailedJob {
+                name: job["name"].as_str().unwrap_or_default().to_owned(),
+                url: job["web_url"].as_str().map(str::to_owned),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let url = details["web_url"].as_str().unwrap_or_default();
+    // A version is made by each push to the source branch.
+    let pushed_at = versions
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|version| parse_iso(version["created_at"].as_str()?))
+        .max();
+    let threads = discussions
+        .as_array()?
+        .iter()
+        .filter_map(|discussion| {
+            let notes = discussion["notes"].as_array()?;
+            let resolvable: Vec<&Value> = notes
+                .iter()
+                .filter(|note| note["resolvable"].as_bool() == Some(true))
+                .collect();
+            if resolvable.is_empty() || resolvable.iter().all(|note| note["resolved"].as_bool() == Some(true)) {
+                return None;
+            }
+            let (first, last) = (notes.first()?, notes.last()?);
+            // A system note, such as "changed this line", says nothing anyone waits on.
+            let thread_notes = notes
+                .iter()
+                .filter(|note| note["system"].as_bool() != Some(true))
+                .filter_map(|note| {
+                    let username = note.pointer("/author/username").and_then(Value::as_str);
+                    Some(ThreadNote {
+                        id: id_at(note, "/id")?,
+                        is_viewer: username.is_some() && username == viewer,
+                        is_bot: username.is_some_and(is_bot_username),
+                        is_before_push: is_before(note["created_at"].as_str(), pushed_at),
+                    })
+                })
+                .collect();
+            Some(ForgeThread {
+                id: discussion["id"].as_str()?.to_owned(),
+                url: format!("{url}#note_{}", id_at(first, "/id")?),
+                author: text_at(first, "/author/username").unwrap_or_default(),
+                excerpt: excerpt(first["body"].as_str().unwrap_or_default()),
+                path: text_at(first, "/position/new_path"),
+                line: first.pointer("/position/new_line").and_then(Value::as_u64),
+                last_note_id: id_at(last, "/id")?,
+                last_note_at: text_at(last, "/created_at").unwrap_or_default(),
+                notes: thread_notes,
+            })
+        })
+        .collect();
+    Some(ForgeReading {
+        title: details["title"].as_str()?.to_owned(),
+        state,
+        head_sha,
+        pipeline,
+        failed_jobs,
+        threads,
+    })
+}

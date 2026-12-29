@@ -10,13 +10,15 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::clock::parse_iso;
 use crate::contract::{FileChange, Forge, MergeRequestState, PipelineState};
 use crate::language::tr;
-use crate::risk::is_test;
 use crate::tools::{first_line, run_tool};
+
+mod github;
+mod gitlab;
 
 /// A forge tool that has not answered by then waits for something it will never get, such as a login.
 const CLI_TIMEOUT: Duration = Duration::from_secs(60);
@@ -299,137 +301,48 @@ impl Changes {
     }
 }
 
-/// The lines a patch adds and removes.
-fn count_lines(patch: &str) -> (u32, u32) {
-    let count = |sign: char| {
-        let lines = patch.lines().filter(|line| line.starts_with(sign)).count();
-        u32::try_from(lines).unwrap_or(u32::MAX)
-    };
-    (count('+'), count('-'))
+/// The API of one host, through the tool of its forge.
+struct Api<'a> {
+    environment: &'a [(String, String)],
+    program: &'static str,
+    host: &'a str,
 }
 
-fn parse_github_changes(answer: &Value) -> Option<Changes> {
-    let files = answer.as_array()?.iter().map(|file| {
-        let path = file["filename"].as_str()?.to_owned();
-        let count = |key: &str| u32::try_from(file[key].as_u64().unwrap_or(0)).unwrap_or(u32::MAX);
-        Some(FileChange {
-            is_test: is_test(&path),
-            path,
-            previous_path: text_at(file, "/previous_filename"),
-            added: count("additions"),
-            removed: count("deletions"),
-            patch: text_at(file, "/patch"),
-        })
-    });
-    Some(Changes::new(files.collect::<Option<_>>()?))
-}
-
-fn parse_gitlab_changes(answer: &Value) -> Option<Changes> {
-    let files = answer.as_array()?.iter().map(|file| {
-        let path = file["new_path"].as_str()?.to_owned();
-        // A diff GitLab holds back comes empty.
-        let patch = text_at(file, "/diff").filter(|diff| !diff.is_empty());
-        let (added, removed) = patch.as_deref().map_or((0, 0), count_lines);
-        Some(FileChange {
-            is_test: is_test(&path),
-            previous_path: text_at(file, "/old_path").filter(|previous| *previous != path),
-            path,
-            added,
-            removed,
-            patch,
-        })
-    });
-    Some(Changes::new(files.collect::<Option<_>>()?))
-}
-
-const GITHUB_READY: &str = "mutation($id: ID!) {
-  markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { id } }
-}";
-
-/// How a repository lets its pull requests be merged, the first it allows of the ones that keep the
-/// most of the history.
-fn github_merge_method(repository: &Value) -> &'static str {
-    [
-        ("allow_merge_commit", "merge"),
-        ("allow_squash_merge", "squash"),
-        ("allow_rebase_merge", "rebase"),
-    ]
-    .into_iter()
-    .find_map(|(key, method)| (repository[key] == true).then_some(method))
-    .unwrap_or("merge")
-}
-
-async fn merge_github(
-    environment: &[(String, String)],
-    merge_request: &MergeRequestRef,
-    head_sha: &str,
-    is_draft: bool,
-) -> Result<(), String> {
-    let host = merge_request.host.as_str();
-    let repository_path = format!("repos/{}", merge_request.project);
-    let pull_path = format!("{repository_path}/pulls/{}", merge_request.number);
-    let read =
-        |path: String| async move { run_cli(environment, "gh", &["api", "--hostname", host, &path], None).await };
-    if is_draft {
-        let pull = read(pull_path.clone()).await?;
-        let id = text_at(&pull, "/node_id").ok_or_else(|| unexpected_answer("gh"))?;
-        let request = json!({ "query": GITHUB_READY, "variables": { "id": id } });
-        run_github(environment, merge_request, &request).await?;
-    }
-    let method = github_merge_method(&read(repository_path).await?);
-    let request = json!({ "sha": head_sha, "merge_method": method });
-    let path = format!("{pull_path}/merge");
-    let args = ["api", "--hostname", host, "-X", "PUT", &path, "--input", "-"];
-    run_cli(environment, "gh", &args, Some(request.to_string())).await?;
-    Ok(())
-}
-
-/// The title of a draft on GitLab without what makes it one.
-fn without_draft_prefix(title: &str) -> &str {
-    let mut title = title.trim();
-    for prefix in ["Draft:", "[Draft]", "(Draft)"] {
-        let start = title.get(..prefix.len());
-        if start.is_some_and(|start| start.eq_ignore_ascii_case(prefix)) {
-            title = title[prefix.len()..].trim_start();
+impl<'a> Api<'a> {
+    fn new(environment: &'a [(String, String)], forge: Forge, host: &'a str) -> Self {
+        let program = match forge {
+            Forge::Github => "gh",
+            Forge::Gitlab => "glab",
+        };
+        Self {
+            environment,
+            program,
+            host,
         }
     }
-    title
-}
 
-async fn merge_gitlab(
-    environment: &[(String, String)],
-    merge_request: &MergeRequestRef,
-    head_sha: &str,
-    is_draft: bool,
-) -> Result<(), String> {
-    let host = merge_request.host.as_str();
-    let path = format!(
-        "{}/merge_requests/{}",
-        gitlab_project(merge_request),
-        merge_request.number
-    );
-    let put = |path: String, request: Value| async move {
-        let args = [
-            "api",
-            "--hostname",
-            host,
-            "-X",
-            "PUT",
-            &path,
-            "--input",
-            "-",
-            "-H",
-            "Content-Type: application/json",
-        ];
-        run_cli(environment, "glab", &args, Some(request.to_string())).await
-    };
-    if is_draft {
-        let details = run_cli(environment, "glab", &["api", "--hostname", host, &path], None).await?;
-        let title = text_at(&details, "/title").ok_or_else(|| unexpected_answer("glab"))?;
-        put(path.clone(), json!({ "title": without_draft_prefix(&title) })).await?;
+    async fn get(&self, path: &str) -> Result<Value, String> {
+        self.run(&[path], None).await
     }
-    put(format!("{path}/merge"), json!({ "sha": head_sha })).await?;
-    Ok(())
+
+    /// Runs `api` and returns what it printed, or why it failed in the words of the tool. `body`
+    /// goes on stdin, where `--input -` reads it.
+    async fn run(&self, args: &[&str], body: Option<&Value>) -> Result<Value, String> {
+        let program = self.program;
+        let args = [&["api", "--hostname", self.host], args].concat();
+        let stdin = body.map(Value::to_string);
+        let output = run_tool(self.environment, program, &args, stdin, CLI_TIMEOUT).await?;
+        if !output.status.success() {
+            let detail = first_line(&output);
+            return Err(tr!("{program} a échoué : {detail}", "{program} failed: {detail}"));
+        }
+        serde_json::from_slice(&output.stdout).map_err(|_| self.unexpected_answer())
+    }
+
+    fn unexpected_answer(&self) -> String {
+        let program = self.program;
+        tr!("réponse inattendue de {program}", "unexpected answer from {program}")
+    }
 }
 
 /// The forge tools of the machine, run with the environment the agents get.
@@ -441,9 +354,10 @@ impl ForgeClient for CliForge {
     fn read(&self, merge_request: MergeRequestRef) -> ForgeFuture<ForgeReading> {
         let environment = self.environment.clone();
         Box::pin(async move {
+            let api = Api::new(&environment, merge_request.forge, &merge_request.host);
             match merge_request.forge {
-                Forge::Github => read_github(&environment, &merge_request).await,
-                Forge::Gitlab => read_gitlab(&environment, &merge_request).await,
+                Forge::Github => github::read(&api, &merge_request).await,
+                Forge::Gitlab => gitlab::read(&api, &merge_request).await,
             }
         })
     }
@@ -451,43 +365,10 @@ impl ForgeClient for CliForge {
     fn reply(&self, merge_request: MergeRequestRef, thread_id: String, body: String) -> ForgeFuture<String> {
         let environment = self.environment.clone();
         Box::pin(async move {
+            let api = Api::new(&environment, merge_request.forge, &merge_request.host);
             match merge_request.forge {
-                Forge::Github => {
-                    let request = json!({
-                        "query": GITHUB_REPLY,
-                        "variables": { "thread": thread_id, "body": body },
-                    });
-                    let answer = run_github(&environment, &merge_request, &request).await?;
-                    text_at(&answer, "/data/addPullRequestReviewThreadReply/comment/id")
-                        .ok_or_else(|| unexpected_answer("gh"))
-                }
-                Forge::Gitlab => {
-                    let path = format!(
-                        "{}/merge_requests/{}/discussions/{thread_id}/notes",
-                        gitlab_project(&merge_request),
-                        merge_request.number
-                    );
-                    let request = json!({ "body": body });
-                    let answer = run_cli(
-                        &environment,
-                        "glab",
-                        &[
-                            "api",
-                            "--hostname",
-                            &merge_request.host,
-                            "-X",
-                            "POST",
-                            &path,
-                            "--input",
-                            "-",
-                            "-H",
-                            "Content-Type: application/json",
-                        ],
-                        Some(request.to_string()),
-                    )
-                    .await?;
-                    id_at(&answer, "/id").ok_or_else(|| unexpected_answer("glab"))
-                }
+                Forge::Github => github::reply(&api, &thread_id, &body).await,
+                Forge::Gitlab => gitlab::reply(&api, &merge_request, &thread_id, &body).await,
             }
         })
     }
@@ -495,35 +376,21 @@ impl ForgeClient for CliForge {
     fn changes(&self, merge_request: MergeRequestRef) -> ForgeFuture<Changes> {
         let environment = self.environment.clone();
         Box::pin(async move {
-            let MergeRequestRef {
-                host, project, number, ..
-            } = &merge_request;
-            let (program, path, parse): (_, _, fn(&Value) -> Option<Changes>) = match merge_request.forge {
-                Forge::Github => (
-                    "gh",
-                    format!("repos/{project}/pulls/{number}/files?per_page={PAGE_SIZE}"),
-                    parse_github_changes,
-                ),
-                Forge::Gitlab => (
-                    "glab",
-                    format!(
-                        "{}/merge_requests/{number}/diffs?per_page={PAGE_SIZE}",
-                        gitlab_project(&merge_request)
-                    ),
-                    parse_gitlab_changes,
-                ),
-            };
-            let answer = run_cli(&environment, program, &["api", "--hostname", host, &path], None).await?;
-            parse(&answer).ok_or_else(|| unexpected_answer(program))
+            let api = Api::new(&environment, merge_request.forge, &merge_request.host);
+            match merge_request.forge {
+                Forge::Github => github::changes(&api, &merge_request).await,
+                Forge::Gitlab => gitlab::changes(&api, &merge_request).await,
+            }
         })
     }
 
     fn merge(&self, merge_request: MergeRequestRef, head_sha: String, is_draft: bool) -> ForgeFuture<()> {
         let environment = self.environment.clone();
         Box::pin(async move {
+            let api = Api::new(&environment, merge_request.forge, &merge_request.host);
             match merge_request.forge {
-                Forge::Github => merge_github(&environment, &merge_request, &head_sha, is_draft).await,
-                Forge::Gitlab => merge_gitlab(&environment, &merge_request, &head_sha, is_draft).await,
+                Forge::Github => github::merge(&api, &merge_request, &head_sha, is_draft).await,
+                Forge::Gitlab => gitlab::merge(&api, &merge_request, &head_sha, is_draft).await,
             }
         })
     }
@@ -531,41 +398,29 @@ impl ForgeClient for CliForge {
     fn issues(&self, project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>> {
         let environment = self.environment.clone();
         Box::pin(async move {
-            let (program, path) = match project.forge {
-                Forge::Github => (
-                    "gh",
-                    format!(
-                        "search/issues?q=repo:{}+is:issue+is:open+assignee:@me&per_page={PAGE_SIZE}",
-                        project.path
-                    ),
+            let api = Api::new(&environment, project.forge, &project.host);
+            let path = match project.forge {
+                Forge::Github => format!(
+                    "search/issues?q=repo:{}+is:issue+is:open+assignee:@me&per_page={PAGE_SIZE}",
+                    project.path
                 ),
-                Forge::Gitlab => (
-                    "glab",
-                    format!(
-                        "projects/{}/issues?state=opened&scope=assigned_to_me&per_page={PAGE_SIZE}",
-                        project.path.replace('/', "%2F")
-                    ),
+                Forge::Gitlab => format!(
+                    "{}/issues?state=opened&scope=assigned_to_me&per_page={PAGE_SIZE}",
+                    gitlab::project_path(&project.path)
                 ),
             };
-            let answer = run_cli(
-                &environment,
-                program,
-                &["api", "--hostname", &project.host, &path],
-                None,
-            )
-            .await?;
-            parse_issues(&answer, &project).ok_or_else(|| unexpected_answer(program))
+            parse_issues(&api.get(&path).await?, &project).ok_or_else(|| api.unexpected_answer())
         })
     }
 
     fn assigned(&self, project: ForgeProject) -> ForgeFuture<Vec<AssignedMergeRequest>> {
         let environment = self.environment.clone();
         Box::pin(async move {
+            let api = Api::new(&environment, project.forge, &project.host);
             // The list says who each merge request is for: one call for a project, where the search
             // of GitHub takes one per role and refuses more than a few of them a minute.
-            let (program, login, path) = match project.forge {
+            let (login, path) = match project.forge {
                 Forge::Github => (
-                    "gh",
                     "/login",
                     format!(
                         "repos/{}/pulls?state=open&sort=updated&direction=desc&per_page={PAGE_SIZE}",
@@ -573,152 +428,21 @@ impl ForgeClient for CliForge {
                     ),
                 ),
                 Forge::Gitlab => (
-                    "glab",
                     "/username",
                     format!(
-                        "projects/{}/merge_requests?state=opened&order_by=updated_at&sort=desc&per_page={PAGE_SIZE}",
-                        project.path.replace('/', "%2F")
+                        "{}/merge_requests?state=opened&order_by=updated_at&sort=desc&per_page={PAGE_SIZE}",
+                        gitlab::project_path(&project.path)
                     ),
                 ),
             };
-            let host = project.host.as_str();
-            let user = run_cli(&environment, program, &["api", "--hostname", host, "user"], None).await?;
-            let viewer = text_at(&user, login).ok_or_else(|| unexpected_answer(program))?;
-            let answer = run_cli(&environment, program, &["api", "--hostname", host, &path], None).await?;
-            parse_assigned(&answer, &viewer, &project).ok_or_else(|| unexpected_answer(program))
+            let viewer = text_at(&api.get("user").await?, login).ok_or_else(|| api.unexpected_answer())?;
+            parse_assigned(&api.get(&path).await?, &viewer, &project).ok_or_else(|| api.unexpected_answer())
         })
-    }
-}
-
-fn unexpected_answer(tool: &str) -> String {
-    tr!("réponse inattendue de {tool}", "unexpected answer from {tool}")
-}
-
-/// Runs a forge tool and returns what it printed, or why it failed in the words of the tool.
-async fn run_cli(
-    environment: &[(String, String)],
-    program: &str,
-    args: &[&str],
-    stdin: Option<String>,
-) -> Result<Value, String> {
-    let output = run_tool(environment, program, args, stdin, CLI_TIMEOUT).await?;
-    if !output.status.success() {
-        let detail = first_line(&output);
-        return Err(tr!("{program} a échoué : {detail}", "{program} failed: {detail}"));
-    }
-    serde_json::from_slice(&output.stdout).map_err(|_| unexpected_answer(program))
-}
-
-const GITHUB_READ: &str = "query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
-      title state isDraft headRefOid headRefName headRepository { nameWithOwner }
-      commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
-        __typename
-        ... on CheckRun { name status conclusion detailsUrl }
-        ... on StatusContext { context state targetUrl }
-      } } } } } }
-      reviewThreads(first: 100) { nodes {
-        id isResolved path line
-        first: comments(first: 1) { nodes { body url author { login } } }
-        last: comments(last: 100) { nodes { id createdAt viewerDidAuthor author { __typename } } }
-      } }
-    }
-  }
-}";
-
-const GITHUB_REPLY: &str = "mutation($thread: ID!, $body: String!) {
-  addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } }
-}";
-
-/// A GraphQL request through `gh api`, its body on stdin so no free text goes through a command line.
-async fn run_github(
-    environment: &[(String, String)],
-    merge_request: &MergeRequestRef,
-    request: &Value,
-) -> Result<Value, String> {
-    let answer = run_cli(
-        environment,
-        "gh",
-        &["api", "graphql", "--hostname", &merge_request.host, "--input", "-"],
-        Some(request.to_string()),
-    )
-    .await?;
-    if let Some(message) = text_at(&answer, "/errors/0/message") {
-        return Err(tr!("gh a échoué : {message}", "gh failed: {message}"));
-    }
-    Ok(answer)
-}
-
-async fn read_github(
-    environment: &[(String, String)],
-    merge_request: &MergeRequestRef,
-) -> Result<ForgeReading, String> {
-    let (owner, name) = merge_request.project.split_once('/').unwrap_or_default();
-    let request = json!({
-        "query": GITHUB_READ,
-        "variables": { "owner": owner, "name": name, "number": merge_request.number },
-    });
-    let answer = run_github(environment, merge_request, &request).await?;
-    let activity = read_github_activity(environment, merge_request, &answer).await?;
-    parse_github(&answer, &activity).ok_or_else(|| unexpected_answer("gh"))
-}
-
-/// The latest updates of the source branch, which only the REST API dates.
-async fn read_github_activity(
-    environment: &[(String, String)],
-    merge_request: &MergeRequestRef,
-    answer: &Value,
-) -> Result<Value, String> {
-    let pull = "/data/repository/pullRequest";
-    let repository = text_at(answer, &format!("{pull}/headRepository/nameWithOwner"));
-    let branch = text_at(answer, &format!("{pull}/headRefName"));
-    let Some((repository, branch)) = repository.zip(branch) else {
-        return Ok(Value::Null);
-    };
-    let path = format!("repos/{repository}/activity");
-    let branch = format!("ref=refs/heads/{branch}");
-    let per_page = format!("per_page={PAGE_SIZE}");
-    let args = [
-        "api",
-        "--hostname",
-        &merge_request.host,
-        "-X",
-        "GET",
-        &path,
-        "-f",
-        &branch,
-        "-f",
-        &per_page,
-    ];
-    activity_or_undated(merge_request, run_cli(environment, "gh", &args, None).await)
-}
-
-/// An activity GitHub does not find (deleted fork, older GitHub Enterprise) leaves the push undated and
-/// the rest still followed. Any other failure fails the reading: undated, an answered thread would wake
-/// the agent again.
-fn activity_or_undated(merge_request: &MergeRequestRef, activity: Result<Value, String>) -> Result<Value, String> {
-    match activity {
-        Err(error) if error.contains("(HTTP 404)") => {
-            let MergeRequestRef { project, number, .. } = merge_request;
-            tracing::warn!("{project}#{number}: {error}");
-            Ok(Value::Null)
-        }
-        activity => activity,
     }
 }
 
 fn text_at(value: &Value, pointer: &str) -> Option<String> {
     value.pointer(pointer)?.as_str().map(str::to_owned)
-}
-
-/// An id GitLab writes as a number and GitHub as a string, read as text.
-fn id_at(value: &Value, pointer: &str) -> Option<String> {
-    match value.pointer(pointer)? {
-        Value::String(text) => Some(text.clone()),
-        Value::Number(number) => Some(number.to_string()),
-        _ => None,
-    }
 }
 
 fn excerpt(body: &str) -> String {
@@ -736,265 +460,10 @@ fn is_before(created_at: Option<&str>, pushed_at: Option<DateTime<Utc>>) -> bool
         .is_some_and(|(created, pushed)| created < pushed)
 }
 
-fn parse_github(answer: &Value, activity: &Value) -> Option<ForgeReading> {
-    let pull = answer.pointer("/data/repository/pullRequest")?;
-    let state = match (pull["state"].as_str()?, pull["isDraft"].as_bool().unwrap_or(false)) {
-        ("MERGED", _) => MergeRequestState::Merged,
-        ("CLOSED", _) => MergeRequestState::Closed,
-        (_, true) => MergeRequestState::Draft,
-        _ => MergeRequestState::Open,
-    };
-    let checks = pull
-        .pointer("/commits/nodes/0/commit/statusCheckRollup/contexts/nodes")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut is_running = false;
-    let mut is_canceled = false;
-    let mut failed_jobs = Vec::new();
-    for check in &checks {
-        let (name, outcome, url) = if check["__typename"] == "StatusContext" {
-            let state = check["state"].as_str().unwrap_or_default();
-            let outcome = match state {
-                "PENDING" | "EXPECTED" => "RUNNING",
-                "FAILURE" | "ERROR" => "FAILURE",
-                _ => "SUCCESS",
-            };
-            (check["context"].as_str(), outcome, check["targetUrl"].as_str())
-        } else {
-            let outcome = if check["status"].as_str() != Some("COMPLETED") {
-                "RUNNING"
-            } else {
-                match check["conclusion"].as_str().unwrap_or_default() {
-                    "FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED" => "FAILURE",
-                    "CANCELLED" => "CANCELLED",
-                    _ => "SUCCESS",
-                }
-            };
-            (check["name"].as_str(), outcome, check["detailsUrl"].as_str())
-        };
-        match outcome {
-            "RUNNING" => is_running = true,
-            "CANCELLED" => is_canceled = true,
-            "FAILURE" => failed_jobs.push(FailedJob {
-                name: name.unwrap_or_default().to_owned(),
-                url: url.map(str::to_owned),
-            }),
-            _ => {}
-        }
-    }
-    let pipeline = if checks.is_empty() {
-        PipelineState::None
-    } else if is_running {
-        PipelineState::Running
-    } else if !failed_jobs.is_empty() {
-        PipelineState::Failed
-    } else if is_canceled {
-        PipelineState::Canceled
-    } else {
-        PipelineState::Success
-    };
-    // The date of the head commit would not do: an agent commits, answers, and only pushes later.
-    let pushed_at = activity
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|update| update["after"] == pull["headRefOid"])
-        .filter_map(|update| parse_iso(update["timestamp"].as_str()?))
-        .max();
-    let threads = pull
-        .pointer("/reviewThreads/nodes")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|thread| thread["isResolved"].as_bool() == Some(false))
-        .filter_map(|thread| {
-            let first = thread.pointer("/first/nodes/0")?;
-            let comments = thread.pointer("/last/nodes")?.as_array()?;
-            let last = comments.last()?;
-            let notes = comments
-                .iter()
-                .filter_map(|comment| {
-                    Some(ThreadNote {
-                        id: comment["id"].as_str()?.to_owned(),
-                        is_viewer: comment["viewerDidAuthor"].as_bool() == Some(true),
-                        is_bot: comment.pointer("/author/__typename").and_then(Value::as_str) == Some("Bot"),
-                        is_before_push: is_before(comment["createdAt"].as_str(), pushed_at),
-                    })
-                })
-                .collect();
-            Some(ForgeThread {
-                id: thread["id"].as_str()?.to_owned(),
-                url: first["url"].as_str().unwrap_or_default().to_owned(),
-                author: text_at(first, "/author/login").unwrap_or_default(),
-                excerpt: excerpt(first["body"].as_str().unwrap_or_default()),
-                path: thread["path"].as_str().map(str::to_owned),
-                line: thread["line"].as_u64(),
-                last_note_id: text_at(last, "/id")?,
-                last_note_at: text_at(last, "/createdAt").unwrap_or_default(),
-                notes,
-            })
-        })
-        .collect();
-    Some(ForgeReading {
-        title: pull["title"].as_str()?.to_owned(),
-        state,
-        head_sha: pull["headRefOid"].as_str().unwrap_or_default().to_owned(),
-        pipeline,
-        // A job that failed while others still run is reported with the rest, once all are done.
-        failed_jobs: if pipeline == PipelineState::Failed {
-            failed_jobs
-        } else {
-            Vec::new()
-        },
-        threads,
-    })
-}
-
-/// The project as GitLab's API names it: its path, encoded.
-fn gitlab_project(merge_request: &MergeRequestRef) -> String {
-    format!("projects/{}", merge_request.project.replace('/', "%2F"))
-}
-
-async fn read_gitlab(
-    environment: &[(String, String)],
-    merge_request: &MergeRequestRef,
-) -> Result<ForgeReading, String> {
-    let host = merge_request.host.as_str();
-    let base = format!(
-        "{}/merge_requests/{}",
-        gitlab_project(merge_request),
-        merge_request.number
-    );
-    let get =
-        |path: String| async move { run_cli(environment, "glab", &["api", "--hostname", host, &path], None).await };
-    let details = get(base.clone()).await?;
-    let discussions = get(format!("{base}/discussions?per_page={PAGE_SIZE}")).await?;
-    let pipeline_id = details.pointer("/head_pipeline/id").and_then(Value::as_u64);
-    let is_failed = details.pointer("/head_pipeline/status").and_then(Value::as_str) == Some("failed");
-    let jobs = match pipeline_id.filter(|_| is_failed) {
-        Some(id) => Some(
-            get(format!(
-                "{}/pipelines/{id}/jobs?scope[]=failed&per_page={PAGE_SIZE}",
-                gitlab_project(merge_request)
-            ))
-            .await?,
-        ),
-        None => None,
-    };
-    let user = run_cli(environment, "glab", &["api", "--hostname", host, "user"], None).await?;
-    let viewer = text_at(&user, "/username");
-    let versions = get(format!("{base}/versions?per_page={PAGE_SIZE}")).await?;
-    parse_gitlab(&details, &discussions, jobs.as_ref(), viewer.as_deref(), &versions)
-        .ok_or_else(|| unexpected_answer("glab"))
-}
-
-/// GitLab's API does not flag bots: its token and service accounts are told by their names.
-fn is_bot_username(username: &str) -> bool {
-    let is_token = (username.starts_with("project_") || username.starts_with("group_")) && username.contains("_bot");
-    is_token
-        || ["[bot]", "-bot", "_bot"]
-            .iter()
-            .any(|suffix| username.ends_with(suffix))
-        || username.starts_with("coderabbit")
-}
-
-fn parse_gitlab(
-    details: &Value,
-    discussions: &Value,
-    jobs: Option<&Value>,
-    viewer: Option<&str>,
-    versions: &Value,
-) -> Option<ForgeReading> {
-    let state = match (details["state"].as_str()?, details["draft"].as_bool().unwrap_or(false)) {
-        ("merged", _) => MergeRequestState::Merged,
-        ("closed" | "locked", _) => MergeRequestState::Closed,
-        (_, true) => MergeRequestState::Draft,
-        _ => MergeRequestState::Open,
-    };
-    let head_sha = details["sha"].as_str().unwrap_or_default().to_owned();
-    let head_pipeline = details.get("head_pipeline").filter(|pipeline| !pipeline.is_null());
-    // A pipeline of an earlier commit says nothing of the last one, which may get none.
-    let pipeline = match head_pipeline.filter(|pipeline| pipeline["sha"].as_str() == Some(head_sha.as_str())) {
-        None => PipelineState::None,
-        Some(pipeline) => match pipeline["status"].as_str().unwrap_or_default() {
-            "success" | "manual" | "skipped" => PipelineState::Success,
-            "failed" => PipelineState::Failed,
-            "canceled" | "canceling" => PipelineState::Canceled,
-            _ => PipelineState::Running,
-        },
-    };
-    let failed_jobs = match (pipeline, jobs.and_then(Value::as_array)) {
-        (PipelineState::Failed, Some(jobs)) => jobs
-            .iter()
-            .filter(|job| job["allow_failure"].as_bool() != Some(true))
-            .map(|job| FailedJob {
-                name: job["name"].as_str().unwrap_or_default().to_owned(),
-                url: job["web_url"].as_str().map(str::to_owned),
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    let url = details["web_url"].as_str().unwrap_or_default();
-    // A version is made by each push to the source branch.
-    let pushed_at = versions
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|version| parse_iso(version["created_at"].as_str()?))
-        .max();
-    let threads = discussions
-        .as_array()?
-        .iter()
-        .filter_map(|discussion| {
-            let notes = discussion["notes"].as_array()?;
-            let resolvable: Vec<&Value> = notes
-                .iter()
-                .filter(|note| note["resolvable"].as_bool() == Some(true))
-                .collect();
-            if resolvable.is_empty() || resolvable.iter().all(|note| note["resolved"].as_bool() == Some(true)) {
-                return None;
-            }
-            let (first, last) = (notes.first()?, notes.last()?);
-            // A system note, such as "changed this line", says nothing anyone waits on.
-            let thread_notes = notes
-                .iter()
-                .filter(|note| note["system"].as_bool() != Some(true))
-                .filter_map(|note| {
-                    let username = note.pointer("/author/username").and_then(Value::as_str);
-                    Some(ThreadNote {
-                        id: id_at(note, "/id")?,
-                        is_viewer: username.is_some() && username == viewer,
-                        is_bot: username.is_some_and(is_bot_username),
-                        is_before_push: is_before(note["created_at"].as_str(), pushed_at),
-                    })
-                })
-                .collect();
-            Some(ForgeThread {
-                id: discussion["id"].as_str()?.to_owned(),
-                url: format!("{url}#note_{}", id_at(first, "/id")?),
-                author: text_at(first, "/author/username").unwrap_or_default(),
-                excerpt: excerpt(first["body"].as_str().unwrap_or_default()),
-                path: text_at(first, "/position/new_path"),
-                line: first.pointer("/position/new_line").and_then(Value::as_u64),
-                last_note_id: id_at(last, "/id")?,
-                last_note_at: text_at(last, "/created_at").unwrap_or_default(),
-                notes: thread_notes,
-            })
-        })
-        .collect();
-    Some(ForgeReading {
-        title: details["title"].as_str()?.to_owned(),
-        state,
-        head_sha,
-        pipeline,
-        failed_jobs,
-        threads,
-    })
-}
-
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::store::{MergeRequestRecord, ThreadAnswer};
 
@@ -1115,7 +584,7 @@ mod tests {
             { "filename": "src/a.rs", "additions": 2, "deletions": 1, "patch": "@@ -1 +1,2 @@\n-a\n+b\n+c" },
             { "filename": "logo.png", "previous_filename": "old.png", "additions": 0, "deletions": 0 }
         ]);
-        let changes = parse_github_changes(&github).expect("github");
+        let changes = github::parse_changes(&github).expect("github");
         assert!(changes.is_whole);
         assert_eq!((changes.files[0].added, changes.files[0].removed), (2, 1));
         assert_eq!(changes.files[1].previous_path.as_deref(), Some("old.png"));
@@ -1124,7 +593,7 @@ mod tests {
             { "old_path": "src/a.rs", "new_path": "src/a.rs", "diff": "@@ -1 +1,2 @@\n-a\n+b\n+c\n" },
             { "old_path": "big.json", "new_path": "big.json", "diff": "", "too_large": true }
         ]);
-        let changes = parse_gitlab_changes(&gitlab).expect("gitlab");
+        let changes = gitlab::parse_changes(&gitlab).expect("gitlab");
         assert_eq!((changes.files[0].added, changes.files[0].removed), (2, 1));
         assert_eq!(
             (&changes.files[0].previous_path, &changes.files[1].patch),
@@ -1136,9 +605,9 @@ mod tests {
     #[test]
     fn merges_the_way_the_repository_allows() {
         let allowed = json!({ "allow_merge_commit": false, "allow_squash_merge": true, "allow_rebase_merge": true });
-        assert_eq!(github_merge_method(&allowed), "squash");
-        assert_eq!(without_draft_prefix("Draft: feat: export"), "feat: export");
-        assert_eq!(without_draft_prefix("feat: Draft"), "feat: Draft");
+        assert_eq!(github::merge_method(&allowed), "squash");
+        assert_eq!(gitlab::without_draft_prefix("Draft: feat: export"), "feat: export");
+        assert_eq!(gitlab::without_draft_prefix("feat: Draft"), "feat: Draft");
     }
 
     #[test]
@@ -1189,7 +658,7 @@ mod tests {
                   "last": { "nodes": [{ "id": "C3", "createdAt": "2026-01-01T10:00:00Z" }] } }
             ] }
         } } } });
-        let reading = parse_github(&answer, &Value::Null).expect("reading");
+        let reading = github::parse(&answer, &Value::Null).expect("reading");
         assert_eq!(reading.state, MergeRequestState::Open);
         assert_eq!(reading.pipeline, PipelineState::Failed);
         assert_eq!(
@@ -1241,14 +710,16 @@ mod tests {
             { "__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE" },
             { "__typename": "CheckRun", "name": "build", "status": "IN_PROGRESS", "conclusion": null }
         ] } }));
-        let reading = parse_github(&running, &Value::Null).expect("running");
+        let reading = github::parse(&running, &Value::Null).expect("running");
         assert_eq!(
             (reading.state, reading.pipeline),
             (MergeRequestState::Draft, PipelineState::Running)
         );
         assert!(reading.failed_jobs.is_empty());
         assert_eq!(
-            parse_github(&answer(Value::Null), &Value::Null).expect("none").pipeline,
+            github::parse(&answer(Value::Null), &Value::Null)
+                .expect("none")
+                .pipeline,
             PipelineState::None
         );
     }
@@ -1274,7 +745,7 @@ mod tests {
             { "name": "test", "web_url": "https://gitlab.com/j/1", "allow_failure": false },
             { "name": "audit", "web_url": "https://gitlab.com/j/2", "allow_failure": true }
         ]);
-        let reading = parse_gitlab(&details, &discussions, Some(&jobs), None, &json!([])).expect("reading");
+        let reading = gitlab::parse(&details, &discussions, Some(&jobs), None, &json!([])).expect("reading");
         assert_eq!(reading.pipeline, PipelineState::Failed);
         let jobs: Vec<&str> = reading.failed_jobs.iter().map(|job| job.name.as_str()).collect();
         assert_eq!(jobs, ["test"]);
@@ -1293,7 +764,7 @@ mod tests {
             "title": "t", "state": "merged", "sha": "new", "web_url": "u",
             "head_pipeline": { "id": 9, "status": "success", "sha": "old" }
         });
-        let reading = parse_gitlab(&details, &json!([]), None, None, &json!([])).expect("reading");
+        let reading = gitlab::parse(&details, &json!([]), None, None, &json!([])).expect("reading");
         assert_eq!(
             (reading.state, reading.pipeline),
             (MergeRequestState::Merged, PipelineState::None)
@@ -1360,7 +831,7 @@ mod tests {
                 ]
             })
             .collect();
-        let gitlab = parse_gitlab(
+        let gitlab = gitlab::parse(
             &json!({ "title": "t", "state": "opened", "web_url": "u" }),
             &json!([{ "id": "T1", "notes": notes }]),
             None,
@@ -1370,7 +841,7 @@ mod tests {
         [
             (
                 Forge::Github,
-                parse_github(&github, &json!(activity))
+                github::parse(&github, &json!(activity))
                     .expect("github")
                     .threads
                     .remove(0),
@@ -1471,7 +942,7 @@ mod tests {
     #[test]
     fn leaves_the_push_undated_only_when_github_does_not_find_the_activity() {
         let merge_request = parse_merge_request_url("https://github.com/cairn/atlas/pull/1").expect("link");
-        let read = |activity| activity_or_undated(&merge_request, activity);
+        let read = |activity| github::activity_or_undated(&merge_request, activity);
         let missing = "gh failed: gh: Not Found (HTTP 404)".to_owned();
         assert_eq!(read(Err(missing)), Ok(Value::Null));
         for error in [
@@ -1504,7 +975,7 @@ mod tests {
         ] }]);
         let details = json!({ "title": "t", "state": "opened", "web_url": "u" });
         let is_pending = |viewer| {
-            let reading = parse_gitlab(&details, &discussions, None, viewer, &json!([])).expect("reading");
+            let reading = gitlab::parse(&details, &discussions, None, viewer, &json!([])).expect("reading");
             let merge_request = MergeRequestRecord {
                 threads: reading.threads,
                 ..MergeRequestRecord::default()
@@ -1526,10 +997,10 @@ mod tests {
             "ci_bot",
             "coderabbitai",
         ] {
-            assert!(is_bot_username(name), "{name}");
+            assert!(gitlab::is_bot_username(name), "{name}");
         }
         for name in ["bob", "abbot", "project_lead", "robotnik"] {
-            assert!(!is_bot_username(name), "{name}");
+            assert!(!gitlab::is_bot_username(name), "{name}");
         }
     }
 
