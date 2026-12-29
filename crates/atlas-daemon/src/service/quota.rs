@@ -5,14 +5,16 @@
 //! the master, and the agents that wait for a reset.
 
 use atlas_link::settings::{QUOTA_FIVE_HOUR, QUOTA_WEEK_MAX, QUOTA_WEEK_START, RESUME};
-use chrono::{DateTime, Duration, Local, Utc};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::claude::claude_env;
 use crate::contract::{AgentStatus, QuotaView, QuotaWindow};
 use crate::error::Result;
 use crate::language::tr;
 use crate::store::MessageExtras;
+use crate::tools::run_tool;
 
 use super::{AgentService, Event};
 
@@ -27,6 +29,18 @@ const SAME_WINDOW: Duration = Duration::minutes(30);
 const NEARLY_SPENT: f64 = 95.0;
 /// Left to a session that carries on by itself once the limit is over.
 const RESUME_DELAY: Duration = Duration::minutes(2);
+/// `/usage` is answered by Claude Code itself: no model reads it, and no token is spent. Without the
+/// hooks, the servers nor the history of the master.
+const ASK_USAGE: [&str; 7] = [
+    "-p",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "",
+    "--no-session-persistence",
+];
+const USAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const CARRY_ON: &str = "The usage limit that stopped you is over. Carry on with your step where you left it.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -73,6 +87,54 @@ fn read_window(limits: &Value, name: &str) -> Option<Window> {
         used: used.clamp(0.0, 100.0),
         resets_at,
     })
+}
+
+/// `Dec 29 at 12:40pm`, `Jan 5, 2027 at 12pm` or `12:40pm`, in the time of the machine.
+fn read_reset<Z: TimeZone>(text: &str, now: &DateTime<Z>) -> Option<DateTime<Utc>> {
+    let (day, time) = match text.split_once(" at ") {
+        Some((day, time)) => (Some(day), time),
+        None => (None, text),
+    };
+    let (hour, half) = time.split_at_checked(time.len().checked_sub(2)?)?;
+    let minutes = if hour.contains(':') { "" } else { ":00" };
+    let time = NaiveTime::parse_from_str(&format!("{hour}{minutes}{half}"), "%I:%M%p").ok()?;
+    let today = now.date_naive();
+    let date = |text: &str| NaiveDate::parse_from_str(text, "%b %d, %Y").ok();
+    let day = match day {
+        Some(day) => date(day).or_else(|| {
+            let of = |year: i32| date(&format!("{day}, {year}"));
+            of(today.year())
+                .filter(|day| *day >= today)
+                .or_else(|| of(today.year() + 1))
+        })?,
+        None if time < now.time() => today.succ_opt()?,
+        None => today,
+    };
+    let reset = now.timezone().from_local_datetime(&day.and_time(time)).earliest()?;
+    Some(reset.with_timezone(&Utc))
+}
+
+/// The windows `/usage` tells in words; one that does not run has no reset, and is left out.
+fn read_usage<Z: TimeZone>(text: &str, now: &DateTime<Z>) -> Reading {
+    let window = |name: &str| {
+        let line = text.lines().find_map(|line| line.trim().strip_prefix(name))?;
+        let (used, rest) = line.split_once("% used")?;
+        let reset = rest.split_once("resets ")?.1;
+        let reset = reset.split_once(" (").map_or(reset, |(reset, _)| reset);
+        Some(Window {
+            used: used
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|used| used.is_finite())?
+                .clamp(0.0, 100.0),
+            resets_at: read_reset(reset.trim(), now)?,
+        })
+    };
+    Reading {
+        five_hour: window("Current session:"),
+        week: window("Current week (all models):"),
+    }
 }
 
 /// A session tells what its own last answer said, so an idle one is late: within a window what is
@@ -139,18 +201,45 @@ impl AgentService {
         })
     }
 
+    fn keep_quota(&self, told: Reading) -> Result<()> {
+        let held = self.quota_reading()?;
+        let next = Reading {
+            five_hour: latest(held.five_hour, told.five_hour),
+            week: latest(held.week, told.week),
+        };
+        if next != held {
+            self.store().set_value(QUOTA_KEY, &serde_json::to_string(&next)?)?;
+            self.emit(Event::Quota);
+        }
+        Ok(())
+    }
+
+    /// Asks Claude Code what is used: the sessions only tell it while they work, and the
+    /// subscription is used elsewhere too.
+    pub async fn refresh_quota(&self) -> Result<()> {
+        let environment = claude_env(&self.0.deps.environment, &[]);
+        let command = &self.0.deps.config.claude_command;
+        let asked = Some("/usage".to_owned());
+        match run_tool(&environment, command, &ASK_USAGE, asked, USAGE_TIMEOUT).await {
+            Ok(output) => {
+                let text = String::from_utf8_lossy(&output.stdout);
+                self.keep_quota(read_usage(&text, &self.now().with_timezone(&Local)))
+            }
+            // The tools of the settings already tell when Claude Code cannot be run.
+            Err(error) => {
+                tracing::debug!("/usage: {error}");
+                Ok(())
+            }
+        }
+    }
+
     /// The status line of a session: keeps what it tells of the limits, and writes them back in it.
     pub fn on_status_line(&self, payload: &Value) -> Result<Option<String>> {
         if let Some(limits) = payload.get("rate_limits") {
-            let held = self.quota_reading()?;
-            let next = Reading {
-                five_hour: latest(held.five_hour, read_window(limits, "five_hour")),
-                week: latest(held.week, read_window(limits, "seven_day")),
-            };
-            if next != held {
-                self.store().set_value(QUOTA_KEY, &serde_json::to_string(&next)?)?;
-                self.emit(Event::Quota);
-            }
+            self.keep_quota(Reading {
+                five_hour: read_window(limits, "five_hour"),
+                week: read_window(limits, "seven_day"),
+            })?;
         }
         let view = self.quota_view()?;
         let five_hour = view
@@ -286,6 +375,34 @@ mod tests {
         assert_eq!([167, 121, 97].map(limit), [50, 50, 50], "the first three days");
         assert_eq!([95, 71, 47, 23, 1].map(limit), [60, 70, 80, 90, 90]);
         assert_eq!(week_limit(95, 90, now + Duration::hours(1), now), 90);
+    }
+
+    #[test]
+    fn reads_what_claude_code_answers_to_usage() {
+        let at = |text: &str| text.parse::<DateTime<Utc>>().expect("date");
+        let now = at("2026-12-29T09:00:00Z");
+        let answer = "You are currently using your subscription\n\n\
+            Current session: 21% used \u{b7} 4h 30m of 5h \u{b7} resets Dec 29 at 12:40pm (UTC)\n\
+            Current week (all models): 7% used \u{b7} resets Jan 5, 2027 at 12am (UTC)\n\
+            Current week (Fable): 80% used \u{b7} resets Jan 5, 2027 at 12am (UTC)\n";
+        let window = |used: f64, resets_at: &str| {
+            Some(Window {
+                used,
+                resets_at: at(resets_at),
+            })
+        };
+        let reading = read_usage(answer, &now);
+        assert_eq!(reading.five_hour, window(21.0, "2026-12-29T12:40:00Z"));
+        assert_eq!(reading.week, window(7.0, "2027-01-05T00:00:00Z"));
+        assert_eq!(read_reset("Jan 2 at 3pm", &now), Some(at("2027-01-02T15:00:00Z")));
+        assert_eq!(read_reset("8:05am", &now), Some(at("2026-12-30T08:05:00Z")));
+        for other in [
+            "",
+            "Current session: 0% used",
+            "Current session: ?% used, resets soon (UTC)",
+        ] {
+            assert_eq!(read_usage(other, &now), Reading::default(), "{other}");
+        }
     }
 
     #[tokio::test]

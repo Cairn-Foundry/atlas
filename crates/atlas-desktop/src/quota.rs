@@ -57,8 +57,8 @@ fn window_row(name: String, window: Option<&QuotaWindow>, now: DateTime<Utc>, pa
     let row = div().flex().flex_col().gap(px(6.0)).text_size(text::LABEL);
     let Some(window) = window else {
         return row.child(head(tr!("Inconnu", "Unknown"))).child(note(tr!(
-            "Claude Code le donne après la première réponse d'un agent",
-            "Claude Code tells it after the first answer of an agent"
+            "Claude Code ne l'a pas encore donné",
+            "Claude Code has not told it yet"
         )));
     };
     let bar = div()

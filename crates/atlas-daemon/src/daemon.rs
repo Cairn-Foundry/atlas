@@ -33,6 +33,8 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const MERGE_REQUEST_TICK: Duration = Duration::from_secs(10);
 /// How often the issues and the merge requests assigned to the master are looked for.
 const ASSIGNED_TICK: Duration = Duration::from_secs(5 * 60);
+/// How often Claude Code is asked what is used of the subscription.
+const QUOTA_TICK: Duration = Duration::from_secs(60);
 
 /// The secret shared between the daemon, the hooks and the MCP clients of the agents, created on first run.
 pub fn load_token(home: &Path) -> anyhow::Result<String> {
@@ -256,6 +258,16 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             }
             if let Err(error) = reader.poll_assigned_reviews().await {
                 tracing::error!("{}", tr!("MR attribuées : {error}", "assigned MRs: {error}"));
+            }
+        }
+    });
+    let meter = service.clone();
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(QUOTA_TICK);
+        loop {
+            ticks.tick().await;
+            if let Err(error) = meter.refresh_quota().await {
+                tracing::error!("{}", tr!("quota : {error}", "quota: {error}"));
             }
         }
     });
