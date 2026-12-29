@@ -14,7 +14,7 @@ use super::labels::{risk_color, risk_label};
 use super::{DeliveriesView, heading};
 use crate::markdown::markdown;
 use crate::model::{DeliveryDetail, DeliveryView, FindingSeverity, FindingView, RiskLevel};
-use crate::theme::{MONO_FONT, Palette, text};
+use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
 use crate::ui::{KeyboardStop as _, disc, tag, tip};
 
 const CARD_RADIUS: f32 = 18.0;
@@ -37,7 +37,7 @@ fn severity_label(severity: FindingSeverity) -> String {
 }
 
 /// The ink and the fill of a severity.
-fn severity_colors(severity: Option<FindingSeverity>, palette: &Palette) -> (Hsla, Hsla) {
+pub(super) fn severity_colors(severity: Option<FindingSeverity>, palette: &Palette) -> (Hsla, Hsla) {
     match severity {
         Some(FindingSeverity::Critical | FindingSeverity::High) => {
             (palette.blocked_text, palette.blocked.opacity(0.14))
@@ -48,7 +48,7 @@ fn severity_colors(severity: Option<FindingSeverity>, palette: &Palette) -> (Hsl
     }
 }
 
-fn chip(text: String, (ink, fill): (Hsla, Hsla)) -> Div {
+pub(super) fn chip(text: String, (ink, fill): (Hsla, Hsla)) -> Div {
     div()
         .flex_none()
         .px(px(10.0))
@@ -132,7 +132,59 @@ pub(super) fn risk_card(delivery: &DeliveryView, detail: Option<&DeliveryDetail>
     )
 }
 
+/// Whether a finding names this file. A reviewer may name it by the end of its path.
+pub(super) fn is_about(finding: &FindingView, file: &str) -> bool {
+    finding
+        .path
+        .as_ref()
+        .is_some_and(|path| file == path || file.ends_with(&format!("/{path}")))
+}
+
 impl DeliveriesView {
+    /// A finding among the lines it is about.
+    pub(super) fn finding_note(
+        &self,
+        index: usize,
+        finding: &FindingView,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let (ink, fill) = severity_colors(finding.severity, palette);
+        let agents = &self.store.read(cx).factory.agents;
+        let words = |part: &str, text: &str| markdown(format!("{part}:{index}"), text, agents, &[], &self.store);
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .mx_4()
+            .my_2()
+            .px_4()
+            .py_3()
+            .rounded(px(14.0))
+            .bg(palette.background)
+            .border_1()
+            .border_color(ink.opacity(0.35))
+            .font_family(SANS_FONT)
+            .text_size(text::BODY)
+            .line_height(px(21.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(
+                        finding
+                            .severity
+                            .map(|severity| chip(severity_label(severity), (ink, fill))),
+                    )
+                    .children(finding.category.clone().map(|category| tag(category, palette))),
+            )
+            .child(words("diff-title", &finding.title).font_weight(FontWeight::SEMIBOLD))
+            .when(!finding.text.is_empty(), |note| {
+                note.child(words("diff-text", &finding.text).text_color(palette.subtle))
+            })
+    }
+
     fn finding(
         &self,
         index: usize,
@@ -147,11 +199,7 @@ impl DeliveriesView {
                 Some(line) => format!("{path}:{line}"),
                 None => path.clone(),
             };
-            // A reviewer may name a file by the end of its path.
-            let changed = detail
-                .files
-                .iter()
-                .find(|file| file.path == *path || file.path.ends_with(&format!("/{path}")));
+            let changed = detail.files.iter().find(|file| is_about(finding, &file.path));
             let link = div()
                 .id(SharedString::from(format!("finding:{index}")))
                 .min_w_0()

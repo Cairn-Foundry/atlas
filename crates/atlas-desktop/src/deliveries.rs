@@ -11,6 +11,7 @@ mod pipeline;
 mod report;
 mod review;
 mod tree;
+mod triage;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -22,22 +23,25 @@ use atlas_link::routes;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    IntoElement, ParentElement, Render, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
 
 use self::labels::{LEVELS, by_author, is_approved, kind_label, risk_bars, risk_label, subject};
 use self::patch::Files;
 use crate::channel_text;
-use crate::model::{DeliveryDetail, DeliveryView, RiskLevel};
+use crate::model::{DeliveryDetail, DeliveryView, RiskLevel, TriageField};
 use crate::navigation::search_field;
 use crate::store::{LanguageChanged, Section, Store};
 use crate::theme::{Palette, text};
-use crate::ui::{KeyboardStop as _, Pill, bare_pill, disc, empty_list, menu, menu_row, nothing_found, pill, scrolling};
+use crate::ui::{
+    KeyboardStop as _, Pill, bare_pill, disc, empty_list, menu, menu_row, nothing_found, pill, round_button, scrolling,
+};
 
 /// The merge of several at once, apart from what is done on each.
 const MERGE: &str = "merge-deliveries";
+const REFRESH: &str = "refresh-deliveries";
 
 fn delivery_ref(delivery: &DeliveryView) -> Value {
     json!({ "agentId": delivery.agent_id, "url": delivery.url, "headSha": delivery.head_sha })
@@ -80,6 +84,9 @@ pub struct DeliveriesView {
     is_hiding_tests: bool,
     is_merge_menu_open: bool,
     is_menu_open: bool,
+    /// The people or the labels being picked, under the title.
+    triage_field: Option<TriageField>,
+    triage_search: Entity<TextInput>,
     focus: FocusHandle,
 }
 
@@ -95,6 +102,8 @@ impl DeliveriesView {
                 .update(cx, |field, cx| field.set_placeholder(Self::search_text(), cx));
             this.file_search
                 .update(cx, |field, cx| field.set_placeholder(Self::file_search_text(), cx));
+            this.triage_search
+                .update(cx, |field, cx| field.set_placeholder(Self::triage_search_text(), cx));
         })
         .detach();
         let mut field = |label: String| {
@@ -105,6 +114,8 @@ impl DeliveriesView {
         Self {
             search: field(Self::search_text()),
             file_search: field(Self::file_search_text()),
+            triage_search: field(Self::triage_search_text()),
+            triage_field: None,
             store,
             shown_url: None,
             change: None,
@@ -129,6 +140,19 @@ impl DeliveriesView {
 
     fn file_search_text() -> String {
         tr!("Rechercher un fichier", "Search a file")
+    }
+
+    fn triage_search_text() -> String {
+        tr!("Rechercher", "Search")
+    }
+
+    /// Asks the forges at once, instead of waiting for the next regular look.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| {
+            // Read again at once: nothing tells when they change on the forge.
+            store.triage = None;
+            store.act(REFRESH, cx, |client| client.post(routes::DELIVERIES_REFRESH, None));
+        });
     }
 
     /// What a row and the sheet are named after: the channel, else the merge request.
@@ -183,6 +207,7 @@ impl DeliveriesView {
             self.store.update(cx, |store, cx| {
                 store.read_delivery(&delivery, cx);
                 store.follow_jobs(&delivery, cx);
+                store.read_triage(&delivery, cx);
             });
         }
     }
@@ -210,6 +235,7 @@ impl DeliveriesView {
     fn show(&mut self, url: String, cx: &mut Context<Self>) {
         if self.shown_url.as_ref() != Some(&url) {
             self.change = None;
+            self.triage_field = None;
             self.toggled.clear();
             self.folded.clear();
             self.picked_file = None;
@@ -514,9 +540,32 @@ impl DeliveriesView {
             })
     }
 
+    fn refresh_button(&self, palette: &Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let is_pending = self.store.read(cx).is_pending(REFRESH);
+        let label = if is_pending {
+            tr!("Lecture des forges...", "Reading the forges...")
+        } else {
+            tr!("Chercher les nouvelles MR", "Look for new MRs")
+        };
+        round_button(
+            "refresh-deliveries",
+            IconName::Refresh,
+            label,
+            40.0,
+            palette,
+            cx.listener(|this, _, _, cx| this.refresh(cx)),
+        )
+        .bg(palette.floating)
+        .when(is_pending, |button| button.opacity(0.5).cursor_default())
+    }
+
     /// The column at the left of the sheet.
     pub fn list(&self, cx: &Context<Self>) -> Div {
         let palette = Palette::of(cx);
+        let unread = self.store.read(cx).failure(
+            REFRESH,
+            tr!("Les forges n'ont pas pu être lues.", "The forges could not be read."),
+        );
         let shown_url = self.shown(cx).map(|delivery| delivery.url);
         let found = self.found(cx);
         let nothing = found.is_empty().then(|| {
@@ -584,7 +633,22 @@ impl DeliveriesView {
             .gap_3()
             .pt_2()
             .px_2()
-            .child(search_field(&self.search, &palette))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_2()
+                    .child(search_field(&self.search, &palette).flex_1().min_w_0())
+                    .child(self.refresh_button(&palette, cx)),
+            )
+            .children(unread.map(|reason| {
+                div()
+                    .px_3()
+                    .text_size(text::SMALL)
+                    .text_color(palette.blocked_text)
+                    .child(reason)
+            }))
             .children(self.merge_bar(&palette, cx))
             .child(
                 scrolling("deliveries", div().flex_1().min_h_0())

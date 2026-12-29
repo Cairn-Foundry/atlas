@@ -8,13 +8,19 @@ use std::collections::{BTreeMap, HashSet};
 use adret::components::tree::{Tree, TreeNode};
 use adret::icon::IconName;
 use atlas_i18n::tr;
-use gpui_kit::{Context, Div, ElementId, InteractiveElement, ParentElement, SharedString, Styled, div, px};
+use gpui_kit::{
+    Context, ElementId, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
+    prelude::FluentBuilder, px,
+};
 
 use super::DeliveriesView;
 use crate::model::FileChange;
+use crate::sticky::{StickyColumn, sticky_column};
 use crate::theme::Palette;
 
 pub(super) const TREE_WIDTH: f32 = 260.0;
+/// Between the tree and the edges of the sheet, once it follows the scroll.
+const MARGIN: f32 = 12.0;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Folder {
@@ -82,7 +88,7 @@ impl Folder {
 }
 
 impl DeliveriesView {
-    pub(super) fn tree(&self, files: &[&FileChange], palette: &Palette, cx: &Context<Self>) -> Div {
+    pub(super) fn tree(&self, files: &[&FileChange], palette: &Palette, cx: &Context<Self>) -> StickyColumn {
         let nodes = Folder::of(files.iter().map(|file| file.path.as_str()))
             .shortened()
             .nodes("", files, &self.folded);
@@ -118,7 +124,17 @@ impl DeliveriesView {
                 cx.notify();
             });
         });
-        div()
+        // Taller than the sheet it would never show its end: it scrolls on its own. Not drawn yet, the
+        // sheet has no height.
+        let sheet = self.scroll.bounds().size.height;
+        let list = div()
+            .id("changed-files-scroll")
+            .overflow_y_scroll()
+            .when(sheet > px(0.0), |list| {
+                list.max_h((sheet - px(2.0 * MARGIN + 18.0)).max(px(120.0)))
+            })
+            .child(tree);
+        let frame = div()
             .flex_none()
             .w(px(TREE_WIDTH))
             .overflow_hidden()
@@ -126,7 +142,8 @@ impl DeliveriesView {
             .rounded(px(18.0))
             .border_1()
             .border_color(palette.line)
-            .child(div().id("changed-files-scroll").child(tree))
+            .child(list);
+        sticky_column(frame, px(MARGIN))
     }
 }
 

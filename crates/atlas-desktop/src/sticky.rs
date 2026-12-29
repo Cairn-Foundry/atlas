@@ -94,6 +94,80 @@ impl Element for StickySection {
     }
 }
 
+/// What stands beside a longer column, and follows the scroll down to the end of it.
+pub struct StickyColumn {
+    content: AnyElement,
+    /// Kept from the top of the scrolled area.
+    margin: Pixels,
+}
+
+/// For a row whose items start at its top: this one takes its whole height, to have room to move in.
+pub fn sticky_column(content: impl IntoElement, margin: Pixels) -> StickyColumn {
+    StickyColumn {
+        content: content.into_any_element(),
+        margin,
+    }
+}
+
+impl Element for StickyColumn {
+    type RequestLayoutState = LayoutId;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, LayoutId) {
+        let content = self.content.request_layout(window, cx);
+        let style = Style {
+            display: gpui_kit::Display::Flex,
+            flex_direction: gpui_kit::FlexDirection::Column,
+            flex_shrink: 0.0,
+            align_self: Some(gpui_kit::AlignSelf::Stretch),
+            ..Style::default()
+        };
+        (window.request_layout(style, [content], cx), content)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        content: &mut LayoutId,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let height = window.layout_bounds(*content).size.height;
+        let top = window.content_mask().bounds.top() + self.margin;
+        let offset = header_offset(top, bounds, height);
+        window.with_element_offset(point(px(0.0), offset), |window| self.content.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut LayoutId,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.content.paint(window, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::size;

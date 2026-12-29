@@ -5,7 +5,9 @@
 
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
-use gpui_kit::{AnyElement, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui_kit::{
+    AnyElement, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, Styled, Window, div, px, relative,
+};
 
 use super::evidence::captures;
 use super::labels::{by_author, is_approved, kind_label, risk_color, risk_label, subject};
@@ -15,7 +17,7 @@ use super::{DeliveriesView, call_key, heading};
 use crate::markdown::is_external_link;
 use crate::model::{DeliveryApproval, DeliveryView, ReviewProgress};
 use crate::theme::{Palette, text};
-use crate::ui::{Pill, call_pill, disc, drag_area, menu, menu_row, pill, round_button};
+use crate::ui::{Pill, call_pill, disc, drag_area, menu, menu_row, pill, round_button, skeleton};
 
 const COLUMN_WIDTH: f32 = 760.0;
 /// Code is wider than prose, and its tree is beside it.
@@ -142,8 +144,6 @@ impl DeliveriesView {
             .py(px(14.0))
             .pl_6()
             .pr_5()
-            .border_b_1()
-            .border_color(palette.line)
             .child(disc(icon, 36.0, palette.bubble, palette.foreground))
             .child(
                 div()
@@ -184,7 +184,57 @@ impl DeliveriesView {
                     .child(more)
                     .children(self.is_menu_open.then(|| self.menu(delivery, palette, cx))),
             );
-        drag_area(bar, "delivery-header", window, cx).into_any_element()
+        let triage = self.triage_bar(delivery, palette, cx);
+        div()
+            .flex_none()
+            .border_b_1()
+            .border_color(palette.line)
+            .child(drag_area(bar.pb_2(), "delivery-header", window, cx))
+            .child(triage)
+            .into_any_element()
+    }
+
+    /// The place of the report, then of the files, while they are read.
+    fn reading(palette: &Palette) -> (Div, Div) {
+        let lines = |widths: &[f32]| {
+            let lines = widths.iter().map(|width| skeleton(relative(*width), 12.0, palette));
+            div().flex().flex_col().gap_3().children(lines)
+        };
+        let frame = || {
+            div()
+                .rounded(px(18.0))
+                .border_1()
+                .border_color(palette.line)
+                .overflow_hidden()
+        };
+        let report = div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(frame().p_5().child(lines(&[0.3, 1.0, 0.8])))
+            .child(lines(&[0.25, 0.95, 0.9, 0.6]));
+        let file = |widths: &[f32]| {
+            frame()
+                .child(
+                    div()
+                        .flex()
+                        .h(px(44.0))
+                        .items_center()
+                        .px_4()
+                        .border_b_1()
+                        .border_color(palette.line)
+                        .child(skeleton(relative(0.35), 12.0, palette)),
+                )
+                .child(lines(widths).p_4())
+        };
+        let files = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(heading(tr!("Changements", "Changes")))
+            .child(file(&[0.5, 0.7, 0.62, 0.4, 0.55]))
+            .child(file(&[0.45, 0.66, 0.3]));
+        (report, files)
     }
 
     /// Why it is where it is, and what it waits for.
@@ -302,13 +352,15 @@ impl DeliveriesView {
         let detail = read.and_then(|read| read.as_ref().ok()).map(AsRef::as_ref);
         let jobs = store.jobs.as_ref().filter(|read| read.url == delivery.url);
         let jobs = jobs.and_then(|read| read.jobs.as_ref());
+        let mut awaited = None;
         let changes = match read {
             Some(Ok(detail)) => self.changes(detail, palette, cx),
             Some(Err(reason)) => said(reason.clone(), palette.blocked_text),
-            None => said(
-                tr!("Lecture des changements...", "Reading the changes..."),
-                palette.subtle,
-            ),
+            None => {
+                let (report, files) = Self::reading(palette);
+                awaited = Some(report);
+                files
+            }
         };
         let failure = store.failure(
             &call_key(delivery),
@@ -332,6 +384,7 @@ impl DeliveriesView {
             .child(Self::notes(delivery, palette))
             .children(self.change_card(delivery, palette, cx))
             .children(risk_card(delivery, detail, palette))
+            .children(awaited)
             .children(detail.map_or_else(Vec::new, |detail| self.main_sections(detail, palette, cx)))
             .children(detail.and_then(|detail| captures(&detail.captures, palette)))
             .children(detail.and_then(|detail| self.findings(detail, palette, cx)))

@@ -1,0 +1,351 @@
+// Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Who a merge request is given to and its labels, picked under its title and set on its forge.
+
+use adret::icon::{Icon, IconName};
+use atlas_i18n::tr;
+use gpui_kit::{
+    AnyElement, Context, Div, Focusable as _, FontWeight, Hsla, InteractiveElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgb,
+};
+
+use super::DeliveriesView;
+use crate::model::{DeliveryView, TriageField, TriageView};
+use crate::navigation::search_field;
+use crate::store::triage_key;
+use crate::theme::{Palette, text};
+use crate::ui::{KeyboardStop as _, dot, menu, skeleton};
+
+const FIELDS: [TriageField; 3] = [TriageField::Assignees, TriageField::Reviewers, TriageField::Labels];
+const LIST_HEIGHT: f32 = 280.0;
+
+/// What can be picked for a field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Choice {
+    /// What the forge knows it by.
+    name: String,
+    /// The full name of a person.
+    about: Option<String>,
+    color: Option<u32>,
+}
+
+fn field_label(field: TriageField) -> String {
+    match field {
+        TriageField::Assignees => tr!("Assigné à", "Assigned to"),
+        TriageField::Reviewers => tr!("Relu par", "Reviewed by"),
+        TriageField::Labels => tr!("Labels", "Labels"),
+    }
+}
+
+fn chosen(triage: &TriageView, field: TriageField) -> &[String] {
+    match field {
+        TriageField::Assignees => &triage.assignees,
+        TriageField::Reviewers => &triage.reviewers,
+        TriageField::Labels => &triage.chosen_labels,
+    }
+}
+
+/// The choices of a field that hold these words, those already chosen first. One that is chosen but that
+/// the forge no longer offers stays there, to be taken off.
+fn choices(triage: &TriageView, field: TriageField, query: &str) -> Vec<Choice> {
+    let picked = chosen(triage, field);
+    let mut offered: Vec<_> = if field == TriageField::Labels {
+        let labels = triage.labels.iter();
+        labels
+            .map(|label| Choice {
+                name: label.name.clone(),
+                about: None,
+                color: u32::from_str_radix(&label.color, 16).ok(),
+            })
+            .collect()
+    } else {
+        let people = triage.people.iter();
+        people
+            // A forge refuses that someone reviews his own merge request.
+            .filter(|person| field != TriageField::Reviewers || person.login != triage.author)
+            .map(|person| Choice {
+                name: person.login.clone(),
+                about: person.name.clone(),
+                color: None,
+            })
+            .collect()
+    };
+    for name in picked {
+        if offered.iter().all(|choice| choice.name != *name) {
+            offered.push(Choice {
+                name: name.clone(),
+                about: None,
+                color: None,
+            });
+        }
+    }
+    let holds = |text: &str| text.to_lowercase().contains(query);
+    offered.retain(|choice| holds(&choice.name) || choice.about.as_deref().is_some_and(holds));
+    offered.sort_by_key(|choice| !picked.contains(&choice.name));
+    offered
+}
+
+/// The names once this one was clicked: taken off when it was there, else added.
+fn toggled(names: &[String], name: &str) -> Vec<String> {
+    let mut left: Vec<_> = names.iter().filter(|known| *known != name).cloned().collect();
+    if left.len() == names.len() {
+        left.push(name.to_owned());
+    }
+    left
+}
+
+fn color_dot(color: Option<u32>, palette: &Palette) -> Div {
+    dot(10.0, color.map_or(palette.subtle, |color| Hsla::from(rgb(color))))
+}
+
+impl DeliveriesView {
+    fn choice_row(
+        &self,
+        delivery: &DeliveryView,
+        triage: &TriageView,
+        field: TriageField,
+        choice: Choice,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let picked = chosen(triage, field);
+        let is_picked = picked.contains(&choice.name);
+        let is_pending = self.store.read(cx).is_pending(&triage_key(&delivery.url));
+        let (names, delivery, hover) = (toggled(picked, &choice.name), delivery.clone(), palette.bubble);
+        div()
+            .id(SharedString::from(format!("choice:{}", choice.name)))
+            .flex()
+            .flex_none()
+            .h(px(36.0))
+            .items_center()
+            .gap_2()
+            .px_3()
+            .rounded(px(12.0))
+            .text_size(text::BODY)
+            .aria_label(choice.name.clone())
+            .aria_selected(is_picked)
+            .keyboard_stop(palette)
+            .map(|row| {
+                if is_pending {
+                    row.opacity(0.6)
+                } else {
+                    row.cursor_pointer()
+                        .hover(move |style| style.bg(hover))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.store
+                                .update(cx, |store, cx| store.set_triage(&delivery, field, &names, cx));
+                        }))
+                }
+            })
+            .when(field == TriageField::Labels, |row| {
+                row.child(color_dot(choice.color, palette))
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(choice.name),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(text::LABEL)
+                    .text_color(palette.subtle)
+                    .children(choice.about),
+            )
+            .when(is_picked, |row| {
+                row.child(Icon::new(IconName::Check).color(palette.accent_text))
+            })
+    }
+
+    fn triage_menu(
+        &self,
+        delivery: &DeliveryView,
+        triage: &TriageView,
+        field: TriageField,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let query = self.triage_search.read(cx).text().trim().to_lowercase();
+        let found = choices(triage, field, &query);
+        let nothing = found.is_empty().then(|| {
+            div()
+                .px_3()
+                .py_2()
+                .text_size(text::LABEL)
+                .text_color(palette.subtle)
+                .child(tr!("Rien à choisir ici", "Nothing to pick here"))
+        });
+        let rows = found
+            .into_iter()
+            .map(|choice| self.choice_row(delivery, triage, field, choice, palette, cx));
+        let content = div()
+            .flex()
+            .flex_col()
+            .w(px(300.0))
+            .gap_1()
+            .child(search_field(&self.triage_search, palette).bg(palette.bubble))
+            .child(
+                div()
+                    .id("triage-choices")
+                    .flex()
+                    .flex_col()
+                    .max_h(px(LIST_HEIGHT))
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .children(nothing),
+            );
+        let close = |this: &mut Self, _: &mut Context<Self>| this.triage_field = None;
+        menu(&self.focus, palette, cx, close, [content])
+    }
+
+    fn open_triage(&mut self, field: TriageField, window: &mut Window, cx: &mut Context<Self>) {
+        self.triage_field = (self.triage_field != Some(field)).then_some(field);
+        if self.triage_field.is_some() {
+            self.triage_search.update(cx, |search, cx| search.set_text("", cx));
+            self.triage_search.focus_handle(cx).focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn selector(
+        &self,
+        delivery: &DeliveryView,
+        triage: &TriageView,
+        field: TriageField,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let picked = chosen(triage, field);
+        let hover = palette.bubble;
+        let label = field_label(field);
+        let values = if picked.is_empty() {
+            let nobody = if field == TriageField::Labels {
+                tr!("Aucun", "None")
+            } else {
+                tr!("Personne", "Nobody")
+            };
+            vec![div().text_color(palette.subtle).child(nobody)]
+        } else {
+            let names = picked.iter().map(|name| {
+                let label = triage.labels.iter().find(|label| label.name == *name);
+                let color = label.and_then(|label| u32::from_str_radix(&label.color, 16).ok());
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(field == TriageField::Labels, |value| {
+                        value.child(color_dot(color, palette))
+                    })
+                    .child(name.clone())
+            });
+            names.collect()
+        };
+        let button = div()
+            .id(SharedString::from(format!("triage:{label}")))
+            .flex()
+            .flex_wrap()
+            .min_h(px(30.0))
+            .items_center()
+            .gap_2()
+            .px_3()
+            .rounded(px(15.0))
+            .text_size(text::LABEL)
+            .cursor_pointer()
+            .keyboard_stop(palette)
+            .aria_label(label.clone())
+            .aria_expanded(self.triage_field == Some(field))
+            .hover(move |style| style.bg(hover))
+            .on_click(cx.listener(move |this, _, window, cx| this.open_triage(field, window, cx)))
+            .child(div().text_color(palette.muted_foreground).child(label))
+            .children(values)
+            .child(Icon::new(IconName::CaretDown).color(palette.subtle));
+        let is_open = self.triage_field == Some(field);
+        div()
+            .relative()
+            .child(button)
+            .children(is_open.then(|| self.triage_menu(delivery, triage, field, palette, cx)))
+    }
+
+    /// The people and the labels of the merge request on the sheet, each a click away from another choice.
+    pub(super) fn triage_bar(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Div {
+        let store = self.store.read(cx);
+        let read = store.triage.as_ref().filter(|read| read.url == delivery.url);
+        let bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px(px(60.0))
+            .pb(px(10.0));
+        let said = |reason: String| {
+            div()
+                .px_3()
+                .text_size(text::LABEL)
+                .text_color(palette.blocked_text)
+                .child(reason)
+        };
+        match read.and_then(|read| read.triage.as_ref()) {
+            None => bar.child(
+                div()
+                    .flex()
+                    .h(px(30.0))
+                    .items_center()
+                    .gap_4()
+                    .px_3()
+                    .children([110.0, 130.0, 90.0].map(|width| skeleton(px(width), 12.0, palette))),
+            ),
+            Some(Err(reason)) => bar.child(said(reason.clone())),
+            Some(Ok(triage)) => {
+                let fallback = tr!(
+                    "La forge n'a pas pris le changement.",
+                    "The forge did not take the change."
+                );
+                let failure = store.failure(&triage_key(&delivery.url), fallback);
+                bar.children(FIELDS.map(|field| self.selector(delivery, triage, field, palette, cx)))
+                    .children(failure.map(said))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn triage() -> TriageView {
+        serde_json::from_value(json!({ "author": "jane",
+            "people": [{ "login": "jane", "name": "Jane Doe" }, { "login": "sam", "name": "Sam Roe" }],
+            "labels": [{ "name": "bug", "color": "d73a4a" }, { "name": "export", "color": "0e8a16" }],
+            "assignees": ["gone"], "reviewers": [], "chosenLabels": ["export"] }))
+        .expect("a triage")
+    }
+
+    #[test]
+    fn offers_what_the_forge_would_take_and_what_is_already_there() {
+        let names = |field, query: &str| -> Vec<String> {
+            choices(&triage(), field, query)
+                .into_iter()
+                .map(|choice| choice.name)
+                .collect()
+        };
+        assert_eq!(names(TriageField::Assignees, ""), ["gone", "jane", "sam"]);
+        assert_eq!(names(TriageField::Reviewers, ""), ["sam"]);
+        assert_eq!(names(TriageField::Labels, ""), ["export", "bug"]);
+        assert_eq!(names(TriageField::Assignees, "roe"), ["sam"]);
+    }
+
+    #[test]
+    fn a_click_on_what_is_chosen_takes_it_off() {
+        let names = ["a".to_owned(), "b".to_owned()];
+        assert_eq!(toggled(&names, "a"), ["b"]);
+        assert_eq!(toggled(&names, "c"), ["a", "b", "c"]);
+    }
+}
