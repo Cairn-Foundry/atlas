@@ -505,9 +505,11 @@ impl AgentService {
                 ChannelState::Merged if idle >= merged_for => self.archive_channel_aloud(&channel.id, None)?,
                 ChannelState::Quiet | ChannelState::Ready if idle >= quiet_for => {
                     let agents = self.store().channel_agents(&channel.id)?;
+                    // What is pushed on an assigned merge request next is reviewed here.
                     if self.is_following_assigned(&agents)? {
-                        // What is pushed on it next is reviewed here.
-                    } else if agents.iter().any(has_unmerged_code) {
+                        continue;
+                    }
+                    if agents.iter().any(has_unmerged_code) {
                         self.ask_to_archive(&channel)?;
                     } else {
                         self.archive_channel_aloud(&channel.id, None)?;
