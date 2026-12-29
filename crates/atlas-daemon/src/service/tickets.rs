@@ -101,17 +101,29 @@ impl AgentService {
                 return Ok(urls);
             }
         }
-        let jira = JiraConnection::read(&self.0.deps.home)?;
-        let link = jira.and_then(|connection| connection.link_of(&agent.ticket_ref));
-        Ok(link.into_iter().collect())
+        let connections = self.jira_connections()?;
+        let mut links: Vec<String> = connections
+            .list()
+            .iter()
+            .filter_map(|connection| connection.link_of(&agent.ticket_ref))
+            .collect();
+        if links.len() > 1 {
+            // Two sites may both have a SHOP-12: only one the master was assigned tells which.
+            let mut known = Vec::new();
+            for link in links {
+                if self.store().has_task_from(&link)? {
+                    known.push(link);
+                }
+            }
+            links = known;
+        }
+        Ok(if links.len() == 1 { links } else { Vec::new() })
     }
 
     /// Where the ticket behind a link is moved, none for one Atlas has no hand on. A session may
     /// have written the link: only the host the agent already works with is trusted with an account.
     fn tracker_of(&self, url: &str, agent: &AgentRecord) -> Result<Option<Tracker>> {
-        if let Some(connection) = JiraConnection::read(&self.0.deps.home)?
-            && let Some(key) = connection.key_of(url).map(str::to_owned)
-        {
+        if let Some((connection, key)) = self.jira_connections()?.issue_of(url) {
             return Ok(Some(Tracker::Jira(connection, key)));
         }
         let Some(issue) = parse_issue_url(url) else {

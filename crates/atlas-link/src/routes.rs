@@ -10,6 +10,7 @@ pub const HEALTH: &str = "/api/health";
 pub const STATE: &str = "/api/state";
 pub const TOOLS: &str = "/api/tools";
 pub const JIRA: &str = "/api/jira";
+pub const JIRA_SITE: &str = "/api/jira/{site}";
 pub const FORGES: &str = "/api/forges";
 pub const FORGE: &str = "/api/forges/{host}";
 pub const USAGE: &str = "/api/usage";

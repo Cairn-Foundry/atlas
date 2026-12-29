@@ -11,7 +11,6 @@ use serde::Deserialize;
 use crate::contract::{MessageAction, StepField, TaskAuthor, TaskOrigin, TaskPriority, TaskState};
 use crate::error::{Error, Result};
 use crate::forge::ForgeIssue;
-use crate::jira::JiraConnection;
 use crate::language::tr;
 use crate::projects::ticket_prefix;
 use crate::store::{AgentRecord, MessageExtras};
@@ -114,24 +113,22 @@ impl AgentService {
     }
 
     async fn poll_jira(&self) -> Result<usize> {
-        let Some(connection) = JiraConnection::read(&self.0.deps.home)? else {
-            return Ok(0);
-        };
-        let site = connection.site.clone();
-        let read = blocking(move || connection.assigned()).await?;
-        let issues = match read {
-            Ok(issues) => issues,
-            Err(error) => {
-                self.report_connection(&site, error.to_string())?;
-                return Ok(0);
-            }
-        };
-        self.settle_connection(&site);
         let mut count = 0;
-        for jira in issues {
-            let repo_path = self.repo_of_prefix(&ticket_prefix(&jira.key))?;
-            if self.follows_issues(repo_path.as_deref())? {
-                count += usize::from(self.keep_issue(repo_path.as_deref(), jira.issue)?);
+        for connection in self.jira_connections()?.list().iter().cloned() {
+            let site = connection.site.clone();
+            let issues = match blocking(move || connection.assigned()).await? {
+                Ok(issues) => issues,
+                Err(error) => {
+                    self.report_connection(&site, error.to_string())?;
+                    continue;
+                }
+            };
+            self.settle_connection(&site);
+            for jira in issues {
+                let repo_path = self.repo_of_prefix(&ticket_prefix(&jira.key))?;
+                if self.follows_issues(repo_path.as_deref())? {
+                    count += usize::from(self.keep_issue(repo_path.as_deref(), jira.issue)?);
+                }
             }
         }
         Ok(count)
@@ -418,11 +415,32 @@ mod tests {
             env.service.poll_issues().await.expect("poll");
         }
         assert_eq!(env.messages().len(), before + 1);
-        let view = env.service.jira_view().expect("view").expect("connected");
-        assert_eq!(view.account, "Jane Doe");
-        assert!(view.problem.is_some());
-        env.service.disconnect_jira().expect("disconnect");
-        assert_eq!(env.service.jira_view().expect("view"), None);
+        let views = env.service.jira_views().expect("views");
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].account, "Jane Doe");
+        assert!(views[0].problem.is_some());
+
+        let other = FakeJira::start(&[
+            json!({ "key": "DOCS-7", "fields": { "summary": "Une page manque", "description": null } }),
+        ]);
+        let input = JiraInput {
+            site: other.site.clone(),
+            email: String::new(),
+            token: "secret".to_owned(),
+        };
+        env.service.connect_jira(input).await.expect("connect");
+        env.service.poll_issues().await.expect("poll");
+        let tasks = env.service.task_views().expect("tasks");
+        assert!(
+            tasks
+                .iter()
+                .any(|task| task.origins[0].label.as_deref() == Some("Jira, DOCS-7")),
+            "the site that fails does not hide the other"
+        );
+        env.service.disconnect_jira(&jira.site).expect("disconnect");
+        let views = env.service.jira_views().expect("views");
+        let sites: Vec<_> = views.iter().map(|view| view.site.as_str()).collect();
+        assert_eq!(sites, [other.site.as_str()]);
     }
 
     #[tokio::test]
@@ -449,6 +467,6 @@ mod tests {
             token: "secret".to_owned(),
         };
         assert!(env.service.connect_jira(input).await.is_err());
-        assert_eq!(env.service.jira_view().expect("view"), None);
+        assert!(env.service.jira_views().expect("views").is_empty());
     }
 }

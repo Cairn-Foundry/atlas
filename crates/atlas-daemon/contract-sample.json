@@ -711,11 +711,13 @@
       "detail": "2.1.0"
     }
   ],
-  "jira": {
-    "site": "https://example.atlassian.net",
-    "account": "Jane Doe",
-    "problem": "Jira refuse le jeton"
-  },
+  "jira": [
+    {
+      "site": "https://example.atlassian.net",
+      "account": "Jane Doe",
+      "problem": "Jira refuse le jeton"
+    }
+  ],
   "forges": [
     {
       "forge": "gitlab",

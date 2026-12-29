@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The accounts connected with a token, in the settings: the forges, one for each host, and Jira.
+//! The accounts connected with a token, in the settings: the forges and the Jira sites, one for each
+//! address.
 //! A token goes to the daemon once and never comes back.
 
 use adret::components::text_input::TextInput;
@@ -34,9 +35,9 @@ enum Card {
 pub struct AccountCards {
     store: Entity<Store>,
     forges: Vec<ForgeAccountView>,
-    jira: Option<JiraView>,
-    /// The form of another forge is open next to those already connected.
-    is_adding_forge: bool,
+    jira: Vec<JiraView>,
+    /// The card whose form is open next to the accounts already connected.
+    adding: Option<Card>,
     forge_address: Entity<TextInput>,
     forge_token: Entity<TextInput>,
     jira_site: Entity<TextInput>,
@@ -95,8 +96,8 @@ impl AccountCards {
         let cards = Self {
             store,
             forges: Vec::new(),
-            jira: None,
-            is_adding_forge: false,
+            jira: Vec::new(),
+            adding: None,
             forge_address,
             forge_token,
             jira_site,
@@ -147,10 +148,8 @@ impl AccountCards {
                 this.sending = None;
                 match answer {
                     Ok(()) => {
-                        for token in [&this.forge_token, &this.jira_token] {
-                            token.update(cx, |token, cx| token.set_text("", cx));
-                        }
-                        this.is_adding_forge = false;
+                        this.adding = None;
+                        this.clear(card, cx);
                         this.read(cx);
                     }
                     Err(error) => {
@@ -162,6 +161,17 @@ impl AccountCards {
             });
         })
         .detach();
+    }
+
+    /// Empties a form, for the next account.
+    fn clear(&self, card: Card, cx: &mut Context<Self>) {
+        let fields = match card {
+            Card::Forges => vec![&self.forge_address, &self.forge_token],
+            Card::Jira => vec![&self.jira_site, &self.jira_email, &self.jira_token],
+        };
+        for field in fields {
+            field.update(cx, |field, cx| field.set_text("", cx));
+        }
     }
 
     fn text(input: &Entity<TextInput>, cx: &Context<Self>) -> String {
@@ -251,6 +261,22 @@ impl AccountCards {
             palette,
             cx.listener(move |this, _, _, cx| this.connect(card, cx)),
         );
+        let cancel = (self.adding == Some(card)).then(|| {
+            pill(
+                SharedString::from(format!("cancel-{connect_id}")),
+                tr!("Annuler", "Cancel"),
+                Pill::Quiet,
+                self.sending.is_some(),
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.adding = None;
+                    this.failure = None;
+                    this.clear(card, cx);
+                    cx.notify();
+                }),
+            )
+        });
+        let buttons = div().flex().justify_end().gap_2().children(cancel);
         div()
             .flex()
             .flex_col()
@@ -259,7 +285,27 @@ impl AccountCards {
             .pb_4()
             .child(small_text(purpose).text_color(palette.subtle))
             .children(fields)
-            .child(div().flex().justify_end().gap_2().child(create).child(connect))
+            .child(buttons.child(create).child(connect))
+    }
+
+    /// The button that opens the form of one more account.
+    fn add(&self, card: Card, label: String, palette: &Palette, cx: &Context<Self>) -> Div {
+        let id = match card {
+            Card::Forges => "add-forge",
+            Card::Jira => "add-jira",
+        };
+        let add = pill(
+            id,
+            label,
+            Pill::Quiet,
+            self.sending.is_some(),
+            palette,
+            cx.listener(move |this, _, _, cx| {
+                this.adding = Some(card);
+                cx.notify();
+            }),
+        );
+        div().flex().justify_end().px_5().pb_4().child(add)
     }
 
     fn forges(&self, palette: &Palette, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -280,24 +326,14 @@ impl AccountCards {
                     .into_any_element(),
             );
         }
-        if !self.forges.is_empty() && !self.is_adding_forge {
-            let add = pill(
-                "add-forge",
-                tr!("Ajouter une forge", "Add a forge"),
-                Pill::Quiet,
-                self.sending.is_some(),
-                palette,
-                cx.listener(|this, _, _, cx| {
-                    this.is_adding_forge = true;
-                    cx.notify();
-                }),
-            );
-            content.push(div().flex().justify_end().px_5().pb_4().child(add).into_any_element());
+        if !self.forges.is_empty() && self.adding != Some(Card::Forges) {
+            let label = tr!("Ajouter une instance", "Add an instance");
+            content.push(self.add(Card::Forges, label, palette, cx).into_any_element());
             return content;
         }
         let purpose = tr!(
-            "Un compte par adresse : gitlab.com et une instance de votre entreprise vivent côte à côte, chaque projet prend celui de son dépôt. Sans jeton, Atlas passe par gh et glab. Les agents reçoivent le jeton de leur projet, il reste sur cette machine.",
-            "One account for each address: gitlab.com and an instance of your company live side by side, each project takes the one of its repository. Without a token, Atlas goes through gh and glab. The agents get the token of their project, it stays on this machine."
+            "Autant d'instances que vous voulez, un compte par adresse : gitlab.com et celle de votre entreprise vivent côte à côte, chaque projet prend celui de son dépôt. Sans jeton, Atlas passe par gh et glab. Les agents reçoivent le jeton de leur projet, il reste sur cette machine.",
+            "As many instances as you want, one account for each address: gitlab.com and the one of your company live side by side, each project takes the one of its repository. Without a token, Atlas goes through gh and glab. The agents get the token of their project, it stays on this machine."
         );
         let fields = vec![
             field(tr!("Adresse", "Address"), &self.forge_address),
@@ -309,14 +345,21 @@ impl AccountCards {
         content
     }
 
-    fn jira(&self, palette: &Palette, cx: &Context<Self>) -> Div {
-        if let Some(jira) = &self.jira {
+    fn jira(&self, palette: &Palette, cx: &Context<Self>) -> Vec<Div> {
+        let connected = self.jira.iter().map(|jira| {
             let shown = (jira.site.clone(), jira.account.as_str(), jira.problem.as_ref());
-            return self.connected(shown, (Card::Jira, routes::JIRA.to_owned()), palette, cx);
+            let route = routes::path(routes::JIRA_SITE, &[&jira.site]);
+            self.connected(shown, (Card::Jira, route), palette, cx)
+        });
+        let mut content: Vec<Div> = connected.collect();
+        if !self.jira.is_empty() && self.adding != Some(Card::Jira) {
+            let label = tr!("Ajouter un Jira", "Add a Jira");
+            content.push(self.add(Card::Jira, label, palette, cx));
+            return content;
         }
         let purpose = tr!(
-            "Les tickets qui vous sont assignés entrent dans vos tâches. Le jeton reste sur cette machine.",
-            "The issues assigned to you enter your tasks. The token stays on this machine."
+            "Autant de Jira que vous voulez, un compte par adresse. Les tickets qui vous sont assignés entrent dans vos tâches. Le jeton reste sur cette machine.",
+            "As many Jira sites as you want, one account for each address. The issues assigned to you enter your tasks. The token stays on this machine."
         );
         let fields = vec![
             field(tr!("Adresse", "Address"), &self.jira_site),
@@ -329,7 +372,8 @@ impl AccountCards {
             ),
             field(tr!("Jeton d'API", "API token"), &self.jira_token),
         ];
-        self.form(Card::Jira, purpose, fields, Some(JIRA_TOKENS.to_owned()), palette, cx)
+        content.push(self.form(Card::Jira, purpose, fields, Some(JIRA_TOKENS.to_owned()), palette, cx));
+        content
     }
 
     fn failure_of(&self, card: Card, palette: &Palette) -> Option<Div> {
@@ -356,7 +400,7 @@ impl Render for AccountCards {
                 frame(&palette)
                     .max_w_full()
                     .child(card_title("Jira".to_owned()))
-                    .child(self.jira(&palette, cx))
+                    .children(self.jira(&palette, cx))
                     .children(self.failure_of(Card::Jira, &palette)),
             )
     }

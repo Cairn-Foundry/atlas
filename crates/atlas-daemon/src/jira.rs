@@ -24,12 +24,12 @@ const FILE: &str = "jira.json";
 const PAGE_SIZE: u32 = 50;
 const ASSIGNED: &str = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
 
-/// Where the connection is kept, its token included.
+/// Where the connections are kept, their tokens included.
 pub fn connection_path(home: &Path) -> PathBuf {
     home.join(FILE)
 }
 
-/// What opens the Jira of the master.
+/// What opens one Jira of the master.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct JiraConnection {
     pub site: String,
@@ -110,25 +110,6 @@ impl JiraConnection {
         };
         connection.account = name.to_owned();
         Ok(connection)
-    }
-
-    pub fn read(home: &Path) -> Result<Option<Self>> {
-        match std::fs::read(connection_path(home)) {
-            Ok(content) => Ok(Some(serde_json::from_slice(&content)?)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    pub fn save(&self, home: &Path) -> Result<()> {
-        Ok(write_secret(&connection_path(home), &serde_json::to_string(self)?)?)
-    }
-
-    pub fn forget(home: &Path) -> Result<()> {
-        match std::fs::remove_file(connection_path(home)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
-        }
     }
 
     /// Only Jira Cloud pairs its tokens with the address of an account.
@@ -252,6 +233,58 @@ impl JiraConnection {
         let request = json!({ "transition": { "id": transition.map(|transition| &transition["id"]) } });
         self.call("POST", &path, Some(&request))?;
         Ok(Some(wanted.name.clone()))
+    }
+}
+
+/// The connections, one for each site.
+#[derive(Clone, Default)]
+pub struct JiraConnections(Vec<JiraConnection>);
+
+/// What the file holds: a list, or the only connection an earlier version could keep.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Kept {
+    Several(Vec<JiraConnection>),
+    One(JiraConnection),
+}
+
+impl JiraConnections {
+    pub fn read(home: &Path) -> Result<Self> {
+        match std::fs::read(connection_path(home)) {
+            Ok(content) => Ok(Self(match serde_json::from_slice(&content)? {
+                Kept::Several(connections) => connections,
+                Kept::One(connection) => vec![connection],
+            })),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn save(&self, home: &Path) -> Result<()> {
+        Ok(write_secret(&connection_path(home), &serde_json::to_string(&self.0)?)?)
+    }
+
+    pub fn list(&self) -> &[JiraConnection] {
+        &self.0
+    }
+
+    /// Keeps a connection in place of the one its site had.
+    pub fn keep(&mut self, connection: JiraConnection, home: &Path) -> Result<()> {
+        self.0.retain(|known| known.site != connection.site);
+        self.0.push(connection);
+        self.save(home)
+    }
+
+    pub fn forget(&mut self, site: &str, home: &Path) -> Result<()> {
+        self.0.retain(|known| known.site != site);
+        self.save(home)
+    }
+
+    /// The connection of the site a link leads to, and the key of the issue.
+    pub fn issue_of(&self, url: &str) -> Option<(JiraConnection, String)> {
+        self.0
+            .iter()
+            .find_map(|connection| Some((connection.clone(), connection.key_of(url)?.to_owned())))
     }
 }
 
@@ -414,10 +447,11 @@ mod tests {
     #[test]
     fn keeps_the_token_out_of_the_reach_of_the_other_accounts_of_the_machine() {
         let home = tempfile::tempdir().expect("home");
-        assert!(JiraConnection::read(home.path()).expect("none").is_none());
+        let mut connections = JiraConnections::read(home.path()).expect("none");
+        assert!(connections.list().is_empty());
         let jira = FakeJira::start(&[]);
         let connection = JiraConnection::open(&input(&jira.site, "jane@example.com")).expect("connection");
-        connection.save(home.path()).expect("save");
+        connections.keep(connection.clone(), home.path()).expect("save");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -427,9 +461,38 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        let read = JiraConnection::read(home.path()).expect("read").expect("connection");
-        assert_eq!(read.authorization(), connection.authorization());
-        JiraConnection::forget(home.path()).expect("forget");
-        assert!(JiraConnection::read(home.path()).expect("none").is_none());
+        let mut read = JiraConnections::read(home.path()).expect("read");
+        assert_eq!(read.list().len(), 1);
+        assert_eq!(read.list()[0].authorization(), connection.authorization());
+        read.forget(&connection.site, home.path()).expect("forget");
+        assert!(JiraConnections::read(home.path()).expect("none").list().is_empty());
+    }
+
+    #[test]
+    fn keeps_one_connection_for_each_site_next_to_the_one_of_an_earlier_version() {
+        let connection = |site: &str, token: &str| JiraConnection {
+            site: site.to_owned(),
+            email: String::new(),
+            token: token.to_owned(),
+            account: "Jane Doe".to_owned(),
+        };
+        let home = tempfile::tempdir().expect("home");
+        let earlier = serde_json::to_string(&connection("https://one.example.com", "old")).expect("json");
+        std::fs::write(connection_path(home.path()), earlier).expect("file");
+        let mut connections = JiraConnections::read(home.path()).expect("read");
+        for (site, token) in [("https://two.example.com", "two"), ("https://one.example.com", "new")] {
+            connections.keep(connection(site, token), home.path()).expect("keep");
+        }
+        let connections = JiraConnections::read(home.path()).expect("read");
+        assert_eq!(connections.list().len(), 2);
+        let (found, key) = connections
+            .issue_of("https://one.example.com/browse/SHOP-12")
+            .expect("issue");
+        assert_eq!((found.token.as_str(), key.as_str()), ("new", "SHOP-12"));
+        assert!(
+            connections
+                .issue_of("https://three.example.com/browse/SHOP-12")
+                .is_none()
+        );
     }
 }

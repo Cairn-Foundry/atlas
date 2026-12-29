@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The connection to Jira, as the settings show it and as the master gives it.
+//! A connection to Jira, as the settings show it and as the master gives it.
 
 use serde::{Deserialize, Serialize};
 

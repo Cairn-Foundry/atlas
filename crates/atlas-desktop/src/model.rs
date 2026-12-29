@@ -1059,7 +1059,7 @@ mod tests {
         assert_eq!(read::<Vec<UsageReport>>(&sample["usage"]), left_aside(&["id", "since"]));
         assert_eq!(read::<Vec<ProjectView>>(&sample["projects"]), left_aside(&[]));
         assert_eq!(read::<Vec<ToolView>>(&sample["tools"]), left_aside(&[]));
-        assert_eq!(read::<JiraView>(&sample["jira"]), left_aside(&[]));
+        assert_eq!(read::<Vec<JiraView>>(&sample["jira"]), left_aside(&[]));
         assert_eq!(read::<Vec<ForgeAccountView>>(&sample["forges"]), left_aside(&[]));
         // A page is read for a channel already known, and its decisions and launches are shown there.
         let page = everything

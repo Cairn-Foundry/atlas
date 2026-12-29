@@ -1006,11 +1006,11 @@ mod tests {
                 dependents: vec!["Export".into()],
             },
             "tools": [ToolView { id: ToolId::Claude, state: ToolState::Ready, detail: Some("2.1.0".into()) }],
-            "jira": JiraView {
+            "jira": [JiraView {
                 site: "https://example.atlassian.net".into(),
                 account: "Jane Doe".into(),
                 problem: Some("Jira refuse le jeton".into()),
-            },
+            }],
             "forges": [ForgeAccountView {
                 forge: Forge::Gitlab,
                 host: "gitlab.example.com".into(),

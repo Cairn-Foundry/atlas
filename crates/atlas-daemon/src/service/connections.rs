@@ -12,7 +12,7 @@ use atlas_link::settings::{ISSUES, ON};
 use crate::contract::{ForgeAccountInput, ForgeAccountView, JiraInput, JiraView, SettingInput, SettingScope};
 use crate::error::Result;
 use crate::forge::{ForgeAccount, ForgeAccounts, ForgeProject, UNAUTHORIZED};
-use crate::jira::JiraConnection;
+use crate::jira::{JiraConnection, JiraConnections};
 use crate::language::tr;
 use crate::store::{AgentRecord, MessageExtras};
 
@@ -43,20 +43,28 @@ impl AgentService {
         self.connection_problems().remove(server);
     }
 
-    /// The connection to Jira, as the settings show it.
-    pub fn jira_view(&self) -> Result<Option<JiraView>> {
-        Ok(JiraConnection::read(&self.0.deps.home)?.map(|connection| JiraView {
-            problem: self.connection_problems().get(&connection.site).cloned(),
-            site: connection.site,
-            account: connection.account,
-        }))
+    pub(super) fn jira_connections(&self) -> Result<JiraConnections> {
+        JiraConnections::read(&self.0.deps.home)
     }
 
-    /// Connects Jira once it answered, and follows its issues: that is what the master connects it for.
+    /// The Jira sites, as the settings show them.
+    pub fn jira_views(&self) -> Result<Vec<JiraView>> {
+        let connections = self.jira_connections()?;
+        let problems = self.connection_problems();
+        let views = connections.list().iter().map(|connection| JiraView {
+            site: connection.site.clone(),
+            account: connection.account.clone(),
+            problem: problems.get(&connection.site).cloned(),
+        });
+        Ok(views.collect())
+    }
+
+    /// Connects a Jira once it answered, in place of the account its site had, and follows its
+    /// issues: that is what the master connects it for.
     pub async fn connect_jira(&self, input: JiraInput) -> Result<()> {
         let connection = blocking(move || JiraConnection::open(&input)).await??;
-        connection.save(&self.0.deps.home)?;
         self.settle_connection(&connection.site);
+        self.jira_connections()?.keep(connection, &self.0.deps.home)?;
         self.set_setting(&SettingInput {
             key: ISSUES.to_owned(),
             value: Some(ON.to_owned()),
@@ -71,9 +79,10 @@ impl AgentService {
         Ok(())
     }
 
-    /// Forgets the token of Jira. The tasks that came from it stay.
-    pub fn disconnect_jira(&self) -> Result<()> {
-        JiraConnection::forget(&self.0.deps.home)
+    /// Forgets the token of a Jira. The tasks that came from it stay.
+    pub fn disconnect_jira(&self, site: &str) -> Result<()> {
+        self.settle_connection(site);
+        self.jira_connections()?.forget(site, &self.0.deps.home)
     }
 
     pub(super) fn forge_accounts(&self) -> Result<ForgeAccounts> {

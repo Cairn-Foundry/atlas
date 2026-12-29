@@ -177,9 +177,9 @@ async fn check_tools(State(state): State<AppState>) -> axum::Json<Vec<ToolView>>
     axum::Json(state.tools.check().await)
 }
 
-async fn get_jira(State(state): State<AppState>) -> Response {
-    let view = state.service.jira_view();
-    view.map_or_else(internal, |view| axum::Json(view).into_response())
+async fn list_jira(State(state): State<AppState>) -> Response {
+    let views = state.service.jira_views();
+    views.map_or_else(internal, |views| axum::Json(views).into_response())
 }
 
 async fn connect_jira(State(state): State<AppState>, body: Bytes) -> Response {
@@ -190,8 +190,8 @@ async fn connect_jira(State(state): State<AppState>, body: Bytes) -> Response {
     done(state.service.connect_jira(input).await)
 }
 
-async fn disconnect_jira(State(state): State<AppState>) -> Response {
-    done(state.service.disconnect_jira())
+async fn disconnect_jira(State(state): State<AppState>, Path(site): Path<String>) -> Response {
+    done(state.service.disconnect_jira(&site))
 }
 
 async fn list_forges(State(state): State<AppState>) -> Response {
@@ -372,7 +372,8 @@ pub fn build_router(deps: ServerDeps) -> Router {
     let protected = Router::new()
         .route(routes::STATE, get(get_state))
         .route(routes::TOOLS, get(check_tools))
-        .route(routes::JIRA, get(get_jira).post(connect_jira).delete(disconnect_jira))
+        .route(routes::JIRA, get(list_jira).post(connect_jira))
+        .route(routes::JIRA_SITE, axum::routing::delete(disconnect_jira))
         .route(routes::FORGES, get(list_forges).post(connect_forge))
         .route(routes::FORGE, axum::routing::delete(disconnect_forge))
         .route(routes::USAGE, get(get_usage))
