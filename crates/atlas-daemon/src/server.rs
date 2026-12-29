@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::claude::{HOOK_EVENTS, STATUS_LINE};
 use crate::contract::{
     BrickCacheTtlInput, BrickEnabledInput, BrickSummary, CardAnswerInput, CardState, CatalogueDecisionInput,
     ChangeHabitInput, ChannelTitleInput, CreateAgentInput, CreateChannelInput, CreateHabitInput, CreateTaskInput,
@@ -308,6 +309,7 @@ fn snapshot(state: &ServerDeps) -> Result<Snapshot> {
         activities: state.orchestrator.activities(),
         tasks: state.service.task_views()?,
         habits: state.service.habit_views()?,
+        quota: state.service.quota_view()?,
         onboarding: state.service.onboarding_step()?,
         settings: state.service.setting_views()?,
         is_keeping_awake: state.service.is_keeping_awake(),
@@ -901,6 +903,11 @@ pub fn hook_output(service: &AgentService, event: &str, agent_id: &str, payload:
             service.on_user_prompt(agent_id, payload.get("prompt").and_then(Value::as_str))?;
             None
         }
+        "stop-failure" => {
+            service.on_stop_failure(agent_id, payload)?;
+            None
+        }
+        STATUS_LINE => service.on_status_line(payload)?.map(Value::from),
         _ => return Err(Error::refusal(&tr!("hook invalide", "invalid hook"))),
     })
 }
@@ -916,7 +923,8 @@ async fn run_hook(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     let is_known = matches!(state.store.get_agent(agent_id), Ok(Some(_)));
-    if !is_known || !crate::claude::HOOK_EVENTS.contains(&event.as_str()) {
+    let is_listened = event == STATUS_LINE || HOOK_EVENTS.contains(&event.as_str());
+    if !is_known || !is_listened {
         return error_response(StatusCode::BAD_REQUEST, &tr!("hook invalide", "invalid hook"));
     }
     // A session Atlas closed, still ending its turn while the next one starts, speaks for nobody.
@@ -1067,6 +1075,9 @@ fn to_server_event(event: Event, service: &AgentService) -> Result<Option<Server
         Event::Task(task) => ServerEvent::Task { task },
         Event::Habits => ServerEvent::Habits {
             habits: service.habit_views()?,
+        },
+        Event::Quota => ServerEvent::Quota {
+            quota: service.quota_view()?,
         },
         Event::Settings => ServerEvent::Settings {
             settings: service.setting_views()?,

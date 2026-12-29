@@ -16,11 +16,13 @@ pub use atlas_link::DAEMON_NAME;
 
 mod channels;
 mod habits;
+mod quota;
 mod settings;
 mod tasks;
 
 pub use channels::*;
 pub use habits::*;
+pub use quota::*;
 pub use settings::*;
 pub use tasks::*;
 
@@ -784,6 +786,7 @@ pub struct Snapshot {
     /// The tasks that are open, then the latest that are over.
     pub tasks: Vec<TaskView>,
     pub habits: Vec<HabitView>,
+    pub quota: QuotaView,
     pub onboarding: OnboardingStep,
     /// The value of every setting, for the scopes that set one and for everywhere.
     pub settings: Vec<SettingView>,
@@ -866,6 +869,10 @@ pub enum ServerEvent {
     /// A habit changed: all of them.
     Habits {
         habits: Vec<HabitView>,
+    },
+    /// What is used of the subscription, or a limit, changed.
+    Quota {
+        quota: QuotaView,
     },
     /// A setting changed: all of them.
     Settings {
@@ -1902,6 +1909,15 @@ mod tests {
             problem: Some("Quel moment du matin ?".into()),
             next_at: Some("2026-01-02T08:00:00.000Z".into()),
         }];
+        let window = |used_percent, limit_percent| QuotaWindow {
+            used_percent,
+            limit_percent,
+            resets_at: "2026-01-01T13:10:00.000Z".into(),
+        };
+        let quota = QuotaView {
+            five_hour: Some(window(42, 80)),
+            week: Some(window(31, 50)),
+        };
         let snapshot = Snapshot {
             language: Language::Fr,
             bricks: vec![BrickSummary {
@@ -1927,6 +1943,7 @@ mod tests {
             activities: vec![activity.clone()],
             tasks: vec![task.clone()],
             habits: habits.clone(),
+            quota: quota.clone(),
             onboarding: OnboardingStep::Tone,
             settings: settings.clone(),
             is_keeping_awake: true,
@@ -2035,6 +2052,7 @@ mod tests {
                 },
                 ServerEvent::Task { task: Box::new(task) },
                 ServerEvent::Habits { habits },
+                ServerEvent::Quota { quota },
                 ServerEvent::Settings { settings },
                 ServerEvent::Onboarding { step: OnboardingStep::Done },
                 ServerEvent::MessagesRemoved { message_ids: vec!["message-2".into()] },

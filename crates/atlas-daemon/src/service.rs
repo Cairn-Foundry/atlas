@@ -52,6 +52,7 @@ mod launches;
 mod merge_requests;
 mod permissions;
 mod plan_reviews;
+mod quota;
 mod sessions;
 pub mod settings;
 mod steps;
@@ -170,6 +171,8 @@ pub enum Event {
     Task(Box<TaskView>),
     /// A habit was written, or anything of it changed.
     Habits,
+    /// What is used of the subscription, or a limit, changed.
+    Quota,
     /// A setting changed.
     Settings,
     Onboarding(OnboardingStep),
@@ -298,6 +301,8 @@ struct Inner {
     failed_readings: Mutex<HashMap<String, u32>>,
     /// The agents a restart stopped at work, to resume as room allows.
     interrupted: Mutex<VecDeque<String>>,
+    /// The agents stopped by the limit of the subscription, and when it is reset.
+    paused: Mutex<HashMap<String, DateTime<Utc>>>,
 }
 
 pub const DEFAULT_CLOSE_DELAY: Duration = Duration::from_millis(1500);
@@ -338,6 +343,7 @@ impl AgentService {
             confirmations: Mutex::new(HashMap::new()),
             failed_readings: Mutex::new(HashMap::new()),
             interrupted: Mutex::new(VecDeque::new()),
+            paused: Mutex::new(HashMap::new()),
         }));
         let weak: Weak<Inner> = Arc::downgrade(&service.0);
         tokio::spawn(async move {
@@ -454,6 +460,10 @@ impl AgentService {
 
     fn interrupted(&self) -> MutexGuard<'_, VecDeque<String>> {
         self.0.interrupted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn paused(&self) -> MutexGuard<'_, HashMap<String, DateTime<Utc>>> {
+        self.0.paused.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn live(&self, agent_id: &str) -> Option<Arc<LiveSession>> {

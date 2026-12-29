@@ -128,22 +128,28 @@ pub fn write_secret(path: &Path, content: &str) -> std::io::Result<()> {
 }
 
 /// Hook events Atlas listens to, as Claude Code names them, with the argument the hook command takes.
-const AGENT_HOOKS: [(&str, &str, Option<&str>); 5] = [
+const AGENT_HOOKS: [(&str, &str, Option<&str>); 6] = [
     ("Stop", "stop", None),
     ("Notification", "notification", Some("idle_prompt")),
     ("PostToolUse", "post-tool-use", None),
     ("SessionStart", "session-start", None),
     ("UserPromptSubmit", "user-prompt-submit", None),
+    ("StopFailure", "stop-failure", Some("rate_limit")),
 ];
 
 /// Arguments accepted by the `hook` command of the daemon, one per hook event.
-pub const HOOK_EVENTS: [&str; 5] = [
+pub const HOOK_EVENTS: [&str; 6] = [
     "stop",
     "notification",
     "post-tool-use",
     "session-start",
     "user-prompt-submit",
+    "stop-failure",
 ];
+
+/// The status line goes through the `hook` command too: nothing else tells what is left of the
+/// subscription.
+pub const STATUS_LINE: &str = "status-line";
 
 /// The hook that holds a sensitive action until the master decides, by its argument.
 pub const PERMISSION_HOOK: &str = "pre-tool-use";
@@ -212,7 +218,11 @@ pub fn write_agent_settings(path: &Path, daemon_executable: &str) -> Result<()> 
     hooks.insert("PreToolUse".to_owned(), permission_hook(&executable));
     write_json(
         path,
-        &json!({ "hooks": hooks, "skipDangerousModePermissionPrompt": true }),
+        &json!({
+            "hooks": hooks,
+            "skipDangerousModePermissionPrompt": true,
+            "statusLine": { "type": "command", "command": format!("\"{executable}\" hook {STATUS_LINE}") },
+        }),
     )
 }
 

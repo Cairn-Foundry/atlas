@@ -1151,6 +1151,18 @@
             "nextAt": "2026-01-02T08:00:00.000Z"
           }
         ],
+        "quota": {
+          "fiveHour": {
+            "usedPercent": 42,
+            "limitPercent": 80,
+            "resetsAt": "2026-01-01T13:10:00.000Z"
+          },
+          "week": {
+            "usedPercent": 31,
+            "limitPercent": 50,
+            "resetsAt": "2026-01-01T13:10:00.000Z"
+          }
+        },
         "onboarding": "tone",
         "settings": [
           {
@@ -1932,6 +1944,21 @@
           "nextAt": "2026-01-02T08:00:00.000Z"
         }
       ]
+    },
+    {
+      "type": "quota",
+      "quota": {
+        "fiveHour": {
+          "usedPercent": 42,
+          "limitPercent": 80,
+          "resetsAt": "2026-01-01T13:10:00.000Z"
+        },
+        "week": {
+          "usedPercent": 31,
+          "limitPercent": 50,
+          "resetsAt": "2026-01-01T13:10:00.000Z"
+        }
+      }
     },
     {
       "type": "settings",

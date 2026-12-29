@@ -532,6 +532,10 @@ impl AgentService {
     /// The habits whose moment came, all together: the master hears of them in one message. Each
     /// moves on to its next time, so several missed times count for one.
     pub fn take_due_habits(&self) -> Result<Vec<DueHabit>> {
+        // Left due, so they are caught up in one go once Atlas may act by itself again.
+        if !self.has_quota()? {
+            return Ok(Vec::new());
+        }
         let now = self.now();
         let mut due = Vec::new();
         for mut habit in self.store().list_habits()? {

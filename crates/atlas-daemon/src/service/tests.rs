@@ -322,8 +322,13 @@ mod launching_an_agent {
                 "PostToolUse",
                 "SessionStart",
                 "UserPromptSubmit",
+                "StopFailure",
                 "PreToolUse"
             ]
+        );
+        assert_eq!(
+            settings["statusLine"]["command"],
+            "\"/opt/atlas/atlas-daemon\" hook status-line"
         );
         // A sensitive action Atlas cannot judge does not go through.
         assert_eq!(hooks["PreToolUse"][0]["hooks"][0]["onFailure"], "block");

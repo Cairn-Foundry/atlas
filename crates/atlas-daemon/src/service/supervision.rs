@@ -106,7 +106,7 @@ impl AgentService {
         let now = self.now();
         let mut found = Vec::new();
         for agent in self.store().list_agents(false)? {
-            if agent.status != AgentStatus::Working || agent.threshold_alerted {
+            if agent.status != AgentStatus::Working || agent.threshold_alerted || self.is_paused(&agent.id) {
                 continue;
             }
             let Some(step) = agent.current_step() else {

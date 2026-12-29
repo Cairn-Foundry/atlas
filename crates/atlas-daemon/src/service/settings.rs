@@ -83,6 +83,9 @@ pub const MAIN_MODEL: &str = "models.main";
 pub const CHANNEL_MODEL: &str = "models.channel";
 pub const MERGED_DAYS: &str = "archive.mergedDays";
 pub const QUIET_DAYS: &str = "archive.quietDays";
+pub const QUOTA_FIVE_HOUR: &str = "quota.fiveHour";
+pub const QUOTA_WEEK_START: &str = "quota.weekStart";
+pub const QUOTA_WEEK_MAX: &str = "quota.weekMax";
 pub const NOTIFICATIONS: &str = "notifications";
 
 const SETTINGS: [Setting; 21] = [
@@ -103,9 +106,9 @@ const SETTINGS: [Setting; 21] = [
     setting(CHANNEL_MODEL, "opus", Values::Text(100)),
     setting(MERGED_DAYS, "2", Values::Number(1, 90)),
     setting(QUIET_DAYS, "7", Values::Number(1, 365)),
-    bound("quota.fiveHour", "80", 10, 100),
-    bound("quota.weekStart", "50", 10, 100),
-    bound("quota.weekMax", "90", 10, 100),
+    bound(QUOTA_FIVE_HOUR, "80", 10, 100),
+    bound(QUOTA_WEEK_START, "50", 10, 100),
+    bound(QUOTA_WEEK_MAX, "90", 10, 100),
     setting(NOTIFICATIONS, "all", Values::OneOf(&["all", "none"])),
 ];
 
@@ -167,9 +170,9 @@ fn label(key: &str) -> String {
             "Archivage sans activité, en jours",
             "Archiving without activity, in days"
         ),
-        "quota.fiveHour" => tr!("Plafond sur 5 heures, en %", "Limit over 5 hours, in %"),
-        "quota.weekStart" => tr!("Plafond de début de semaine, en %", "Limit early in the week, in %"),
-        "quota.weekMax" => tr!("Plafond de fin de semaine, en %", "Limit late in the week, in %"),
+        QUOTA_FIVE_HOUR => tr!("Plafond sur 5 heures, en %", "Limit over 5 hours, in %"),
+        QUOTA_WEEK_START => tr!("Plafond de début de semaine, en %", "Limit early in the week, in %"),
+        QUOTA_WEEK_MAX => tr!("Plafond de fin de semaine, en %", "Limit late in the week, in %"),
         _ => tr!("Notifications", "Notifications"),
     }
 }
@@ -285,6 +288,7 @@ impl AgentService {
         let scope = self.scope_key(&input.scope)?;
         let change = self.store().set_setting(&scope, setting.key, value.as_deref())?;
         self.emit(Event::Settings);
+        self.emit(Event::Quota);
         Ok(change)
     }
 
@@ -377,6 +381,7 @@ impl AgentService {
             .set_setting(&change.scope, &change.key, change.before.as_deref())?;
         self.store().mark_setting_undone(change_id)?;
         self.emit(Event::Settings);
+        self.emit(Event::Quota);
         Ok(())
     }
 

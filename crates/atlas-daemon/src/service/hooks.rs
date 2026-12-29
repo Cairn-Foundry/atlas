@@ -66,6 +66,7 @@ impl AgentService {
     /// and the `next_step` it calls would give it its chances back each time. Returns the reason
     /// the stop is refused, none when the agent may stop.
     pub fn on_stop(&self, agent_id: &str, payload: &Value) -> Result<Option<&'static str>> {
+        self.unpause(agent_id);
         let agent = self.store().require_agent(agent_id)?;
         // Woken again by its background tasks, the agent stays as it is until they are done.
         if has_background_work(payload) {
@@ -96,6 +97,7 @@ impl AgentService {
 
     /// PostToolUse: delivers the master's broadcasts while the agent works.
     pub fn on_post_tool_use(&self, agent_id: &str) -> Result<Option<String>> {
+        self.unpause(agent_id);
         if let Some(live) = self.live(agent_id) {
             live.state().is_idle_reported = false;
         }
@@ -146,7 +148,7 @@ impl AgentService {
         let Some(live) = self.live(agent_id) else {
             return Ok(());
         };
-        if agent.status != AgentStatus::Working || agent.current_step().is_none() {
+        if agent.status != AgentStatus::Working || agent.current_step().is_none() || self.is_paused(agent_id) {
             return Ok(());
         }
         if std::mem::replace(&mut live.state().is_idle_reported, true) {

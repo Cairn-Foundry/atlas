@@ -369,6 +369,9 @@ impl AgentService {
 
     /// Whether Atlas may open one more session by itself. What the master asks for never waits.
     pub(super) fn has_room(&self) -> Result<bool> {
+        if self.is_quota_spent()? {
+            return Ok(false);
+        }
         let limit = usize::try_from(self.number_setting(SESSIONS)?).unwrap_or(usize::MAX);
         let working = self
             .store()

@@ -87,8 +87,12 @@ pub fn run_hook(event: &str, environment: impl Fn(&str) -> Option<String>, paylo
         return None;
     }
     let body: Value = serde_json::from_str(&response.body).ok()?;
-    let output = body.get("output").filter(|output| !output.is_null())?;
-    serde_json::to_string(output).ok()
+    match body.get("output")? {
+        Value::Null => None,
+        // The status line is shown as it is.
+        Value::String(text) => Some(text.clone()),
+        output => serde_json::to_string(output).ok(),
+    }
 }
 
 #[cfg(test)]
@@ -143,6 +147,13 @@ mod tests {
         assert!(request.contains("Authorization: Bearer secret\r\n") && request.contains("X-Atlas-Agent: agent-1\r\n"));
         assert!(request.contains("X-Atlas-Session: session-1\r\n"));
         assert!(request.ends_with("\r\n\r\n{}"));
+    }
+
+    #[test]
+    fn prints_the_status_line_without_quotes() {
+        let (port, _) = daemon_answering("HTTP/1.1 200 OK", r#"{"output":"Atlas - 5 h: 42%"}"#);
+        let output = run_hook("status-line", environment(port), "{}");
+        assert_eq!(output.as_deref(), Some("Atlas - 5 h: 42%"));
     }
 
     #[test]

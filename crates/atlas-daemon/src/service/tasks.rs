@@ -462,6 +462,7 @@ impl AgentService {
             let may_start = task.content.is_small
                 && !task.is_from_outside()
                 && self.setting(FIXES, channel.as_ref())? == "on"
+                && self.has_quota()?
                 && self.has_room()?;
             let title = task.content.title.clone();
             if !may_start {
@@ -551,7 +552,7 @@ impl AgentService {
     /// Has the main session look into the next task nobody looked into, when the master lets it
     /// and there is room for it.
     pub fn explore_next_task(&self) -> Result<()> {
-        if !self.has_room()? {
+        if !self.has_quota()? || !self.has_room()? {
             return Ok(());
         }
         for mut task in self.store().open_tasks()? {

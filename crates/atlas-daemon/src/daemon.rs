@@ -235,7 +235,10 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             if let Err(error) = supervisor.sweep_channels() {
                 tracing::error!("{}", tr!("archivage : {error}", "archiving: {error}"));
             }
-            if let Err(error) = supervisor.resume_interrupted() {
+            let resumed = supervisor
+                .resume_paused()
+                .and_then(|()| supervisor.resume_interrupted());
+            if let Err(error) = resumed {
                 tracing::error!("{}", tr!("reprise des agents : {error}", "resuming agents: {error}"));
             }
         }
