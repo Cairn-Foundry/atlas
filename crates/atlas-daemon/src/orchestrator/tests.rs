@@ -3,12 +3,17 @@
 
 //! The orchestrator with a scripted model in place of `claude -p`.
 
+use std::process::Stdio;
 use std::sync::Mutex;
+use std::time::Duration;
 
+use super::runner::parse_claude_output;
 use super::*;
-use crate::contract::{CreateAgentInput, MessageAction, MessageKind};
+use crate::catalogue::LiveCatalogue;
+use crate::contract::{CreateAgentInput, MessageAction, MessageKind, StepUsage};
 use crate::language::Language;
 use crate::mcp::{Hands, McpServer};
+use crate::service::Errand;
 use crate::store::RepoRecord;
 use crate::testing::{Env, planned, settle};
 
