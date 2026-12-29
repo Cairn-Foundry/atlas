@@ -15,12 +15,14 @@ pub use atlas_i18n::Language;
 pub use atlas_link::DAEMON_NAME;
 
 mod channels;
+mod deliveries;
 mod habits;
 mod quota;
 mod settings;
 mod tasks;
 
 pub use channels::*;
+pub use deliveries::*;
 pub use habits::*;
 pub use quota::*;
 pub use settings::*;
@@ -787,6 +789,9 @@ pub struct Snapshot {
     pub tasks: Vec<TaskView>,
     pub habits: Vec<HabitView>,
     pub quota: QuotaView,
+    /// The open merge requests of the agents, the safest to merge first.
+    pub deliveries: Vec<DeliveryView>,
+    pub approval_record: ApprovalRecord,
     pub onboarding: OnboardingStep,
     /// The value of every setting, for the scopes that set one and for everywhere.
     pub settings: Vec<SettingView>,
@@ -873,6 +878,12 @@ pub enum ServerEvent {
     /// What is used of the subscription, or a limit, changed.
     Quota {
         quota: QuotaView,
+    },
+    /// A merge request, or what was decided about it, changed: all of them.
+    #[serde(rename_all = "camelCase")]
+    Deliveries {
+        deliveries: Vec<DeliveryView>,
+        approval_record: ApprovalRecord,
     },
     /// A setting changed: all of them.
     Settings {
@@ -1909,6 +1920,40 @@ mod tests {
             problem: Some("Quel moment du matin ?".into()),
             next_at: Some("2026-01-02T08:00:00.000Z".into()),
         }];
+        let deliveries = vec![DeliveryView {
+            agent_id: "agent-1".into(),
+            url: "https://github.com/cairn/shop/pull/12".into(),
+            title: "feat: export".into(),
+            project: "cairn/shop".into(),
+            channel_id: Some("channel-1".into()),
+            state: MergeRequestState::Open,
+            pipeline: PipelineState::Success,
+            kind: DeliveryKind::Feature,
+            risk: Some(RiskLevel::VeryLow),
+            reasons: vec!["change la configuration".into()],
+            added: 17,
+            removed: 1,
+            blocker: Some("pipeline en cours".into()),
+            approval: Some(DeliveryApproval::Suggested),
+        }];
+        let approval_record = ApprovalRecord {
+            agreed: 11,
+            disagreed: 1,
+        };
+        let delivery_detail = DeliveryDetail {
+            sections: vec![DeliverySection {
+                title: "Tests".into(),
+                text: "12 passent".into(),
+            }],
+            files: vec![FileChange {
+                path: "src/export.rs".into(),
+                previous_path: Some("src/csv.rs".into()),
+                added: 2,
+                removed: 1,
+                patch: Some("@@ -1 +1,2 @@".into()),
+                is_test: true,
+            }],
+        };
         let window = |used_percent, limit_percent| QuotaWindow {
             used_percent,
             limit_percent,
@@ -1944,6 +1989,8 @@ mod tests {
             tasks: vec![task.clone()],
             habits: habits.clone(),
             quota: quota.clone(),
+            deliveries: deliveries.clone(),
+            approval_record: approval_record.clone(),
             onboarding: OnboardingStep::Tone,
             settings: settings.clone(),
             is_keeping_awake: true,
@@ -1994,6 +2041,9 @@ mod tests {
                 "taskAuthor": names_of::<TaskAuthor>(),
                 "taskPriority": names_of::<TaskPriority>(),
                 "habitState": names_of::<HabitState>(),
+                "riskLevel": names_of::<RiskLevel>(),
+                "deliveryKind": names_of::<DeliveryKind>(),
+                "deliveryApproval": names_of::<DeliveryApproval>(),
             },
             "thread": ThreadView {
                 channel_id: Some("channel-1".into()),
@@ -2004,6 +2054,7 @@ mod tests {
                 launches: vec![launch.clone()],
                 has_more: true,
             },
+            "deliveryDetail": delivery_detail,
             "channelDeletion": ChannelDeletionView {
                 refusal: Some("Un agent travaille".into()),
                 dependents: vec!["Export".into()],
@@ -2053,6 +2104,7 @@ mod tests {
                 ServerEvent::Task { task: Box::new(task) },
                 ServerEvent::Habits { habits },
                 ServerEvent::Quota { quota },
+                ServerEvent::Deliveries { deliveries, approval_record },
                 ServerEvent::Settings { settings },
                 ServerEvent::Onboarding { step: OnboardingStep::Done },
                 ServerEvent::MessagesRemoved { message_ids: vec!["message-2".into()] },

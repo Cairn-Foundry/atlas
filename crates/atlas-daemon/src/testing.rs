@@ -16,11 +16,13 @@ use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::clock::tests::TestClock;
 use crate::config::{AtlasConfig, parse_config};
 use crate::contract::{
-    ChatMessage, CreateAgentInput, MergeRequestState, PipelineState, PlanDecision, PlanDecisionInput, PlannedStep,
-    StepState,
+    ChatMessage, CreateAgentInput, FileChange, MergeRequestState, PipelineState, PlanDecision, PlanDecisionInput,
+    PlannedStep, StepState,
 };
 use crate::contract::{MessageCard, MessageKind};
-use crate::forge::{ForgeClient, ForgeFuture, ForgeReading, ForgeThread, MergeRequestRef, parse_merge_request_url};
+use crate::forge::{
+    Changes, ForgeClient, ForgeFuture, ForgeReading, ForgeThread, MergeRequestRef, parse_merge_request_url,
+};
 use crate::mcp::{Hands, McpServer};
 use crate::notifier::Notifier;
 use crate::orchestrator::{ClaudeResult, ClaudeRunner, Orchestrator, ThreadId};
@@ -168,9 +170,24 @@ pub(crate) struct FakeForge {
     readings: Mutex<std::collections::HashMap<String, Result<ForgeReading, String>>>,
     replies: Mutex<Vec<(String, String, String)>>,
     reads: AtomicUsize,
+    changes: Mutex<std::collections::HashMap<String, Changes>>,
+    merged: Mutex<Vec<(String, String)>>,
 }
 
 impl FakeForge {
+    pub(crate) fn set_changes(&self, url: &str, changes: Changes) {
+        let reference = parse_merge_request_url(url).expect("merge request link");
+        self.changes
+            .lock()
+            .expect("changes")
+            .insert(Self::key(&reference), changes);
+    }
+
+    /// Each merge request merged, with the commit it was merged at.
+    pub(crate) fn merged(&self) -> Vec<(String, String)> {
+        self.merged.lock().expect("merged").clone()
+    }
+
     fn key(merge_request: &MergeRequestRef) -> String {
         format!(
             "{}/{}#{}",
@@ -214,6 +231,42 @@ impl ForgeClient for FakeForge {
         let note_id = format!("answer-{}", replies.len() + 1);
         replies.push((thread_id, body, note_id.clone()));
         Box::pin(async move { Ok(note_id) })
+    }
+    fn changes(&self, merge_request: MergeRequestRef) -> ForgeFuture<Changes> {
+        let changes = self
+            .changes
+            .lock()
+            .expect("changes")
+            .get(&Self::key(&merge_request))
+            .cloned();
+        Box::pin(async move { changes.ok_or_else(|| "unknown merge request".to_owned()) })
+    }
+    fn merge(&self, merge_request: MergeRequestRef, head_sha: String, _is_draft: bool) -> ForgeFuture<()> {
+        let key = Self::key(&merge_request);
+        if let Some(Ok(reading)) = self.readings.lock().expect("readings").get_mut(&key) {
+            reading.state = MergeRequestState::Merged;
+        }
+        self.merged.lock().expect("merged").push((key, head_sha));
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Changes {
+    /// Files by their path and their patch.
+    pub(crate) fn of(files: &[(&str, &str)]) -> Self {
+        let count = |patch: &str, sign| u32::try_from(patch.lines().filter(|line| line.starts_with(sign)).count());
+        let files = files.iter().map(|(path, patch)| FileChange {
+            path: (*path).to_owned(),
+            previous_path: None,
+            added: count(patch, '+').expect("lines"),
+            removed: count(patch, '-').expect("lines"),
+            patch: Some((*patch).to_owned()),
+            is_test: false,
+        });
+        Self {
+            files: files.collect(),
+            is_whole: true,
+        }
     }
 }
 

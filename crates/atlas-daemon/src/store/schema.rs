@@ -196,6 +196,12 @@ CREATE TABLE IF NOT EXISTS merge_requests (
   created_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, url)
 );
+CREATE TABLE IF NOT EXISTS merge_request_decisions (
+  agent_id TEXT NOT NULL REFERENCES agents(id),
+  url TEXT NOT NULL,
+  content TEXT NOT NULL,
+  PRIMARY KEY (agent_id, url)
+);
 CREATE TABLE IF NOT EXISTS orchestrator_runs (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,

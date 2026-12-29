@@ -56,6 +56,7 @@ To hand in through fields of complete_step, once the step is done and checked:
 - findings: Each real finding: severity, category when it is Data Integrity or Stability, file and line, scenario that triggers it.
 - criteria: For each acceptance criterion: covered or not, with the code and the test.
 - dropped: False positives set aside and their reason.
+- risk: How risky it is to merge this work, once the findings are fixed: starts with very low, low, medium or high, then why in one sentence.
 - and findingsAboveThreshold: the number of findings at the threshold.
 
 The master reads French: write to him in French (what you say in this terminal, your questions, a plan or a report he reads). Code, commits and merge requests follow the conventions of the repository.

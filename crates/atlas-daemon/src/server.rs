@@ -30,11 +30,12 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::claude::{HOOK_EVENTS, STATUS_LINE};
 use crate::contract::{
-    BrickCacheTtlInput, BrickEnabledInput, BrickSummary, CardAnswerInput, CardState, CatalogueDecisionInput,
-    ChangeHabitInput, ChannelTitleInput, CreateAgentInput, CreateChannelInput, CreateHabitInput, CreateTaskInput,
-    DAEMON_NAME, DAEMON_VERSION, DaemonHealth, Issue, LanguageInput, MessageKind, MessageRole, OnboardingInput,
-    PlanDecisionInput, PostMessageInput, ProjectSummary, ServerEvent, SettingInput, Snapshot, TaskCommentInput,
-    TaskDecision, TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport, parse_repo_note,
+    ApproveDeliveryInput, BrickCacheTtlInput, BrickEnabledInput, BrickSummary, CardAnswerInput, CardState,
+    CatalogueDecisionInput, ChangeHabitInput, ChannelTitleInput, CreateAgentInput, CreateChannelInput,
+    CreateHabitInput, CreateTaskInput, DAEMON_NAME, DAEMON_VERSION, DaemonHealth, DeliveryChangeInput, DeliveryRef,
+    Issue, LanguageInput, MergeDeliveriesInput, MessageKind, MessageRole, OnboardingInput, PlanDecisionInput,
+    PostMessageInput, ProjectSummary, ServerEvent, SettingInput, Snapshot, TaskCommentInput, TaskDecision,
+    TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport, parse_repo_note,
 };
 use crate::error::{Error, Result};
 use crate::mcp::{Hands, McpServer};
@@ -310,6 +311,8 @@ fn snapshot(state: &ServerDeps) -> Result<Snapshot> {
         tasks: state.service.task_views()?,
         habits: state.service.habit_views()?,
         quota: state.service.quota_view()?,
+        deliveries: state.service.delivery_views()?,
+        approval_record: state.service.approval_record()?,
         onboarding: state.service.onboarding_step()?,
         settings: state.service.setting_views()?,
         is_keeping_awake: state.service.is_keeping_awake(),
@@ -639,6 +642,42 @@ async fn decide_task(State(state): State<AppState>, Path(id): Path<String>, body
         Err(response) => return *response,
     };
     pass_on(&state, state.service.decide_task(&id, &decision))
+}
+
+async fn get_delivery(State(state): State<AppState>, Query(delivery): Query<DeliveryRef>) -> Response {
+    match state.service.delivery_detail(&delivery).await {
+        Ok(detail) => axum::Json(detail).into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+async fn approve_delivery(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: ApproveDeliveryInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.approve_delivery(&input.delivery, input.is_approved))
+}
+
+async fn change_delivery(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: DeliveryChangeInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.change_delivery(&input.delivery, &input.text))
+}
+
+async fn merge_deliveries(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: MergeDeliveriesInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    // Apart from the request: a client that hangs up must not leave a merge halfway.
+    let service = state.service.clone();
+    match tokio::spawn(async move { service.merge_deliveries(&input.deliveries).await }).await {
+        Ok(outcome) => done(outcome),
+        Err(error) => internal(Error::internal(error.to_string())),
+    }
 }
 
 async fn write_habit(State(state): State<AppState>, body: Bytes) -> Response {
@@ -1079,6 +1118,10 @@ fn to_server_event(event: Event, service: &AgentService) -> Result<Option<Server
         Event::Quota => ServerEvent::Quota {
             quota: service.quota_view()?,
         },
+        Event::Deliveries => ServerEvent::Deliveries {
+            deliveries: service.delivery_views()?,
+            approval_record: service.approval_record()?,
+        },
         Event::Settings => ServerEvent::Settings {
             settings: service.setting_views()?,
         },
@@ -1272,6 +1315,10 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/tasks", post(write_task))
         .route("/api/tasks/{id}/comments", post(comment_task))
         .route("/api/tasks/{id}/state", post(decide_task))
+        .route("/api/deliveries", get(get_delivery))
+        .route("/api/deliveries/approve", post(approve_delivery))
+        .route("/api/deliveries/change", post(change_delivery))
+        .route("/api/deliveries/merge", post(merge_deliveries))
         .route("/api/habits", post(write_habit))
         .route("/api/habits/{id}", post(change_habit).delete(remove_habit))
         .route("/api/settings", post(set_setting))

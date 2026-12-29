@@ -27,6 +27,7 @@ mod orchestrator_prompt;
 mod process_tree;
 mod projects;
 mod prompts;
+mod risk;
 mod sensitive;
 mod server;
 mod service;

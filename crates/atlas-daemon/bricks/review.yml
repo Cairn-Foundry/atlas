@@ -53,6 +53,7 @@ writes:
   findings: "Each real finding: severity, category when it is Data Integrity or Stability, file and line, scenario that triggers it."
   criteria: "For each acceptance criterion: covered or not, with the code and the test."
   dropped: "False positives set aside and their reason."
+  risk: "How risky it is to merge this work, once the findings are fixed: starts with very low, low, medium or high, then why in one sentence."
 instructions: |
   You are a fresh reviewer: you did not write this code. The deep-review report is above in
   this conversation.

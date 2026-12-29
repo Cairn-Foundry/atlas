@@ -64,7 +64,7 @@ impl AgentService {
         for agent in self.store().list_agents(false)? {
             self.poll_agent_merge_requests(&agent).await?;
         }
-        Ok(())
+        self.suggest_approvals()
     }
 
     async fn poll_agent_merge_requests(&self, agent: &AgentRecord) -> Result<()> {
@@ -74,45 +74,54 @@ impl AgentService {
 
     async fn read_due_merge_requests(&self, agent: &AgentRecord) -> Result<()> {
         let is_awaited = self.is_awaiting_merge_requests(agent);
-        let mut is_changed = false;
         for merge_request in &agent.merge_requests {
-            let Some(reference) = parse_merge_request_url(&merge_request.url) else {
-                continue;
-            };
-            if !is_due(merge_request, is_awaited, self.now()) {
-                continue;
-            }
-            let reading = self.0.deps.forge.read(reference).await;
-            if let Err(error) = &reading {
-                tracing::warn!("{}: {error}", merge_request.url);
-            }
-            self.store().save_reading(&agent.id, &merge_request.url, &reading)?;
-            let Some(fresh) = self.store().get_agent(&agent.id)? else {
-                return Ok(());
-            };
-            let read = fresh
-                .merge_requests
-                .iter()
-                .find(|candidate| candidate.url == merge_request.url);
-            if let Some(read) = read.filter(|read| without_stamp(read) != without_stamp(merge_request)) {
-                is_changed = true;
-                self.note_merge_request_events(agent, merge_request, read)?;
+            if parse_merge_request_url(&merge_request.url).is_some() && is_due(merge_request, is_awaited, self.now()) {
+                self.read_merge_request(agent, merge_request).await?;
             }
         }
-        if is_changed && let Some(fresh) = self.store().get_agent(&agent.id)? {
+        Ok(())
+    }
+
+    /// Reads a merge request on its forge, and tells the clients when something of it changed.
+    pub(super) async fn read_merge_request(
+        &self,
+        agent: &AgentRecord,
+        merge_request: &MergeRequestRecord,
+    ) -> Result<()> {
+        let Some(reference) = parse_merge_request_url(&merge_request.url) else {
+            return Ok(());
+        };
+        let reading = self.0.deps.forge.read(reference).await;
+        if let Err(error) = &reading {
+            tracing::warn!("{}: {error}", merge_request.url);
+        }
+        self.store().save_reading(&agent.id, &merge_request.url, &reading)?;
+        let Some(fresh) = self.store().get_agent(&agent.id)? else {
+            return Ok(());
+        };
+        let read = fresh
+            .merge_requests
+            .iter()
+            .find(|candidate| candidate.url == merge_request.url);
+        if let Some(read) = read.filter(|read| without_stamp(read) != without_stamp(merge_request)) {
+            self.note_merge_request_events(agent, merge_request, read)?;
             // An agent archived during the reading stays off the board.
             if fresh.archived_at.is_none() {
                 self.emit(Event::Agent(Box::new(fresh)));
+                self.emit(Event::Deliveries);
+            }
+            if let Some(channel) = &agent.channel {
+                self.touch_channel(&channel.id)?;
             }
         }
-        if is_changed && let Some(channel) = &agent.channel {
-            self.touch_channel(&channel.id)?;
+        if reading.is_ok() {
+            self.assess_delivery(&agent.id, &merge_request.url).await?;
         }
         Ok(())
     }
 
     /// Whether the agent's workflow waits on its merge requests right now.
-    fn is_awaiting_merge_requests(&self, agent: &AgentRecord) -> bool {
+    pub(super) fn is_awaiting_merge_requests(&self, agent: &AgentRecord) -> bool {
         self.watch_step(agent).is_some()
     }
 

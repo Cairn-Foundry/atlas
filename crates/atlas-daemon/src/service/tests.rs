@@ -4021,6 +4021,7 @@ mod following_merge_requests {
         );
         assert_eq!(merge_request.pending_threads().count(), 1);
         assert!(matches!(events.try_recv(), Ok(Event::Agent(_))));
+        assert!(matches!(events.try_recv(), Ok(Event::Deliveries)));
         assert!(matches!(events.try_recv(), Ok(Event::Channel(_))));
 
         // Read again before its time: nothing new is asked of the forge.

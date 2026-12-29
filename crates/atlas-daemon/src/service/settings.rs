@@ -78,6 +78,7 @@ pub const EXPLORE: &str = "autonomy.explore";
 pub const FIXES: &str = "autonomy.fixes";
 pub const ADVISED: &str = "autonomy.advised";
 pub const RESUME: &str = "autonomy.resume";
+pub const APPROVE: &str = "autonomy.approve";
 pub const SESSIONS: &str = "autonomy.sessions";
 pub const MAIN_MODEL: &str = "models.main";
 pub const CHANNEL_MODEL: &str = "models.channel";
@@ -88,7 +89,7 @@ pub const QUOTA_WEEK_START: &str = "quota.weekStart";
 pub const QUOTA_WEEK_MAX: &str = "quota.weekMax";
 pub const NOTIFICATIONS: &str = "notifications";
 
-const SETTINGS: [Setting; 21] = [
+const SETTINGS: [Setting; 22] = [
     setting(TONE_STYLE, "direct", Values::OneOf(&["direct", "detailed", "warm"])),
     setting(TONE_ADDRESS, "formal", Values::OneOf(&["formal", "informal"])),
     setting(INSTRUCTIONS, "", Values::Text(INSTRUCTIONS_MAX_CHARS)),
@@ -101,6 +102,11 @@ const SETTINGS: [Setting; 21] = [
     freedom(FIXES),
     freedom(ADVISED),
     freedom(RESUME),
+    // Off, Atlas only notes what it would have approved: the master compares before he turns it on.
+    Setting {
+        default: "off",
+        ..freedom(APPROVE)
+    },
     bound(SESSIONS, "3", 1, 10),
     setting(MAIN_MODEL, "sonnet", Values::Text(100)),
     setting(CHANNEL_MODEL, "opus", Values::Text(100)),
@@ -162,6 +168,7 @@ fn label(key: &str) -> String {
         FIXES => tr!("Lancer les petits fixes", "Launch small fixes"),
         ADVISED => tr!("Suivre l'option conseillée", "Follow the advised option"),
         RESUME => tr!("Reprendre quand le quota revient", "Resume when the quota is back"),
+        APPROVE => tr!("Approuver les MR à faible risque", "Approve low-risk MRs"),
         SESSIONS => tr!("Sessions autonomes à la fois", "Autonomous sessions at once"),
         MAIN_MODEL => tr!("Modèle du fil principal", "Model of the main thread"),
         CHANNEL_MODEL => tr!("Modèle des channels", "Model of the channels"),

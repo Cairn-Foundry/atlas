@@ -146,6 +146,25 @@
       "on",
       "off",
       "unclear"
+    ],
+    "riskLevel": [
+      "very-low",
+      "low",
+      "medium",
+      "high"
+    ],
+    "deliveryKind": [
+      "feature",
+      "fix",
+      "docs",
+      "tests",
+      "config",
+      "other"
+    ],
+    "deliveryApproval": [
+      "master",
+      "atlas",
+      "suggested"
     ]
   },
   "thread": {
@@ -588,6 +607,24 @@
       }
     ],
     "hasMore": true
+  },
+  "deliveryDetail": {
+    "sections": [
+      {
+        "title": "Tests",
+        "text": "12 passent"
+      }
+    ],
+    "files": [
+      {
+        "path": "src/export.rs",
+        "previousPath": "src/csv.rs",
+        "added": 2,
+        "removed": 1,
+        "patch": "@@ -1 +1,2 @@",
+        "isTest": true
+      }
+    ]
   },
   "channelDeletion": {
     "refusal": "Un agent travaille",
@@ -1162,6 +1199,30 @@
             "limitPercent": 50,
             "resetsAt": "2026-01-01T13:10:00.000Z"
           }
+        },
+        "deliveries": [
+          {
+            "agentId": "agent-1",
+            "url": "https://github.com/cairn/shop/pull/12",
+            "title": "feat: export",
+            "project": "cairn/shop",
+            "channelId": "channel-1",
+            "state": "open",
+            "pipeline": "success",
+            "kind": "feature",
+            "risk": "very-low",
+            "reasons": [
+              "change la configuration"
+            ],
+            "added": 17,
+            "removed": 1,
+            "blocker": "pipeline en cours",
+            "approval": "suggested"
+          }
+        ],
+        "approvalRecord": {
+          "agreed": 11,
+          "disagreed": 1
         },
         "onboarding": "tone",
         "settings": [
@@ -1958,6 +2019,33 @@
           "limitPercent": 50,
           "resetsAt": "2026-01-01T13:10:00.000Z"
         }
+      }
+    },
+    {
+      "type": "deliveries",
+      "deliveries": [
+        {
+          "agentId": "agent-1",
+          "url": "https://github.com/cairn/shop/pull/12",
+          "title": "feat: export",
+          "project": "cairn/shop",
+          "channelId": "channel-1",
+          "state": "open",
+          "pipeline": "success",
+          "kind": "feature",
+          "risk": "very-low",
+          "reasons": [
+            "change la configuration"
+          ],
+          "added": 17,
+          "removed": 1,
+          "blocker": "pipeline en cours",
+          "approval": "suggested"
+        }
+      ],
+      "approvalRecord": {
+        "agreed": 11,
+        "disagreed": 1
       }
     },
     {

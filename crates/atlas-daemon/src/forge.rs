@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::clock::parse_iso;
-use crate::contract::{Forge, MergeRequestState, PipelineState};
+use crate::contract::{FileChange, Forge, MergeRequestState, PipelineState};
 use crate::language::tr;
+use crate::risk::is_test;
 use crate::tools::{first_line, run_tool};
 
 /// A forge tool that has not answered by then waits for something it will never get, such as a login.
@@ -139,6 +140,160 @@ pub trait ForgeClient: Send + Sync {
     fn read(&self, merge_request: MergeRequestRef) -> ForgeFuture<ForgeReading>;
     /// Posts `body` as an answer in the thread; returns the id of the new comment.
     fn reply(&self, merge_request: MergeRequestRef, thread_id: String, body: String) -> ForgeFuture<String>;
+    fn changes(&self, merge_request: MergeRequestRef) -> ForgeFuture<Changes>;
+    /// Merges at `head_sha`, and only there: the forge refuses if something was pushed since. A
+    /// draft is marked ready first.
+    fn merge(&self, merge_request: MergeRequestRef, head_sha: String, is_draft: bool) -> ForgeFuture<()>;
+}
+
+/// What a merge request changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changes {
+    pub files: Vec<FileChange>,
+    /// False when there are more files than Atlas reads.
+    pub is_whole: bool,
+}
+
+impl Changes {
+    fn new(files: Vec<FileChange>) -> Self {
+        Self {
+            is_whole: files.len() < PAGE_SIZE as usize,
+            files,
+        }
+    }
+}
+
+/// The lines a patch adds and removes.
+fn count_lines(patch: &str) -> (u32, u32) {
+    let count = |sign: char| {
+        let lines = patch.lines().filter(|line| line.starts_with(sign)).count();
+        u32::try_from(lines).unwrap_or(u32::MAX)
+    };
+    (count('+'), count('-'))
+}
+
+fn parse_github_changes(answer: &Value) -> Option<Changes> {
+    let files = answer.as_array()?.iter().map(|file| {
+        let path = file["filename"].as_str()?.to_owned();
+        let count = |key: &str| u32::try_from(file[key].as_u64().unwrap_or(0)).unwrap_or(u32::MAX);
+        Some(FileChange {
+            is_test: is_test(&path),
+            path,
+            previous_path: text_at(file, "/previous_filename"),
+            added: count("additions"),
+            removed: count("deletions"),
+            patch: text_at(file, "/patch"),
+        })
+    });
+    Some(Changes::new(files.collect::<Option<_>>()?))
+}
+
+fn parse_gitlab_changes(answer: &Value) -> Option<Changes> {
+    let files = answer.as_array()?.iter().map(|file| {
+        let path = file["new_path"].as_str()?.to_owned();
+        // A diff GitLab holds back comes empty.
+        let patch = text_at(file, "/diff").filter(|diff| !diff.is_empty());
+        let (added, removed) = patch.as_deref().map_or((0, 0), count_lines);
+        Some(FileChange {
+            is_test: is_test(&path),
+            previous_path: text_at(file, "/old_path").filter(|previous| *previous != path),
+            path,
+            added,
+            removed,
+            patch,
+        })
+    });
+    Some(Changes::new(files.collect::<Option<_>>()?))
+}
+
+const GITHUB_READY: &str = "mutation($id: ID!) {
+  markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { id } }
+}";
+
+/// How a repository lets its pull requests be merged, the first it allows of the ones that keep the
+/// most of the history.
+fn github_merge_method(repository: &Value) -> &'static str {
+    [
+        ("allow_merge_commit", "merge"),
+        ("allow_squash_merge", "squash"),
+        ("allow_rebase_merge", "rebase"),
+    ]
+    .into_iter()
+    .find_map(|(key, method)| (repository[key] == true).then_some(method))
+    .unwrap_or("merge")
+}
+
+async fn merge_github(
+    environment: &[(String, String)],
+    merge_request: &MergeRequestRef,
+    head_sha: &str,
+    is_draft: bool,
+) -> Result<(), String> {
+    let host = merge_request.host.as_str();
+    let repository_path = format!("repos/{}", merge_request.project);
+    let pull_path = format!("{repository_path}/pulls/{}", merge_request.number);
+    let read =
+        |path: String| async move { run_cli(environment, "gh", &["api", "--hostname", host, &path], None).await };
+    if is_draft {
+        let pull = read(pull_path.clone()).await?;
+        let id = text_at(&pull, "/node_id").ok_or_else(|| unexpected_answer("gh"))?;
+        let request = json!({ "query": GITHUB_READY, "variables": { "id": id } });
+        run_github(environment, merge_request, &request).await?;
+    }
+    let method = github_merge_method(&read(repository_path).await?);
+    let request = json!({ "sha": head_sha, "merge_method": method });
+    let path = format!("{pull_path}/merge");
+    let args = ["api", "--hostname", host, "-X", "PUT", &path, "--input", "-"];
+    run_cli(environment, "gh", &args, Some(request.to_string())).await?;
+    Ok(())
+}
+
+/// The title of a draft on GitLab without what makes it one.
+fn without_draft_prefix(title: &str) -> &str {
+    let mut title = title.trim();
+    for prefix in ["Draft:", "[Draft]", "(Draft)"] {
+        let start = title.get(..prefix.len());
+        if start.is_some_and(|start| start.eq_ignore_ascii_case(prefix)) {
+            title = title[prefix.len()..].trim_start();
+        }
+    }
+    title
+}
+
+async fn merge_gitlab(
+    environment: &[(String, String)],
+    merge_request: &MergeRequestRef,
+    head_sha: &str,
+    is_draft: bool,
+) -> Result<(), String> {
+    let host = merge_request.host.as_str();
+    let path = format!(
+        "{}/merge_requests/{}",
+        gitlab_project(merge_request),
+        merge_request.number
+    );
+    let put = |path: String, request: Value| async move {
+        let args = [
+            "api",
+            "--hostname",
+            host,
+            "-X",
+            "PUT",
+            &path,
+            "--input",
+            "-",
+            "-H",
+            "Content-Type: application/json",
+        ];
+        run_cli(environment, "glab", &args, Some(request.to_string())).await
+    };
+    if is_draft {
+        let details = run_cli(environment, "glab", &["api", "--hostname", host, &path], None).await?;
+        let title = text_at(&details, "/title").ok_or_else(|| unexpected_answer("glab"))?;
+        put(path.clone(), json!({ "title": without_draft_prefix(&title) })).await?;
+    }
+    put(format!("{path}/merge"), json!({ "sha": head_sha })).await?;
+    Ok(())
 }
 
 /// The forge tools of the machine, run with the environment the agents get.
@@ -197,6 +352,42 @@ impl ForgeClient for CliForge {
                     .await?;
                     id_at(&answer, "/id").ok_or_else(|| unexpected_answer("glab"))
                 }
+            }
+        })
+    }
+
+    fn changes(&self, merge_request: MergeRequestRef) -> ForgeFuture<Changes> {
+        let environment = self.environment.clone();
+        Box::pin(async move {
+            let MergeRequestRef {
+                host, project, number, ..
+            } = &merge_request;
+            let (program, path, parse): (_, _, fn(&Value) -> Option<Changes>) = match merge_request.forge {
+                Forge::Github => (
+                    "gh",
+                    format!("repos/{project}/pulls/{number}/files?per_page={PAGE_SIZE}"),
+                    parse_github_changes,
+                ),
+                Forge::Gitlab => (
+                    "glab",
+                    format!(
+                        "{}/merge_requests/{number}/diffs?per_page={PAGE_SIZE}",
+                        gitlab_project(&merge_request)
+                    ),
+                    parse_gitlab_changes,
+                ),
+            };
+            let answer = run_cli(&environment, program, &["api", "--hostname", host, &path], None).await?;
+            parse(&answer).ok_or_else(|| unexpected_answer(program))
+        })
+    }
+
+    fn merge(&self, merge_request: MergeRequestRef, head_sha: String, is_draft: bool) -> ForgeFuture<()> {
+        let environment = self.environment.clone();
+        Box::pin(async move {
+            match merge_request.forge {
+                Forge::Github => merge_github(&environment, &merge_request, &head_sha, is_draft).await,
+                Forge::Gitlab => merge_gitlab(&environment, &merge_request, &head_sha, is_draft).await,
             }
         })
     }
@@ -630,6 +821,38 @@ mod tests {
                 number: 7,
             })
         );
+    }
+
+    #[test]
+    fn reads_the_changes_of_both_forges() {
+        let github = json!([
+            { "filename": "src/a.rs", "additions": 2, "deletions": 1, "patch": "@@ -1 +1,2 @@\n-a\n+b\n+c" },
+            { "filename": "logo.png", "previous_filename": "old.png", "additions": 0, "deletions": 0 }
+        ]);
+        let changes = parse_github_changes(&github).expect("github");
+        assert!(changes.is_whole);
+        assert_eq!((changes.files[0].added, changes.files[0].removed), (2, 1));
+        assert_eq!(changes.files[1].previous_path.as_deref(), Some("old.png"));
+        assert_eq!(changes.files[1].patch, None);
+        let gitlab = json!([
+            { "old_path": "src/a.rs", "new_path": "src/a.rs", "diff": "@@ -1 +1,2 @@\n-a\n+b\n+c\n" },
+            { "old_path": "big.json", "new_path": "big.json", "diff": "", "too_large": true }
+        ]);
+        let changes = parse_gitlab_changes(&gitlab).expect("gitlab");
+        assert_eq!((changes.files[0].added, changes.files[0].removed), (2, 1));
+        assert_eq!(
+            (&changes.files[0].previous_path, &changes.files[1].patch),
+            (&None, &None)
+        );
+        assert!(!Changes::new(vec![changes.files[0].clone(); 100]).is_whole);
+    }
+
+    #[test]
+    fn merges_the_way_the_repository_allows() {
+        let allowed = json!({ "allow_merge_commit": false, "allow_squash_merge": true, "allow_rebase_merge": true });
+        assert_eq!(github_merge_method(&allowed), "squash");
+        assert_eq!(without_draft_prefix("Draft: feat: export"), "feat: export");
+        assert_eq!(without_draft_prefix("feat: Draft"), "feat: Draft");
     }
 
     #[test]

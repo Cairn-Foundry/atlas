@@ -43,6 +43,7 @@ use crate::workflow::require_brick;
 mod approvals;
 mod cards;
 mod channels;
+mod deliveries;
 mod habits;
 mod hooks;
 mod installs;
@@ -173,6 +174,8 @@ pub enum Event {
     Habits,
     /// What is used of the subscription, or a limit, changed.
     Quota,
+    /// A merge request, or what was decided about it, changed.
+    Deliveries,
     /// A setting changed.
     Settings,
     Onboarding(OnboardingStep),
@@ -526,6 +529,9 @@ impl AgentService {
     fn update(&self, agent_id: &str, patch: AgentPatch) -> Result<AgentRecord> {
         let agent = self.store().update_agent(agent_id, patch)?;
         self.emit(Event::Agent(Box::new(agent.clone())));
+        if !agent.merge_requests.is_empty() {
+            self.emit(Event::Deliveries);
+        }
         self.close_stale_cards(&agent)?;
         self.emit_channel(agent.channel.as_ref().map(|channel| channel.id.as_str()))?;
         Ok(agent)
