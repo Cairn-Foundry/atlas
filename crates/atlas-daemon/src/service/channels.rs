@@ -9,8 +9,8 @@ use chrono::Duration;
 use crate::clock::{iso, parse_iso};
 use crate::contract::{
     AgentStatus, CardContent, CardKind, CardOption, ChannelDeletionView, ChannelKind, ChannelState, ChannelView,
-    CreateChannelInput, LaunchCondition, MergeRequestState, MessageAction, MessageKind, MessageRole, StepField,
-    ThreadView, UndoTarget, is_unmerged,
+    CreateChannelInput, LaunchCondition, MergeRequestState, MessageAction, MessageKind, MessageRole, ProjectSummary,
+    StepField, ThreadView, UndoTarget, is_unmerged,
 };
 use crate::error::{Result, refuse};
 use crate::language::tr;
@@ -447,6 +447,10 @@ impl AgentService {
         self.store().delete_channel(channel_id)?;
         self.emit(Event::ChannelRemoved(channel_id.to_owned()));
         Ok(())
+    }
+
+    pub fn found_projects(&self) -> Result<Vec<ProjectSummary>> {
+        self.projects().found(&self.0.deps.claude_state_path)
     }
 
     /// Gives each declared project its permanent channel, and puts away those of the projects that left.

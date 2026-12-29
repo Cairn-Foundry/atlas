@@ -1082,6 +1082,12 @@ pub fn inline_issues(issues: &[Issue], is_path_shown: bool) -> String {
         .join(" ; ")
 }
 
+/// Body of `POST /api/repos`: a folder the master picked.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ProjectFolderInput {
+    pub path: String,
+}
+
 /// A project as the master or the orchestrator declares it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

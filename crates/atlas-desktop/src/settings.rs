@@ -26,6 +26,7 @@ use crate::habits::HabitsView;
 use crate::model::{AgentStatus, BrickSummary, DaemonHealth, OnboardingStep, ProjectView, ToolId, ToolState, ToolView};
 use crate::navigation::{ListRow, list_row};
 use crate::preferences::Preferences;
+use crate::projects::ProjectPicker;
 use crate::settings_usage::UsageView;
 use crate::store::{Section, Store};
 use crate::theme::{self, MONO_FONT, Palette, SANS_FONT};
@@ -144,6 +145,7 @@ pub struct SettingsView {
     notes: Loaded<Vec<String>>,
     usage: Option<Entity<UsageView>>,
     habits: Entity<HabitsView>,
+    picker: Entity<ProjectPicker>,
     /// The refusal of the last change of a brick, on the row of that brick.
     brick_failure: Option<(String, String)>,
     pending_brick: Option<String>,
@@ -497,6 +499,7 @@ impl SettingsView {
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         let mut view = Self {
             habits: cx.new(|cx| HabitsView::new(store.clone(), cx)),
+            picker: cx.new(|cx| ProjectPicker::new(store.clone(), cx)),
             store,
             updater,
             tab: Tab::General,
@@ -831,8 +834,8 @@ impl SettingsView {
             Loaded::Failed => div(),
             Loaded::Read(projects) if projects.is_empty() => muted_line(
                 tr!(
-                    "Aucun projet déclaré. Demandez à l'orchestrateur d'en ajouter un.",
-                    "No project declared. Ask the orchestrator to add one."
+                    "Aucun projet déclaré. Ajoutez-en un ci-dessus.",
+                    "No project declared. Add one above."
                 ),
                 palette,
             )
@@ -846,6 +849,7 @@ impl SettingsView {
         };
         div()
             .child(hint(format!("{about} {}", change_memory_hint()), palette))
+            .child(div().px_6().py_3().child(self.picker.clone()))
             .children(failure)
             .child(content.px_6())
     }

@@ -10,13 +10,16 @@ use std::path::Path;
 use tokio::sync::broadcast;
 
 use crate::contract::{
-    CreateAgentInput, ProjectView, RepoInput, RepoView, inline_issues, parse_repo_note, parse_repo_setup,
+    CreateAgentInput, ProjectSummary, ProjectView, RepoInput, RepoView, inline_issues, parse_repo_note,
+    parse_repo_setup,
 };
 use crate::error::{Error, Result, refuse};
 use crate::service::Event;
 use crate::store::{RepoRecord, Store};
 
 const GLOBAL_NOTES_KEY: &str = "notes.global";
+/// Repositories offered at once: past those, the master picks the folder.
+const MAX_FOUND: usize = 8;
 
 /// Where a new agent works: the main repository, the branch its work starts from, and the other
 /// projects the same work spans.
@@ -223,6 +226,80 @@ impl ProjectRegistry {
         self.require(&repo.name)
     }
 
+    /// The repositories Claude Code already worked in, by its state file, that are not declared yet:
+    /// the last ones used first.
+    pub fn found(&self, state_path: &Path) -> Result<Vec<ProjectSummary>> {
+        let Ok(state) = std::fs::read_to_string(state_path) else {
+            return Ok(Vec::new());
+        };
+        let state: serde_json::Value = serde_json::from_str(&state)?;
+        let declared = self.list()?;
+        let mut found: Vec<_> = state["projects"]
+            .as_object()
+            .into_iter()
+            .flat_map(serde_json::Map::keys)
+            .filter(|path| !declared.iter().any(|repo| is_same_folder(&repo.path, path)))
+            .filter_map(|path| {
+                // A worktree has a file there: only the repository itself is offered.
+                let git = Path::new(path).join(".git");
+                let used_at = git.join("index").metadata().ok()?.modified().ok()?;
+                git.is_dir().then(|| (used_at, path.clone()))
+            })
+            .collect();
+        found.sort_by_key(|(used_at, _)| std::cmp::Reverse(*used_at));
+        Ok(found
+            .into_iter()
+            .take(MAX_FOUND)
+            .map(|(_, path)| ProjectSummary {
+                name: folder_name(&path).to_owned(),
+                path,
+            })
+            .collect())
+    }
+
+    /// Declares the repository of a folder the master picked, named after it.
+    pub async fn add_folder(&self, path: &str) -> Result<RepoView> {
+        let folder = path.to_owned();
+        let root = tokio::task::spawn_blocking(move || foundry_git::repository_root(&folder))
+            .await
+            .map_err(|error| Error::internal(error.to_string()))?;
+        let path = root.unwrap_or_else(|| path.to_owned());
+        // Saved again it would lose what the master told of it.
+        if let Some(repo) = self.find_by_path(&path)? {
+            return Ok(repo);
+        }
+        let base: String = folder_name(&path)
+            .chars()
+            .map(|character| {
+                let is_kept = character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-');
+                if is_kept { character } else { '-' }
+            })
+            .collect();
+        let mut name = base.clone();
+        let mut number = 2;
+        while self.store.get_repo(&name)?.is_some() {
+            name = format!("{base}-{number}");
+            number += 1;
+        }
+        self.add(RepoInput {
+            name,
+            path,
+            ..RepoInput::default()
+        })
+        .await
+    }
+
+    /// Takes away a project the master unticks, unless it would lose what was noted about it.
+    pub fn untick(&self, name: &str) -> Result<()> {
+        if !self.require(name)?.notes.is_empty() {
+            refuse!(
+                "{name} a une mémoire, qui serait perdue. Demandez-moi de le retirer si c'est voulu",
+                "{name} has a memory, which would be lost. Ask me to remove it if you mean it"
+            );
+        }
+        self.remove(name)
+    }
+
     pub fn remove(&self, name: &str) -> Result<()> {
         if !self.store.remove_repo(name)? {
             refuse!("projet inconnu : {name}", "unknown project: {name}");
@@ -371,6 +448,42 @@ mod tests {
         assert!(is_same_folder("C:/x/repo", "C:\\x\\repo\\"));
         assert!(is_same_folder("/repos/shop/", "/repos/shop"));
         assert!(!is_same_folder("/repos/shop", "/repos/shop-web"));
+    }
+
+    #[tokio::test]
+    async fn offers_the_repositories_claude_code_knows_and_declares_the_one_picked() {
+        let dir = tempfile::tempdir().expect("dir");
+        let repository = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(&path).expect("folder");
+            git(&path, &["init", "-q"]);
+            std::fs::write(path.join(".git/index"), "").expect("index");
+            path.canonicalize().expect("path").to_string_lossy().into_owned()
+        };
+        let (shop, other) = (repository("my shop"), repository("other/my shop"));
+        let worktree = dir.path().join("worktree");
+        std::fs::create_dir_all(&worktree).expect("folder");
+        std::fs::write(worktree.join(".git"), "gitdir: elsewhere").expect("worktree");
+        let projects: serde_json::Map<_, _> = [&shop, &other, &worktree.to_string_lossy().into_owned()]
+            .into_iter()
+            .chain([&"/gone".to_owned()])
+            .map(|path| (path.clone(), serde_json::json!({})))
+            .collect();
+        let state_path = dir.path().join("claude.json");
+        std::fs::write(&state_path, serde_json::json!({ "projects": projects }).to_string()).expect("state");
+
+        let registry = registry();
+        let found = registry.found(&state_path).expect("found");
+        assert_eq!(found.len(), 2);
+        assert_eq!(registry.add_folder(&shop).await.expect("shop").name, "my-shop");
+        assert_eq!(registry.add_folder(&other).await.expect("other").name, "my-shop-2");
+        assert_eq!(registry.add_folder(&shop).await.expect("again").name, "my-shop");
+        assert!(registry.found(&state_path).expect("found").is_empty());
+
+        registry.add_note("my-shop", "Tests need the database").expect("note");
+        assert!(refusal(registry.untick("my-shop")).contains("mémoire"));
+        registry.untick("my-shop-2").expect("unticked");
+        assert_eq!(registry.found(&state_path).expect("found")[0].path, other);
     }
 
     #[test]

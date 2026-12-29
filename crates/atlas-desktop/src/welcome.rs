@@ -14,6 +14,7 @@ use crate::behaviour::{always_asked, card_row, card_title, failure, freedoms_car
 use crate::habits::HabitsView;
 use crate::model::OnboardingStep;
 use crate::navigation::{ListRow, list_row, main_mark};
+use crate::projects::ProjectPicker;
 use crate::store::Store;
 use crate::theme::Palette;
 use crate::thread_card::{CARD_WIDTH, frame};
@@ -175,13 +176,19 @@ pub fn step_list(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
 pub struct Welcome {
     store: Entity<Store>,
     habits: Entity<HabitsView>,
+    projects: Entity<ProjectPicker>,
 }
 
 impl Welcome {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let habits = cx.new(|cx| HabitsView::new(store.clone(), cx));
-        Self { store, habits }
+        let projects = cx.new(|cx| ProjectPicker::new(store.clone(), cx));
+        Self {
+            store,
+            habits,
+            projects,
+        }
     }
 
     fn go(&self, id: &'static str, label: String, look: Pill, step: OnboardingStep, palette: &Palette) -> AnyElement {
@@ -232,29 +239,6 @@ impl Welcome {
             .children(lines.map(|(title, detail)| card_row(title, Some(detail), None, palette)));
         vec![card.into_any_element()]
     }
-
-    fn projects(&self, palette: &Palette, cx: &Context<Self>) -> Vec<AnyElement> {
-        let projects = &self.store.read(cx).factory.projects;
-        let rows = projects
-            .iter()
-            .map(|project| card_row(project.name.clone(), Some(project.path.clone()), None, palette));
-        let empty = projects.is_empty().then(|| {
-            card_row(
-                tr!("Aucun projet pour l'instant", "No project yet"),
-                Some(tr!(
-                    "Écrivez-moi le chemin d'un dossier ci-dessous, je l'ajoute.",
-                    "Write me the path of a folder below, I add it."
-                )),
-                None,
-                palette,
-            )
-        });
-        let card = frame(palette)
-            .child(card_title(tr!("Projets", "Projects")))
-            .children(rows)
-            .children(empty);
-        vec![card.into_any_element()]
-    }
 }
 
 impl Render for Welcome {
@@ -279,8 +263,8 @@ impl Render for Welcome {
                 "What must I do by myself, and in which case? Write it as you would say it."
             ),
             OnboardingStep::Projects | OnboardingStep::Done => tr!(
-                "Dernière étape. Voici les dossiers dans lesquels je peux travailler.",
-                "Last step. Here are the folders I can work in."
+                "Dernière étape. Voici les dossiers où vous utilisez déjà Claude Code. Dans lesquels puis-je travailler ?",
+                "Last step. Here are the folders where you already use Claude Code. Which ones can I work in?"
             ),
         };
         let cards = match step {
@@ -291,7 +275,7 @@ impl Render for Welcome {
                 always_asked(&palette).into_any_element(),
             ],
             OnboardingStep::Habits => vec![self.habits.clone().into_any_element()],
-            OnboardingStep::Projects | OnboardingStep::Done => self.projects(&palette, cx),
+            OnboardingStep::Projects | OnboardingStep::Done => vec![self.projects.clone().into_any_element()],
         };
         let place = STEPS.iter().position(|known| *known == step).unwrap_or_default();
         let next = STEPS.get(place + 1).copied().unwrap_or(OnboardingStep::Done);

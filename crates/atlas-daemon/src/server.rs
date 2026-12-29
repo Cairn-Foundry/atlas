@@ -34,8 +34,8 @@ use crate::contract::{
     CatalogueDecisionInput, ChangeHabitInput, ChannelTitleInput, CreateAgentInput, CreateChannelInput,
     CreateHabitInput, CreateTaskInput, DAEMON_NAME, DAEMON_VERSION, DaemonHealth, DeliveryChangeInput, DeliveryRef,
     Issue, LanguageInput, MergeDeliveriesInput, MessageKind, MessageRole, OnboardingInput, PlanDecisionInput,
-    PostMessageInput, ProjectSummary, ServerEvent, SettingInput, Snapshot, TaskCommentInput, TaskDecision,
-    TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport, parse_repo_note,
+    PostMessageInput, ProjectFolderInput, ProjectSummary, ServerEvent, SettingInput, Snapshot, TaskCommentInput,
+    TaskDecision, TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport, parse_repo_note,
 };
 use crate::error::{Error, Result};
 use crate::mcp::{Hands, McpServer};
@@ -369,6 +369,26 @@ async fn list_projects(State(state): State<AppState>) -> Response {
         .views()
         .await
         .map_or_else(internal, |projects| axum::Json(projects).into_response())
+}
+
+/// The repositories the master may want to declare.
+async fn found_projects(State(state): State<AppState>) -> Response {
+    state
+        .service
+        .found_projects()
+        .map_or_else(internal, |projects| axum::Json(projects).into_response())
+}
+
+async fn add_project(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: ProjectFolderInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.projects().add_folder(&input.path).await.map(|_| ()))
+}
+
+async fn untick_project(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    done(state.service.projects().untick(&name))
 }
 
 async fn list_global_notes(State(state): State<AppState>) -> Response {
@@ -1287,7 +1307,9 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/agents/{id}/archive", post(archive_agent))
         .route("/api/agents/{id}/restore", post(restore_agent))
         .route("/api/agents/{id}/plan-decision", post(decide_plan))
-        .route("/api/repos", get(list_projects))
+        .route("/api/repos", get(list_projects).post(add_project))
+        .route("/api/repos/{name}", axum::routing::delete(untick_project))
+        .route("/api/found-repos", get(found_projects))
         .route("/api/repos/{name}/notes", post(add_repo_note))
         .route("/api/notes", get(list_global_notes).post(add_global_note))
         .route("/api/messages/{id}/catalogue-change", post(decide_catalogue_change))

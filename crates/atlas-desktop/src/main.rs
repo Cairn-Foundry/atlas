@@ -34,6 +34,7 @@ mod navigation;
 mod plan_panel;
 mod points;
 mod preferences;
+mod projects;
 mod quota;
 mod recap;
 mod resident;
