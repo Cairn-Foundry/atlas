@@ -18,7 +18,7 @@ use gpui_kit::{
 
 use crate::model::ApprovalRecord;
 use crate::store::Store;
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::thread_card::{frame, option_row};
 use crate::ui::round_button;
 
@@ -53,7 +53,7 @@ pub fn card_row(title: String, detail: Option<String>, control: Option<AnyElemen
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
                 .children(detail.map(|detail| {
                     div()
-                        .text_size(px(13.0))
+                        .text_size(text::LABEL)
                         .line_height(px(18.0))
                         .text_color(palette.subtle)
                         .child(detail)
@@ -142,7 +142,7 @@ pub fn always_asked(palette: &Palette) -> Div {
         .bg(palette.bubble)
         .px_5()
         .py_4()
-        .text_size(px(14.0))
+        .text_size(text::BODY)
         .line_height(px(20.0))
         .child(
             div()
@@ -384,7 +384,7 @@ pub fn tone_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
                 .border_color(palette.line)
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(text::LABEL)
                         .text_color(palette.muted_foreground)
                         .child(tr!("Ce que ça donne", "What it looks like")),
                 )
@@ -395,7 +395,7 @@ pub fn tone_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
                         .bg(palette.bubble)
                         .px_4()
                         .py_3()
-                        .text_size(px(15.0))
+                        .text_size(text::PROSE)
                         .line_height(px(22.0))
                         .child(tone_example(&style, &address)),
                 ),

@@ -24,7 +24,7 @@ use crate::model::{
 };
 use crate::navigation::search_field;
 use crate::store::{LanguageChanged, Section, Store};
-use crate::theme::{MONO_FONT, Palette};
+use crate::theme::{MONO_FONT, Palette, text};
 use crate::ui::{KeyboardStop as _, Pill, bare_pill, call_pill, disc, drag_area, menu, menu_row, pill, round_button};
 
 const COLUMN_WIDTH: f32 = 760.0;
@@ -157,7 +157,7 @@ fn counts(added: u32, removed: u32, palette: &Palette) -> Div {
         .flex()
         .flex_none()
         .gap_2()
-        .text_size(px(13.0))
+        .text_size(text::LABEL)
         .font_weight(FontWeight::SEMIBOLD)
         .when(added > 0, |row| {
             row.child(div().text_color(palette.success_text).child(format!("+{added}")))
@@ -169,7 +169,7 @@ fn counts(added: u32, removed: u32, palette: &Palette) -> Div {
 
 fn heading(text: String) -> Div {
     div()
-        .text_size(px(15.0))
+        .text_size(text::PROSE)
         .line_height(px(22.0))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text)
@@ -493,7 +493,7 @@ impl DeliveriesView {
                 .children(failure.map(|text| {
                     div()
                         .px_3()
-                        .text_size(px(12.0))
+                        .text_size(text::SMALL)
                         .text_color(palette.blocked_text)
                         .child(text)
                 })),
@@ -566,7 +566,7 @@ impl DeliveriesView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(14.0))
+                            .text_size(text::BODY)
                             .line_height(px(20.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title),
@@ -574,7 +574,7 @@ impl DeliveriesView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.0))
+                            .text_size(text::SMALL)
                             .line_height(px(18.0))
                             .text_color(palette.subtle)
                             .child(about),
@@ -594,7 +594,7 @@ impl DeliveriesView {
             div()
                 .px_3()
                 .py_2()
-                .text_size(px(13.0))
+                .text_size(text::LABEL)
                 .text_color(palette.muted_foreground)
                 .child(tr!("Aucune MR à relire", "No MR to read"))
         });
@@ -632,7 +632,7 @@ impl DeliveriesView {
                                 .gap_2()
                                 .px_3()
                                 .pb_1()
-                                .text_size(px(13.0))
+                                .text_size(text::LABEL)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(palette.subtle)
                                 .child(mark)
@@ -794,7 +794,7 @@ impl DeliveriesView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(16.0))
+                            .text_size(text::HEADING)
                             .line_height(px(20.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.title(delivery, cx)),
@@ -803,7 +803,7 @@ impl DeliveriesView {
                         div()
                             .flex()
                             .gap_2()
-                            .text_size(px(13.0))
+                            .text_size(text::LABEL)
                             .line_height(px(17.0))
                             .child(
                                 div()
@@ -837,7 +837,7 @@ impl DeliveriesView {
                 .px_3()
                 .rounded(px(13.0))
                 .bg(fill)
-                .text_size(px(13.0))
+                .text_size(text::LABEL)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
                 .child(Icon::new(icon).color(color))
@@ -966,7 +966,7 @@ impl DeliveriesView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.0))
+                    .text_size(text::LABEL)
                     .child(match &file.previous_path {
                         Some(previous) => format!("{previous} -> {}", file.path),
                         None => file.path.clone(),
@@ -978,7 +978,7 @@ impl DeliveriesView {
                 div()
                     .px_4()
                     .py_2()
-                    .text_size(px(13.0))
+                    .text_size(text::LABEL)
                     .text_color(palette.subtle)
                     .child(text)
             };
@@ -1013,7 +1013,7 @@ impl DeliveriesView {
             body.child(
                 div()
                     .font_family(MONO_FONT)
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .line_height(px(22.0))
                     .children(shown),
             )
@@ -1072,7 +1072,7 @@ impl DeliveriesView {
                     )
                     .child(div().flex_1())
                     .when(has_tests, |row| {
-                        row.child(div().text_size(px(13.0)).child(tests.clone())).child(
+                        row.child(div().text_size(text::LABEL).child(tests.clone())).child(
                             Switch::new("hide-tests", tests, self.is_hiding_tests)
                                 .without_label()
                                 .on_change(move |is_on, _, cx| {
@@ -1083,10 +1083,15 @@ impl DeliveriesView {
                                 }),
                         )
                     })
-                    .child(div().text_size(px(13.0)).text_color(palette.subtle).child(match count {
-                        1 => tr!("1 fichier", "1 file"),
-                        _ => tr!("{count} fichiers", "{count} files"),
-                    })),
+                    .child(
+                        div()
+                            .text_size(text::LABEL)
+                            .text_color(palette.subtle)
+                            .child(match count {
+                                1 => tr!("1 fichier", "1 file"),
+                                _ => tr!("{count} fichiers", "{count} files"),
+                            }),
+                    ),
             )
             .when(detail.files.len() > 1, |column| {
                 column.child(search_field(&self.file_search, palette).bg(palette.bubble))
@@ -1101,12 +1106,12 @@ impl DeliveriesView {
             .as_ref()
             .filter(|read| read.url == delivery.url)
             .and_then(|read| read.detail.as_ref());
-        let said = |text: String, color| div().text_size(px(14.0)).text_color(color).child(text);
+        let said = |text: String, color| div().text_size(text::BODY).text_color(color).child(text);
         let block = |index: usize, title: &str, text: &str| {
             let id = format!("delivery-section:{}:{index}", delivery.url);
             div().flex().flex_col().gap_1().child(heading(title.to_owned())).child(
                 markdown(id, text, &store.factory.agents, &[], &self.store)
-                    .text_size(px(14.0))
+                    .text_size(text::BODY)
                     .line_height(px(22.0))
                     .text_color(palette.subtle),
             )
@@ -1144,7 +1149,7 @@ impl DeliveriesView {
             .children(failure.map(|text| said(text, palette.blocked_text)))
             .child(
                 div()
-                    .text_size(px(28.0))
+                    .text_size(text::TITLE)
                     .line_height(px(36.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(subject(&delivery.title)),
@@ -1165,16 +1170,14 @@ impl DeliveriesView {
             .gap_3()
             .child(disc(IconName::Merge, 56.0, palette.bubble, palette.subtle))
             .child(
-                div()
-                    .text_size(px(16.0))
+                div().text_size(text::HEADING)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr!("Rien à relire", "Nothing to read")),
             )
             .child(
                 div()
                     .max_w(px(420.0))
-                    .text_center()
-                    .text_size(px(14.0))
+                    .text_center().text_size(text::BODY)
                     .line_height(px(22.0))
                     .text_color(palette.subtle)
                     .child(tr!(

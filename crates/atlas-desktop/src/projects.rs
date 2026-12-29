@@ -9,13 +9,13 @@ use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
     Context, Entity, FontWeight, IntoElement, ParentElement, PathPromptOptions, Render, SharedString, Styled, Task,
-    Window, div, px,
+    Window, div,
 };
 use serde_json::json;
 
 use crate::model::ProjectSummary;
 use crate::store::Store;
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::thread_card::frame;
 use crate::ui::{Pill, disc, pill};
 
@@ -141,7 +141,7 @@ impl Render for ProjectPicker {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(13.0))
+                                    .text_size(text::LABEL)
                                     .text_color(palette.subtle)
                                     .child(project.path),
                             ),
@@ -155,7 +155,7 @@ impl Render for ProjectPicker {
                 .py_3()
                 .border_t_1()
                 .border_color(palette.line)
-                .text_size(px(13.0))
+                .text_size(text::LABEL)
                 .text_color(palette.subtle)
                 .child(tr!(
                     "Aucun dépôt trouvé. Choisissez un dossier, ou écrivez-moi son chemin.",
@@ -194,7 +194,7 @@ impl Render for ProjectPicker {
                 div()
                     .px_5()
                     .pb_3()
-                    .text_size(px(13.0))
+                    .text_size(text::LABEL)
                     .text_color(palette.blocked_text)
                     .child(text)
             }))

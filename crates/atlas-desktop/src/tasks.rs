@@ -24,7 +24,7 @@ use crate::model::{
 };
 use crate::navigation::search_field;
 use crate::store::{LanguageChanged, Store};
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, drag_area, link, pill, round_button, tip};
 use crate::{channel_text, format};
 
@@ -344,7 +344,7 @@ impl TasksView {
                 .gap_2()
                 .px_3()
                 .rounded(px(18.0))
-                .text_size(px(14.0))
+                .text_size(text::BODY)
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .keyboard_stop(palette)
@@ -452,7 +452,7 @@ impl TasksView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(14.0))
+                            .text_size(text::BODY)
                             .line_height(px(20.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(task.title.clone()),
@@ -461,7 +461,7 @@ impl TasksView {
                         div()
                             .flex()
                             .gap_2()
-                            .text_size(px(12.0))
+                            .text_size(text::SMALL)
                             .line_height(px(18.0))
                             .child(
                                 div()
@@ -496,7 +496,7 @@ impl TasksView {
             div()
                 .px_3()
                 .py_2()
-                .text_size(px(13.0))
+                .text_size(text::LABEL)
                 .text_color(palette.muted_foreground)
                 .child(text)
         });
@@ -514,7 +514,7 @@ impl TasksView {
                         .gap_2()
                         .px_3()
                         .pb_1()
-                        .text_size(px(13.0))
+                        .text_size(text::LABEL)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.subtle)
                         .child(Icon::new(icon).color(palette.subtle))
@@ -541,7 +541,7 @@ impl TasksView {
             .children(failure.map(|text| {
                 div()
                     .px_3()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .text_color(palette.blocked_text)
                     .child(text)
             }))
@@ -581,7 +581,7 @@ impl TasksView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(16.0))
+                            .text_size(text::HEADING)
                             .line_height(px(20.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(task.title.clone()),
@@ -590,7 +590,7 @@ impl TasksView {
                         div()
                             .flex()
                             .gap_2()
-                            .text_size(px(13.0))
+                            .text_size(text::LABEL)
                             .line_height(px(17.0))
                             .child(div().text_color(color).child(state))
                             .child(div().text_color(palette.subtle).child(note)),
@@ -628,7 +628,7 @@ impl TasksView {
                 .px_3()
                 .rounded(px(13.0))
                 .bg(fill)
-                .text_size(px(13.0))
+                .text_size(text::LABEL)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
                 .child(Icon::new(icon).color(color))
@@ -789,7 +789,7 @@ impl TasksView {
                 .py_3()
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(text::SMALL)
                         .text_color(palette.subtle)
                         .child(format!("{author}, {at}")),
                 )
@@ -821,7 +821,7 @@ impl TasksView {
         let store = self.store.read(cx);
         let heading = |text: String| {
             div()
-                .text_size(px(15.0))
+                .text_size(text::PROSE)
                 .line_height(px(22.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(text)
@@ -830,7 +830,7 @@ impl TasksView {
             let id = format!("task:{}:{name}", task.id);
             let text = markdown(id, text, &store.factory.agents, &[], &self.store);
             div().flex().flex_col().gap_1().child(heading(title)).child(
-                text.text_size(px(15.0))
+                text.text_size(text::PROSE)
                     .line_height(px(24.0))
                     .text_color(palette.subtle),
             )
@@ -838,7 +838,7 @@ impl TasksView {
         let summary = (!task.summary.is_empty()).then(|| {
             let id = format!("task-summary:{}", task.id);
             markdown(id, &task.summary, &store.factory.agents, &[], &self.store)
-                .text_size(px(16.0))
+                .text_size(text::HEADING)
                 .line_height(px(25.0))
                 .text_color(palette.subtle)
         });
@@ -892,7 +892,7 @@ impl TasksView {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(px(28.0))
+                            .text_size(text::TITLE)
                             .line_height(px(36.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(task.title.clone()),
@@ -904,7 +904,12 @@ impl TasksView {
             .children(back)
             .children(priority)
             .child(self.actions(task, palette, cx))
-            .children(failure.map(|text| div().text_size(px(13.0)).text_color(palette.blocked_text).child(text)))
+            .children(failure.map(|text| {
+                div()
+                    .text_size(text::LABEL)
+                    .text_color(palette.blocked_text)
+                    .child(text)
+            }))
             .child(self.comments(task, palette, cx))
     }
 
@@ -917,13 +922,12 @@ impl TasksView {
             .flex_col()
             .gap_4()
             .child(
-                div()
-                    .text_size(px(28.0))
+                div().text_size(text::TITLE)
                     .line_height(px(36.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr!("Nouvelle tâche", "New task")),
             )
-            .child(div().text_size(px(15.0)).line_height(px(24.0)).text_color(palette.subtle).child(tr!(
+            .child(div().text_size(text::PROSE).line_height(px(24.0)).text_color(palette.subtle).child(tr!(
                 "Écrivez-la comme elle vous vient. Je la range, je réunis les doublons et je vous demande ici ce qui manque.",
                 "Write it as it comes to you. I sort it, I merge the duplicates and I ask here for what is missing."
             )))
@@ -965,7 +969,7 @@ impl TasksView {
             .child(disc(IconName::List, 56.0, palette.bubble, palette.subtle))
             .child(
                 div()
-                    .text_size(px(16.0))
+                    .text_size(text::HEADING)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr!("Aucune tâche ici", "No task here")),
             )
@@ -973,7 +977,7 @@ impl TasksView {
                 div()
                     .max_w(px(420.0))
                     .text_center()
-                    .text_size(px(14.0))
+                    .text_size(text::BODY)
                     .line_height(px(22.0))
                     .text_color(palette.subtle)
                     .child(tr!(

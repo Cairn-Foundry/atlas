@@ -19,7 +19,7 @@ use crate::channel_text;
 use crate::format;
 use crate::model::{ChannelView, OnboardingStep};
 use crate::store::{LanguageChanged, Section, Store};
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::ui::{KeyboardStop as _, disc, dot, link};
 
 /// What the sheet covers of the list, under its rounded corner.
@@ -91,7 +91,7 @@ pub fn list_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(14.0))
+                        .text_size(text::BODY)
                         .line_height(px(20.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(row.title),
@@ -99,7 +99,7 @@ pub fn list_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(12.0))
+                        .text_size(text::SMALL)
                         .line_height(px(16.0))
                         .text_color(row.note_color)
                         .child(row.note),
@@ -266,7 +266,7 @@ impl ChannelList {
             div()
                 .pl(px(48.0))
                 .py_2()
-                .text_size(px(13.0))
+                .text_size(text::LABEL)
                 .text_color(palette.muted_foreground)
                 .child(tr!("Aucun channel trouvé", "No channel found"))
         });
@@ -288,7 +288,7 @@ impl ChannelList {
                 .hover(move |style| style.bg(hover))
                 .on_click(move |_, _, cx| handle.update(cx, Store::create_channel))
                 .child(disc(IconName::Plus, 32.0, palette.floating, palette.subtle))
-                .child(div().text_size(px(14.0)).font_weight(FontWeight::MEDIUM).child(label));
+                .child(div().text_size(text::BODY).font_weight(FontWeight::MEDIUM).child(label));
             div().flex().pl(px(38.0)).child(row)
         });
         let failure = store.failure(
@@ -305,7 +305,7 @@ impl ChannelList {
             .children(failure.map(|failure| {
                 div()
                     .pl(px(48.0))
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .text_color(palette.blocked_text)
                     .child(failure)
             }))
@@ -344,7 +344,7 @@ impl ChannelList {
         )
         .px(px(10.0))
         .py_2()
-        .text_size(px(14.0))
+        .text_size(text::BODY)
         .on_click(move |_, _, cx| handle.update(cx, |store, cx| store.show_section(Section::Channels, cx)));
         let mut groups = div().flex().flex_col().child(back);
         let is_empty = !store
@@ -357,7 +357,7 @@ impl ChannelList {
                 div()
                     .px(px(10.0))
                     .py_2()
-                    .text_size(px(13.0))
+                    .text_size(text::LABEL)
                     .text_color(palette.muted_foreground)
                     .child(tr!("Aucun channel archivé", "No archived channel")),
             );
@@ -390,7 +390,7 @@ impl ChannelList {
                         .px(px(10.0))
                         .pt_4()
                         .pb_1()
-                        .text_size(px(12.0))
+                        .text_size(text::SMALL)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.muted_foreground)
                         .child(title),

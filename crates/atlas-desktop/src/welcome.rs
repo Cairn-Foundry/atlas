@@ -16,7 +16,7 @@ use crate::model::OnboardingStep;
 use crate::navigation::{ListRow, list_row, main_mark};
 use crate::projects::ProjectPicker;
 use crate::store::Store;
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::thread_card::{CARD_WIDTH, frame};
 use crate::ui::{Pill, disc, pill};
 
@@ -94,7 +94,7 @@ pub fn step_list(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
                 .justify_center()
                 .rounded_full()
                 .bg(palette.floating)
-                .text_size(px(14.0))
+                .text_size(text::BODY)
                 .font_weight(FontWeight::SEMIBOLD)
                 .child((index + 1).to_string())
         };
@@ -138,15 +138,13 @@ pub fn step_list(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
                         .flex()
                         .flex_col()
                         .child(
-                            div()
-                                .text_size(px(14.0))
+                            div().text_size(text::BODY)
                                 .line_height(px(20.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(tr!("Fil principal", "Main thread")),
                         )
                         .child(
-                            div()
-                                .text_size(px(12.0))
+                            div().text_size(text::SMALL)
                                 .line_height(px(16.0))
                                 .text_color(palette.muted_foreground)
                                 .child(tr!(
@@ -161,8 +159,7 @@ pub fn step_list(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
         .child(
             div()
                 .px_3()
-                .pb_2()
-                .text_size(px(12.0))
+                .pb_2().text_size(text::SMALL)
                 .line_height(px(16.0))
                 .text_color(palette.muted_foreground)
                 .child(tr!(
@@ -307,7 +304,7 @@ impl Render for Welcome {
                         .bg(palette.bubble)
                         .px_4()
                         .py_3()
-                        .text_size(px(15.0))
+                        .text_size(text::PROSE)
                         .line_height(px(22.0))
                         .child(said),
                 ),
@@ -315,7 +312,7 @@ impl Render for Welcome {
             .children(cards)
             .children(failure.map(|failure| {
                 div()
-                    .text_size(px(13.0))
+                    .text_size(text::LABEL)
                     .text_color(palette.blocked_text)
                     .child(failure)
             }))

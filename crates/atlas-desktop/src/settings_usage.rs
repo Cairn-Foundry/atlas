@@ -15,7 +15,7 @@ use crate::format::{self, MIDDLE_DOT};
 use crate::model::{StepUsage, UsageAgent, UsageLine, UsageOrchestrator, UsageReport};
 use crate::settings::{Loaded, failed_line, muted_line};
 use crate::store::Store;
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::ui::segments;
 
 /// The periods the report covers, in days; none is all time.
@@ -56,16 +56,17 @@ fn time(milliseconds: u64) -> String {
 }
 
 fn section(title: String) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(div().text_size(px(13.0)).font_weight(FontWeight::MEDIUM).child(title))
+    div().flex().flex_col().gap_2().child(
+        div()
+            .text_size(text::LABEL)
+            .font_weight(FontWeight::MEDIUM)
+            .child(title),
+    )
 }
 
 fn detail(text: String, palette: &Palette) -> Div {
     div()
-        .text_size(px(11.0))
+        .text_size(text::TINY)
         .text_color(palette.muted_foreground)
         .child(text)
 }
@@ -76,7 +77,7 @@ fn counted(label: String, count: u64) -> Div {
         .items_baseline()
         .justify_between()
         .gap_4()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(label))
         .child(div().flex_none().child(format::tokens(count)))
 }
@@ -157,7 +158,7 @@ fn orchestrator(usage: &UsageOrchestrator, palette: &Palette) -> Div {
             ),
             palette,
         ))
-        .child(div().text_size(px(12.0)).child(joined(about)))
+        .child(div().text_size(text::SMALL).child(joined(about)))
         .child(detail(token_detail(&usage.tokens), palette))
 }
 
@@ -189,7 +190,12 @@ fn tiles(report: &UsageReport, palette: &Palette) -> Div {
                 .px_3()
                 .py_2()
                 .child(muted_line(label, palette))
-                .child(div().text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD).child(value))
+                .child(
+                    div()
+                        .text_size(text::HEADING)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(value),
+                )
         }))
 }
 

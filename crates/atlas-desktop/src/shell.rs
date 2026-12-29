@@ -27,7 +27,7 @@ use crate::session_view::SessionView;
 use crate::settings::{SettingsView, Tab};
 use crate::store::{Gate, Section, Store};
 use crate::tasks::TasksView;
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::ui::{ButtonVariant, KeyboardStop as _, Pill, button, drag_area, pill, tip};
 use crate::updater::Updater;
 use crate::welcome;
@@ -362,8 +362,7 @@ impl Shell {
                 .bg(palette.waiting_wash)
                 .text_color(palette.waiting_text)
                 .px_4()
-                .py_2()
-                .text_size(px(13.0))
+                .py_2().text_size(text::LABEL)
                 .child(icon(icons::WARNING, 16.0))
                 .child(tr!(
                     "Atlas ne répond plus. Je le relance ; les actions sensibles des agents restent bloquées d'ici là.",

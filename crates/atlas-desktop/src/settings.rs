@@ -30,7 +30,7 @@ use crate::preferences::Preferences;
 use crate::projects::ProjectPicker;
 use crate::settings_usage::UsageView;
 use crate::store::{Section, Store};
-use crate::theme::{self, MONO_FONT, Palette, SANS_FONT};
+use crate::theme::{self, MONO_FONT, Palette, SANS_FONT, text};
 use crate::ui::{ButtonVariant, KeyboardStop as _, button, disc, dot, drag_area, link, segments, tag, tip};
 use crate::updater::{Phase, Updater};
 
@@ -161,7 +161,7 @@ pub struct SettingsView {
 
 pub fn muted_line(text: impl Into<SharedString>, palette: &Palette) -> Div {
     div()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .text_color(palette.muted_foreground)
         .child(text.into())
 }
@@ -189,7 +189,7 @@ pub fn failed_line(
 /// What a tab is about, above its content.
 fn hint(content: impl IntoElement, palette: &Palette) -> Div {
     div()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .text_color(palette.muted_foreground)
         .child(content)
         .flex_none()
@@ -204,7 +204,7 @@ fn note_list(notes: &[String]) -> Div {
         .flex()
         .flex_col()
         .gap_1()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .children(notes.iter().map(|note| {
             div()
                 .flex()
@@ -231,7 +231,12 @@ fn setting_row(label: String, hint: Div, control: Option<AnyElement>, is_first: 
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.0))
-                .child(div().text_size(px(13.0)).font_weight(FontWeight::MEDIUM).child(label))
+                .child(
+                    div()
+                        .text_size(text::LABEL)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label),
+                )
                 .child(hint),
         )
         .children(control)
@@ -342,14 +347,14 @@ fn tool_row(tool: &ToolView, index: usize, palette: &Palette) -> Div {
                 .justify_between()
                 .gap_4()
                 .font_weight(FontWeight::MEDIUM)
-                .child(div().text_size(px(13.0)).child(text.name))
+                .child(div().text_size(text::LABEL).child(text.name))
                 .child(
                     div()
                         .flex()
                         .flex_none()
                         .items_center()
                         .gap(px(6.0))
-                        .text_size(px(12.0))
+                        .text_size(text::SMALL)
                         .text_color(palette.subtle)
                         .child(mark)
                         .child(state),
@@ -361,7 +366,7 @@ fn tool_row(tool: &ToolView, index: usize, palette: &Palette) -> Div {
                 .id(("tool-detail", index))
                 .truncate()
                 .font_family(MONO_FONT)
-                .text_size(px(11.0))
+                .text_size(text::TINY)
                 .text_color(palette.muted_foreground)
                 .tooltip(tip(detail.clone()))
                 .child(detail)
@@ -379,7 +384,7 @@ fn project_row(project: &ProjectView, is_first: bool, palette: &Palette) -> Div 
     let written = |text: &String| {
         div()
             .font_family(MONO_FONT)
-            .text_size(px(11.0))
+            .text_size(text::TINY)
             .line_height(px(16.0))
             .child(text.clone())
     };
@@ -402,7 +407,7 @@ fn project_row(project: &ProjectView, is_first: bool, palette: &Palette) -> Div 
         .flex_col()
         .gap_1()
         .py_3()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .when(!is_first, |row| row.border_t_1().border_color(palette.line))
         .child(
             div()
@@ -411,7 +416,7 @@ fn project_row(project: &ProjectView, is_first: bool, palette: &Palette) -> Div 
                 .justify_between()
                 .gap_4()
                 .font_weight(FontWeight::MEDIUM)
-                .child(div().min_w_0().text_size(px(13.0)).child(project.name.clone()))
+                .child(div().min_w_0().text_size(text::LABEL).child(project.name.clone()))
                 .child(div().flex_none().text_color(palette.subtle).child(agents)),
         )
         .child(line(tr!("Chemin", "Path"), written(&project.path)))
@@ -747,7 +752,7 @@ impl SettingsView {
         };
         let version = div()
             .font_family(MONO_FONT)
-            .text_size(px(13.0))
+            .text_size(text::LABEL)
             .text_color(palette.subtle)
             .child(version);
         div()
@@ -939,7 +944,7 @@ impl SettingsView {
                 column.child(
                     div()
                         .id(SharedString::from(format!("more:{}", brick.id)))
-                        .text_size(px(12.0))
+                        .text_size(text::SMALL)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.subtle)
                         .cursor_pointer()
@@ -976,7 +981,7 @@ impl SettingsView {
                 .gap_2()
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(text::TINY)
                         .text_color(palette.muted_foreground)
                         .child("Cache"),
                 )
@@ -1012,14 +1017,14 @@ impl SettingsView {
                             .flex_wrap()
                             .items_baseline()
                             .gap_x_2()
-                            .text_size(px(13.0))
+                            .text_size(text::LABEL)
                             .font_weight(FontWeight::MEDIUM)
                             .child(brick.name.clone())
                             .child(
                                 div()
                                     .font_family(MONO_FONT)
                                     .font_weight(FontWeight::NORMAL)
-                                    .text_size(px(11.0))
+                                    .text_size(text::TINY)
                                     .text_color(palette.muted_foreground)
                                     .child(brick.id.clone()),
                             )
@@ -1236,14 +1241,14 @@ impl Render for SettingsView {
             .border_color(palette.line)
             .child(
                 div()
-                    .text_size(px(16.0))
+                    .text_size(text::HEADING)
                     .line_height(px(20.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr!("Réglages", "Settings")),
             )
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(text::LABEL)
                     .line_height(px(17.0))
                     .text_color(palette.muted_foreground)
                     .child(tr!(

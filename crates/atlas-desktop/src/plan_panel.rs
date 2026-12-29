@@ -9,7 +9,7 @@ use atlas_link::routes;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, div, px,
+    Render, StatefulInteractiveElement, Styled, Window, div,
 };
 use serde_json::{Value, json};
 
@@ -18,7 +18,7 @@ use crate::markdown::markdown;
 use crate::model::PendingPlanView;
 use crate::recap::field_title;
 use crate::store::Store;
-use crate::theme::Palette;
+use crate::theme::{Palette, READING_WIDTH, text};
 use crate::ui::{ButtonVariant, button};
 
 const COMMENT_MIN_ROWS: usize = 4;
@@ -109,7 +109,7 @@ impl Render for PlanPanel {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(text::SMALL)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.muted_foreground)
                             .child(field_title(&field.name)),
@@ -154,7 +154,7 @@ impl Render for PlanPanel {
                     div()
                         .mx_auto()
                         .w_full()
-                        .max_w(px(720.0))
+                        .max_w(READING_WIDTH)
                         .flex()
                         .flex_col()
                         .gap_5()
@@ -169,7 +169,7 @@ impl Render for PlanPanel {
                     div()
                         .mx_auto()
                         .w_full()
-                        .max_w(px(720.0))
+                        .max_w(READING_WIDTH)
                         .rounded(radius::CONTROL)
                         .border_1()
                         .border_color(if is_focused {
@@ -179,7 +179,7 @@ impl Render for PlanPanel {
                         })
                         .bg(palette.card)
                         .child(
-                            div().px_2().pt_2().text_size(px(14.0)).child(
+                            div().px_2().pt_2().text_size(text::BODY).child(
                                 Textarea::new(&self.comment)
                                     .appearance(false)
                                     .disabled(is_busy)
@@ -196,7 +196,7 @@ impl Render for PlanPanel {
                                 .px_4()
                                 .pt_2()
                                 .pb_3()
-                                .child(div().text_size(px(12.0)).text_color(status_color).child(status))
+                                .child(div().text_size(text::SMALL).text_color(status_color).child(status))
                                 .child(div().ml_auto().flex().gap_2().child(ask).child(approve)),
                         ),
                 ),

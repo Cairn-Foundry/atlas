@@ -15,7 +15,7 @@ use crate::behaviour::{card_row, card_title};
 use crate::client::{ApiError, DaemonClient};
 use crate::model::JiraView;
 use crate::store::Store;
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::thread_card::frame;
 use crate::ui::{Pill, pill};
 
@@ -135,7 +135,12 @@ impl JiraCard {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_size(px(13.0)).font_weight(FontWeight::MEDIUM).child(label))
+                .child(
+                    div()
+                        .text_size(text::LABEL)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label),
+                )
                 .child(input.clone())
         };
         let tokens = pill(
@@ -166,7 +171,7 @@ impl JiraCard {
             .pb_4()
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(text::LABEL)
                     .line_height(px(18.0))
                     .text_color(palette.subtle)
                     .child(tr!(
@@ -191,7 +196,7 @@ fn failure_line(text: String, palette: &Palette) -> Div {
     div()
         .px_5()
         .pb_4()
-        .text_size(px(13.0))
+        .text_size(text::LABEL)
         .line_height(px(18.0))
         .text_color(palette.blocked_text)
         .child(text)

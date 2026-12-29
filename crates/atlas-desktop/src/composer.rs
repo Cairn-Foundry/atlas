@@ -25,7 +25,7 @@ use crate::mentions::{self, MentionTarget};
 use crate::message_history::{Browse, recall_next, recall_previous};
 use crate::model::{MessageRole, OnboardingStep};
 use crate::store::{LanguageChanged, Store};
-use crate::theme::{MONO_FONT, Palette, SANS_FONT};
+use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
 use crate::ui::{KeyboardStop as _, tip};
 
 const TEXT_SIZE: Pixels = px(15.0);
@@ -374,7 +374,7 @@ impl Composer {
             .gap(px(10.0))
             .rounded(px(12.0))
             .px(px(10.0))
-            .text_size(px(13.0))
+            .text_size(text::LABEL)
             .when(index == self.highlighted, |line| line.bg(palette.secondary))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.highlighted != index {
@@ -395,7 +395,7 @@ impl Composer {
                 div()
                     .flex_none()
                     .font_family(MONO_FONT)
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .child(target.name().to_owned()),
             )
             .children(title.map(|title| {
@@ -416,7 +416,7 @@ impl Composer {
                     .flex_none()
                     .px(px(10.0))
                     .pt_1()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.subtle)
                     .child(label)
@@ -579,7 +579,7 @@ impl Render for Composer {
             .children(self.error.clone().map(|error| {
                 div()
                     .mt_2()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .text_color(palette.blocked_text)
                     .child(error)
             }))

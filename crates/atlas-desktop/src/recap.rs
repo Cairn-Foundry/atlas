@@ -16,7 +16,7 @@ use crate::markdown::{is_external_link, markdown};
 use crate::merge_requests::{self, FeedbackLoop, LoopPhase};
 use crate::model::{AgentStepView, AgentView, MergeRequestState, MergeRequestView, PipelineState, StepUsage};
 use crate::store::Store;
-use crate::theme::{MONO_FONT, Palette};
+use crate::theme::{MONO_FONT, Palette, text};
 use crate::ui::{KeyboardStop as _, dot, pulsing_dot, recap_row, ruled, tag, tip};
 use crate::workflow::{active_ms, weighted_tokens};
 
@@ -99,7 +99,7 @@ pub fn delivered(agent: &Arc<AgentView>, step: &AgentStepView, store: &Entity<St
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(text::SMALL)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.muted_foreground)
                         .child(field_title(&field.name)),
@@ -118,7 +118,7 @@ pub fn step_recap(agent: &Arc<AgentView>, step: &AgentStepView, store: &Entity<S
         .flex()
         .flex_col()
         .gap_3()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .line_height(px(16.0))
         .child(
             div()
@@ -127,7 +127,7 @@ pub fn step_recap(agent: &Arc<AgentView>, step: &AgentStepView, store: &Entity<S
                 .gap_2()
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(text::LABEL)
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(step.name.clone()),
                 )
@@ -197,7 +197,7 @@ pub fn workflow_summary(agent: &AgentView, palette: &Palette) -> Div {
         .flex()
         .flex_col()
         .gap_3()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .line_height(px(16.0))
         .child(
             div()
@@ -273,7 +273,7 @@ pub fn feedback_loop_line(found: &FeedbackLoop, palette: &Palette) -> Div {
         .filter(|_| says_why)
         .unwrap_or_else(|| found.phase.label());
     div()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .text_color(if needs_master {
             palette.blocked_text
         } else {
@@ -297,7 +297,7 @@ pub fn merge_request_summary(request: &MergeRequestView, palette: &Palette) -> D
         .flex_col()
         .min_w_0()
         .gap_1()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .line_height(px(16.0))
         .child(
             div()
@@ -331,12 +331,13 @@ pub fn merge_request_summary(request: &MergeRequestView, palette: &Palette) -> D
                         .child(merge_requests::pipeline_label(pipeline))
                 })),
         )
-        .children(
-            request
-                .title
-                .clone()
-                .map(|title| div().text_size(px(13.0)).line_height(px(18.0)).truncate().child(title)),
-        )
+        .children(request.title.clone().map(|title| {
+            div()
+                .text_size(text::LABEL)
+                .line_height(px(18.0))
+                .truncate()
+                .child(title)
+        }))
         .child(
             div()
                 .flex()

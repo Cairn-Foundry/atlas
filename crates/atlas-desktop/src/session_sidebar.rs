@@ -24,7 +24,7 @@ use crate::preferences::Preferences;
 use crate::recap::{feedback_loop_line, pipeline_dot};
 use crate::session_view::SessionView;
 use crate::sticky::{StickySection, sticky_section};
-use crate::theme::{MONO_FONT, Palette};
+use crate::theme::{MONO_FONT, Palette, text};
 use crate::ui::{KeyboardStop as _, dot, icon_button, pulsing_dot, recap_row, tip};
 use crate::workflow::{RowItem, WorkflowLoop, active_ms, elapsed_label, group_loops, weighted_tokens};
 
@@ -219,7 +219,7 @@ fn current_step_card(
         .bg(ground)
         .px(px(10.0))
         .py_2()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .child(
             div()
                 .flex()
@@ -230,7 +230,7 @@ fn current_step_card(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.0))
+                        .text_size(text::LABEL)
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(label),
                 )
@@ -280,7 +280,7 @@ fn merge_request_line(request: &MergeRequestView, index: usize, palette: &Palett
         .rounded(radius::CONTROL)
         .px(px(10.0))
         .py_2()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .hover(move |style| style.bg(hover))
         .when_some(request.title.clone(), |line, title| line.tooltip(tip(title)))
         .when(is_external_link(&request.url), |line| {
@@ -377,7 +377,7 @@ fn section(
                 .min_w_0()
                 .items_center()
                 .gap(px(6.0))
-                .text_size(px(12.0))
+                .text_size(text::SMALL)
                 .text_color(palette.muted_foreground)
                 .child(summary),
         );
@@ -406,7 +406,7 @@ impl SessionView {
             .items_baseline()
             .justify_between()
             .gap_3()
-            .text_size(px(13.0))
+            .text_size(text::LABEL)
             .text_color(palette.muted_foreground);
         if state == ItemState::Upcoming {
             return line.child(label).into_any_element();
@@ -414,7 +414,7 @@ impl SessionView {
         if step.state == StepState::Skipped {
             return line
                 .child(div().line_through().child(label))
-                .child(div().text_size(px(12.0)).child(tr!("retirée", "removed")))
+                .child(div().text_size(text::SMALL).child(tr!("retirée", "removed")))
                 .into_any_element();
         }
         let (step_id, hover) = (step.id.clone(), palette.secondary.opacity(0.6));
@@ -444,12 +444,12 @@ impl SessionView {
                     .items_baseline()
                     .justify_between()
                     .gap_3()
-                    .text_size(px(13.0))
+                    .text_size(text::LABEL)
                     .child(div().min_w_0().truncate().text_color(palette.subtle).child(label))
                     .children(active_ms(step).map(|took| {
                         div()
                             .flex_none()
-                            .text_size(px(12.0))
+                            .text_size(text::SMALL)
                             .text_color(palette.muted_foreground)
                             .child(format::duration(took))
                     })),
@@ -457,7 +457,7 @@ impl SessionView {
             .child(
                 div()
                     .truncate()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .text_color(palette.muted_foreground)
                     .child(step_details(step)),
             )
@@ -522,7 +522,7 @@ impl SessionView {
                         .items_baseline()
                         .justify_between()
                         .gap_3()
-                        .text_size(px(13.0))
+                        .text_size(text::LABEL)
                         .child(
                             div()
                                 .min_w_0()
@@ -537,7 +537,7 @@ impl SessionView {
                         .children(passes.map(|passes| {
                             div()
                                 .flex_none()
-                                .text_size(px(12.0))
+                                .text_size(text::SMALL)
                                 .text_color(if is_current { accent } else { palette.muted_foreground })
                                 .child(passes)
                         })),
@@ -607,7 +607,7 @@ impl SessionView {
                     .rounded(radius::CONTROL)
                     .px_2()
                     .py_1()
-                    .text_size(px(13.0))
+                    .text_size(text::LABEL)
                     .text_color(palette.muted_foreground)
                     .cursor_pointer()
                     .keyboard_stop(palette)
@@ -646,7 +646,7 @@ impl SessionView {
                             .gap_3()
                             // Folded from three steps on: always plural.
                             .child(tr!("{done_count} étapes terminées", "{done_count} steps done"))
-                            .child(div().text_size(px(12.0)).child(format::duration(done_ms))),
+                            .child(div().text_size(text::SMALL).child(format::duration(done_ms))),
                     )
                 } else {
                     line.child(tr!("Replier les étapes terminées", "Fold the steps done"))
@@ -660,7 +660,7 @@ impl SessionView {
             return div()
                 .px_5()
                 .pb_4()
-                .text_size(px(13.0))
+                .text_size(text::LABEL)
                 .text_color(palette.muted_foreground)
                 .child(tr!("Aucune pour le moment.", "None yet."));
         }
@@ -701,7 +701,7 @@ impl SessionView {
     fn code_body(&self, agent: &AgentView, projects: &[&String], palette: &Palette, cx: &Context<Self>) -> Div {
         // The branch is empty until the agent has called work_on_branch.
         let branch = if agent.branch.is_empty() {
-            div().text_size(px(13.0)).child(recap_row(
+            div().text_size(text::LABEL).child(recap_row(
                 tr!("Branche", "Branch"),
                 tr!("pas encore créée", "not created yet"),
                 palette,
@@ -730,7 +730,7 @@ impl SessionView {
                         .min_w_0()
                         .truncate()
                         .font_family(MONO_FONT)
-                        .text_size(px(12.0))
+                        .text_size(text::SMALL)
                         .text_color(palette.subtle)
                         .tooltip(tip(branch.clone()))
                         .child(branch.clone()),
@@ -744,7 +744,7 @@ impl SessionView {
                 ))
         };
         div().flex().flex_col().gap_3().px_5().pb_4().child(branch).child(
-            div().flex().flex_col().gap_1().text_size(px(13.0)).children(
+            div().flex().flex_col().gap_1().text_size(text::LABEL).children(
                 projects
                     .iter()
                     .map(|project| div().truncate().child((*project).clone())),
@@ -847,8 +847,7 @@ impl SessionView {
             .flex_col()
             .gap_1()
             .px_5()
-            .pb_4()
-            .text_size(px(13.0))
+            .pb_4().text_size(text::LABEL)
             .child(row(tr!("Durée active", "Active time"), duration(summary.active_ms)))
             .child(row(tr!("Temps d'attente", "Waiting time"), duration(summary.wait_ms)))
             .child(row("Tokens".to_owned(), tokens.unwrap_or_else(not_measured)))
@@ -858,8 +857,7 @@ impl SessionView {
             ))
             .child(
                 div()
-                    .pt_1()
-                    .text_size(px(12.0))
+                    .pt_1().text_size(text::SMALL)
                     .text_color(palette.muted_foreground)
                     .child(tr!(
                         "Durées, tokens et appels d'outils ne comptent que les étapes closes : l'étape en cours n'est pas comptée.",

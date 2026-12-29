@@ -21,7 +21,7 @@ use gpui_kit::{
 use crate::mentions::{MentionTarget, find_mentions};
 use crate::model::{AgentView, ProjectSummary};
 use crate::store::Store;
-use crate::theme::{MONO_FONT, Palette};
+use crate::theme::{MONO_FONT, Palette, text};
 use crate::ui::tip;
 
 const AGENT_SCHEME: &str = "atlas-agent:";
@@ -238,7 +238,7 @@ pub fn markdown(
 ) -> Div {
     div()
         .min_w_0()
-        .text_size(px(13.0))
+        .text_size(text::LABEL)
         .line_height(px(20.0))
         .child(Message {
             id: id.into(),

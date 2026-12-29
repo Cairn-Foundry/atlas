@@ -20,7 +20,7 @@ use crate::model::{
 };
 use crate::recap::{feedback_loop_line, pipeline_dot};
 use crate::store::{Call, Section, Store};
-use crate::theme::{MONO_FONT, Palette};
+use crate::theme::{MONO_FONT, Palette, text};
 use crate::thread::Thread;
 use crate::ui::{ButtonVariant, KeyboardStop as _, button, call_button, pulsing_dot, tip};
 
@@ -70,7 +70,7 @@ impl Card {
             .gap(px(6.0))
             .px_3()
             .pt(px(10.0))
-            .text_size(px(12.0))
+            .text_size(text::SMALL)
             .line_height(px(16.0))
             .child(div().text_color(self.tone.color(palette)).child(icon(self.icon, 14.0)))
             .child(
@@ -85,7 +85,7 @@ impl Card {
                     .min_w_0()
                     .truncate()
                     .font_family(MONO_FONT)
-                    .text_size(px(11.0))
+                    .text_size(text::TINY)
                     .text_color(palette.muted_foreground)
                     .child(ticket_ref)
             }))
@@ -139,7 +139,7 @@ impl Card {
                         .px_3()
                         .pt(px(6.0))
                         .pb_3()
-                        .text_size(px(13.0))
+                        .text_size(text::LABEL)
                         .line_height(px(20.0))
                         .children(self.body),
                 )
@@ -616,7 +616,7 @@ fn merge_request_row(message_id: &str, url: &str, request: Option<&MergeRequestV
         });
     let Some(request) = request else {
         return row
-            .text_size(px(12.0))
+            .text_size(text::SMALL)
             .child(div().min_w_0().truncate().child(url.to_owned()))
             .into_any_element();
     };
@@ -649,7 +649,7 @@ fn merge_request_row(message_id: &str, url: &str, request: Option<&MergeRequestV
             )
             .children(request.read_error.clone().map(|error| {
                 div()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .text_color(palette.blocked_text)
                     .child(tr!("Lecture impossible : {error}", "Cannot be read: {error}"))
             })),
@@ -770,7 +770,7 @@ fn file_view(
                     .px_3()
                     .py_2()
                     .font_family(MONO_FONT)
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .line_height(px(18.0))
                     .child(content.to_owned()),
             )

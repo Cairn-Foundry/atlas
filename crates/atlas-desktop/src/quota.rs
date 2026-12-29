@@ -15,7 +15,7 @@ use crate::format;
 use crate::icons;
 use crate::model::QuotaWindow;
 use crate::store::Store;
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::ui::{KeyboardStop as _, tip};
 
 const SIDE: f32 = 36.0;
@@ -48,12 +48,12 @@ fn window_row(name: String, window: Option<&QuotaWindow>, now: DateTime<Utc>, pa
     };
     let note = |text: String| {
         div()
-            .text_size(px(12.0))
+            .text_size(text::SMALL)
             .line_height(px(16.0))
             .text_color(palette.subtle)
             .child(text)
     };
-    let row = div().flex().flex_col().gap(px(6.0)).text_size(px(13.0));
+    let row = div().flex().flex_col().gap(px(6.0)).text_size(text::LABEL);
     let Some(window) = window else {
         return row.child(head(tr!("Inconnu", "Unknown"))).child(note(tr!(
             "Claude Code le donne après la première réponse d'un agent",
@@ -127,7 +127,7 @@ impl QuotaMeter {
             }))
             .child(
                 div()
-                    .text_size(px(15.0))
+                    .text_size(text::PROSE)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr!("Utilisation", "Usage")),
             )
@@ -145,7 +145,7 @@ impl QuotaMeter {
             ))
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .line_height(px(16.0))
                     .text_color(palette.subtle)
                     .child(tr!(
@@ -175,7 +175,7 @@ impl Render for QuotaMeter {
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .text_size(px(11.0))
+            .text_size(text::TINY)
             .font_weight(FontWeight::BOLD)
             .keyboard_stop(&palette)
             .aria_label(label.clone())

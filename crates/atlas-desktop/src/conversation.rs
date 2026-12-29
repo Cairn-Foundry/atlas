@@ -27,7 +27,7 @@ use crate::model::{
 use crate::navigation::main_mark;
 use crate::recap::workflow_summary;
 use crate::store::Store;
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::thread::{COLUMN_WIDTH, Thread, Withdraw};
 use crate::thread_card::{answer_key, step_mark, step_note};
 use crate::ui::{Pill, bare_pill, call_pill, disc, drag_area, link, menu, menu_row, pill, round_button};
@@ -421,7 +421,7 @@ impl ConversationView {
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(16.0))
+                        .text_size(text::HEADING)
                         .line_height(px(20.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title),
@@ -429,7 +429,7 @@ impl ConversationView {
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(13.0))
+                        .text_size(text::LABEL)
                         .line_height(px(17.0))
                         .text_color(palette.muted_foreground)
                         .child(note),
@@ -468,7 +468,7 @@ impl ConversationView {
                 .py(px(10.0))
                 .pl_5()
                 .pr(px(10.0))
-                .text_size(px(14.0))
+                .text_size(text::BODY)
                 .line_height(px(20.0))
                 .child(
                     div()
@@ -690,7 +690,7 @@ impl ConversationView {
                         )
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(text::SMALL)
                                 .line_height(px(16.0))
                                 .text_color(palette.muted_foreground)
                                 .child(about),
@@ -722,7 +722,7 @@ impl ConversationView {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(agent.title.clone()))
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(text::SMALL)
                             .line_height(px(16.0))
                             .text_color(palette.accent_text)
                             .child(format!("{}, {}", agent.repo_name, agent.branch)),
@@ -771,7 +771,7 @@ impl ConversationView {
             .map(|(_, field)| field.clone());
         let id = decision.id.clone();
         let correct = (field.is_none() && decision.correction.is_none()).then(|| {
-            div().flex().text_size(px(13.0)).child(
+            div().flex().text_size(text::LABEL).child(
                 link(format!("correct:{id}"), tr!("Corriger", "Correct"), palette).on_click(cx.listener(
                     move |this, _, window, cx| {
                         this.start_correcting(id.clone(), window, cx);
@@ -790,14 +790,14 @@ impl ConversationView {
             )
             .children(decision.reason.clone().map(|reason| {
                 div()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .line_height(px(16.0))
                     .text_color(palette.muted_foreground)
                     .child(reason)
             }))
             .children(decision.correction.clone().map(|correction| {
                 div()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .line_height(px(16.0))
                     .text_color(palette.accent_text)
                     .child(tr!("Corrigé : {correction}", "Corrected: {correction}"))
@@ -830,14 +830,14 @@ impl ConversationView {
             .child(div().font_weight(FontWeight::MEDIUM).child(launch.title.clone()))
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .line_height(px(16.0))
                     .text_color(palette.muted_foreground)
                     .child(tr!("Attend {waits}", "Waits for {waits}")),
             )
             .children(launch.problem.clone().map(|problem| {
                 div()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .text_color(palette.blocked_text)
                     .child(problem)
             }))
@@ -845,7 +845,7 @@ impl ConversationView {
                 div()
                     .flex()
                     .gap_4()
-                    .text_size(px(13.0))
+                    .text_size(text::LABEL)
                     .child(act(
                         "start",
                         routes::LAUNCH_START,
@@ -899,7 +899,7 @@ impl ConversationView {
                 .bg(palette.bubble)
                 .p_3()
                 .gap_3()
-                .text_size(px(14.0))
+                .text_size(text::BODY)
                 .line_height(px(20.0))
                 .child(
                     div()
@@ -910,7 +910,7 @@ impl ConversationView {
                         .pl_2()
                         .child(
                             div()
-                                .text_size(px(15.0))
+                                .text_size(text::PROSE)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child("Workflow"),
                         )
@@ -947,7 +947,7 @@ impl ConversationView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_size(px(13.0))
+                .text_size(text::LABEL)
                 .text_color(palette.subtle)
                 .child(Icon::new(IconName::Chat))
                 .child(tr!(
@@ -972,7 +972,7 @@ impl Render for ConversationView {
                 .flex_none()
                 .px_8()
                 .pb_2()
-                .text_size(px(13.0))
+                .text_size(text::LABEL)
                 .text_color(palette.blocked_text)
                 .child(failure)
         });

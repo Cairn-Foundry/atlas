@@ -20,7 +20,7 @@ use crate::model::{
 };
 use crate::recap::field_title;
 use crate::store::Store;
-use crate::theme::{MONO_FONT, Palette};
+use crate::theme::{MONO_FONT, Palette, text};
 use crate::thread::Thread;
 use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, pill};
 use crate::workflow::elapsed_label;
@@ -44,7 +44,7 @@ pub fn frame(palette: &Palette) -> Div {
         .border_1()
         .border_color(palette.line)
         .bg(palette.background)
-        .text_size(px(14.0))
+        .text_size(text::BODY)
         .line_height(px(20.0))
 }
 
@@ -118,7 +118,7 @@ pub fn option_row(
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(label.to_owned()))
                 .children(detail.map(|detail| {
                     div()
-                        .text_size(px(13.0))
+                        .text_size(text::LABEL)
                         .line_height(px(18.0))
                         .text_color(palette.subtle)
                         .child(detail.to_owned())
@@ -132,7 +132,7 @@ pub fn option_row(
                     .bg(palette.background)
                     .px(px(10.0))
                     .py(px(3.0))
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .line_height(px(16.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.accent_text)
@@ -204,7 +204,7 @@ impl Drawing<'_> {
         let factory = &self.store.read(self.cx).factory;
         let id = format!("card:{}:{part}", self.card.id);
         markdown(id, text, &factory.agents, &factory.projects, self.store)
-            .text_size(px(14.0))
+            .text_size(text::BODY)
             .line_height(px(20.0))
             .text_color(self.palette.subtle)
     }
@@ -367,7 +367,7 @@ impl Drawing<'_> {
             .flex()
             .items_center()
             .gap_2()
-            .text_size(px(13.0))
+            .text_size(text::LABEL)
             .line_height(px(18.0))
             .text_color(self.palette.muted_foreground)
             .child(Icon::new(name).size(px(14.0)))
@@ -408,7 +408,7 @@ pub fn thread_card(
         .gap(px(6.0))
         .child(
             div()
-                .text_size(px(15.0))
+                .text_size(text::PROSE)
                 .line_height(px(22.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(content.title.clone()),
@@ -592,7 +592,7 @@ pub fn progress_card(
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.0))
+                            .text_size(text::SMALL)
                             .text_color(palette.muted_foreground)
                             .child(step_note(step, elapsed.as_deref())),
                     ),
@@ -631,7 +631,7 @@ pub fn progress_card(
                         .child(
                             div()
                                 .flex_none()
-                                .text_size(px(13.0))
+                                .text_size(text::LABEL)
                                 .text_color(palette.subtle)
                                 .child(agent.ticket_ref.clone()),
                         ),
@@ -698,7 +698,7 @@ fn waiting_row(
                     div()
                         .flex()
                         .gap_2()
-                        .text_size(px(13.0))
+                        .text_size(text::LABEL)
                         .line_height(px(18.0))
                         .child(
                             div()

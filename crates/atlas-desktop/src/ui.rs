@@ -24,7 +24,7 @@ use gpui_kit::{
 
 use crate::icons::{self, Icon};
 use crate::store::Store;
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 
 const PULSE: Duration = Duration::from_secs(2);
 /// A few pixels that slowly fade need no more, and each frame draws the view around them again.
@@ -165,7 +165,7 @@ pub fn bare_pill(
         .px_4()
         .rounded(px(18.0))
         .bg(fill)
-        .text_size(px(if look == Pill::Outline { 13.0 } else { 14.0 }))
+        .text_size(if look == Pill::Outline { text::LABEL } else { text::BODY })
         .line_height(px(20.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(text)
@@ -422,7 +422,7 @@ pub fn menu_row(
         .gap(px(10.0))
         .px_3()
         .rounded(px(12.0))
-        .text_size(px(14.0))
+        .text_size(text::BODY)
         .font_weight(FontWeight::MEDIUM)
         .text_color(color)
         .cursor_pointer()

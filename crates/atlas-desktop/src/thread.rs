@@ -26,7 +26,7 @@ use crate::model::{ChatMessage, MessageAction, MessageKind, MessageRole, Onboard
 use crate::points::{PointCloud, SharedCloud, point_cloud};
 use crate::settings::Tab;
 use crate::store::{Section, Store, animation_now};
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::thread_card::{CARD_WIDTH, CardUse, progress_card, thread_card, waiting_card};
 use crate::ui::{Pill, link, pill, round_button};
 use crate::welcome::Welcome;
@@ -340,7 +340,7 @@ impl Thread {
                     div()
                         .flex()
                         .gap_2()
-                        .text_size(px(12.0))
+                        .text_size(text::SMALL)
                         .text_color(palette.muted_foreground)
                         .child(tr!("En attente", "Queued"))
                         .child(
@@ -404,7 +404,7 @@ impl Thread {
             .items_center()
             .gap_2()
             .px_4()
-            .text_size(px(13.0))
+            .text_size(text::LABEL)
             .line_height(px(20.0))
             .text_color(palette.subtle)
             .child(Icon::new(IconName::ArrowRight))
@@ -467,12 +467,12 @@ impl Thread {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .text_size(px(14.0))
+            .text_size(text::BODY)
             .child(self.orb.clone())
             .child(self.thinking_label.clone())
             .children(format::thinking_time(seconds).map(|time| {
                 div()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .text_color(palette.muted_foreground)
                     .child(time)
             }))
@@ -501,7 +501,7 @@ impl Thread {
             div()
                 .pb_4()
                 .text_center()
-                .text_size(px(12.0))
+                .text_size(text::SMALL)
                 .line_height(px(16.0))
                 .text_color(palette.muted_foreground)
                 .child(format::message_time(&messages[index].created_at, store.now))
@@ -567,7 +567,7 @@ fn bubble(fill: gpui_kit::Hsla, text: Div) -> Div {
         .py_3()
         .rounded(px(20.0))
         .bg(fill)
-        .child(text.text_size(px(15.0)).line_height(px(22.0)))
+        .child(text.text_size(text::PROSE).line_height(px(22.0)))
 }
 
 impl Render for Thread {
@@ -601,7 +601,7 @@ impl Render for Thread {
                     .mx_auto()
                     .w_full()
                     .max_w(px(COLUMN_WIDTH))
-                    .text_size(px(15.0))
+                    .text_size(text::PROSE)
                     .text_color(palette.muted_foreground)
                     .child(hint),
             );

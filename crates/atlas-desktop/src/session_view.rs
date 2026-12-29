@@ -24,7 +24,7 @@ use crate::preferences::Preferences;
 use crate::recap::{pass_label, step_recap};
 use crate::store::Store;
 use crate::terminal::TerminalView;
-use crate::theme::{MONO_FONT, Palette};
+use crate::theme::{MONO_FONT, Palette, READING_WIDTH, text};
 use crate::ui::{ButtonVariant, button, call_button, icon_button};
 
 /// The step after which the master may go on without waiting for the threads.
@@ -320,7 +320,7 @@ impl SessionView {
                     .child(
                         div()
                             .mb_4()
-                            .text_size(px(12.0))
+                            .text_size(text::SMALL)
                             .text_color(palette.muted_foreground)
                             .child(format!("{}, {time}", report.step_name)),
                     )
@@ -344,7 +344,7 @@ impl SessionView {
                     div()
                         .mx_auto()
                         .w_full()
-                        .max_w(px(720.0))
+                        .max_w(READING_WIDTH)
                         .px_8()
                         .pt_6()
                         .pb_12()
@@ -371,7 +371,7 @@ impl SessionView {
                     Some(terminal) => ground.child(terminal.view.clone()),
                     None => ground
                         .font_family(MONO_FONT)
-                        .text_size(px(13.0))
+                        .text_size(text::LABEL)
                         .line_height(px(21.0))
                         .text_color(palette.terminal_foreground.opacity(0.7))
                         .child(tr!(
@@ -403,7 +403,7 @@ impl Render for SessionView {
                         .border_color(palette.line)
                         .px_7()
                         .py_2()
-                        .text_size(px(12.0))
+                        .text_size(text::SMALL)
                         .text_color(palette.blocked_text)
                         .child(error)
                 }))

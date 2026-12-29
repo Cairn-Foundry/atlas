@@ -18,7 +18,7 @@ use serde_json::json;
 use crate::behaviour::card_title;
 use crate::model::{HabitState, HabitView};
 use crate::store::Store;
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::thread_card::frame;
 use crate::ui::{Pill, pill, round_button};
 
@@ -65,7 +65,7 @@ fn understood(habit: &HabitView, palette: &Palette) -> Div {
         .flex()
         .flex_wrap()
         .gap_x_2()
-        .text_size(px(13.0))
+        .text_size(text::LABEL)
         .line_height(px(18.0))
         .text_color(palette.subtle);
     match habit.state {
@@ -296,16 +296,14 @@ impl Render for HabitsView {
             .gap_5()
             .child(self.form(&palette, cx))
             .children(failure.map(|failure| {
-                div()
-                    .text_size(px(13.0))
+                div().text_size(text::LABEL)
                     .text_color(palette.blocked_text)
                     .child(failure)
             }))
             .children(list)
             .child(
                 div()
-                    .px_5()
-                    .text_size(px(13.0))
+                    .px_5().text_size(text::LABEL)
                     .line_height(px(18.0))
                     .text_color(palette.subtle)
                     .child(tr!(

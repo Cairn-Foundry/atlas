@@ -11,12 +11,30 @@ use adret::theme::{ActiveTheme as _, Mode, Theme as Adret};
 use adret::typography::Fonts;
 use atlas_i18n::tr;
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Global, Hsla, WindowAppearance, rgb};
+use gpui_kit::{App, Global, Hsla, Pixels, WindowAppearance, px, rgb};
 
 use crate::model::AgentStatus;
 
 pub const SANS_FONT: &str = "Familjen Grotesk";
 pub const MONO_FONT: &str = "Commit Mono";
+
+/// The sizes text is written in.
+pub mod text {
+    use gpui_kit::{Pixels, px};
+
+    pub const TINY: Pixels = px(11.0);
+    pub const SMALL: Pixels = px(12.0);
+    /// Controls, rows and secondary text.
+    pub const LABEL: Pixels = px(13.0);
+    pub const BODY: Pixels = px(14.0);
+    /// What Atlas and the master say to each other.
+    pub const PROSE: Pixels = px(15.0);
+    pub const HEADING: Pixels = px(16.0);
+    pub const TITLE: Pixels = px(28.0);
+}
+
+/// Widest a text gets: past that, the eye loses its line.
+pub const READING_WIDTH: Pixels = px(720.0);
 
 /// The blue of Atlas, which its light is drawn from.
 const LIGHT: u32 = 0x2f54eb;
