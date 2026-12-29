@@ -593,6 +593,7 @@ fn gives_the_agents_of_the_single_workflow_their_own_steps() {
     let reopened = Store::open(&path, TestClock::new().clock()).expect("reopen");
     assert_eq!(reopened.require_agent("a1").expect("agent").steps.len(), 6);
     assert_eq!(reopened.require_agent("a2").expect("done").merge_requests.len(), 1);
+    assert_eq!(reopened.ticket_move("https://example.com").expect("table"), None);
 }
 
 #[test]

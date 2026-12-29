@@ -37,6 +37,7 @@ mod settings;
 mod tasks;
 #[cfg(test)]
 pub(crate) mod tests;
+mod tickets;
 
 pub use cards::NewCard;
 pub use channels::{ChannelPatch, ChannelRecord, NewChannel, NewDecision, PlannedLaunch};
@@ -45,6 +46,7 @@ pub use deliveries::{Assignment, DeliveryContent};
 pub use habits::{HabitContent, HabitEvent, HabitMoment, HabitRecord};
 pub use settings::SettingChange;
 pub use tasks::{TaskContent, TaskRecord};
+pub use tickets::TicketMove;
 
 use rows::{to_agent, to_merge_request, to_message, to_repo, to_session, to_step, to_usage_run, to_usage_step};
 pub use rows::{to_agent_view, to_archived_workflow_view};

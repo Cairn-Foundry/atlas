@@ -102,6 +102,10 @@ pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
             "Le rapport va dans Livraison, rien n'est publié sur la forge",
             "The report goes to Deliveries, nothing is posted on the forge"
         ),
+        settings::TICKETS => tr!(
+            "En cours, en revue, puis terminé une fois tout mergé, sur Jira, GitHub et GitLab",
+            "In progress, in review, then done once all is merged, on Jira, GitHub and GitLab"
+        ),
         _ => tr!(
             "Ceux de GitHub, GitLab et Jira entrent dans vos tâches, à vous de les lancer",
             "Those of GitHub, GitLab and Jira enter your tasks, for you to start"

@@ -67,6 +67,7 @@ mod tasks;
 mod tests;
 #[cfg(test)]
 mod thread_tests;
+mod tickets;
 mod workspaces;
 
 pub use cards::{SUGGESTION_LIMIT, ThreadMessage};

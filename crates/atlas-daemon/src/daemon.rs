@@ -267,6 +267,12 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             if let Err(error) = watcher.poll_merge_requests().await {
                 tracing::error!("{}", tr!("merge requests : {error}", "merge requests: {error}"));
             }
+            if let Err(error) = watcher.advance_tickets().await {
+                tracing::error!(
+                    "{}",
+                    tr!("statut des tickets : {error}", "status of the tickets: {error}")
+                );
+            }
             if let Err(error) = watcher.advance_launches().await {
                 tracing::error!("{}", tr!("lancements prévus : {error}", "planned launches: {error}"));
             }

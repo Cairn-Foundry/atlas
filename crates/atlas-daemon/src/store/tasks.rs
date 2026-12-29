@@ -119,6 +119,16 @@ impl Store {
         self.require_task(&task.id)
     }
 
+    /// The tasks handed to a channel, over or not.
+    pub fn tasks_of_channel(&self, channel_id: &str) -> Result<Vec<TaskRecord>> {
+        let tasks = self
+            .db()
+            .prepare(&format!("{SELECT} WHERE tasks.channel_id = ? ORDER BY tasks.rowid"))?
+            .query_map([channel_id], to_task)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(tasks)
+    }
+
     /// Whether a task, over or not, comes from the page at `url`.
     pub fn has_task_from(&self, url: &str) -> Result<bool> {
         Ok(self.db().query_row(

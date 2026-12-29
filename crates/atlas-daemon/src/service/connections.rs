@@ -135,13 +135,18 @@ impl AgentService {
         if accounts.list().is_empty() {
             return Ok(Vec::new());
         }
-        let others = agent.workspaces.iter().map(|workspace| &workspace.repo_path);
-        let remotes: Vec<String> = std::iter::once(&agent.repo_path)
-            .chain(others)
-            .filter_map(|path| foundry_git::remote_url(path, "origin"))
-            .collect();
+        let remotes = self.remotes_of(agent);
         let variables = accounts.environment(&remotes).into_iter();
         Ok(variables.map(|(name, value)| (name, value.to_owned())).collect())
+    }
+
+    /// The addresses the projects of an agent are pushed to.
+    pub(super) fn remotes_of(&self, agent: &AgentRecord) -> Vec<String> {
+        let others = agent.workspaces.iter().map(|workspace| &workspace.repo_path);
+        std::iter::once(&agent.repo_path)
+            .chain(others)
+            .filter_map(|path| foundry_git::remote_url(path, "origin"))
+            .collect()
     }
 }
 

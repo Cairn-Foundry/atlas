@@ -136,6 +136,7 @@ fn settings() -> Value {
         (settings::SESSIONS, "3"),
         (settings::REVIEWS, "on"),
         (settings::ISSUES, "on"),
+        (settings::TICKETS, "on"),
         ("notifications", "all"),
     ];
     values

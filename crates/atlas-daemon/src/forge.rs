@@ -16,13 +16,16 @@ use serde_json::{Value, json};
 use crate::clock::parse_iso;
 use crate::contract::{FileChange, Forge, MergeRequestState, PipelineState};
 use crate::language::tr;
+use crate::ticket::Stage;
 use crate::tools::{first_line, run_tool};
 
 mod accounts;
 mod github;
 mod gitlab;
+mod issues;
 
 pub use accounts::{ForgeAccount, ForgeAccounts, UNAUTHORIZED, accounts_path};
+pub use issues::{IssueRef, parse_issue_url};
 
 /// A forge tool that has not answered by then waits for something it will never get, such as a login.
 const CLI_TIMEOUT: Duration = Duration::from_secs(60);
@@ -42,13 +45,18 @@ pub struct MergeRequestRef {
     pub number: u64,
 }
 
-/// The merge request a link points to, none when it is not a merge request of a forge Atlas knows.
-/// A fragment or a query after the number (a link to one comment) still names the merge request.
-pub fn parse_merge_request_url(url: &str) -> Option<MergeRequestRef> {
+/// The host of a link and the parts of its path, without what follows the page.
+fn link_segments(url: &str) -> Option<(&str, Vec<&str>)> {
     let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
     let rest = rest.split(['#', '?']).next()?;
     let (host, path) = rest.split_once('/')?;
-    let segments: Vec<&str> = path.split('/').filter(|segment| !segment.is_empty()).collect();
+    Some((host, path.split('/').filter(|segment| !segment.is_empty()).collect()))
+}
+
+/// The merge request a link points to, none when it is not a merge request of a forge Atlas knows.
+/// A fragment or a query after the number (a link to one comment) still names the merge request.
+pub fn parse_merge_request_url(url: &str) -> Option<MergeRequestRef> {
+    let (host, segments) = link_segments(url)?;
     let number_at = |index: usize| segments.get(index)?.parse::<u64>().ok().filter(|number| *number > 0);
     // GitLab marks the end of the project path with `-`, which no project name can be.
     if let Some(dash) = segments.iter().position(|segment| *segment == "-") {
@@ -155,6 +163,9 @@ pub trait ForgeClient: Send + Sync {
     /// The open merge requests of a project, drafts apart, assigned to the master or that wait for
     /// his review.
     fn assigned(&self, project: ForgeProject) -> ForgeFuture<Vec<AssignedMergeRequest>>;
+    /// Moves an issue to a stage, never backwards; returns the name of its new status, none when it
+    /// stays where it is. `last` is the status Atlas gave it before.
+    fn advance_issue(&self, issue: IssueRef, stage: Stage, last: Option<String>) -> ForgeFuture<Option<String>>;
 }
 
 /// A merge request someone gave to the master.
@@ -480,6 +491,11 @@ impl ForgeClient for RealForge {
             let viewer = viewer.ok_or_else(|| api.unexpected_answer())?;
             parse_assigned(&api.get(&path).await?, &viewer, &project).ok_or_else(|| api.unexpected_answer())
         })
+    }
+
+    fn advance_issue(&self, issue: IssueRef, stage: Stage, last: Option<String>) -> ForgeFuture<Option<String>> {
+        let api = self.api(issue.project.forge, &issue.project.host);
+        Box::pin(async move { issues::advance(&api?, &issue, stage, last.as_deref()).await })
     }
 }
 

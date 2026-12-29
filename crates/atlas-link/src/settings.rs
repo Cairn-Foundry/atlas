@@ -23,6 +23,7 @@ pub const APPROVE: &str = "autonomy.approve";
 pub const SESSIONS: &str = "autonomy.sessions";
 pub const ISSUES: &str = "sources.issues";
 pub const REVIEWS: &str = "sources.reviews";
+pub const TICKETS: &str = "autonomy.tickets";
 pub const MAIN_MODEL: &str = "models.main";
 pub const CHANNEL_MODEL: &str = "models.channel";
 pub const MERGED_DAYS: &str = "archive.mergedDays";
@@ -33,7 +34,7 @@ pub const QUOTA_WEEK_MAX: &str = "quota.weekMax";
 pub const NOTIFICATIONS: &str = "notifications";
 
 /// What Atlas does without the master.
-pub const FREEDOMS: [&str; 7] = [EXPLORE, FIXES, ADVISED, RESUME, APPROVE, REVIEWS, ISSUES];
+pub const FREEDOMS: [&str; 8] = [EXPLORE, FIXES, ADVISED, RESUME, APPROVE, REVIEWS, ISSUES, TICKETS];
 /// What the master may let Atlas do without asking, the most used first.
 pub const PERMISSIONS: [&str; 5] = [ALLOW_MERGE, ALLOW_WRITE, ALLOW_INSTALL, ALLOW_DELETE, ALLOW_LAUNCH];
 
@@ -73,6 +74,7 @@ pub fn label(key: &str) -> String {
         RESUME => tr!("Reprendre quand le quota revient", "Resume when the quota is back"),
         APPROVE => tr!("Approuver les MR à faible risque", "Approve low-risk MRs"),
         ISSUES => tr!("Suivre les tickets assignés", "Follow the assigned issues"),
+        TICKETS => tr!("Faire avancer les tickets", "Move the tickets along"),
         REVIEWS => tr!(
             "Relire les MR qui vous sont attribuées",
             "Review the MRs assigned to you"

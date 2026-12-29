@@ -38,6 +38,7 @@ mod setup;
 mod store;
 mod terminal;
 mod text;
+mod ticket;
 mod tools;
 mod usage;
 mod workflow;

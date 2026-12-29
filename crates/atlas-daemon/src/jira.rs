@@ -10,14 +10,15 @@ use atlas_link::routes::encoded;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::claude::write_secret;
 use crate::contract::JiraInput;
 use crate::error::{Error, Result, refuse};
 use crate::forge::ForgeIssue;
-use crate::http::{call, clean_token, safe_address};
+use crate::http::{Answer, call, clean_token, safe_address};
 use crate::language::tr;
+use crate::ticket::{Category, Stage, Status, may_move, pick};
 
 const FILE: &str = "jira.json";
 const PAGE_SIZE: u32 = 50;
@@ -149,9 +150,16 @@ impl JiraConnection {
     }
 
     fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+        self.read_answer(&self.send(method, path, body)?)
+    }
+
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Answer> {
         let url = format!("{}{path}", self.site);
         // A page to sign in is where a wrong address leads: no redirection is followed.
-        let answer = call(method, &url, &self.authorization(), body, 0).map_err(|error| failed(&self.site, error))?;
+        call(method, &url, &self.authorization(), body, 0).map_err(|error| failed(&self.site, error))
+    }
+
+    fn read_answer(&self, answer: &Answer) -> Result<Value> {
         match answer.status {
             200 => {}
             204 => return Ok(Value::Null),
@@ -199,14 +207,83 @@ impl JiraConnection {
             },
         })
     }
+
+    /// The key of the issue a link of this Jira points to.
+    pub fn key_of<'a>(&self, url: &'a str) -> Option<&'a str> {
+        let key = url.strip_prefix(self.site.as_str())?.strip_prefix("/browse/")?;
+        let key = key.split(['?', '#']).next()?;
+        is_key(key).then_some(key)
+    }
+
+    /// The link of the issue a ticket reference names, none when it is not written as a key.
+    pub fn link_of(&self, reference: &str) -> Option<String> {
+        is_key(reference).then(|| format!("{}/browse/{reference}", self.site))
+    }
+
+    /// Moves an issue to a stage through a transition its workflow offers, never backwards; returns
+    /// the name of its new status, none when it stays where it is. `last` is the status Atlas gave
+    /// it before. Blocks.
+    pub fn advance(&self, key: &str, stage: Stage, last: Option<&str>) -> Result<Option<String>> {
+        let answer = self.send("GET", &format!("/rest/api/2/issue/{key}?fields=status"), None)?;
+        // A reference written as a key need not be one of this Jira.
+        if answer.status == 404 {
+            return Ok(None);
+        }
+        let current = status(&self.read_answer(&answer)?["fields"]["status"]);
+        if !current.is_some_and(|current| may_move(&current, stage, last)) {
+            return Ok(None);
+        }
+        let path = format!("/rest/api/2/issue/{key}/transitions");
+        let answer = self.get(&path)?;
+        let transitions = answer["transitions"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let mut offered: Vec<Status> = Vec::new();
+        for reached in transitions.iter().filter_map(|transition| status(&transition["to"])) {
+            // Two ways to one status are one choice.
+            if !offered.contains(&reached) {
+                offered.push(reached);
+            }
+        }
+        let Some(wanted) = pick(stage, &offered) else {
+            return Ok(None);
+        };
+        let transition = transitions
+            .iter()
+            .find(|transition| status(&transition["to"]).as_ref() == Some(wanted));
+        let request = json!({ "transition": { "id": transition.map(|transition| &transition["id"]) } });
+        self.call("POST", &path, Some(&request))?;
+        Ok(Some(wanted.name.clone()))
+    }
+}
+
+/// `SHOP-12`: the only shape that goes in the path of a request.
+fn is_key(reference: &str) -> bool {
+    reference.split_once('-').is_some_and(|(prefix, number)| {
+        prefix.starts_with(|first: char| first.is_ascii_uppercase())
+            && prefix
+                .chars()
+                .all(|character| character.is_ascii_uppercase() || character.is_ascii_digit() || character == '_')
+            && number.parse::<u64>().is_ok_and(|number| number > 0)
+            && number.chars().all(|character| character.is_ascii_digit())
+    })
+}
+
+fn status(value: &Value) -> Option<Status> {
+    Some(Status {
+        id: value["id"].as_str()?.to_owned(),
+        name: value["name"].as_str()?.to_owned(),
+        category: match value["statusCategory"]["key"].as_str() {
+            Some("new") => Some(Category::New),
+            Some("indeterminate") => Some(Category::Started),
+            Some("done") => Some(Category::Done),
+            _ => None,
+        },
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
-    use crate::testing::FakeJira;
+    use crate::testing::{FakeJira, FakeServer};
 
     fn input(site: &str, email: &str) -> JiraInput {
         JiraInput {
@@ -275,6 +352,45 @@ mod tests {
             assert!(asked.iter().all(|(_, given)| given == authorization), "{asked:?}");
             assert!(asked[1].0.starts_with(path), "{asked:?}");
         }
+    }
+
+    #[test]
+    fn moves_an_issue_through_a_transition_its_workflow_offers() {
+        let to = |id: &str, name: &str, category: &str| json!({ "id": id, "name": name, "statusCategory": { "key": category } });
+        let current = to("1", "To Do", "new");
+        let transitions = json!([
+            { "id": "11", "to": to("2", "En cours", "indeterminate") },
+            { "id": "12", "to": to("2", "En cours", "indeterminate") },
+            { "id": "13", "to": to("3", "Livré", "done") },
+        ]);
+        let server = FakeServer::start(move |request| {
+            let path = request.path.split('?').next().unwrap_or_default();
+            match (request.method.as_str(), path) {
+                (_, "/rest/api/2/myself") => (200, json!({ "displayName": "Jane Doe" })),
+                (_, "/rest/api/2/issue/SHOP-12") => (200, json!({ "fields": { "status": current } })),
+                ("GET", "/rest/api/2/issue/SHOP-12/transitions") => (200, json!({ "transitions": transitions })),
+                ("POST", "/rest/api/2/issue/SHOP-12/transitions") => (204, Value::Null),
+                _ => (404, Value::Null),
+            }
+        });
+        let connection = JiraConnection::open(&input(&server.address, "jane@example.com")).expect("connection");
+        let link = connection.link_of("SHOP-12").expect("link");
+        assert_eq!(connection.key_of(&link), Some("SHOP-12"));
+        for other in ["relancesParMail", "SHOP-12/../13", "shop-12", "SHOP-", "SHOP-+1"] {
+            assert_eq!(connection.link_of(other), None, "{other}");
+        }
+        let advance = |key, stage| connection.advance(key, stage, None).expect("advance");
+        assert_eq!(advance("SHOP-12", Stage::InProgress).as_deref(), Some("En cours"));
+        let asked = server.requests().pop().expect("request");
+        assert_eq!(asked.body, json!({ "transition": { "id": "11" } }));
+        let count = server.requests().len();
+        assert_eq!(
+            advance("SHOP-12", Stage::InReview),
+            None,
+            "no status stands for a review"
+        );
+        assert_eq!(advance("INFRA-1", Stage::InProgress), None);
+        assert!(server.requests()[count..].iter().all(|request| request.method == "GET"));
     }
 
     #[test]

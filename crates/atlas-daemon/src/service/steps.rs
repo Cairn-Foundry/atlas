@@ -160,7 +160,7 @@ impl AgentService {
         let Some(step) = agent.current_step().filter(|_| agent.status != AgentStatus::Done) else {
             return Ok("The work is delivered: no step left. Answer the master if he asks you a question.".to_owned());
         };
-        let brick = &self.brick(&step.brick_id)?;
+        let brick = &self.step_brick(&agent, step)?;
         let held = if is_full {
             Vec::new()
         } else {
@@ -271,7 +271,7 @@ impl AgentService {
             );
         }
         let step = self.require_current(&agent)?.clone();
-        let brick = &self.brick(&step.brick_id)?;
+        let brick = &self.step_brick(&agent, &step)?;
         let output = self.read_fields(brick, &input.fields)?;
         if brick.requires_clean_tree {
             if agent.branch.is_empty() {

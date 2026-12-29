@@ -22,7 +22,7 @@ use crate::contract::{
 use crate::contract::{MessageCard, MessageKind};
 use crate::forge::{
     AssignedMergeRequest, Changes, ForgeClient, ForgeFuture, ForgeIssue, ForgeProject, ForgeReading, ForgeThread,
-    MergeRequestRef, parse_merge_request_url,
+    IssueRef, MergeRequestRef, parse_merge_request_url,
 };
 use crate::mcp::{Hands, McpServer};
 use crate::notifier::Notifier;
@@ -30,6 +30,7 @@ use crate::orchestrator::{ClaudeResult, ClaudeRunner, Orchestrator, ThreadId};
 use crate::service::{AgentService, CompleteStepInput, FieldValue, ServiceDeps, Wakeup};
 use crate::store::{AgentRecord, Store, to_agent_view};
 use crate::terminal::{SpawnRequest, TerminalLauncher, TerminalProcess, TerminalSink};
+use crate::ticket::Stage;
 
 pub(crate) const TOKEN: &str = "secret";
 pub(crate) const DAEMON_URL: &str = "http://127.0.0.1:4317";
@@ -288,6 +289,7 @@ pub(crate) struct FakeForge {
     merged: Mutex<Vec<(String, String)>>,
     issues: Mutex<Vec<ForgeIssue>>,
     assigned: Mutex<Vec<AssignedMergeRequest>>,
+    advanced: Mutex<Vec<(String, Stage)>>,
     /// When set, what the forge says to every question about a project.
     failure: Mutex<Option<String>>,
 }
@@ -303,6 +305,11 @@ impl FakeForge {
             None => Ok(value.lock().expect("value").clone()),
         };
         Box::pin(async move { answer })
+    }
+
+    /// The issues Atlas asked to move, those the forge refused included.
+    pub(crate) fn advanced(&self) -> Vec<(String, Stage)> {
+        self.advanced.lock().expect("advanced").clone()
     }
 
     pub(crate) fn set_assigned(&self, assigned: Vec<AssignedMergeRequest>) {
@@ -392,6 +399,11 @@ impl ForgeClient for FakeForge {
     }
     fn assigned(&self, _project: ForgeProject) -> ForgeFuture<Vec<AssignedMergeRequest>> {
         self.answer(&self.assigned)
+    }
+    fn advance_issue(&self, issue: IssueRef, stage: Stage, _last: Option<String>) -> ForgeFuture<Option<String>> {
+        let ticket = format!("{}#{}", issue.project.path, issue.number);
+        self.advanced.lock().expect("advanced").push((ticket, stage));
+        self.answer(&Mutex::new(Some(format!("{stage:?}"))))
     }
 }
 

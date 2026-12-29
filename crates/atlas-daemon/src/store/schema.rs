@@ -105,6 +105,10 @@ CREATE TABLE IF NOT EXISTS task_comments (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS task_comments_task ON task_comments(task_id);
+CREATE TABLE IF NOT EXISTS ticket_moves (
+  url TEXT PRIMARY KEY,
+  content TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS habits (
   id TEXT PRIMARY KEY,
   content TEXT NOT NULL,
