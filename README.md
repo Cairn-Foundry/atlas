@@ -24,6 +24,16 @@ warns you when an agent needs you.
   <img alt="Four steps: hand over a ticket, approve the plan, let the agents check the work, get a merge request" src="docs/images/story-light.png">
 </picture>
 
+You talk to Atlas in one main thread; each subject gets a channel of its own, where its agents work.
+
+- **Cards** ask for your decisions: a plan, a choice, a sensitive action to confirm.
+- **Tasks** hold what waits: what you write down, what the agents find, and, once you turn it on,
+  the GitHub and GitLab issues assigned to you.
+- **Habits** are sentences of yours ("every morning, tell me where to start"), played when they say.
+- **Deliveries** list the merge requests of the agents by risk: read the changes, ask for a
+  correction, approve, merge one or several. An approval stays in Atlas.
+- **Quota**: Atlas stops starting work by itself past the share of your subscription you set.
+
 ## Requirements
 
 - Rust: `rustup` installs the version pinned in `rust-toolchain.toml`; the daemon alone builds with
@@ -35,6 +45,8 @@ warns you when an agent needs you.
 - Claude Code installed and signed in to your subscription (`claude`); no API key is used
 - The MCP servers of your forges (GitLab, Jira...) configured in Claude Code: the agents use them
   to read tickets and open merge requests
+- `gh` or `glab`, signed in, for Atlas itself to follow and merge the merge requests and to read
+  your issues
 
 ## Getting started
 
@@ -156,7 +168,8 @@ The other settings of `config.yml`:
 | `orchestratorTimeoutSeconds` | `600` | Time after which a run of the orchestrator is given up |
 | `orchestratorMaxContextTokens` | `60000` | Context size past which the chat moves to a fresh session |
 
-The agents run with `--permission-mode bypassPermissions`, each in its own worktree. When the first
+The agents run with `--permission-mode bypassPermissions`, each in its own worktree; those whose
+work comes from an issue run in `auto` instead. When the first
 agent is launched in a repository, Atlas marks that repository as trusted in `~/.claude.json` (or
 `$CLAUDE_CONFIG_DIR/.claude.json`): Claude Code files the trust of worktrees under their main
 repository, so no agent stops on the trust question. The settings Atlas hands each session also

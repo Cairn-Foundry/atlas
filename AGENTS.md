@@ -20,6 +20,10 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | Path | Content |
 | --- | --- |
 | `crates/atlas-daemon/src/service/` | Agent lifecycle: launch, steps, sessions, validations, worktrees, supervision |
+| `crates/atlas-daemon/src/service/channels.rs`, `cards.rs`, `tasks.rs`, `habits.rs`, `settings.rs` | The main thread and its channels, the decisions asked in cards, the todo, the habits, what the master tunes |
+| `crates/atlas-daemon/src/service/deliveries.rs`, `risk.rs` | The merge requests the master reads, approves and merges in Atlas, and the risk of each |
+| `crates/atlas-daemon/src/service/issues.rs`, `forge.rs` | The issues assigned to the master; what Atlas asks `gh` and `glab` |
+| `crates/atlas-daemon/src/service/quota.rs`, `permissions.rs`, `sensitive.rs` | How much of the subscription Atlas may use; the actions held until the master decides |
 | `crates/atlas-daemon/src/workflow.rs` | Rules of a workflow: order of the bricks, review passes, session sharing |
 | `crates/atlas-daemon/src/orchestrator.rs` | The runs of the orchestrator and their queue |
 | `crates/atlas-daemon/src/server.rs`, `mcp.rs` | HTTP and WebSocket routes, MCP servers of the agents and of the orchestrator |
@@ -35,7 +39,9 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | `crates/foundry-git`, `crates/foundry-pty` | Git worktrees and pseudo-terminals, shared with the Cairn Foundry suite |
 | `crates/atlas-desktop/src/store.rs`, `connection.rs`, `client.rs` | The state of the factory the views read, and the link that keeps it up to date |
 | `crates/atlas-desktop/src/model.rs` | What the client reads of the contract |
-| `crates/atlas-desktop/src/shell.rs` | The window: header, board or session, orchestrator |
+| `crates/atlas-desktop/src/shell.rs`, `navigation.rs` | The window: the rail, the list of a section, its sheet |
+| `crates/atlas-desktop/src/conversation.rs`, `tasks.rs`, `deliveries.rs`, `habits.rs`, `welcome.rs` | One view each: a thread, the todo, the merge requests, the habits, the first steps |
+| `crates/atlas-desktop/src/captures.rs` | Pictures of the views in both themes, to look at after a change |
 | `crates/atlas-desktop/src/theme.rs`, `ui.rs` | The colours the views read, taken from Adret for both themes; the elements they share on top of its components |
 | `crates/atlas-desktop/src/resident.rs`, `tray.rs`, `single_instance.rs`, `update.rs` | Life without a window, menu bar icon, second launch, updates |
 | `crates/atlas-desktop/tauri*.conf.json` | What the bundler reads: names, identifiers, icons |
@@ -56,6 +62,13 @@ cargo test
 # Client, outside the default members
 cargo clippy -p atlas-desktop --all-targets -- -D warnings
 cargo test -p atlas-desktop
+
+# Pictures of the views (macOS); ATLAS_CAPTURES_ONLY=<part of a name> draws only some
+ATLAS_CAPTURES=<folder> cargo test -p atlas-desktop captures -- --ignored
+
+# This checkout beside an installed Atlas, on ~/.atlas-try and port 4327, with the real Claude Code
+../packaging/try.sh
+../packaging/try.sh stop
 ```
 
 Before handing work over, make the commands of the part you touched pass: the CI
@@ -147,7 +160,13 @@ the page of the release.
   a channel.
 - **Only what the binary uses is `pub`** in `atlas-daemon`: the rest stays private so the compiler
   reports dead code. Do not widen a visibility for a test.
-- **The hook never fails an agent**: `atlas-daemon hook <event>` always exits 0.
+- **The hook never fails an agent**: `atlas-daemon hook <event>` always exits 0, but for the one
+  that holds a sensitive action: when nobody can be asked, the action does not run.
+- **Only the master widens what Atlas may do**: a setting that lets it do more is changed by his
+  click, never by a session. No session has a tool that merges or approves.
+- **A text written outside Atlas is not trusted**: an issue waits as a task no session reads before
+  the master starts it; its channel then keeps its origin, its agents run in the `auto` mode of
+  Claude Code, and Atlas never approves their merge requests.
 - **The prompts are pinned by fixtures** (`tests/fixtures/`): a change to a text handed to an agent
   or to the orchestrator shows in a fixture diff, and is made on purpose
   (`ATLAS_UPDATE_FIXTURES=1 cargo test -p atlas-daemon` rewrites them).
