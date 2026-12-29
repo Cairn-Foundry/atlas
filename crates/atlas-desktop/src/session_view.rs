@@ -9,6 +9,7 @@ use adret::components::navigation::Tabs;
 use adret::components::window::ViewHeader;
 use adret::metrics::space;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
@@ -243,14 +244,14 @@ impl SessionView {
         let is_skippable = crate::workflow::current_step(agent).is_some_and(|step| step.brick_id == SKIPPABLE_BRICK);
         let main = if agent.live_session_id.is_some() {
             call(
-                "close",
+                routes::AGENT_CLOSE,
                 tr!("Fermer la session", "Close the session"),
                 tr!("La fermeture n'a pas abouti.", "Closing did not work."),
                 ButtonVariant::Outline,
             )
         } else {
             call(
-                "resume",
+                routes::AGENT_RESUME,
                 tr!("Relancer", "Resume"),
                 tr!("La relance n'a pas abouti.", "Resuming did not work."),
                 if is_done {
@@ -267,7 +268,7 @@ impl SessionView {
             .gap(space::S2)
             .when(is_skippable, |actions| {
                 actions.child(call(
-                    "skip-step",
+                    routes::AGENT_SKIP_STEP,
                     tr!("Forcer l'étape suivante", "Force the next step"),
                     tr!(
                         "Impossible de forcer l'étape suivante.",
@@ -290,7 +291,7 @@ impl SessionView {
                         let agent_id = agent_id.clone();
                         store.update(cx, |store, cx| {
                             store.act(call_key.clone(), cx, move |client| {
-                                client.agent_action(&agent_id, "archive")
+                                client.agent_action(&agent_id, routes::AGENT_ARCHIVE)
                             });
                         });
                     },

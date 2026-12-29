@@ -8,7 +8,7 @@ use std::net::{Ipv4Addr, Shutdown, TcpStream};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, PercentEncode, utf8_percent_encode};
+use atlas_link::routes;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tungstenite::protocol::Role;
@@ -96,32 +96,29 @@ impl DaemonClient {
     }
 
     pub fn answer_card(&self, card_id: &str, answer: &CardAnswer) -> Result<(), ApiError> {
-        self.post(
-            &format!("/api/cards/{}/answer", path_segment(card_id)),
-            Some(&json!(answer)),
-        )
+        self.post(&routes::path(routes::CARD_ANSWER, &[card_id]), Some(&json!(answer)))
     }
 
     /// Changes a setting for everywhere.
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), ApiError> {
         self.post(
-            "/api/settings",
+            routes::SETTINGS,
             Some(&json!({ "key": key, "value": value, "scope": { "type": "everywhere" } })),
         )
     }
 
     pub fn set_onboarding(&self, step: OnboardingStep) -> Result<(), ApiError> {
-        self.post("/api/onboarding", Some(&json!({ "step": step })))
+        self.post(routes::ONBOARDING, Some(&json!({ "step": step })))
     }
 
-    /// Runs one of the actions of an agent that take no argument: resume, close, skip-step, archive, restore.
-    pub fn agent_action(&self, agent_id: &str, action: &str) -> Result<(), ApiError> {
-        self.post(&format!("/api/agents/{}/{action}", path_segment(agent_id)), None)
+    /// Runs the action of an agent behind `route`, one of those that take no argument.
+    pub fn agent_action(&self, agent_id: &str, route: &str) -> Result<(), ApiError> {
+        self.post(&routes::path(route, &[agent_id]), None)
     }
 
     pub fn decide_catalogue_change(&self, message_id: &str, decision: CatalogueDecision) -> Result<(), ApiError> {
         self.post(
-            &format!("/api/messages/{}/catalogue-change", path_segment(message_id)),
+            &routes::path(routes::MESSAGE_CATALOGUE_CHANGE, &[message_id]),
             Some(&json!({ "decision": decision })),
         )
     }
@@ -129,8 +126,8 @@ impl DaemonClient {
     /// Keeps a note in the memory of a project, or of every project when `repo` is none.
     pub fn save_note(&self, repo: Option<&str>, note: &str) -> Result<(), ApiError> {
         let path = repo.map_or_else(
-            || "/api/notes".to_owned(),
-            |repo| format!("/api/repos/{}/notes", path_segment(repo)),
+            || routes::NOTES.to_owned(),
+            |repo| routes::path(routes::REPO_NOTES, &[repo]),
         );
         self.post(&path, Some(&json!({ "note": note })))
     }
@@ -150,22 +147,16 @@ impl DaemonClient {
 
     /// Opens the stream of everything that happens in the factory.
     pub fn open_events(&self) -> Option<SocketReader> {
-        self.open_socket("/ws").map(SocketReader)
+        self.open_socket(routes::EVENTS).map(SocketReader)
     }
 
     /// Opens the terminal of an agent: what it prints, and where to type.
     pub fn open_terminal(&self, agent_id: &str) -> Option<(SocketReader, TerminalWriter)> {
-        let socket = self.open_socket(&format!("/ws/terminal/{}", path_segment(agent_id)))?;
+        let socket = self.open_socket(&routes::path(routes::TERMINAL, &[agent_id]))?;
         let stream = socket.get_ref().clone();
         let writer = WebSocket::from_raw_socket(stream, Role::Client, None);
         Some((SocketReader(socket), TerminalWriter(writer)))
     }
-}
-
-/// A name as one part of a path, whatever the characters it holds.
-pub fn path_segment(name: &str) -> PercentEncode<'_> {
-    const KEPT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
-    utf8_percent_encode(name, KEPT)
 }
 
 /// The reason in an error answer of the daemon, none when it gave none in words.
@@ -262,12 +253,6 @@ mod tests {
             stream.write_all(response.as_bytes()).expect("answer");
         });
         DaemonClient::new(port, "secret")
-    }
-
-    #[test]
-    fn a_name_stays_one_part_of_the_path() {
-        assert_eq!(path_segment("my-app_1.0").to_string(), "my-app_1.0");
-        assert_eq!(path_segment("../a b?").to_string(), "..%2Fa%20b%3F");
     }
 
     #[test]

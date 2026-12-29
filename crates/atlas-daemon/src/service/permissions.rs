@@ -3,6 +3,7 @@
 
 //! The sensitive actions of a session: held until the master decides, unless a setting lets them go.
 
+use atlas_link::settings::ALLOW;
 use tokio::sync::oneshot;
 
 use crate::clock::iso;
@@ -90,7 +91,7 @@ impl AgentService {
             Some(id) => self.store().get_channel(id)?,
             None => None,
         };
-        if self.setting(&key, channel.as_ref())? == "allow" {
+        if self.setting(&key, channel.as_ref())? == ALLOW {
             return Ok(Permission::Allowed);
         }
         let who = match &agent {
@@ -113,7 +114,7 @@ impl AgentService {
                     // What `ApproveAlways` allows from then on.
                     setting: Some(SettingInput {
                         key,
-                        value: Some("allow".to_owned()),
+                        value: Some(ALLOW.to_owned()),
                         scope: match channel.and_then(|channel| channel.project) {
                             Some(name) => SettingScope::Project { name },
                             None => SettingScope::Everywhere,

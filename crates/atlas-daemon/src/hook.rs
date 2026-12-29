@@ -14,6 +14,10 @@ use serde_json::Value;
 
 use crate::claude::{PERMISSION_HOOK, PERMISSION_WAIT};
 use crate::sensitive::classify;
+use crate::session_link::{
+    AGENT_HEADER, AGENT_VARIABLE, HOOKS, PERMISSION_ROUTE, SESSION_HEADER, SESSION_VARIABLE, THREAD_HEADER,
+    THREAD_VARIABLE, TOKEN_VARIABLE, URL_VARIABLE,
+};
 
 const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -34,19 +38,19 @@ pub fn ask_permission(environment: impl Fn(&str) -> Option<String>, payload: &st
         return Ok(None);
     }
     let variable = |name: &str| environment(name).filter(|value| !value.is_empty());
-    let (Some(url), Some(token)) = (variable("ATLAS_URL"), variable("ATLAS_TOKEN")) else {
+    let (Some(url), Some(token)) = (variable(URL_VARIABLE), variable(TOKEN_VARIABLE)) else {
         return Err("this session is not one of Atlas".to_owned());
     };
-    let session_id = variable("ATLAS_SESSION_ID").unwrap_or_default();
-    let (agent_id, thread) = (variable("ATLAS_AGENT_ID"), variable("ATLAS_THREAD"));
+    let session_id = variable(SESSION_VARIABLE).unwrap_or_default();
+    let (agent_id, thread) = (variable(AGENT_VARIABLE), variable(THREAD_VARIABLE));
     let headers: Vec<(&str, &str)> = match (&agent_id, &thread) {
-        (Some(agent_id), _) => vec![("X-Atlas-Agent", agent_id), ("X-Atlas-Session", &session_id)],
-        (None, Some(thread)) => vec![("X-Atlas-Thread", thread)],
+        (Some(agent_id), _) => vec![(AGENT_HEADER, agent_id), (SESSION_HEADER, &session_id)],
+        (None, Some(thread)) => vec![(THREAD_HEADER, thread)],
         (None, None) => return Err("this session is not one of Atlas".to_owned()),
     };
     let request = Request {
         method: "POST",
-        path: &format!("/hooks/{PERMISSION_HOOK}"),
+        path: PERMISSION_ROUTE,
         token: Some(&token),
         headers: &headers,
         body: Some(payload),
@@ -67,19 +71,19 @@ pub fn ask_permission(environment: impl Fn(&str) -> Option<String>, payload: &st
 
 /// What the daemon wants Claude Code to read for `event`; none when it has nothing to say or cannot be asked.
 pub fn run_hook(event: &str, environment: impl Fn(&str) -> Option<String>, payload: &str) -> Option<String> {
-    let url = environment("ATLAS_URL")?;
-    let agent_id = environment("ATLAS_AGENT_ID")?;
-    let token = environment("ATLAS_TOKEN")?;
+    let url = environment(URL_VARIABLE)?;
+    let agent_id = environment(AGENT_VARIABLE)?;
+    let token = environment(TOKEN_VARIABLE)?;
     if event.is_empty() {
         return None;
     }
-    let path = format!("/hooks/{event}");
-    let session_id = environment("ATLAS_SESSION_ID").unwrap_or_default();
+    let path = format!("{HOOKS}{event}");
+    let session_id = environment(SESSION_VARIABLE).unwrap_or_default();
     let request = Request {
         method: "POST",
         path: &path,
         token: Some(&token),
-        headers: &[("X-Atlas-Agent", &agent_id), ("X-Atlas-Session", &session_id)],
+        headers: &[(AGENT_HEADER, &agent_id), (SESSION_HEADER, &session_id)],
         body: Some(if payload.trim().is_empty() { "{}" } else { payload }),
     };
     let response = send(atlas_link::port_of(&url).ok()?, &request, HOOK_TIMEOUT).ok()?;
@@ -126,10 +130,10 @@ mod tests {
 
     fn environment(port: u16) -> impl Fn(&str) -> Option<String> {
         move |name| match name {
-            "ATLAS_URL" => Some(format!("http://127.0.0.1:{port}")),
-            "ATLAS_AGENT_ID" => Some("agent-1".to_owned()),
-            "ATLAS_TOKEN" => Some("secret".to_owned()),
-            "ATLAS_SESSION_ID" => Some("session-1".to_owned()),
+            URL_VARIABLE => Some(format!("http://127.0.0.1:{port}")),
+            AGENT_VARIABLE => Some("agent-1".to_owned()),
+            TOKEN_VARIABLE => Some("secret".to_owned()),
+            SESSION_VARIABLE => Some("session-1".to_owned()),
             _ => None,
         }
     }

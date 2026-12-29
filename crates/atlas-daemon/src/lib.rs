@@ -32,6 +32,7 @@ mod risk;
 mod sensitive;
 mod server;
 mod service;
+mod session_link;
 mod setup;
 mod store;
 mod terminal;

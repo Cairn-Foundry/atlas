@@ -6,13 +6,13 @@
 use adret::components::choice::Switch;
 use adret::icon::IconName;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
     Context, Entity, FontWeight, IntoElement, ParentElement, PathPromptOptions, Render, SharedString, Styled, Task,
     Window, div, px,
 };
 use serde_json::json;
 
-use crate::client::path_segment;
 use crate::model::ProjectSummary;
 use crate::store::Store;
 use crate::theme::Palette;
@@ -52,7 +52,7 @@ impl ProjectPicker {
             return;
         }
         self.declared = Some(store.factory.projects.clone());
-        let answer = store.request(cx, |client| client.get::<Vec<ProjectSummary>>("/api/found-repos"));
+        let answer = store.request(cx, |client| client.get::<Vec<ProjectSummary>>(routes::FOUND_REPOS));
         self.reading = cx.spawn(async move |this, cx| {
             // Without them the master still picks a folder by hand.
             let found = answer.await.unwrap_or_default();
@@ -87,7 +87,7 @@ impl ProjectPicker {
 fn add(store: &Entity<Store>, path: String, cx: &mut gpui_kit::App) {
     store.update(cx, |store, cx| {
         store.act(CALL, cx, move |client| {
-            client.post("/api/repos", Some(&json!({ "path": path })))
+            client.post(routes::REPOS, Some(&json!({ "path": path })))
         });
     });
 }
@@ -116,7 +116,7 @@ impl Render for ProjectPicker {
                     if is_on {
                         add(&handle, path.clone(), cx);
                     } else {
-                        let path = format!("/api/repos/{}", path_segment(&name));
+                        let path = routes::path(routes::REPO, &[&name]);
                         handle.update(cx, |store, cx| {
                             store.act(CALL, cx, move |client| client.delete(&path));
                         });

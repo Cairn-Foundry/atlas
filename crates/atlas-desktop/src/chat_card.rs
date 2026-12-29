@@ -5,6 +5,7 @@
 
 use adret::metrics::radius;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
     AnyElement, App, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px,
@@ -473,11 +474,13 @@ fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: 
                 }
                 MessageAction::Resume => call_agent(
                     "resume",
-                    "resume",
+                    routes::AGENT_RESUME,
                     tr!("Rouvrir la session", "Reopen the session"),
                     false,
                 )?,
-                MessageAction::Archive => call_agent("archive", "archive", tr!("Archiver", "Archive"), true)?,
+                MessageAction::Archive => {
+                    call_agent("archive", routes::AGENT_ARCHIVE, tr!("Archiver", "Archive"), true)?
+                }
                 MessageAction::Channel { channel_id } => {
                     let channel_id = channel_id.clone();
                     let label = tr!("Ouvrir le channel", "Open the channel");

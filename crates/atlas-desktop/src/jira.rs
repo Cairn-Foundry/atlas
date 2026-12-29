@@ -5,6 +5,7 @@
 
 use adret::components::text_input::TextInput;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Render, Styled, Window, div, px,
 };
@@ -18,7 +19,7 @@ use crate::theme::Palette;
 use crate::thread_card::frame;
 use crate::ui::{Pill, pill};
 
-const ROUTE: &str = "/api/jira";
+const ROUTE: &str = routes::JIRA;
 /// Where Atlassian gives the tokens of an account.
 const TOKENS_PAGE: &str = "https://id.atlassian.com/manage-profile/security/api-tokens";
 

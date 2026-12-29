@@ -1,0 +1,93 @@
+// Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The names of the settings and of their values, as the daemon keeps them and the client sends them.
+
+use std::ops::RangeInclusive;
+
+use atlas_i18n::tr;
+
+pub const TONE_STYLE: &str = "tone.style";
+pub const TONE_ADDRESS: &str = "tone.address";
+pub const INSTRUCTIONS: &str = "instructions";
+pub const ALLOW_MERGE: &str = "allow.merge";
+pub const ALLOW_WRITE: &str = "allow.write";
+pub const ALLOW_INSTALL: &str = "allow.install";
+pub const ALLOW_DELETE: &str = "allow.delete";
+pub const ALLOW_LAUNCH: &str = "allow.launch";
+pub const EXPLORE: &str = "autonomy.explore";
+pub const FIXES: &str = "autonomy.fixes";
+pub const ADVISED: &str = "autonomy.advised";
+pub const RESUME: &str = "autonomy.resume";
+pub const APPROVE: &str = "autonomy.approve";
+pub const SESSIONS: &str = "autonomy.sessions";
+pub const ISSUES: &str = "sources.issues";
+pub const REVIEWS: &str = "sources.reviews";
+pub const MAIN_MODEL: &str = "models.main";
+pub const CHANNEL_MODEL: &str = "models.channel";
+pub const MERGED_DAYS: &str = "archive.mergedDays";
+pub const QUIET_DAYS: &str = "archive.quietDays";
+pub const QUOTA_FIVE_HOUR: &str = "quota.fiveHour";
+pub const QUOTA_WEEK_START: &str = "quota.weekStart";
+pub const QUOTA_WEEK_MAX: &str = "quota.weekMax";
+pub const NOTIFICATIONS: &str = "notifications";
+
+/// What Atlas does without the master.
+pub const FREEDOMS: [&str; 7] = [EXPLORE, FIXES, ADVISED, RESUME, APPROVE, REVIEWS, ISSUES];
+/// What the master may let Atlas do without asking, the most used first.
+pub const PERMISSIONS: [&str; 5] = [ALLOW_MERGE, ALLOW_WRITE, ALLOW_INSTALL, ALLOW_DELETE, ALLOW_LAUNCH];
+
+pub const ON: &str = "on";
+pub const OFF: &str = "off";
+pub const ASK: &str = "ask";
+pub const ALLOW: &str = "allow";
+pub const ALL: &str = "all";
+pub const NONE: &str = "none";
+
+pub const DIRECT: &str = "direct";
+pub const DETAILED: &str = "detailed";
+pub const WARM: &str = "warm";
+pub const STYLES: [&str; 3] = [DIRECT, DETAILED, WARM];
+pub const FORMAL: &str = "formal";
+pub const INFORMAL: &str = "informal";
+pub const ADDRESSES: [&str; 2] = [FORMAL, INFORMAL];
+
+pub const SESSION_BOUNDS: RangeInclusive<u32> = 1..=10;
+/// In percent of the subscription.
+pub const QUOTA_BOUNDS: RangeInclusive<u32> = 10..=100;
+
+/// The name of a setting, as the master reads it.
+pub fn label(key: &str) -> String {
+    match key {
+        TONE_STYLE => tr!("Ton", "Tone"),
+        TONE_ADDRESS => tr!("Vous ou tu", "Formal or informal"),
+        INSTRUCTIONS => tr!("Consignes", "Instructions"),
+        ALLOW_MERGE => tr!("Merger ou déployer", "Merge or deploy"),
+        ALLOW_WRITE => tr!("Écrire en votre nom", "Write in your name"),
+        ALLOW_INSTALL => tr!("Changer votre système", "Change your system"),
+        ALLOW_DELETE => tr!("Supprimer pour de bon", "Delete for good"),
+        ALLOW_LAUNCH => tr!("Lancer un gros chantier", "Launch a big piece of work"),
+        EXPLORE => tr!("Explorer et proposer des tâches", "Explore and suggest tasks"),
+        FIXES => tr!("Lancer les petits fixes", "Launch small fixes"),
+        ADVISED => tr!("Suivre l'option conseillée", "Follow the advised option"),
+        RESUME => tr!("Reprendre quand le quota revient", "Resume when the quota is back"),
+        APPROVE => tr!("Approuver les MR à faible risque", "Approve low-risk MRs"),
+        ISSUES => tr!("Suivre les tickets assignés", "Follow the assigned issues"),
+        REVIEWS => tr!(
+            "Relire les MR qui vous sont attribuées",
+            "Review the MRs assigned to you"
+        ),
+        SESSIONS => tr!("Sessions autonomes à la fois", "Autonomous sessions at once"),
+        MAIN_MODEL => tr!("Modèle du fil principal", "Model of the main thread"),
+        CHANNEL_MODEL => tr!("Modèle des channels", "Model of the channels"),
+        MERGED_DAYS => tr!("Archivage après un merge, en jours", "Archiving after a merge, in days"),
+        QUIET_DAYS => tr!(
+            "Archivage sans activité, en jours",
+            "Archiving without activity, in days"
+        ),
+        QUOTA_FIVE_HOUR => tr!("Plafond sur 5 heures, en %", "Limit over 5 hours, in %"),
+        QUOTA_WEEK_START => tr!("Plafond de début de semaine, en %", "Limit early in the week, in %"),
+        QUOTA_WEEK_MAX => tr!("Plafond de fin de semaine, en %", "Limit late in the week, in %"),
+        _ => tr!("Notifications", "Notifications"),
+    }
+}

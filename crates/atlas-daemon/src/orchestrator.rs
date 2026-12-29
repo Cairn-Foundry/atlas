@@ -15,6 +15,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use atlas_link::settings::{CHANNEL_MODEL, MAIN_MODEL};
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
@@ -33,8 +34,11 @@ use crate::files::write_whole;
 use crate::language::tr;
 use crate::orchestrator_prompt::{ERRAND_ROLE, build_orchestrator_prompt, digest_role, thread_role};
 use crate::process_tree::{TreeKiller, in_own_group};
-use crate::service::settings::{CHANNEL_MODEL, MAIN_MODEL};
 use crate::service::{AgentService, Anomaly, ApprovalRequest, DueHabit, Errand, Event, ThreadMessage, Wakeup};
+use crate::session_link::{
+    AGENT_VARIABLE, CHANNEL_MCP, MAIN_THREAD_MCP, ORCHESTRATOR_MCP, SESSION_VARIABLE, THREAD_VARIABLE, TOKEN_VARIABLE,
+    URL_VARIABLE,
+};
 use crate::store::{AgentRecord, ChannelPatch, MessageExtras, OrchestratorRun, OrchestratorRunKind, Store, TaskRecord};
 use crate::workflow::{active_step_ms, require_brick};
 
@@ -186,13 +190,10 @@ impl Runner {
                     tools: None,
                 });
             }
-            RunScope::Approval => (self.dir.join("approval"), format!("{url}/mcp/orchestrator")),
-            RunScope::Errand { .. } => (self.dir.join("errand"), format!("{url}/mcp/orchestrator")),
-            RunScope::Thread(None) => (self.dir.join(MAIN_THREAD), format!("{url}/mcp/orchestrator/queue")),
-            RunScope::Thread(Some(id)) => (
-                self.dir.join("channels").join(id),
-                format!("{url}/mcp/orchestrator/channel/{id}"),
-            ),
+            RunScope::Approval => (self.dir.join("approval"), format!("{url}{ORCHESTRATOR_MCP}")),
+            RunScope::Errand { .. } => (self.dir.join("errand"), format!("{url}{ORCHESTRATOR_MCP}")),
+            RunScope::Thread(None) => (self.dir.join(MAIN_THREAD), format!("{url}{MAIN_THREAD_MCP}")),
+            RunScope::Thread(Some(id)) => (self.dir.join("channels").join(id), format!("{url}{CHANNEL_MCP}{id}")),
         };
         std::fs::create_dir_all(&dir)?;
         let (mcp_config, system_prompt, settings) = (
@@ -232,12 +233,12 @@ async fn run_claude(runner: &Runner, run: ClaudeRun) -> std::result::Result<Clau
     let environment = claude_env(
         &process_env(),
         &[
-            ("ATLAS_URL", &runner.link.daemon_url),
-            ("ATLAS_TOKEN", &runner.link.token),
-            ("ATLAS_THREAD", thread),
+            (URL_VARIABLE, &runner.link.daemon_url),
+            (TOKEN_VARIABLE, &runner.link.token),
+            (THREAD_VARIABLE, thread),
             // Those of an agent, when the daemon was started from its session.
-            ("ATLAS_AGENT_ID", ""),
-            ("ATLAS_SESSION_ID", ""),
+            (AGENT_VARIABLE, ""),
+            (SESSION_VARIABLE, ""),
         ],
     );
     let resolved = foundry_pty::resolve_command(

@@ -8,6 +8,7 @@ use adret::components::choice::Switch;
 use adret::components::text_input::TextInput;
 use adret::icon::IconName;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Render, SharedString,
     Styled, Window, div, prelude::FluentBuilder, px,
@@ -15,7 +16,6 @@ use gpui_kit::{
 use serde_json::json;
 
 use crate::behaviour::card_title;
-use crate::client::path_segment;
 use crate::model::{HabitState, HabitView};
 use crate::store::Store;
 use crate::theme::Palette;
@@ -123,8 +123,8 @@ impl HabitsView {
             return;
         }
         let path = match self.edited_id.take() {
-            Some(id) => format!("/api/habits/{}", path_segment(&id)),
-            None => "/api/habits".to_owned(),
+            Some(id) => routes::path(routes::HABIT, &[&id]),
+            None => routes::HABITS.to_owned(),
         };
         self.store.update(cx, |store, cx| {
             store.act(CALL, cx, move |client| {
@@ -205,7 +205,7 @@ impl HabitsView {
     fn row(&self, habit: &HabitView, palette: &Palette, cx: &Context<Self>) -> Div {
         let id = &habit.id;
         let key = |name: &str| SharedString::from(format!("{name}:{id}"));
-        let path = format!("/api/habits/{}", path_segment(id));
+        let path = routes::path(routes::HABIT, &[id]);
         let is_known = matches!(habit.state, HabitState::On | HabitState::Off);
         let switch = is_known.then(|| -> AnyElement {
             let (store, path) = (self.store.clone(), path.clone());

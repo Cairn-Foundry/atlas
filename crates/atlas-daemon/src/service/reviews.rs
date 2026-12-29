@@ -4,6 +4,7 @@
 //! The merge requests of others given to the master: each gets a channel and a review as soon as it
 //! is seen, and another review when something is pushed on it. The report stays in Atlas.
 
+use atlas_link::settings::REVIEWS;
 use chrono::Duration;
 
 use crate::clock::{iso, parse_iso};
@@ -16,7 +17,6 @@ use crate::forge::{AssignedMergeRequest, parse_merge_request_url, parse_remote};
 use crate::language::tr;
 use crate::store::{AgentRecord, Assignment, ChannelPatch, DeliveryContent, MergeRequestRecord, MessageExtras};
 
-use super::settings::REVIEWS;
 use super::{AgentService, Event};
 
 const REVIEW_BRICK: &str = "review-assigned";
@@ -71,7 +71,7 @@ impl AgentService {
         }
         for project in self.projects().views().await? {
             let upkeep = self.store().upkeep_channel(&project.path)?;
-            if self.setting(REVIEWS, upkeep.as_ref())? != "on" {
+            if !self.is_on(REVIEWS, upkeep.as_ref())? {
                 continue;
             }
             let Some(source) = project.remote_url.as_deref().and_then(parse_remote) else {
@@ -207,7 +207,7 @@ impl AgentService {
             return self.store().save_delivery(&agent.id, &merge_request.url, &content);
         };
         let is_settled = self.now() - seen_at >= Duration::minutes(SETTLED_MINUTES);
-        if !is_settled || self.agent_setting(REVIEWS, agent)? != "on" || !self.may_review()? {
+        if !is_settled || !self.is_on_for(REVIEWS, agent)? || !self.may_review()? {
             return Ok(());
         }
         if let Err(error) = self.review_again(agent, &merge_request.url, head) {
@@ -282,6 +282,7 @@ mod tests {
     use crate::contract::{DeliveryView, RepoInput, SettingInput, SettingScope};
     use crate::forge::{Changes, ForgeReading};
     use crate::testing::{Env, git, reading, refusal, settle};
+    use atlas_link::settings::OFF;
 
     const MR: &str = "https://github.com/team/shop/pull/7";
 
@@ -442,7 +443,7 @@ mod tests {
         let env = factory().await;
         let input = SettingInput {
             key: REVIEWS.to_owned(),
-            value: Some("off".to_owned()),
+            value: Some(OFF.to_owned()),
             scope: SettingScope::Everywhere,
         };
         env.service.set_setting(&input).expect("setting");

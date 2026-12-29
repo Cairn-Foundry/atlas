@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use atlas_link::settings::{NONE, NOTIFICATIONS};
 use chrono::{DateTime, Utc};
 use foundry_pty::{PtyEvent, TerminalMirror};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -57,7 +58,7 @@ mod plan_reviews;
 mod quota;
 mod reviews;
 mod sessions;
-pub mod settings;
+mod settings;
 mod steps;
 mod supervision;
 mod tasks;
@@ -821,7 +822,7 @@ impl AgentService {
 
     /// A notification of the system, unless the master turned them off.
     fn notify(&self, text: &str) -> Result<()> {
-        if self.setting(settings::NOTIFICATIONS, None)? != "none" {
+        if self.setting(NOTIFICATIONS, None)? != NONE {
             self.0.deps.notifier.notify(atlas_link::CHANNEL.app_name(), text);
         }
         Ok(())

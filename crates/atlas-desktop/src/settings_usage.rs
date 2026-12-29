@@ -5,6 +5,7 @@
 
 use adret::metrics::radius;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
     Context, Div, Entity, FontWeight, IntoElement, ParentElement, Render, Styled, Task, Window, div,
     prelude::FluentBuilder, px, relative,
@@ -264,8 +265,8 @@ impl UsageView {
         self.report = Loaded::Loading;
         cx.notify();
         let path = match PERIODS[self.period] {
-            Some(days) => format!("/api/usage?days={days}"),
-            None => "/api/usage".to_owned(),
+            Some(days) => format!("{}?days={days}", routes::USAGE),
+            None => routes::USAGE.to_owned(),
         };
         let answer = self.store.read(cx).request(cx, move |client| client.get(&path));
         // Replacing the read before drops its answer.

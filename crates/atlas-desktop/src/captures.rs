@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use atlas_link::settings;
 use chrono::{SecondsFormat, TimeDelta, Utc};
 use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
 use serde_json::{Value, json};
@@ -120,21 +121,21 @@ fn habit(id: &str, state: &str, text: &str, when: &str) -> Value {
 
 fn settings() -> Value {
     let values = [
-        ("tone.style", "direct"),
-        ("tone.address", "formal"),
+        (settings::TONE_STYLE, "direct"),
+        (settings::TONE_ADDRESS, "formal"),
         ("instructions", ""),
-        ("allow.merge", "ask"),
-        ("allow.write", "ask"),
-        ("allow.install", "ask"),
-        ("allow.delete", "ask"),
-        ("allow.launch", "ask"),
-        ("autonomy.explore", "on"),
-        ("autonomy.fixes", "on"),
-        ("autonomy.advised", "on"),
-        ("autonomy.resume", "on"),
-        ("autonomy.sessions", "3"),
-        ("sources.reviews", "on"),
-        ("sources.issues", "on"),
+        (settings::ALLOW_MERGE, "ask"),
+        (settings::ALLOW_WRITE, "ask"),
+        (settings::ALLOW_INSTALL, "ask"),
+        (settings::ALLOW_DELETE, "ask"),
+        (settings::ALLOW_LAUNCH, "ask"),
+        (settings::EXPLORE, "on"),
+        (settings::FIXES, "on"),
+        (settings::ADVISED, "on"),
+        (settings::RESUME, "on"),
+        (settings::SESSIONS, "3"),
+        (settings::REVIEWS, "on"),
+        (settings::ISSUES, "on"),
         ("notifications", "all"),
     ];
     values

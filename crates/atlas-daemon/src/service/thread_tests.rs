@@ -3,9 +3,9 @@
 
 //! The channels, their cards, the settings, the sensitive actions and the launches that wait.
 
+use atlas_link::settings::{ADVISED, ALLOW_MERGE, OFF, ON, QUIET_DAYS, RESUME, SESSIONS, TONE_STYLE};
 use serde_json::{Value, json};
 
-use super::settings::{QUIET_DAYS, RESUME, SESSIONS};
 use super::*;
 use crate::contract::{
     AgentStatus, CardAnswerInput, CardContent, CardKind, CardOption, CardState, CardView, ChannelKind, ChannelState,
@@ -150,9 +150,7 @@ mod cards {
         settle().await;
         assert!(env.terminals.last().written().contains("payment_plans"));
 
-        env.service
-            .set_setting(&everywhere("autonomy.advised", "off"))
-            .expect("setting");
+        env.service.set_setting(&everywhere(ADVISED, OFF)).expect("setting");
         let refused = refusal(env.service.record_decision(&agent.id, "a", "b", None));
         assert!(refused.contains("ask_user"), "{refused}");
     }
@@ -185,11 +183,11 @@ mod settings {
         let set = |value: &str, scope: SettingScope| {
             let input = SettingInput {
                 scope,
-                ..everywhere("tone.style", value)
+                ..everywhere(TONE_STYLE, value)
             };
             env.service.set_setting(&input).expect("setting");
         };
-        let value = || env.service.setting("tone.style", Some(&channel)).expect("value");
+        let value = || env.service.setting(TONE_STYLE, Some(&channel)).expect("value");
         assert_eq!(value(), "direct");
         set("warm", SettingScope::Everywhere);
         assert_eq!(value(), "warm");
@@ -203,27 +201,30 @@ mod settings {
         let id = channel.id.clone();
         set("direct", SettingScope::Channel { id });
         assert_eq!(value(), "direct");
-        assert_eq!(env.service.setting("tone.style", None).expect("value"), "warm");
+        assert_eq!(env.service.setting(settings::TONE_STYLE, None).expect("value"), "warm");
     }
 
     #[tokio::test]
     async fn applies_what_widens_nothing_at_once_and_undoes_it() {
         let env = Env::new();
         env.service
-            .ask_setting(everywhere("tone.style", "warm"), None)
+            .ask_setting(everywhere(TONE_STYLE, "warm"), None)
             .expect("ask");
-        assert_eq!(env.service.setting("tone.style", None).expect("value"), "warm");
+        assert_eq!(env.service.setting(settings::TONE_STYLE, None).expect("value"), "warm");
         let notice = env.last_message();
         let target = env.service.undo_target(&notice.id).expect("target");
         env.service.undo(&notice.id, &target).expect("undo");
-        assert_eq!(env.service.setting("tone.style", None).expect("value"), "direct");
+        assert_eq!(
+            env.service.setting(settings::TONE_STYLE, None).expect("value"),
+            "direct"
+        );
         assert!(refusal(env.service.undo_target(&notice.id)).contains("plus rien"));
     }
 
     #[tokio::test]
     async fn waits_for_a_click_before_it_lets_atlas_do_more() {
         let env = Env::new();
-        for (key, value, before) in [("allow.merge", "allow", "ask"), (SESSIONS, "5", "3")] {
+        for (key, value, before) in [(ALLOW_MERGE, "allow", "ask"), (SESSIONS, "5", "3")] {
             env.service.ask_setting(everywhere(key, value), None).expect("ask");
             assert_eq!(env.service.setting(key, None).expect("value"), before, "{key}");
             let card = open_card(&env, CardKind::Setting);
@@ -235,9 +236,9 @@ mod settings {
         }
         // Going back to asking needs no click.
         env.service
-            .ask_setting(everywhere("allow.merge", "ask"), None)
+            .ask_setting(everywhere(ALLOW_MERGE, "ask"), None)
             .expect("narrow");
-        assert_eq!(env.service.setting("allow.merge", None).expect("value"), "ask");
+        assert_eq!(env.service.setting(settings::ALLOW_MERGE, None).expect("value"), "ask");
     }
 
     #[tokio::test]
@@ -554,10 +555,10 @@ mod launches {
         env.service.shutdown();
         env.service.recover_after_restart().expect("recover");
         let opened = env.terminals.count();
-        env.service.set_setting(&everywhere(RESUME, "off")).expect("setting");
+        env.service.set_setting(&everywhere(RESUME, OFF)).expect("setting");
         env.service.resume_interrupted().expect("off");
         assert_eq!(env.terminals.count(), opened);
-        env.service.set_setting(&everywhere(RESUME, "on")).expect("setting");
+        env.service.set_setting(&everywhere(RESUME, ON)).expect("setting");
         env.service.resume_interrupted().expect("on");
         assert_eq!(env.terminals.count(), opened + 1);
         assert_eq!(env.agent(&working.id).status, AgentStatus::Working);

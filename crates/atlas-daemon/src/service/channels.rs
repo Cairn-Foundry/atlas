@@ -4,6 +4,7 @@
 //! The channels: opening them, naming them, telling where they stand from their agents and their
 //! cards, archiving the ones that are over, and deleting one without losing work.
 
+use atlas_link::settings::{MERGED_DAYS, QUIET_DAYS};
 use chrono::Duration;
 
 use crate::clock::{iso, parse_iso};
@@ -18,7 +19,6 @@ use crate::store::{
     AgentRecord, CONVERTED_KEY, ChannelPatch, ChannelRecord, MessageExtras, NewCard, NewChannel, to_agent_view,
 };
 
-use super::settings::{MERGED_DAYS, QUIET_DAYS};
 use super::{AgentService, Event};
 
 const TITLE_MAX_CHARS: usize = 60;

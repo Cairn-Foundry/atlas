@@ -10,6 +10,7 @@ use std::rc::Rc;
 use adret::icon::{Icon, IconName};
 use adret::theme::ActiveTheme as _;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::component::input::{Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState};
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Bounds, Context, Entity, Focusable as _, FontWeight, InteractiveElement,
@@ -19,7 +20,6 @@ use gpui_kit::{
 use serde_json::json;
 
 use crate::channel_text;
-use crate::client::path_segment;
 use crate::factory::ThreadKey;
 use crate::mentions::{self, MentionTarget};
 use crate::message_history::{Browse, recall_next, recall_previous};
@@ -309,7 +309,7 @@ impl Composer {
         let (agents, projects) = mentions::mentioned(&text, &store.factory.agents, &store.factory.projects);
         let body = json!({ "text": text, "channelId": self.key, "broadcast": self.is_broadcast, "mentions": agents,
             "projects": projects });
-        let answer = store.request(cx, move |client| client.post("/api/messages", Some(&body)));
+        let answer = store.request(cx, move |client| client.post(routes::MESSAGES, Some(&body)));
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -345,7 +345,7 @@ impl Composer {
     fn stop(&mut self, run_id: &str, cx: &mut Context<Self>) {
         self.error = None;
         cx.notify();
-        let path = format!("/api/orchestrator/runs/{}/stop", path_segment(run_id));
+        let path = routes::path(routes::ORCHESTRATOR_RUN_STOP, &[run_id]);
         let answer = self.store.read(cx).request(cx, move |client| client.post(&path, None));
         cx.spawn(async move |this, cx| {
             if let Err(error) = answer.await {

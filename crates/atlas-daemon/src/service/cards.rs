@@ -4,6 +4,8 @@
 //! The cards the master answers in the interface: what they ask, what his answer does, and when
 //! the work moving on without him closes them.
 
+use atlas_link::settings::ADVISED;
+
 use crate::contract::{
     AgentStatus, CardAnswerInput, CardContent, CardKind, CardState, CardView, DecisionAuthor, MessageKind,
     PlanDecision, PlanDecisionInput,
@@ -12,7 +14,6 @@ use crate::error::{Error, Result, refuse};
 use crate::language::tr;
 use crate::store::{AgentRecord, MessageExtras, NewCard, NewDecision};
 
-use super::settings::ADVISED;
 use super::{AgentService, Event};
 
 /// Replies offered at once.
@@ -222,7 +223,7 @@ impl AgentService {
     /// An agent took a routine choice for the master, who can correct it later.
     pub fn record_decision(&self, agent_id: &str, subject: &str, choice: &str, reason: Option<&str>) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
-        if self.agent_setting(ADVISED, &agent)? != "on" {
+        if !self.is_on_for(ADVISED, &agent)? {
             return Err(Error::refusal(
                 "The master makes every choice himself on this work: ask him with ask_user before going on.",
             ));

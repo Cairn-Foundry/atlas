@@ -7,6 +7,7 @@
 
 use std::sync::{MutexGuard, PoisonError};
 
+use atlas_link::settings::{ISSUES, ON};
 use serde::Deserialize;
 
 use crate::contract::{
@@ -20,7 +21,6 @@ use crate::language::tr;
 use crate::projects::ticket_prefix;
 use crate::store::{AgentRecord, MessageExtras};
 
-use super::settings::ISSUES;
 use super::tasks::{Errand, TEXT_MAX_CHARS, TITLE_MAX_CHARS, new_content};
 use super::{AgentService, Event, blocking};
 
@@ -97,7 +97,7 @@ impl AgentService {
             Some(path) => self.store().upkeep_channel(path)?,
             None => None,
         };
-        Ok(self.setting(ISSUES, upkeep.as_ref())? == "on")
+        self.is_on(ISSUES, upkeep.as_ref())
     }
 
     async fn poll_forge_issues(&self) -> Result<usize> {
@@ -195,7 +195,7 @@ impl AgentService {
         *self.jira_problem() = None;
         self.set_setting(&SettingInput {
             key: ISSUES.to_owned(),
-            value: Some("on".to_owned()),
+            value: Some(ON.to_owned()),
             scope: SettingScope::Everywhere,
         })?;
         let service = self.clone();
@@ -346,7 +346,7 @@ mod tests {
         env.service
             .set_setting(&SettingInput {
                 key: ISSUES.to_owned(),
-                value: Some("on".to_owned()),
+                value: Some(ON.to_owned()),
                 scope: SettingScope::Everywhere,
             })
             .expect("setting");

@@ -4,6 +4,10 @@
 //! The settings the master changes by asking or with a click: their names, their bounds, the scope
 //! that wins, and the ones only his click may widen.
 
+use std::ops::RangeInclusive;
+
+use atlas_link::settings::{self, ALLOW, ASK, OFF, ON, label};
+
 use crate::contract::{
     CardContent, CardKind, ChannelKind, MessageAction, MessageKind, OnboardingStep, SettingInput, SettingScope,
     SettingView, UndoTarget,
@@ -19,11 +23,12 @@ const EVERYWHERE: &str = "";
 const PROJECT_PREFIX: &str = "project:";
 const CHANNEL_PREFIX: &str = "channel:";
 const INSTRUCTIONS_MAX_CHARS: usize = 2000;
+const MODEL_MAX_CHARS: usize = 100;
 
 /// What a setting takes.
 enum Values {
     OneOf(&'static [&'static str]),
-    Number(u32, u32),
+    Number(RangeInclusive<u32>),
     Text(usize),
 }
 
@@ -47,8 +52,8 @@ const fn setting(key: &'static str, default: &'static str, values: Values) -> Se
 const fn permission(key: &'static str) -> Setting {
     Setting {
         key,
-        default: "ask",
-        values: Values::OneOf(&["ask", "allow"]),
+        default: ASK,
+        values: Values::OneOf(&[ASK, ALLOW]),
         is_widening: true,
     }
 }
@@ -56,74 +61,62 @@ const fn permission(key: &'static str) -> Setting {
 const fn freedom(key: &'static str) -> Setting {
     Setting {
         key,
-        default: "on",
-        values: Values::OneOf(&["off", "on"]),
+        default: ON,
+        values: Values::OneOf(&[OFF, ON]),
         is_widening: true,
     }
 }
 
-const fn bound(key: &'static str, default: &'static str, least: u32, most: u32) -> Setting {
+const fn bound(key: &'static str, default: &'static str, bounds: RangeInclusive<u32>) -> Setting {
     Setting {
         key,
         default,
-        values: Values::Number(least, most),
+        values: Values::Number(bounds),
         is_widening: true,
     }
 }
 
-pub const TONE_STYLE: &str = "tone.style";
-pub const TONE_ADDRESS: &str = "tone.address";
-pub const INSTRUCTIONS: &str = "instructions";
-pub const EXPLORE: &str = "autonomy.explore";
-pub const FIXES: &str = "autonomy.fixes";
-pub const ADVISED: &str = "autonomy.advised";
-pub const RESUME: &str = "autonomy.resume";
-pub const APPROVE: &str = "autonomy.approve";
-pub const ISSUES: &str = "sources.issues";
-pub const REVIEWS: &str = "sources.reviews";
-pub const SESSIONS: &str = "autonomy.sessions";
-pub const MAIN_MODEL: &str = "models.main";
-pub const CHANNEL_MODEL: &str = "models.channel";
-pub const MERGED_DAYS: &str = "archive.mergedDays";
-pub const QUIET_DAYS: &str = "archive.quietDays";
-pub const QUOTA_FIVE_HOUR: &str = "quota.fiveHour";
-pub const QUOTA_WEEK_START: &str = "quota.weekStart";
-pub const QUOTA_WEEK_MAX: &str = "quota.weekMax";
-pub const NOTIFICATIONS: &str = "notifications";
-
 const SETTINGS: [Setting; 24] = [
-    setting(TONE_STYLE, "direct", Values::OneOf(&["direct", "detailed", "warm"])),
-    setting(TONE_ADDRESS, "formal", Values::OneOf(&["formal", "informal"])),
-    setting(INSTRUCTIONS, "", Values::Text(INSTRUCTIONS_MAX_CHARS)),
-    permission("allow.merge"),
-    permission("allow.write"),
-    permission("allow.install"),
-    permission("allow.delete"),
-    permission("allow.launch"),
-    freedom(EXPLORE),
-    freedom(FIXES),
-    freedom(ADVISED),
-    freedom(RESUME),
+    setting(settings::TONE_STYLE, settings::DIRECT, Values::OneOf(&settings::STYLES)),
+    setting(
+        settings::TONE_ADDRESS,
+        settings::FORMAL,
+        Values::OneOf(&settings::ADDRESSES),
+    ),
+    setting(settings::INSTRUCTIONS, "", Values::Text(INSTRUCTIONS_MAX_CHARS)),
+    permission(settings::ALLOW_MERGE),
+    permission(settings::ALLOW_WRITE),
+    permission(settings::ALLOW_INSTALL),
+    permission(settings::ALLOW_DELETE),
+    permission(settings::ALLOW_LAUNCH),
+    freedom(settings::EXPLORE),
+    freedom(settings::FIXES),
+    freedom(settings::ADVISED),
+    freedom(settings::RESUME),
     // Off, Atlas only notes what it would have approved: the master compares before he turns it on.
     Setting {
-        default: "off",
-        ..freedom(APPROVE)
+        default: OFF,
+        ..freedom(settings::APPROVE)
     },
     // Off, no text written by others comes in without the master asking for it.
     Setting {
-        default: "off",
-        ..freedom(ISSUES)
+        default: OFF,
+        ..freedom(settings::ISSUES)
     },
-    freedom(REVIEWS),
-    bound(SESSIONS, "3", 1, 10),
-    setting(MAIN_MODEL, "sonnet", Values::Text(100)),
-    setting(CHANNEL_MODEL, "opus", Values::Text(100)),
-    setting(MERGED_DAYS, "2", Values::Number(1, 90)),
-    setting(QUIET_DAYS, "7", Values::Number(1, 365)),
-    bound(QUOTA_FIVE_HOUR, "80", 10, 100),
-    bound(QUOTA_WEEK_START, "50", 10, 100),
-    bound(QUOTA_WEEK_MAX, "90", 10, 100),
-    setting(NOTIFICATIONS, "all", Values::OneOf(&["all", "none"])),
+    freedom(settings::REVIEWS),
+    bound(settings::SESSIONS, "3", settings::SESSION_BOUNDS),
+    setting(settings::MAIN_MODEL, "sonnet", Values::Text(MODEL_MAX_CHARS)),
+    setting(settings::CHANNEL_MODEL, "opus", Values::Text(MODEL_MAX_CHARS)),
+    setting(settings::MERGED_DAYS, "2", Values::Number(1..=90)),
+    setting(settings::QUIET_DAYS, "7", Values::Number(1..=365)),
+    bound(settings::QUOTA_FIVE_HOUR, "80", settings::QUOTA_BOUNDS),
+    bound(settings::QUOTA_WEEK_START, "50", settings::QUOTA_BOUNDS),
+    bound(settings::QUOTA_WEEK_MAX, "90", settings::QUOTA_BOUNDS),
+    setting(
+        settings::NOTIFICATIONS,
+        settings::ALL,
+        Values::OneOf(&[settings::ALL, settings::NONE]),
+    ),
 ];
 
 fn find(key: &str) -> Result<&'static Setting> {
@@ -141,9 +134,7 @@ fn checked(setting: &Setting, value: &str) -> Result<String> {
     let value = value.trim();
     let is_valid = match &setting.values {
         Values::OneOf(names) => names.contains(&value),
-        Values::Number(least, most) => value
-            .parse::<u32>()
-            .is_ok_and(|number| (*least..=*most).contains(&number)),
+        Values::Number(bounds) => value.parse::<u32>().is_ok_and(|number| bounds.contains(&number)),
         Values::Text(most) => value.chars().count() <= *most,
     };
     if is_valid {
@@ -151,7 +142,7 @@ fn checked(setting: &Setting, value: &str) -> Result<String> {
     }
     let expected = match &setting.values {
         Values::OneOf(names) => names.join(", "),
-        Values::Number(least, most) => tr!("de {least} à {most}", "from {least} to {most}"),
+        Values::Number(bounds) => tr!("de {} à {}", "from {} to {}", bounds.start(), bounds.end()),
         Values::Text(most) => tr!("{most} caractères au plus", "{most} characters at most"),
     };
     refuse!(
@@ -161,51 +152,18 @@ fn checked(setting: &Setting, value: &str) -> Result<String> {
     )
 }
 
-/// The name of a setting, as the master reads it.
-fn label(key: &str) -> String {
-    match key {
-        TONE_STYLE => tr!("Ton", "Tone"),
-        TONE_ADDRESS => tr!("Vous ou tu", "Formal or informal"),
-        INSTRUCTIONS => tr!("Consignes", "Instructions"),
-        "allow.merge" => tr!("Merger ou déployer", "Merge or deploy"),
-        "allow.write" => tr!("Écrire en votre nom", "Write in your name"),
-        "allow.install" => tr!("Changer votre système", "Change your system"),
-        "allow.delete" => tr!("Supprimer pour de bon", "Delete for good"),
-        "allow.launch" => tr!("Lancer un gros chantier", "Launch a big piece of work"),
-        EXPLORE => tr!("Explorer et proposer des tâches", "Explore and suggest tasks"),
-        FIXES => tr!("Lancer les petits fixes", "Launch small fixes"),
-        ADVISED => tr!("Suivre l'option conseillée", "Follow the advised option"),
-        RESUME => tr!("Reprendre quand le quota revient", "Resume when the quota is back"),
-        APPROVE => tr!("Approuver les MR à faible risque", "Approve low-risk MRs"),
-        ISSUES => tr!("Suivre les tickets assignés", "Follow the assigned issues"),
-        REVIEWS => tr!("Relire les MR attribuées", "Review the assigned MRs"),
-        SESSIONS => tr!("Sessions autonomes à la fois", "Autonomous sessions at once"),
-        MAIN_MODEL => tr!("Modèle du fil principal", "Model of the main thread"),
-        CHANNEL_MODEL => tr!("Modèle des channels", "Model of the channels"),
-        MERGED_DAYS => tr!("Archivage après un merge, en jours", "Archiving after a merge, in days"),
-        QUIET_DAYS => tr!(
-            "Archivage sans activité, en jours",
-            "Archiving without activity, in days"
-        ),
-        QUOTA_FIVE_HOUR => tr!("Plafond sur 5 heures, en %", "Limit over 5 hours, in %"),
-        QUOTA_WEEK_START => tr!("Plafond de début de semaine, en %", "Limit early in the week, in %"),
-        QUOTA_WEEK_MAX => tr!("Plafond de fin de semaine, en %", "Limit late in the week, in %"),
-        _ => tr!("Notifications", "Notifications"),
-    }
-}
-
 fn value_label(value: Option<&str>) -> String {
     match value {
         None => tr!("par défaut", "default"),
-        Some("ask") => tr!("demander", "ask"),
-        Some("allow") => tr!("sans demander", "without asking"),
-        Some("on" | "all") => tr!("activé", "on"),
-        Some("off" | "none") => tr!("coupé", "off"),
-        Some("direct") => tr!("direct", "direct"),
-        Some("detailed") => tr!("détaillé", "detailed"),
-        Some("warm") => tr!("chaleureux", "warm"),
-        Some("formal") => tr!("vous", "formal"),
-        Some("informal") => tr!("tu", "informal"),
+        Some(ASK) => tr!("demander", "ask"),
+        Some(ALLOW) => tr!("sans demander", "without asking"),
+        Some(ON | settings::ALL) => tr!("activé", "on"),
+        Some(OFF | settings::NONE) => tr!("coupé", "off"),
+        Some(settings::DIRECT) => tr!("direct", "direct"),
+        Some(settings::DETAILED) => tr!("détaillé", "detailed"),
+        Some(settings::WARM) => tr!("chaleureux", "warm"),
+        Some(settings::FORMAL) => tr!("vous", "formal"),
+        Some(settings::INFORMAL) => tr!("tu", "informal"),
         Some("") => tr!("aucune", "none"),
         Some(value) => value.to_owned(),
     }
@@ -236,7 +194,7 @@ impl AgentService {
     }
 
     fn default_of(&self, setting: &Setting) -> String {
-        if setting.key == MAIN_MODEL {
+        if setting.key == settings::MAIN_MODEL {
             return self.0.deps.config.orchestrator_model.clone();
         }
         setting.default.to_owned()
@@ -264,13 +222,18 @@ impl AgentService {
         Ok(self.setting(key, None)?.parse().unwrap_or(1))
     }
 
-    /// The value that holds for the work of an agent, in its own project when it has no channel.
-    pub fn agent_setting(&self, key: &str, agent: &AgentRecord) -> Result<String> {
+    /// Whether what a switch controls is on for a channel, or everywhere without one.
+    pub fn is_on(&self, key: &str, channel: Option<&ChannelRecord>) -> Result<bool> {
+        Ok(self.setting(key, channel)? == ON)
+    }
+
+    /// The same for the work of an agent, in its own project when it has no channel.
+    pub fn is_on_for(&self, key: &str, agent: &AgentRecord) -> Result<bool> {
         let channel = match &agent.channel {
             Some(channel) => self.store().get_channel(&channel.id)?,
             None => None,
         };
-        self.setting(key, channel.as_ref())
+        self.is_on(key, channel.as_ref())
     }
 
     /// Every setting for everywhere, then the ones a project or a channel sets for itself.
@@ -317,13 +280,13 @@ impl AgentService {
         let before = match self.store().get_setting(scope, setting.key)? {
             Some(value) => value,
             // What the scope falls back on is not worked out: allowing anything there is widening.
-            None if scope != EVERYWHERE => return Ok(!matches!(value, None | Some("ask" | "off"))),
+            None if scope != EVERYWHERE => return Ok(!matches!(value, None | Some(ASK | OFF))),
             None => default.clone(),
         };
         let after = value.unwrap_or(&default);
         Ok(match &setting.values {
             Values::Number(..) => after.parse::<u32>().unwrap_or(0) > before.parse::<u32>().unwrap_or(0),
-            _ => matches!(after, "allow" | "on") && after != before,
+            _ => matches!(after, ALLOW | ON) && after != before,
         })
     }
 
@@ -404,17 +367,17 @@ impl AgentService {
 
     /// How the master wants to be spoken to, in English for the sessions that answer him.
     pub fn preferences(&self, channel: Option<&ChannelRecord>) -> Result<String> {
-        let style = match self.setting(TONE_STYLE, channel)?.as_str() {
-            "detailed" => "Give the reasons and what was checked, still without filler.",
-            "warm" => "Same content as a direct answer, in a relaxed and friendly tone.",
+        let style = match self.setting(settings::TONE_STYLE, channel)?.as_str() {
+            settings::DETAILED => "Give the reasons and what was checked, still without filler.",
+            settings::WARM => "Same content as a direct answer, in a relaxed and friendly tone.",
             _ => "Direct: the essential, in one or two sentences.",
         };
-        let address = match self.setting(TONE_ADDRESS, channel)?.as_str() {
-            "informal" => "In French, say \"tu\" to the master.",
+        let address = match self.setting(settings::TONE_ADDRESS, channel)?.as_str() {
+            settings::INFORMAL => "In French, say \"tu\" to the master.",
             _ => "In French, say \"vous\" to the master.",
         };
         let mut lines = format!("How the master wants you to speak: {style} {address}");
-        let instructions = self.setting(INSTRUCTIONS, channel)?;
+        let instructions = self.setting(settings::INSTRUCTIONS, channel)?;
         if !instructions.is_empty() {
             lines.push_str(&format!("\nStanding instructions of the master:\n{instructions}"));
         }

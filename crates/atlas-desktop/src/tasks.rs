@@ -8,6 +8,7 @@ use std::sync::Arc;
 use adret::components::text_input::{InputEvent, TextInput};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
+use atlas_link::routes;
 use chrono::{DateTime, Days, Local, NaiveTime, SecondsFormat, TimeZone, Utc};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight, Hsla, InteractiveElement,
@@ -16,7 +17,6 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use crate::client::path_segment;
 use crate::factory::is_waiting;
 use crate::markdown::{is_external_link, markdown, plain_text};
 use crate::model::{
@@ -269,8 +269,8 @@ impl TasksView {
         cx.notify();
     }
 
-    fn post(&self, id: &str, part: &str, body: Value, cx: &mut Context<Self>) {
-        let path = format!("/api/tasks/{}/{part}", path_segment(id));
+    fn post(&self, id: &str, route: &str, body: Value, cx: &mut Context<Self>) {
+        let path = routes::path(route, &[id]);
         self.store.update(cx, |store, cx| {
             store.act(format!("task:{id}"), cx, move |client| client.post(&path, Some(&body)));
         });
@@ -280,7 +280,7 @@ impl TasksView {
         self.is_choosing_day = false;
         // The task leaves this tab: the sheet stays on it, to show what became of it.
         self.shown_id = Some(id.to_owned());
-        self.post(id, "state", decision, cx);
+        self.post(id, routes::TASK_STATE, decision, cx);
         cx.notify();
     }
 
@@ -290,7 +290,7 @@ impl TasksView {
             return;
         };
         self.shown_id = Some(task.id.clone());
-        self.post(&task.id, "comments", json!({ "text": text }), cx);
+        self.post(&task.id, routes::TASK_COMMENTS, json!({ "text": text }), cx);
         self.comment.update(cx, |field, cx| field.set_text("", cx));
         cx.notify();
     }
@@ -317,7 +317,7 @@ impl TasksView {
         }
         self.store.update(cx, |store, cx| {
             store.act(NEW_TASK, cx, move |client| {
-                client.post("/api/tasks", Some(&json!({ "text": text })))
+                client.post(routes::TASKS, Some(&json!({ "text": text })))
             });
         });
         self.draft = None;

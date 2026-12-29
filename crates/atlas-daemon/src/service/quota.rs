@@ -4,6 +4,7 @@
 //! The usage limits of the Claude subscription: what the sessions tell of them, what Atlas keeps for
 //! the master, and the agents that wait for a reset.
 
+use atlas_link::settings::{QUOTA_FIVE_HOUR, QUOTA_WEEK_MAX, QUOTA_WEEK_START, RESUME};
 use chrono::{DateTime, Duration, Local, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,7 +14,6 @@ use crate::error::Result;
 use crate::language::tr;
 use crate::store::MessageExtras;
 
-use super::settings::{QUOTA_FIVE_HOUR, QUOTA_WEEK_MAX, QUOTA_WEEK_START, RESUME};
 use super::{AgentService, Event};
 
 const QUOTA_KEY: &str = "quota.reading";
@@ -200,7 +200,7 @@ impl AgentService {
         };
         if is_first {
             let time = until.with_timezone(&Local).format("%d/%m, %H:%M");
-            let text = if self.setting(RESUME, None)? == "on" {
+            let text = if self.is_on(RESUME, None)? {
                 tr!(
                     "Le quota Claude est atteint. Les agents en cours sont en pause, je les reprends seul à la remise à zéro ({time}).",
                     "The Claude quota is spent. The agents at work are paused, I resume them by myself at the reset ({time})."
@@ -236,7 +236,7 @@ impl AgentService {
             .collect();
         for agent_id in ready {
             self.unpause(&agent_id);
-            let is_waiting = self.setting(RESUME, None)? == "on"
+            let is_waiting = self.is_on(RESUME, None)?
                 && self.has_live_session(&agent_id)
                 && self
                     .store()

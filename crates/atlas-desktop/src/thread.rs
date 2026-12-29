@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
+use atlas_link::routes;
 use chrono::TimeDelta;
 use gpui_kit::{
     AnyElement, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight, HighlightStyle,
@@ -17,7 +18,6 @@ use gpui_kit::{
 };
 
 use crate::chat_card::{chat_card, is_plain_text};
-use crate::client::path_segment;
 use crate::factory::ThreadKey;
 use crate::format;
 use crate::frames;
@@ -416,7 +416,7 @@ impl Thread {
                     link(key.clone(), tr!("Annuler", "Undo"), palette)
                         .ml_2()
                         .on_click(move |_, _, cx| {
-                            let path = format!("/api/messages/{}/undo", path_segment(&message_id));
+                            let path = routes::path(routes::MESSAGE_UNDO, &[&message_id]);
                             store.update(cx, |store, cx| {
                                 store.act(call_key.clone(), cx, move |client| client.post(&path, None));
                             });

@@ -10,6 +10,7 @@ use std::rc::Rc;
 use adret::components::choice::Switch;
 use adret::icon::IconName;
 use atlas_i18n::{Language, tr};
+use atlas_link::routes;
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement,
@@ -20,7 +21,6 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::behaviour;
-use crate::client::path_segment;
 use crate::factory::count_with;
 use crate::habits::HabitsView;
 use crate::jira::JiraCard;
@@ -523,7 +523,7 @@ impl SettingsView {
             reading_notes: Task::ready(()),
             reading_tools: Task::ready(()),
         };
-        view.read("/api/health", cx, |this, answer| {
+        view.read(routes::HEALTH, cx, |this, answer| {
             this.version = answer.map_or(Loaded::Failed, Loaded::Read);
         })
         .detach();
@@ -552,7 +552,7 @@ impl SettingsView {
     fn check_tools(&mut self, cx: &mut Context<Self>) {
         self.is_checking_tools = true;
         cx.notify();
-        self.reading_tools = self.read("/api/tools", cx, |this, answer| {
+        self.reading_tools = self.read(routes::TOOLS, cx, |this, answer| {
             this.is_checking_tools = false;
             this.has_tools_failed = answer.is_none();
             this.tools.receive(answer);
@@ -574,14 +574,14 @@ impl SettingsView {
     fn read_projects(&mut self, cx: &mut Context<Self>) {
         self.projects_key = self.current_projects_key(cx);
         self.has_projects_failed = false;
-        self.reading_projects = self.read("/api/repos", cx, |this, answer| {
+        self.reading_projects = self.read(routes::REPOS, cx, |this, answer| {
             this.has_projects_failed = answer.is_none();
             this.projects.receive(answer);
         });
     }
 
     fn read_notes(&mut self, cx: &mut Context<Self>) {
-        self.reading_notes = self.read("/api/notes", cx, |this, answer| {
+        self.reading_notes = self.read(routes::NOTES, cx, |this, answer| {
             this.notes = answer.map_or(Loaded::Failed, Loaded::Read);
         });
     }
@@ -608,7 +608,7 @@ impl SettingsView {
         let answer = self
             .store
             .read(cx)
-            .request(cx, move |client| client.post("/api/language", Some(&body)));
+            .request(cx, move |client| client.post(routes::LANGUAGE, Some(&body)));
         let store = self.store.downgrade();
         cx.spawn(async move |_, cx| {
             // The daemon refused: its language is still the one before.
@@ -884,14 +884,14 @@ impl SettingsView {
     }
 
     /// One change at a time: the snapshot the daemon sends after it moves the control.
-    fn change_brick(&mut self, brick_id: &str, setting: &str, body: Value, cx: &mut Context<Self>) {
+    fn change_brick(&mut self, brick_id: &str, route: &str, body: Value, cx: &mut Context<Self>) {
         if self.pending_brick.is_some() {
             return;
         }
         self.brick_failure = None;
         self.pending_brick = Some(brick_id.to_owned());
         cx.notify();
-        let path = format!("/api/bricks/{}/{setting}", path_segment(brick_id));
+        let path = routes::path(route, &[brick_id]);
         let answer = self
             .store
             .read(cx)
@@ -987,7 +987,7 @@ impl SettingsView {
                     CACHE_TTLS.iter().position(|option| option == ttl),
                     cx.listener(move |this, picked: &usize, _, cx| {
                         let body = json!({ "cacheTtl": CACHE_TTLS[*picked] });
-                        this.change_brick(&brick_id, "cache-ttl", body, cx);
+                        this.change_brick(&brick_id, routes::BRICK_CACHE_TTL, body, cx);
                     }),
                 ))
         });
@@ -1043,7 +1043,7 @@ impl SettingsView {
                 .without_label()
                 .on_change(move |is_enabled, _, cx| {
                     settings.update(cx, |this, cx| {
-                        this.change_brick(&brick_id, "enabled", json!({ "isEnabled": is_enabled }), cx);
+                        this.change_brick(&brick_id, routes::BRICK_ENABLED, json!({ "isEnabled": is_enabled }), cx);
                     });
                 }),
             )

@@ -9,6 +9,7 @@ use adret::components::choice::Switch;
 use adret::components::text_input::{InputEvent, TextInput};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight, Hsla,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -298,7 +299,9 @@ impl DeliveriesView {
         if !deliveries.is_empty() {
             let body = json!({ "deliveries": deliveries.iter().map(delivery_ref).collect::<Vec<_>>() });
             self.store.update(cx, |store, cx| {
-                store.act(key, cx, move |client| client.post("/api/deliveries/merge", Some(&body)));
+                store.act(key, cx, move |client| {
+                    client.post(routes::DELIVERIES_MERGE, Some(&body))
+                });
             });
         }
         cx.notify();
@@ -309,7 +312,7 @@ impl DeliveriesView {
         body["isApproved"] = is_approved.into();
         self.store.update(cx, |store, cx| {
             store.act(call_key(delivery), cx, move |client| {
-                client.post("/api/deliveries/approve", Some(&body))
+                client.post(routes::DELIVERY_APPROVE, Some(&body))
             });
         });
     }
@@ -318,7 +321,7 @@ impl DeliveriesView {
         let body = delivery_ref(delivery);
         self.store.update(cx, |store, cx| {
             store.act(call_key(delivery), cx, move |client| {
-                client.post("/api/deliveries/review", Some(&body))
+                client.post(routes::DELIVERY_REVIEW, Some(&body))
             });
         });
     }
@@ -347,7 +350,7 @@ impl DeliveriesView {
         body["text"] = text.into();
         self.store.update(cx, |store, cx| {
             store.act(call_key(delivery), cx, move |client| {
-                client.post("/api/deliveries/change", Some(&body))
+                client.post(routes::DELIVERY_CHANGE, Some(&body))
             });
         });
         self.change = None;

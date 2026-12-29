@@ -8,6 +8,7 @@ use std::sync::Arc;
 use adret::components::text_input::{InputEvent, TextInput};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
@@ -16,7 +17,6 @@ use gpui_kit::{
 use serde_json::json;
 
 use crate::channel_text;
-use crate::client::path_segment;
 use crate::composer::Composer;
 use crate::factory::{Factory, ThreadKey};
 use crate::format;
@@ -109,7 +109,7 @@ impl ConversationView {
     }
 
     fn withdraw(&self, Withdraw(message): &Withdraw, window: &mut Window, cx: &mut Context<Self>) {
-        let path = format!("/api/messages/{}/withdraw", path_segment(&message.id));
+        let path = routes::path(routes::MESSAGE_WITHDRAW, &[&message.id]);
         let answer = self.store.read(cx).request(cx, move |client| client.post(&path, None));
         let (composer, text) = (self.composer.clone(), message.text.clone());
         cx.spawn_in(window, async move |_, cx| {
@@ -128,9 +128,8 @@ impl ConversationView {
         });
     }
 
-    fn channel_path(&self, verb: &str) -> String {
-        let id = self.key.as_deref().unwrap_or_default();
-        format!("/api/channels/{}/{verb}", path_segment(id))
+    fn channel_path(&self, route: &str) -> String {
+        routes::path(route, &[self.key.as_deref().unwrap_or_default()])
     }
 
     fn start_renaming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -158,7 +157,7 @@ impl ConversationView {
         let Some(field) = self.renaming.take() else { return };
         let title = field.read(cx).text().trim().to_owned();
         if !title.is_empty() {
-            let path = self.channel_path("title");
+            let path = self.channel_path(routes::CHANNEL_TITLE);
             self.store.update(cx, |store, cx| {
                 store.act("rename", cx, move |client| {
                     client.post(&path, Some(&json!({ "title": title })))
@@ -170,7 +169,7 @@ impl ConversationView {
 
     /// Asks the daemon what deleting would take away, then the master.
     fn ask_deletion(&mut self, cx: &mut Context<Self>) {
-        let path = self.channel_path("deletion");
+        let path = self.channel_path(routes::CHANNEL_DELETION);
         let answer = self
             .store
             .read(cx)
@@ -198,10 +197,7 @@ impl ConversationView {
 
     fn delete(&mut self, cx: &mut Context<Self>) {
         self.notice = None;
-        let path = format!(
-            "/api/channels/{}",
-            path_segment(self.key.as_deref().unwrap_or_default())
-        );
+        let path = self.channel_path(routes::CHANNEL);
         self.store.update(cx, |store, cx| {
             store.act("delete-channel", cx, move |client| client.delete(&path));
         });
@@ -241,7 +237,7 @@ impl ConversationView {
                     tr!("Rouvrir", "Reopen"),
                     strong,
                     |this, _, cx| {
-                        this.post("reopen", this.channel_path("reopen"), cx);
+                        this.post("reopen", this.channel_path(routes::CHANNEL_REOPEN), cx);
                     },
                 );
             } else if !is_upkeep {
@@ -251,7 +247,7 @@ impl ConversationView {
                     tr!("Archiver", "Archive"),
                     strong,
                     |this, _, cx| {
-                        this.post("archive", this.channel_path("archive"), cx);
+                        this.post("archive", this.channel_path(routes::CHANNEL_ARCHIVE), cx);
                     },
                 );
             }
@@ -549,7 +545,7 @@ impl ConversationView {
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.notice = None;
-                        this.post("reset", "/api/orchestrator/reset".to_owned(), cx);
+                        this.post("reset", routes::ORCHESTRATOR_RESET.to_owned(), cx);
                     }),
                 );
                 self.band(
@@ -588,7 +584,7 @@ impl ConversationView {
                 Pill::Accent,
                 store,
                 palette,
-                cx.listener(|this, _, _, cx| this.post("reopen", this.channel_path("reopen"), cx)),
+                cx.listener(|this, _, _, cx| this.post("reopen", this.channel_path(routes::CHANNEL_REOPEN), cx)),
             );
             let text = tr!("Channel archivé, {at}", "Channel archived, {at}");
             return Some(self.band(palette.bubble, text, vec![reopen.into_any_element()]));
@@ -757,7 +753,7 @@ impl ConversationView {
         };
         let text = field.read(cx).text().trim().to_owned();
         if !text.is_empty() {
-            let path = format!("/api/decisions/{}/correct", path_segment(&id));
+            let path = routes::path(routes::DECISION_CORRECT, &[&id]);
             self.store.update(cx, |store, cx| {
                 store.act("correct", cx, move |client| {
                     client.post(&path, Some(&json!({ "text": text })))
@@ -817,8 +813,8 @@ impl ConversationView {
             .map(channel_text::condition)
             .collect::<Vec<_>>()
             .join(", ");
-        let act = |verb: &'static str, label: String| {
-            let path = format!("/api/launches/{}/{verb}", path_segment(&launch.id));
+        let act = |verb: &'static str, route: &str, label: String| {
+            let path = routes::path(route, &[&launch.id]);
             let (key, store) = (format!("{verb}:{}", launch.id), self.store.clone());
             link(key.clone(), label, palette).on_click(move |_, _, cx| {
                 let path = path.clone();
@@ -850,8 +846,12 @@ impl ConversationView {
                     .flex()
                     .gap_4()
                     .text_size(px(13.0))
-                    .child(act("start", tr!("Lancer maintenant", "Launch now")))
-                    .child(act("cancel", tr!("Annuler", "Cancel"))),
+                    .child(act(
+                        "start",
+                        routes::LAUNCH_START,
+                        tr!("Lancer maintenant", "Launch now"),
+                    ))
+                    .child(act("cancel", routes::LAUNCH_CANCEL, tr!("Annuler", "Cancel"))),
             )
     }
 

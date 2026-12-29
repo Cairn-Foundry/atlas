@@ -3,6 +3,8 @@
 
 //! The deliveries: the open merge requests of the agents, read and decided on in Atlas.
 
+use atlas_link::settings::APPROVE;
+
 use crate::contract::{
     AgentStatus, ApprovalRecord, DeliveryApproval, DeliveryDetail, DeliveryKind, DeliveryRef, DeliverySection,
     DeliveryView, MergeRequestState, PipelineState, ReviewProgress, RiskLevel, StepState,
@@ -14,7 +16,6 @@ use crate::risk::{assess, kind_of, read_level};
 use crate::store::{AgentRecord, DeliveryContent, MergeRequestRecord, StepRecord};
 
 use super::reviews::assigned_view;
-use super::settings::APPROVE;
 use super::{AgentService, Event};
 
 /// The field a review writes to raise the risk of what it read.
@@ -208,7 +209,7 @@ impl AgentService {
             }
             let mut content = self.store().delivery(&view.agent_id, &view.url)?;
             content.suggested_sha.clone_from(&content.assessed_sha);
-            if self.agent_setting(APPROVE, &agent)? == "on" {
+            if self.is_on_for(APPROVE, &agent)? {
                 content.approved_sha.clone_from(&content.assessed_sha);
                 content.is_approved_by_atlas = true;
             }
@@ -407,6 +408,7 @@ mod tests {
     use crate::forge::{Changes, ForgeReading};
     use crate::service::CompleteStepInput;
     use crate::testing::{Env, reading, refusal};
+    use atlas_link::settings::ON;
 
     const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
 
@@ -473,7 +475,7 @@ mod tests {
         // Another commit: the approval no longer holds, and Atlas may now give its own.
         let input = SettingInput {
             key: APPROVE.to_owned(),
-            value: Some("on".to_owned()),
+            value: Some(ON.to_owned()),
             scope: SettingScope::Everywhere,
         };
         env.service.set_setting(&input).expect("setting");

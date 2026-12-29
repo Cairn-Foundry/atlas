@@ -36,6 +36,8 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | `crates/atlas-daemon/assets/` | MCP tools (JSON) and texts of the orchestrator and the agents |
 | `crates/atlas-daemon/tests/fixtures/` | The expected prompts, compared word for word by the tests |
 | `crates/atlas-link` | Finding and reaching the daemon: folder, port, token, local HTTP |
+| `crates/atlas-link/src/routes.rs`, `settings.rs` | The routes of the API and the settings (keys, values, bounds, labels), named once for the daemon and the client |
+| `crates/atlas-daemon/src/session_link.rs` | The variables, headers and routes that tie a session of Claude Code to the daemon |
 | `crates/atlas-i18n` | The language Atlas speaks (French or English) and `tr!`, shared by the daemon and the client |
 | `crates/foundry-git`, `crates/foundry-pty` | Git worktrees and pseudo-terminals, shared with the Cairn Foundry suite |
 | `crates/atlas-desktop/src/store.rs`, `connection.rs`, `client.rs` | The state of the factory the views read, and the link that keeps it up to date |

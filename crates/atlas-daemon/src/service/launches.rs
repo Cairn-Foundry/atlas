@@ -4,6 +4,7 @@
 //! What Atlas starts by itself: the launches that wait for a merge or a date, the agents a restart
 //! interrupted, and how many sessions it may open that way.
 
+use atlas_link::settings::{ALLOW, ALLOW_LAUNCH, RESUME, SESSIONS};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -18,12 +19,10 @@ use crate::language::tr;
 use crate::store::{MessageExtras, NewCard, PlannedLaunch};
 
 use super::AgentService;
-use super::settings::{RESUME, SESSIONS};
 
 /// Readings of a merge request that may fail in a row before the master is asked: a forge down for
 /// a moment is not a problem of the launch.
 const MAX_FAILED_READINGS: u32 = 10;
-const ALLOW_LAUNCH: &str = "allow.launch";
 
 /// A condition as a session writes it.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -116,7 +115,7 @@ impl AgentService {
             Some(id) => Some(self.store().require_channel(id)?),
             None => None,
         };
-        if self.setting(ALLOW_LAUNCH, channel.as_ref())? == "allow" {
+        if self.setting(ALLOW_LAUNCH, channel.as_ref())? == ALLOW {
             return Ok(None);
         }
         let kept = self.keep_launch(input, &[])?;
@@ -133,7 +132,7 @@ impl AgentService {
                     launch_id: Some(kept.view.id),
                     setting: Some(SettingInput {
                         key: ALLOW_LAUNCH.to_owned(),
-                        value: Some("allow".to_owned()),
+                        value: Some(ALLOW.to_owned()),
                         scope: match channel.and_then(|channel| channel.project) {
                             Some(name) => SettingScope::Project { name },
                             None => SettingScope::Everywhere,
@@ -384,7 +383,7 @@ impl AgentService {
 
     /// Resumes the agents a restart of Atlas interrupted at work, as room allows.
     pub fn resume_interrupted(&self) -> Result<()> {
-        if self.setting(RESUME, None)? != "on" {
+        if !self.is_on(RESUME, None)? {
             return Ok(());
         }
         while self.has_room()? {

@@ -28,7 +28,6 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre", "component", "x11"] }
 log = { version = "0.4", features = ["std"] }
 minisign-verify = "0.3"
-percent-encoding = "2"
 png = "0.18"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 semver = { version = "1", features = ["serde"] }

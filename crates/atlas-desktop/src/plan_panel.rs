@@ -5,14 +5,13 @@
 
 use adret::metrics::radius;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::{
     AppContext as _, Context, Entity, Focusable as _, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Render, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use serde_json::{Value, json};
-
-use crate::client::path_segment;
 
 use crate::format;
 use crate::markdown::markdown;
@@ -74,7 +73,7 @@ impl PlanPanel {
     fn decide(&mut self, decision: &Value, cx: &mut Context<Self>) {
         self.decision = Decision::Sent;
         cx.notify();
-        let path = format!("/api/agents/{}/plan-decision", path_segment(&self.agent_id));
+        let path = routes::path(routes::AGENT_PLAN_DECISION, &[&self.agent_id]);
         let body = json!({ "stepId": self.plan.step_id, "version": self.plan.version, "decision": decision });
         let answer = self
             .store

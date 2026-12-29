@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 
 use async_channel::Sender;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use chrono::{DateTime, Utc};
 use gpui_kit::{App, AppContext as _, Context, EventEmitter, Task};
 use serde::Deserialize;
 
-use crate::client::{ApiError, DaemonClient, path_segment};
+use crate::client::{ApiError, DaemonClient};
 use crate::connection;
 use crate::factory::{Factory, ThreadKey};
 use crate::model::{
@@ -259,11 +260,11 @@ impl Store {
         self.factory.hold_thread(key.clone());
         self.thread_failure = None;
         let mut path = key.as_ref().map_or_else(
-            || "/api/threads/main".to_owned(),
-            |id| format!("/api/channels/{}/thread", path_segment(id)),
+            || routes::MAIN_THREAD.to_owned(),
+            |id| routes::path(routes::CHANNEL_THREAD, &[id]),
         );
         if is_older && let Some(first) = self.factory.thread(&key).and_then(|thread| thread.messages.first()) {
-            path = format!("{path}?before={}", path_segment(&first.id));
+            path = format!("{path}?before={}", routes::encoded(&first.id));
         }
         let answer = self.request(cx, move |client| client.get::<ThreadView>(&path));
         cx.spawn(async move |this, cx| {
@@ -311,7 +312,7 @@ impl Store {
     }
 
     fn read_archives(&self, cx: &Context<Self>) {
-        let answer = self.request(cx, |client| client.get::<Vec<ChannelView>>("/api/archived-channels"));
+        let answer = self.request(cx, |client| client.get::<Vec<ChannelView>>(routes::ARCHIVED_CHANNELS));
         cx.spawn(async move |this, cx| {
             if let Ok(channels) = answer.await {
                 let _ = this.update(cx, |this, cx| {
@@ -331,7 +332,7 @@ impl Store {
         }
         self.calls.insert(KEY.to_owned(), Call::Pending);
         let answer = self.request(cx, |client| {
-            client.post_for::<CreatedChannel>("/api/channels", &serde_json::json!({}))
+            client.post_for::<CreatedChannel>(routes::CHANNELS, &serde_json::json!({}))
         });
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -435,9 +436,10 @@ impl Store {
             detail: None,
         });
         let path = format!(
-            "/api/deliveries?agentId={}&url={}",
-            path_segment(&delivery.agent_id),
-            path_segment(&delivery.url)
+            "{}?agentId={}&url={}",
+            routes::DELIVERIES,
+            routes::encoded(&delivery.agent_id),
+            routes::encoded(&delivery.url)
         );
         let answer = self.request(cx, move |client| client.get::<DeliveryDetail>(&path));
         cx.spawn(async move |this, cx| {

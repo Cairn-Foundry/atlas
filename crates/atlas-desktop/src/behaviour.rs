@@ -8,6 +8,9 @@ use std::ops::RangeInclusive;
 use adret::components::choice::{SegmentedControl, Switch};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
+use atlas_link::settings::{
+    self, ADDRESSES, FREEDOMS, PERMISSIONS, QUOTA_BOUNDS, SESSION_BOUNDS, SESSIONS, STYLES, label,
+};
 use gpui_kit::{
     AnyElement, App, Div, Entity, FontWeight, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
     Styled, div, prelude::FluentBuilder, px,
@@ -19,20 +22,7 @@ use crate::theme::Palette;
 use crate::thread_card::{frame, option_row};
 use crate::ui::round_button;
 
-const SESSIONS: &str = "autonomy.sessions";
-const SESSION_BOUNDS: RangeInclusive<u32> = 1..=10;
-const QUOTA_BOUNDS: RangeInclusive<u32> = 10..=100;
 const QUOTA_STEP: u32 = 5;
-const STYLES: [&str; 3] = ["direct", "detailed", "warm"];
-const ADDRESSES: [&str; 2] = ["formal", "informal"];
-/// What the master may let Atlas do without asking, the most used first.
-const PERMISSIONS: [&str; 5] = [
-    "allow.merge",
-    "allow.write",
-    "allow.install",
-    "allow.delete",
-    "allow.launch",
-];
 
 pub fn card_title(text: String) -> Div {
     div()
@@ -90,69 +80,39 @@ fn switch(store: &Entity<Store>, key: &'static str, label: &str, values: [&'stat
 
 /// What Atlas does on its own, each with its switch.
 pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
-    let rows = [
-        (
-            "autonomy.explore",
-            tr!("Explorer et proposer des tâches", "Explore and suggest tasks"),
-            tr!(
-                "Bugs, refactors et optimisations trouvés en route",
-                "Bugs, refactors and optimisations found on the way"
-            ),
+    let detail = |key: &str| match key {
+        settings::EXPLORE => tr!(
+            "Bugs, refactors et optimisations trouvés en route",
+            "Bugs, refactors and optimisations found on the way"
         ),
-        (
-            "autonomy.fixes",
-            tr!("Lancer les petits fixes", "Launch small fixes"),
-            tr!(
-                "Une branche, une MR en brouillon et un court résumé",
-                "A branch, a draft MR and a short summary"
-            ),
+        settings::FIXES => tr!(
+            "Une branche, une MR en brouillon et un court résumé",
+            "A branch, a draft MR and a short summary"
         ),
-        (
-            "autonomy.advised",
-            tr!("Suivre l'option conseillée", "Follow the advised option"),
-            tr!(
-                "Pour les choix de routine, une fois le plan validé",
-                "For routine choices, once the plan is approved"
-            ),
+        settings::ADVISED => tr!(
+            "Pour les choix de routine, une fois le plan validé",
+            "For routine choices, once the plan is approved"
         ),
-        (
-            "autonomy.resume",
-            tr!("Reprendre quand le quota revient", "Resume when the quota is back"),
-            tr!(
-                "Le travail repart là où il s'était arrêté",
-                "The work starts again where it stopped"
-            ),
+        settings::RESUME => tr!(
+            "Le travail repart là où il s'était arrêté",
+            "The work starts again where it stopped"
         ),
-        (
-            "autonomy.approve",
-            tr!("Approuver les MR à faible risque", "Approve low-risk MRs"),
-            approval_text(store.read(cx).factory.approval_record),
+        settings::APPROVE => approval_text(store.read(cx).factory.approval_record),
+        settings::REVIEWS => tr!(
+            "Le rapport va dans Livraison, rien n'est publié sur la forge",
+            "The report goes to Deliveries, nothing is posted on the forge"
         ),
-        (
-            "sources.reviews",
-            tr!(
-                "Relire les MR qui vous sont attribuées",
-                "Review the MRs assigned to you"
-            ),
-            tr!(
-                "Le rapport va dans Livraison, rien n'est publié sur la forge",
-                "The report goes to Deliveries, nothing is posted on the forge"
-            ),
+        _ => tr!(
+            "Ceux de GitHub, GitLab et Jira entrent dans vos tâches, à vous de les lancer",
+            "Those of GitHub, GitLab and Jira enter your tasks, for you to start"
         ),
-        (
-            "sources.issues",
-            tr!("Suivre les tickets assignés", "Follow the assigned issues"),
-            tr!(
-                "Ceux de GitHub, GitLab et Jira entrent dans vos tâches, à vous de les lancer",
-                "Those of GitHub, GitLab and Jira enter your tasks, for you to start"
-            ),
-        ),
-    ];
+    };
     frame(palette)
         .child(card_title(tr!("Sans vous demander", "Without asking you")))
-        .children(rows.map(|(key, title, detail)| {
-            let control = switch(store, key, &title, ["off", "on"], cx);
-            card_row(title, Some(detail), Some(control), palette)
+        .children(FREEDOMS.map(|key| {
+            let title = label(key);
+            let control = switch(store, key, &title, [settings::OFF, settings::ON], cx);
+            card_row(title, Some(detail(key)), Some(control), palette)
         }))
 }
 
@@ -169,16 +129,6 @@ fn approval_text(record: ApprovalRecord) -> String {
             "Vous avez décidé comme Atlas {agreed} fois sur {count}. L'approbation reste dans Atlas",
             "You decided as Atlas {agreed} times out of {count}. The approval stays in Atlas"
         )
-    }
-}
-
-fn permission_label(key: &str) -> String {
-    match key {
-        "allow.merge" => tr!("Merger ou déployer", "Merge or deploy"),
-        "allow.write" => tr!("Écrire en votre nom", "Write in your name"),
-        "allow.install" => tr!("Changer votre système", "Change your system"),
-        "allow.delete" => tr!("Supprimer pour de bon", "Delete for good"),
-        _ => tr!("Lancer un gros chantier", "Launch a big piece of work"),
     }
 }
 
@@ -206,7 +156,7 @@ pub fn always_asked(palette: &Palette) -> Div {
                 .gap_2()
                 .w(gpui_kit::relative(0.5))
                 .child(Icon::new(IconName::Lock))
-                .child(permission_label(key))
+                .child(label(key))
         })))
 }
 
@@ -218,9 +168,9 @@ pub fn permissions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> D
             "Ask for your approval before"
         )))
         .children(PERMISSIONS.map(|key| {
-            let title = permission_label(key);
+            let title = label(key);
             // On is the safe side: the switch says that Atlas asks.
-            let control = switch(store, key, &title, ["allow", "ask"], cx);
+            let control = switch(store, key, &title, [settings::ALLOW, settings::ASK], cx);
             card_row(title, None, Some(control), palette)
         }))
 }
@@ -272,7 +222,7 @@ fn stepper(
 pub fn limits_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
     let rows = [
         (
-            "quota.fiveHour",
+            settings::QUOTA_FIVE_HOUR,
             tr!("Sur 5 heures", "Over 5 hours"),
             tr!(
                 "Au-delà, seules vos demandes passent",
@@ -280,7 +230,7 @@ pub fn limits_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
             ),
         ),
         (
-            "quota.weekStart",
+            settings::QUOTA_WEEK_START,
             tr!("Sur 7 jours, au début", "Over 7 days, at first"),
             tr!(
                 "Pendant les 3 premiers jours de la semaine",
@@ -288,7 +238,7 @@ pub fn limits_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
             ),
         ),
         (
-            "quota.weekMax",
+            settings::QUOTA_WEEK_MAX,
             tr!("Sur 7 jours, au maximum", "Over 7 days, at most"),
             tr!(
                 "La limite monte de 10 points par jour jusque-là",
@@ -325,12 +275,12 @@ pub fn sessions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
 /// The tone in a few words, for the line that sums it up.
 pub fn tone_summary(store: &Store) -> String {
     let setting = |key| store.factory.setting(key).unwrap_or_default();
-    let style = match setting("tone.style") {
-        "detailed" => tr!("Détaillé", "Detailed"),
-        "warm" => tr!("Chaleureux", "Warm"),
+    let style = match setting(settings::TONE_STYLE) {
+        settings::DETAILED => tr!("Détaillé", "Detailed"),
+        settings::WARM => tr!("Chaleureux", "Warm"),
         _ => "Direct".to_owned(),
     };
-    if setting("tone.address") == "informal" {
+    if setting(settings::TONE_ADDRESS) == settings::INFORMAL {
         tr!("{style}, avec tu", "{style}, informal")
     } else {
         tr!("{style}, avec vous", "{style}, formal")
@@ -339,21 +289,21 @@ pub fn tone_summary(store: &Store) -> String {
 
 /// A sentence as Atlas would say it with the tone that is picked.
 fn tone_example(style: &str, address: &str) -> String {
-    let is_informal = address == "informal";
+    let is_informal = address == settings::INFORMAL;
     match (style, is_informal) {
-        ("detailed", false) => tr!(
+        (settings::DETAILED, false) => tr!(
             "Le tri est corrigé : la date était comparée comme du texte. Les tests passent, la MR vous attend.",
             "The sorting is fixed: the date was compared as text. The tests pass, the MR waits for you."
         ),
-        ("detailed", true) => tr!(
+        (settings::DETAILED, true) => tr!(
             "Le tri est corrigé : la date était comparée comme du texte. Les tests passent, la MR t'attend.",
             "The sorting is fixed: the date was compared as text. The tests pass, the MR waits for you."
         ),
-        ("warm", false) => tr!(
+        (settings::WARM, false) => tr!(
             "C'est réparé, le tri marche à nouveau ! La MR vous attend quand vous voulez.",
             "All fixed, the sorting works again! The MR is there whenever you like."
         ),
-        ("warm", true) => tr!(
+        (settings::WARM, true) => tr!(
             "C'est réparé, le tri marche à nouveau ! La MR t'attend quand tu veux.",
             "All fixed, the sorting works again! The MR is there whenever you like."
         ),
@@ -369,17 +319,20 @@ fn tone_example(style: &str, address: &str) -> String {
 }
 
 pub fn tone_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
-    let (style, address) = (value(store, "tone.style", cx), value(store, "tone.address", cx));
+    let (style, address) = (
+        value(store, settings::TONE_STYLE, cx),
+        value(store, settings::TONE_ADDRESS, cx),
+    );
     let styles = STYLES.map(|name| {
         let (label, detail) = match name {
-            "direct" => (
+            settings::DIRECT => (
                 "Direct".to_owned(),
                 tr!(
                     "L'essentiel, en une ou deux phrases",
                     "The essential, in a sentence or two"
                 ),
             ),
-            "detailed" => (
+            settings::DETAILED => (
                 tr!("Détaillé", "Detailed"),
                 tr!(
                     "Avec les raisons et ce qui a été vérifié",
@@ -394,7 +347,7 @@ pub fn tone_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
         let store = store.clone();
         let id = SharedString::from(format!("tone:{name}"));
         option_row(id, &label, Some(&detail), false, style == name, palette).on_click(move |_, _, cx| {
-            store.update(cx, |store, cx| store.set_setting("tone.style", name, cx));
+            store.update(cx, |store, cx| store.set_setting(settings::TONE_STYLE, name, cx));
         })
     });
     let picked = ADDRESSES.iter().position(|name| *name == address).unwrap_or_default();
@@ -407,7 +360,9 @@ pub fn tone_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
         picked,
     )
     .on_change(move |index, _, cx| {
-        handle.update(cx, |store, cx| store.set_setting("tone.address", ADDRESSES[index], cx));
+        handle.update(cx, |store, cx| {
+            store.set_setting(settings::TONE_ADDRESS, ADDRESSES[index], cx)
+        });
     });
     frame(palette)
         .child(div().flex().flex_col().gap(px(2.0)).p_2().children(styles))
@@ -452,17 +407,7 @@ pub fn failure(store: &Store) -> Option<String> {
     let fallback = || tr!("Le réglage n'a pas été enregistré.", "The setting was not saved.");
     PERMISSIONS
         .into_iter()
-        .chain([
-            SESSIONS,
-            "tone.style",
-            "tone.address",
-            "autonomy.explore",
-            "autonomy.fixes",
-            "autonomy.advised",
-            "autonomy.resume",
-            "autonomy.approve",
-            "sources.reviews",
-            "sources.issues",
-        ])
+        .chain(FREEDOMS)
+        .chain([SESSIONS, settings::TONE_STYLE, settings::TONE_ADDRESS])
         .find_map(|key| store.failure(&format!("setting:{key}"), fallback()))
 }

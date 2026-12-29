@@ -3,6 +3,7 @@
 
 //! The tasks: what is put off, what brings it back, and what Atlas does of it by itself.
 
+use atlas_link::settings::{EXPLORE, FIXES};
 use chrono::Duration;
 use serde::Deserialize;
 
@@ -16,7 +17,6 @@ use crate::language::tr;
 use crate::store::{ChannelPatch, ChannelRecord, MessageExtras, TaskContent, TaskRecord};
 
 use super::launches::Progress;
-use super::settings::{EXPLORE, FIXES};
 use super::{AgentService, ConditionInput, Event, ThreadMessage, Wakeup};
 
 pub(super) const TITLE_MAX_CHARS: usize = 80;
@@ -496,7 +496,7 @@ impl AgentService {
             let channel = self.scope_of_task(&task)?;
             let may_start = task.content.is_small
                 && !task.is_from_outside()
-                && self.setting(FIXES, channel.as_ref())? == "on"
+                && self.is_on(FIXES, channel.as_ref())?
                 && self.has_quota()?
                 && self.has_room()?;
             let title = task.content.title.clone();
@@ -592,7 +592,7 @@ impl AgentService {
         }
         for mut task in self.store().open_tasks()? {
             let is_ready = !task.content.is_explored && task.project.is_some() && task.state != TaskState::Running;
-            if !is_ready || self.setting(EXPLORE, self.scope_of_task(&task)?.as_ref())? != "on" {
+            if !is_ready || !self.is_on(EXPLORE, self.scope_of_task(&task)?.as_ref())? {
                 continue;
             }
             // Marked first: an exploration that fails is not tried again and again.
@@ -607,6 +607,7 @@ impl AgentService {
 
 #[cfg(test)]
 mod tests {
+    use atlas_link::settings::OFF;
     use serde_json::{Value, json};
 
     use super::*;
@@ -712,7 +713,7 @@ mod tests {
         env.service
             .set_setting(&SettingInput {
                 key: FIXES.to_owned(),
-                value: Some("off".to_owned()),
+                value: Some(OFF.to_owned()),
                 scope: SettingScope::Project {
                     name: "shop".to_owned(),
                 },

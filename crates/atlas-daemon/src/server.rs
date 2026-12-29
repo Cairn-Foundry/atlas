@@ -6,9 +6,9 @@
 //! The daemon serves no page: the desktop client holds the token every route but the health check
 //! asks for.
 
-use crate::language::tr;
 use std::sync::Arc;
 
+use atlas_link::routes;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -38,10 +38,15 @@ use crate::contract::{
     TaskCommentInput, TaskDecision, TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport, parse_repo_note,
 };
 use crate::error::{Error, Result};
+use crate::language::tr;
 use crate::mcp::{Hands, McpServer};
 use crate::orchestrator::{MAIN_THREAD, Orchestrator, RunActions, ThreadId};
 use crate::sensitive::classify;
 use crate::service::{AgentService, Event, Permission, Requester, TerminalEvent, ThreadMessage};
+use crate::session_link::{
+    AGENT_HEADER, AGENT_MCP, CHANNEL_MCP, HOOKS, MAIN_THREAD_MCP, ORCHESTRATOR_MCP, PERMISSION_ROUTE, SESSION_HEADER,
+    THREAD_HEADER,
+};
 use crate::store::{MessageExtras, Store, to_agent_view, to_archived_workflow_view};
 use crate::tools::ToolsProbe;
 use crate::usage;
@@ -65,15 +70,9 @@ const LOCAL_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 /// Hosts of the pages allowed to call the daemon: the desktop shell (`tauri://localhost`, or
 /// `http://tauri.localhost` on Windows) and the Vite server it loads in development.
 const PAGE_HOSTS: [&str; 4] = ["127.0.0.1", "localhost", "[::1]", "tauri.localhost"];
-const SOCKET_PREFIX: &str = "/ws";
 const TOKEN_PARAMETER: &str = "token";
 const ALLOWED_HEADERS: HeaderValue = HeaderValue::from_static("authorization, content-type");
 const ALLOWED_METHODS: HeaderValue = HeaderValue::from_static("GET, POST, DELETE");
-const AGENT_HEADER: &str = "x-atlas-agent";
-const SESSION_HEADER: &str = "x-atlas-session";
-/// The thread of the orchestrator that calls: `main`, or the id of a channel.
-const THREAD_HEADER: &str = "x-atlas-thread";
-const PERMISSION_ROUTE: &str = "/hooks/pre-tool-use";
 /// Resets the terminal of the page before its screen is drawn again from scratch.
 const TERMINAL_RESET: &str = "\u{1b}c";
 
@@ -145,9 +144,9 @@ fn bearer(request: &Request) -> Option<&str> {
 /// Whether the request carries the secret of the agent it is about, on a route an agent session calls.
 fn holds_agent_token(request: &Request, token: &str) -> bool {
     let path = request.uri().path();
-    let agent_id = if let Some(agent_id) = path.strip_prefix("/mcp/agent/") {
+    let agent_id = if let Some(agent_id) = path.strip_prefix(AGENT_MCP) {
         Some(agent_id)
-    } else if path.starts_with("/hooks/") {
+    } else if path.starts_with(HOOKS) {
         request
             .headers()
             .get(AGENT_HEADER)
@@ -165,8 +164,9 @@ fn holds_agent_token(request: &Request, token: &str) -> bool {
 /// Whether the request carries the secret of the orchestrator, on a route its sessions call.
 fn holds_orchestrator_token(request: &Request, token: &str) -> bool {
     let path = request.uri().path();
-    let is_allowed = path == "/mcp/orchestrator"
-        || path.starts_with("/mcp/orchestrator/")
+    let is_allowed = path
+        .strip_prefix(ORCHESTRATOR_MCP)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         || (path == PERMISSION_ROUTE
             && request.headers().contains_key(THREAD_HEADER)
             && !request.headers().contains_key(AGENT_HEADER));
@@ -179,7 +179,7 @@ fn holds_token(request: &Request, token: &str) -> bool {
     }
     // A page cannot set a header on a WebSocket: the shell gives the token in the address instead.
     let uri = request.uri();
-    uri.path().starts_with(SOCKET_PREFIX)
+    uri.path().starts_with(routes::EVENTS)
         && uri.query().is_some_and(|query| {
             query
                 .split('&')
@@ -1319,90 +1319,90 @@ async fn open_terminal_socket(
 pub fn build_router(deps: ServerDeps) -> Router {
     let state = Arc::new(deps);
     let protected = Router::new()
-        .route("/api/state", get(get_state))
-        .route("/api/tools", get(check_tools))
-        .route("/api/jira", get(get_jira).post(connect_jira).delete(disconnect_jira))
-        .route("/api/usage", get(get_usage))
-        .route("/api/archived-workflows", get(get_archived_workflows))
-        .route("/api/daemon/stop", post(stop_daemon))
-        .route("/api/agents", post(create_agent))
-        .route("/api/agents/{id}/sessions", get(list_sessions))
-        .route("/api/agents/{id}/resume", post(resume_agent))
-        .route("/api/agents/{id}/close", post(close_agent))
-        .route("/api/agents/{id}/skip-step", post(skip_step))
-        .route("/api/agents/{id}/archive", post(archive_agent))
-        .route("/api/agents/{id}/restore", post(restore_agent))
-        .route("/api/agents/{id}/plan-decision", post(decide_plan))
-        .route("/api/repos", get(list_projects).post(add_project))
-        .route("/api/repos/{name}", axum::routing::delete(untick_project))
-        .route("/api/found-repos", get(found_projects))
-        .route("/api/repos/{name}/notes", post(add_repo_note))
-        .route("/api/notes", get(list_global_notes).post(add_global_note))
-        .route("/api/messages/{id}/catalogue-change", post(decide_catalogue_change))
-        .route("/api/orchestrator/reset", post(reset_orchestrator))
-        .route("/api/orchestrator/runs/{id}/stop", post(stop_orchestrator_run))
-        .route("/api/messages/{id}/withdraw", post(withdraw_message))
-        .route("/api/language", post(set_language))
-        .route("/api/bricks/{id}/enabled", post(set_brick_enabled))
-        .route("/api/bricks/{id}/cache-ttl", post(set_brick_cache_ttl))
-        .route("/api/messages", post(post_message))
-        .route("/api/messages/{id}/undo", post(undo_message))
-        .route("/api/threads/main", get(get_main_thread))
-        .route("/api/channels", post(open_channel))
-        .route("/api/archived-channels", get(get_archived_channels))
-        .route("/api/channels/{id}", axum::routing::delete(delete_channel))
-        .route("/api/channels/{id}/thread", get(get_channel_thread))
-        .route("/api/channels/{id}/title", post(rename_channel))
-        .route("/api/channels/{id}/archive", post(archive_channel))
-        .route("/api/channels/{id}/reopen", post(reopen_channel))
-        .route("/api/channels/{id}/deletion", get(get_channel_deletion))
-        .route("/api/cards/{id}/answer", post(answer_card))
-        .route("/api/decisions/{id}/correct", post(correct_decision))
-        .route("/api/launches/{id}/start", post(start_launch))
-        .route("/api/launches/{id}/cancel", post(cancel_launch))
-        .route("/api/tasks", post(write_task))
-        .route("/api/tasks/{id}/comments", post(comment_task))
-        .route("/api/tasks/{id}/state", post(decide_task))
-        .route("/api/deliveries", get(get_delivery))
-        .route("/api/deliveries/approve", post(approve_delivery))
-        .route("/api/deliveries/change", post(change_delivery))
-        .route("/api/deliveries/review", post(review_delivery))
-        .route("/api/deliveries/merge", post(merge_deliveries))
-        .route("/api/habits", post(write_habit))
-        .route("/api/habits/{id}", post(change_habit).delete(remove_habit))
-        .route("/api/settings", post(set_setting))
-        .route("/api/onboarding", post(set_onboarding))
+        .route(routes::STATE, get(get_state))
+        .route(routes::TOOLS, get(check_tools))
+        .route(routes::JIRA, get(get_jira).post(connect_jira).delete(disconnect_jira))
+        .route(routes::USAGE, get(get_usage))
+        .route(routes::ARCHIVED_WORKFLOWS, get(get_archived_workflows))
+        .route(routes::DAEMON_STOP, post(stop_daemon))
+        .route(routes::AGENTS, post(create_agent))
+        .route(routes::AGENT_SESSIONS, get(list_sessions))
+        .route(routes::AGENT_RESUME, post(resume_agent))
+        .route(routes::AGENT_CLOSE, post(close_agent))
+        .route(routes::AGENT_SKIP_STEP, post(skip_step))
+        .route(routes::AGENT_ARCHIVE, post(archive_agent))
+        .route(routes::AGENT_RESTORE, post(restore_agent))
+        .route(routes::AGENT_PLAN_DECISION, post(decide_plan))
+        .route(routes::REPOS, get(list_projects).post(add_project))
+        .route(routes::REPO, axum::routing::delete(untick_project))
+        .route(routes::FOUND_REPOS, get(found_projects))
+        .route(routes::REPO_NOTES, post(add_repo_note))
+        .route(routes::NOTES, get(list_global_notes).post(add_global_note))
+        .route(routes::MESSAGE_CATALOGUE_CHANGE, post(decide_catalogue_change))
+        .route(routes::ORCHESTRATOR_RESET, post(reset_orchestrator))
+        .route(routes::ORCHESTRATOR_RUN_STOP, post(stop_orchestrator_run))
+        .route(routes::MESSAGE_WITHDRAW, post(withdraw_message))
+        .route(routes::LANGUAGE, post(set_language))
+        .route(routes::BRICK_ENABLED, post(set_brick_enabled))
+        .route(routes::BRICK_CACHE_TTL, post(set_brick_cache_ttl))
+        .route(routes::MESSAGES, post(post_message))
+        .route(routes::MESSAGE_UNDO, post(undo_message))
+        .route(routes::MAIN_THREAD, get(get_main_thread))
+        .route(routes::CHANNELS, post(open_channel))
+        .route(routes::ARCHIVED_CHANNELS, get(get_archived_channels))
+        .route(routes::CHANNEL, axum::routing::delete(delete_channel))
+        .route(routes::CHANNEL_THREAD, get(get_channel_thread))
+        .route(routes::CHANNEL_TITLE, post(rename_channel))
+        .route(routes::CHANNEL_ARCHIVE, post(archive_channel))
+        .route(routes::CHANNEL_REOPEN, post(reopen_channel))
+        .route(routes::CHANNEL_DELETION, get(get_channel_deletion))
+        .route(routes::CARD_ANSWER, post(answer_card))
+        .route(routes::DECISION_CORRECT, post(correct_decision))
+        .route(routes::LAUNCH_START, post(start_launch))
+        .route(routes::LAUNCH_CANCEL, post(cancel_launch))
+        .route(routes::TASKS, post(write_task))
+        .route(routes::TASK_COMMENTS, post(comment_task))
+        .route(routes::TASK_STATE, post(decide_task))
+        .route(routes::DELIVERIES, get(get_delivery))
+        .route(routes::DELIVERY_APPROVE, post(approve_delivery))
+        .route(routes::DELIVERY_CHANGE, post(change_delivery))
+        .route(routes::DELIVERY_REVIEW, post(review_delivery))
+        .route(routes::DELIVERIES_MERGE, post(merge_deliveries))
+        .route(routes::HABITS, post(write_habit))
+        .route(routes::HABIT, post(change_habit).delete(remove_habit))
+        .route(routes::SETTINGS, post(set_setting))
+        .route(routes::ONBOARDING, post(set_onboarding))
         .route(PERMISSION_ROUTE, post(hold_action))
-        .route("/hooks/{event}", post(run_hook))
+        .route(&format!("{HOOKS}{{event}}"), post(run_hook))
         .route(
-            "/mcp/agent/{agent_id}",
+            &format!("{AGENT_MCP}{{agent_id}}"),
             post(agent_mcp)
                 .get(mcp_method_not_allowed)
                 .delete(mcp_method_not_allowed),
         )
         .route(
-            "/mcp/orchestrator",
+            ORCHESTRATOR_MCP,
             post(orchestrator_mcp)
                 .get(mcp_method_not_allowed)
                 .delete(mcp_method_not_allowed),
         )
         .route(
-            "/mcp/orchestrator/queue",
+            MAIN_THREAD_MCP,
             post(main_thread_mcp)
                 .get(mcp_method_not_allowed)
                 .delete(mcp_method_not_allowed),
         )
         .route(
-            "/mcp/orchestrator/channel/{id}",
+            &format!("{CHANNEL_MCP}{{id}}"),
             post(channel_mcp)
                 .get(mcp_method_not_allowed)
                 .delete(mcp_method_not_allowed),
         )
-        .route("/ws", get(open_factory_socket))
-        .route("/ws/terminal/{agent_id}", get(open_terminal_socket))
+        .route(routes::EVENTS, get(open_factory_socket))
+        .route(routes::TERMINAL, get(open_terminal_socket))
         .route_layer(axum::middleware::from_fn_with_state(Arc::clone(&state), token_only));
     Router::new()
-        .route("/api/health", get(get_health))
+        .route(routes::HEALTH, get(get_health))
         .merge(protected)
         .layer(axum::middleware::from_fn(local_only))
         .with_state(state)

@@ -25,6 +25,7 @@ use crate::prompts::{
     NEW_STEP_PROMPT, PENDING_MESSAGE_PROMPT, RESUME_PROMPT, command_prompt, launch_prompt, previous_review_head,
 };
 use crate::server::agent_token;
+use crate::session_link::{AGENT_MCP, AGENT_VARIABLE, SESSION_VARIABLE, TOKEN_VARIABLE, URL_VARIABLE};
 use crate::store::{AgentPatch, AgentRecord, NewSession, StepPatch, StepRecord};
 use crate::terminal::{INITIAL_SIZE, MAX_SIZE, SpawnRequest, Utf8Chunks};
 use crate::text::strip_terminal_escapes;
@@ -176,7 +177,7 @@ impl AgentService {
         let deps = &self.0.deps;
         write_atlas_mcp_config(
             &mcp_config,
-            &format!("{}/mcp/agent/{}?session={session_id}", deps.daemon_url, agent.id),
+            &format!("{}{AGENT_MCP}{}?session={session_id}", deps.daemon_url, agent.id),
             &agent_token(&deps.token, &agent.id),
         )?;
         let confined_to = self.is_agent_from_outside(agent)?.then(|| {
@@ -255,10 +256,10 @@ impl AgentService {
         let mut env = claude_env(
             &deps.environment,
             &[
-                ("ATLAS_URL", &deps.daemon_url),
-                ("ATLAS_TOKEN", &session_token),
-                ("ATLAS_AGENT_ID", &agent.id),
-                ("ATLAS_SESSION_ID", &session_id),
+                (URL_VARIABLE, &deps.daemon_url),
+                (TOKEN_VARIABLE, &session_token),
+                (AGENT_VARIABLE, &agent.id),
+                (SESSION_VARIABLE, &session_id),
             ],
         );
         // Windows reads variable names in any case: no inherited spelling may stay next to ours.
