@@ -34,13 +34,16 @@ You talk to Atlas in one main thread; each subject gets a channel of its own, wh
 - **Deliveries** list the merge requests of the agents by risk: read the changes, ask for a
   correction, approve, merge one or several. An approval stays in Atlas. The ones assigned to you,
   or that wait for your review, are there too: Atlas reviews them as they come, and again when they
-  change. The report stays in Atlas, nothing is posted on the forge. When the work shows on a screen,
-  the agent hands its pictures before and after; a button opens the environment your pipeline
-  deployed, or runs the project from the folder of the agent.
+  change. The report stays in Atlas, nothing is posted on the forge: a card for the risk and why, one
+  for each finding, the jobs of the pipeline as they run, then the changes beside the tree of their
+  files, where the lines around a hunk open and the code can be coloured (Settings, General). When
+  the work shows on a screen, the agent hands its pictures before and after; a button opens the
+  environment your pipeline deployed, or runs the project from the folder of the agent.
 - **Tickets** follow the work: in progress, in review, closed once merged, on GitHub, GitLab and
   Jira. Atlas moves a ticket only to a status or a label that exists and that it recognizes without
   a doubt, never backwards; it can be turned off in the settings.
-- **Quota**: Atlas stops starting work by itself past the share of your subscription you set.
+- **Quota**: Atlas stops starting work by itself past the share of your subscription you set. It asks
+  Claude Code what is used every minute (`/usage`, which spends no token).
 
 ## Requirements
 
@@ -57,8 +60,8 @@ You talk to Atlas in one main thread; each subject gets a channel of its own, wh
   either `gh` or `glab`, signed in, or an access token given in the settings (Tools). There is one
   account by host: gitlab.com and an instance of your own work side by side, Atlas picks the one of
   the remote of each project. The agents of a project get its token in their environment
-- For the issues of Jira, an API token given in the settings (Tools), kept in `jira.json` of the
-  folder of Atlas, readable by you only
+- For the issues of Jira, an API token for each site, given in the settings (Tools), kept in
+  `jira.json` of the folder of Atlas, readable by you only
 
 ## Getting started
 
@@ -95,7 +98,7 @@ On first run, Atlas creates `~/.atlas/` (or `$ATLAS_HOME`):
 | `agents/<id>/` | What Atlas hands to an agent's sessions: its MCP configuration, its hooks and the plugin holding its brick's skills and subagents |
 | `orchestrator/` | The system prompt and the MCP configuration of the orchestrator |
 | `token` | Secret shared between the daemon, the desktop application, the hooks and the agents' MCP clients |
-| `jira.json` | The site and the API token of Jira, once connected |
+| `jira.json` | The Jira sites connected with a token, one account by site, readable by you only |
 | `forges.json` | The accounts of GitHub and GitLab connected with a token, one by host, readable by you only |
 | `daemon.log` | Output of the daemon started by the client |
 | `desktop.json` | Language, theme and panel width the client opens with |
