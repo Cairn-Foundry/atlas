@@ -66,7 +66,13 @@ fn value(store: &Entity<Store>, key: &str, cx: &App) -> String {
     store.read(cx).factory.setting(key).unwrap_or_default().to_owned()
 }
 
-fn switch(store: &Entity<Store>, key: &'static str, label: &str, values: [&'static str; 2], cx: &App) -> AnyElement {
+pub fn switch(
+    store: &Entity<Store>,
+    key: &'static str,
+    label: &str,
+    values: [&'static str; 2],
+    cx: &App,
+) -> AnyElement {
     let [off, on] = values;
     let is_on = value(store, key, cx) == on;
     let store = store.clone();
@@ -98,6 +104,10 @@ pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
             "The work starts again where it stopped"
         ),
         settings::APPROVE => approval_text(store.read(cx).factory.approval_record),
+        settings::REVIEWER => tr!(
+            "Dès qu'une review vous est demandée, puis à chaque nouveau push",
+            "As soon as your review is asked for, then at each new push"
+        ),
         settings::REVIEWS => tr!(
             "Le rapport va dans Livraison, rien n'est publié sur la forge",
             "The report goes to Deliveries, nothing is posted on the forge"

@@ -104,6 +104,7 @@ impl SettingsView {
             .px_6()
             .pt_3()
         });
+        let query = self.picker.read(cx).query(cx);
         let content = match &self.projects {
             Loaded::Loading => muted_line(tr!("Chargement des projets...", "Loading the projects..."), palette).py_3(),
             Loaded::Failed => div(),
@@ -118,6 +119,10 @@ impl SettingsView {
             Loaded::Read(projects) => div().children(
                 projects
                     .iter()
+                    .filter(|project| {
+                        let texts = [&project.name, &project.path];
+                        texts.iter().any(|text| text.to_lowercase().contains(&query))
+                    })
                     .enumerate()
                     .map(|(index, project)| project_row(project, index == 0, palette)),
             ),

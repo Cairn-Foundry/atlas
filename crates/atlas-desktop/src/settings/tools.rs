@@ -16,7 +16,7 @@ use crate::theme::{MONO_FONT, Palette, text};
 use crate::ui::{ButtonVariant, button, dot, tip};
 
 struct ToolText {
-    name: &'static str,
+    name: String,
     purpose: String,
     ready: String,
     install: String,
@@ -26,7 +26,7 @@ struct ToolText {
 fn tool_text(id: ToolId) -> ToolText {
     match id {
         ToolId::Claude => ToolText {
-            name: "Claude Code",
+            name: "Claude Code".to_owned(),
             purpose: tr!(
                 "Lance les sessions des agents et l'orchestrateur.",
                 "Runs the sessions of the agents and the orchestrator."
@@ -39,20 +39,20 @@ fn tool_text(id: ToolId) -> ToolText {
             login: None,
         },
         ToolId::Caffeinate => ToolText {
-            name: "caffeinate",
+            name: tr!("Maintien en éveil", "Keeping awake"),
             purpose: tr!(
-                "Garde la machine éveillée tant que des agents travaillent.",
-                "Keeps the machine awake while agents work."
+                "La commande du système qui garde la machine éveillée tant que des agents travaillent.",
+                "The command of the system that keeps the machine awake while agents work."
             ),
             ready: tr!("Disponible", "Available"),
             install: tr!(
-                "Sans lui, la machine peut se mettre en veille pendant que les agents travaillent.",
-                "Without it, the machine may go to sleep while the agents work."
+                "Aucune n'est installée (systemd-inhibit, gnome-session-inhibit, kde-inhibit ou caffeinate) : la machine peut se mettre en veille pendant que les agents travaillent.",
+                "None is installed (systemd-inhibit, gnome-session-inhibit, kde-inhibit or caffeinate): the machine may go to sleep while the agents work."
             ),
             login: None,
         },
         ToolId::Gh => ToolText {
-            name: "GitHub CLI",
+            name: "GitHub CLI".to_owned(),
             purpose: tr!(
                 "Lit les merge requests GitHub et répond à leurs threads.",
                 "Reads the GitHub merge requests and answers their threads."
@@ -65,7 +65,7 @@ fn tool_text(id: ToolId) -> ToolText {
             login: Some("gh auth login"),
         },
         ToolId::Glab => ToolText {
-            name: "GitLab CLI",
+            name: "GitLab CLI".to_owned(),
             purpose: tr!(
                 "Lit les merge requests GitLab et répond à leurs threads.",
                 "Reads the GitLab merge requests and answers their threads."

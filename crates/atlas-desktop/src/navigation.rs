@@ -44,6 +44,13 @@ pub fn search_field(field: &Entity<TextInput>, palette: &Palette) -> Div {
         .child(div().flex_1().min_w_0().child(field.clone()))
 }
 
+/// The text of such a field; the view that holds it is drawn again as it changes.
+pub fn search_input<V: 'static>(label: String, cx: &mut Context<V>) -> Entity<TextInput> {
+    let field = cx.new(|cx| TextInput::new(label.clone(), cx).placeholder(label).bare());
+    cx.subscribe(&field, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+    field
+}
+
 /// What a row of the list says.
 pub struct ListRow {
     pub id: SharedString,

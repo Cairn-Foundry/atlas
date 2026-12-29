@@ -3,8 +3,10 @@
 
 //! The general tab of the settings: language, theme, welcome, version and updates.
 
+use adret::components::choice::Switch;
 use atlas_i18n::{Language, tr};
 use atlas_link::routes;
+use atlas_link::settings::{KEEP_AWAKE, OFF, ON, label};
 use gpui_kit::{
     Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled,
     div,
@@ -13,6 +15,7 @@ use serde_json::json;
 
 use super::rows::{muted_line, setting_row};
 use super::{Loaded, SettingsView};
+use crate::behaviour::switch;
 use crate::factory::count_with;
 use crate::model::{AgentStatus, OnboardingStep};
 use crate::preferences::Preferences;
@@ -142,6 +145,30 @@ impl SettingsView {
         )
     }
 
+    /// None on Windows, which Atlas does not know how to keep awake.
+    fn keep_awake_row(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
+        if cfg!(windows) {
+            return None;
+        }
+        let title = label(KEEP_AWAKE);
+        let refused = self.store.read(cx).failure(
+            &format!("setting:{KEEP_AWAKE}"),
+            tr!("Le réglage n'a pas été enregistré.", "The setting was not saved."),
+        );
+        let about = match refused {
+            Some(refused) => muted_line(refused, palette).text_color(palette.blocked_text),
+            None => muted_line(
+                tr!(
+                    "Pas de mise en veille tant qu'un agent a du travail.",
+                    "No sleep as long as an agent has work left."
+                ),
+                palette,
+            ),
+        };
+        let control = switch(&self.store, KEEP_AWAKE, &title, [OFF, ON], cx);
+        Some(setting_row(title, about, Some(control), false, palette))
+    }
+
     pub(super) fn general(&self, palette: &Palette, cx: &Context<Self>) -> Div {
         let languages = segments(
             "language",
@@ -163,6 +190,17 @@ impl SettingsView {
                 theme::show(is_dark, cx);
             },
         );
+        let highlight_label = tr!("Coloration du code", "Code highlighting");
+        let highlight = Switch::new(
+            "code-highlighting",
+            highlight_label.clone(),
+            Preferences::of(cx).is_code_highlighted,
+        )
+        .without_label()
+        .on_change(|is_on, _, cx| {
+            Preferences::change(cx, |preferences| preferences.is_code_highlighted = is_on);
+            cx.refresh_windows();
+        });
         let version = match &self.version {
             Loaded::Loading => "...".to_owned(),
             Loaded::Failed => tr!("Inconnue", "Unknown"),
@@ -198,6 +236,20 @@ impl SettingsView {
                 false,
                 palette,
             ))
+            .child(setting_row(
+                highlight_label,
+                muted_line(
+                    tr!(
+                        "Les couleurs de chaque langage dans les changements d'une MR.",
+                        "The colours of each language in the changes of an MR."
+                    ),
+                    palette,
+                ),
+                Some(highlight.into_any_element()),
+                false,
+                palette,
+            ))
+            .children(self.keep_awake_row(palette, cx))
             .child(setting_row(
                 tr!("Accueil", "Welcome"),
                 muted_line(

@@ -3,6 +3,7 @@
 
 //! The settings of the factory: language and theme, projects, memory, bricks in service, tools of the machine, usage.
 
+mod brick_form;
 mod bricks;
 mod general;
 mod projects;
@@ -13,9 +14,14 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use adret::components::text_input::TextInput;
 use adret::icon::IconName;
 use atlas_i18n::tr;
 use atlas_link::routes;
+use atlas_link::settings::{
+    FREEDOMS, KEEP_AWAKE, PERMISSIONS, QUOTA_FIVE_HOUR, QUOTA_WEEK_MAX, QUOTA_WEEK_START, SESSIONS, TONE_ADDRESS,
+    TONE_STYLE, label,
+};
 
 use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Render,
@@ -23,16 +29,17 @@ use gpui_kit::{
 };
 use serde::de::DeserializeOwned;
 
+use self::brick_form::BrickForm;
 use crate::accounts::AccountCards;
 use crate::behaviour;
 use crate::habits::HabitsView;
 use crate::model::{DaemonHealth, ProjectView, ToolView};
-use crate::navigation::{ListRow, list_row};
+use crate::navigation::{ListRow, list_row, search_field, search_input};
 use crate::projects::ProjectPicker;
 use crate::settings_usage::UsageView;
-use crate::store::{Section, Store};
+use crate::store::{LanguageChanged, Section, Store};
 use crate::theme::{Palette, text};
-use crate::ui::{disc, drag_area, link, scrolling};
+use crate::ui::{disc, drag_area, link, nothing_found, scrolling};
 use crate::updater::Updater;
 
 pub use rows::{failed_line, muted_line};
@@ -131,12 +138,59 @@ impl Tab {
             Self::Usage => IconName::Tokens,
         }
     }
+
+    /// What the master may look for in the tab, by the name it has there.
+    fn settings(self, store: &Store) -> Vec<String> {
+        let named = |keys: &[&str]| keys.iter().map(|key| label(key)).collect();
+        match self {
+            Self::General => vec![
+                tr!("Langue", "Language"),
+                tr!("Thème sombre ou clair", "Dark or light theme"),
+                tr!("Coloration du code", "Code highlighting"),
+                label(KEEP_AWAKE),
+                tr!("Rejouer l'accueil", "Play the welcome again"),
+                tr!("Version et mise à jour", "Version and update"),
+            ],
+            Self::Tone => named(&[TONE_STYLE, TONE_ADDRESS]),
+            Self::Autonomy => named(&[&FREEDOMS[..], &PERMISSIONS[..], &[SESSIONS]].concat()),
+            Self::Habits | Self::Memory => Vec::new(),
+            Self::Projects => {
+                let projects = store.factory.projects.iter();
+                projects.map(|project| project.name.clone()).collect()
+            }
+            Self::Bricks => {
+                let bricks = store.factory.bricks.iter().map(|brick| brick.name.clone());
+                bricks.chain([tr!("Nouvelle brique", "New brick")]).collect()
+            }
+            Self::Tools => vec![
+                "Claude Code".to_owned(),
+                tr!("Comptes GitHub et GitLab", "GitHub and GitLab accounts"),
+                tr!("Comptes Jira", "Jira accounts"),
+                tr!("Jeton d'accès", "Access token"),
+            ],
+            Self::Usage => named(&[QUOTA_FIVE_HOUR, QUOTA_WEEK_START, QUOTA_WEEK_MAX]),
+        }
+    }
+
+    /// The note of the tab under a search, none when nothing in it matches: the first setting that
+    /// does, else the usual one.
+    fn found(self, query: &str, store: &Store) -> Option<String> {
+        let holds = |text: &str| text.to_lowercase().contains(query);
+        if holds(&self.label()) || holds(&self.note()) {
+            return Some(self.note());
+        }
+        self.settings(store).into_iter().find(|setting| holds(setting))
+    }
 }
 
 pub struct SettingsView {
     store: Entity<Store>,
     updater: Entity<Updater>,
     tab: Tab,
+    search: Entity<TextInput>,
+    brick_search: Entity<TextInput>,
+    /// The brick the master describes, while he does.
+    brick_form: Option<Entity<BrickForm>>,
     version: Loaded<DaemonHealth>,
     tools: Loaded<Vec<ToolView>>,
     is_checking_tools: bool,
@@ -171,10 +225,23 @@ impl SettingsView {
         })
         .detach();
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&store, |this, _, _: &LanguageChanged, cx| {
+            this.search
+                .update(cx, |field, cx| field.set_placeholder(Self::search_text(), cx));
+            this.brick_search
+                .update(cx, |field, cx| field.set_placeholder(Self::brick_search_text(), cx));
+        })
+        .detach();
+        let picker = cx.new(|cx| ProjectPicker::new(store.clone(), cx));
+        // What is searched in it filters the details of the projects below it.
+        cx.observe(&picker, |_, _, cx| cx.notify()).detach();
         let mut view = Self {
+            search: search_input(Self::search_text(), cx),
+            brick_search: search_input(Self::brick_search_text(), cx),
+            brick_form: None,
             habits: cx.new(|cx| HabitsView::new(store.clone(), cx)),
             accounts: cx.new(|cx| AccountCards::new(store.clone(), cx)),
-            picker: cx.new(|cx| ProjectPicker::new(store.clone(), cx)),
+            picker,
             store,
             updater,
             tab: Tab::General,
@@ -202,6 +269,14 @@ impl SettingsView {
         view.check_tools(cx);
         view.show_tab(tab, cx);
         view
+    }
+
+    fn search_text() -> String {
+        tr!("Rechercher un réglage", "Search a setting")
+    }
+
+    fn brick_search_text() -> String {
+        tr!("Rechercher une brique", "Search a brick")
     }
 
     fn read<T: DeserializeOwned + Send + 'static>(
@@ -329,12 +404,19 @@ impl SettingsView {
     /// The tabs, in place of the channels.
     pub fn tab_list(&self, cx: &Context<Self>) -> Div {
         let palette = Palette::of(cx);
-        let tabs = Tab::ALL.into_iter().enumerate().map(|(index, tab)| {
+        let typed = self.search.read(cx).text().trim();
+        let (query, store) = (typed.to_lowercase(), self.store.read(cx));
+        let found: Vec<_> = Tab::ALL
+            .into_iter()
+            .filter_map(|tab| Some((tab, tab.found(&query, store)?)))
+            .collect();
+        let nothing = found.is_empty().then(|| nothing_found(typed, &palette));
+        let tabs = found.into_iter().map(|(tab, note)| {
             let row = ListRow {
-                id: SharedString::from(format!("tab:{index}")),
+                id: SharedString::from(format!("tab:{}", tab as usize)),
                 mark: disc(tab.icon(), 32.0, palette.floating, palette.foreground).into_any_element(),
                 title: tab.label(),
-                note: tab.note(),
+                note,
                 note_color: palette.muted_foreground,
                 is_shown: tab == self.tab,
                 is_large: false,
@@ -342,7 +424,13 @@ impl SettingsView {
             let on_click = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| this.show_tab(tab, cx));
             div().flex().child(list_row(row, &palette, on_click))
         });
-        div().flex().flex_col().gap(px(2.0)).children(tabs)
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(search_field(&self.search, &palette).mb_2())
+            .children(tabs)
+            .children(nothing)
     }
 }
 

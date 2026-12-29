@@ -144,15 +144,22 @@ fn settings() -> Value {
         (settings::ADVISED, "on"),
         (settings::RESUME, "on"),
         (settings::SESSIONS, "3"),
+        (settings::REVIEWER, "on"),
         (settings::REVIEWS, "on"),
         (settings::ISSUES, "on"),
         (settings::TICKETS, "on"),
         ("notifications", "all"),
+        (settings::KEEP_AWAKE, "on"),
     ];
     values
         .iter()
         .map(|(key, value)| json!({ "key": key, "value": value, "scope": { "type": "everywhere" } }))
         .collect()
+}
+
+fn brick(id: &str, name: &str, description: &str, is_disabled: bool) -> Value {
+    json!({ "id": id, "name": name, "description": description, "effort": null, "cacheTtl": "5m",
+        "isDisabled": is_disabled, "isWatch": false, "maxPasses": null, "fixedBy": [] })
 }
 
 fn factory(onboarding: &str) -> Factory {
@@ -169,7 +176,10 @@ fn factory(onboarding: &str) -> Factory {
     routed["actions"] = json!([{ "type": "channel", "channelId": "export" }, { "type": "undo", "isUndone": false }]);
     let mut factory = Factory::default();
     factory.apply(event(json!({ "type": "snapshot", "snapshot": {
-        "language": "fr", "bricks": [],
+        "language": "fr", "bricks": [
+            brick("plan", "Plan", "Écrit le plan que le code va suivre.", false),
+            brick("tests", "Tests", "Lance toute la suite et vérifie que les tests protègent le code modifié.", true),
+        ],
         "projects": [{ "name": "shop", "path": "/repos/shop" }, { "name": "docs", "path": "/repos/docs" }],
         "agents": [
             agent_json("a", json!({ "title": "Export CSV des commandes", "channel": export, "steps": steps,
@@ -313,7 +323,7 @@ const fn scene(name: &'static str, onboarding: &'static str, section: Section, t
     }
 }
 
-const SCENES: [Scene; 16] = [
+const SCENES: [Scene; 18] = [
     scene("deliveries", "done", Section::Deliveries, None),
     scene("usage", "done", Section::Settings(Tab::Usage), None),
     scene("habits", "done", Section::Settings(Tab::Habits), None),
@@ -323,6 +333,8 @@ const SCENES: [Scene; 16] = [
     scene("plan", "done", Section::Channels, Some("migration")),
     scene("progress", "done", Section::Channels, Some("export")),
     scene("settings", "done", Section::Settings(Tab::General), None),
+    scene("settings-projects", "done", Section::Settings(Tab::Projects), None),
+    scene("settings-bricks", "done", Section::Settings(Tab::Bricks), None),
     scene("settings-tools", "done", Section::Settings(Tab::Tools), None),
     scene("settings-autonomy", "done", Section::Settings(Tab::Autonomy), None),
     scene("welcome-1", "discover", Section::Channels, None),

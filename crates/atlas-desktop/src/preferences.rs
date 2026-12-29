@@ -24,6 +24,8 @@ pub struct Preferences {
     pub is_code_open: bool,
     pub is_usage_open: bool,
     pub is_done_steps_open: bool,
+    /// The colours of the languages in the changes of a merge request.
+    pub is_code_highlighted: bool,
 }
 
 impl Default for Preferences {
@@ -36,6 +38,7 @@ impl Default for Preferences {
             is_code_open: true,
             is_usage_open: false,
             is_done_steps_open: false,
+            is_code_highlighted: false,
         }
     }
 }

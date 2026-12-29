@@ -9,16 +9,18 @@ use adret::components::choice::Switch;
 use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder, px,
+    AppContext as _, Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
 
+use super::brick_form::{BrickForm, Closed};
 use super::rows::{hint, measure_description, muted_line};
 use super::{DESCRIPTION_LINES, SettingsView};
 use crate::model::BrickSummary;
+use crate::navigation::search_field;
 use crate::theme::{MONO_FONT, Palette, text};
-use crate::ui::{KeyboardStop as _, segments, tag};
+use crate::ui::{KeyboardStop as _, Pill, nothing_found, pill, segments, tag};
 
 const CACHE_TTLS: [&str; 2] = ["5m", "1h"];
 
@@ -190,12 +192,28 @@ impl SettingsView {
     }
 
     pub(super) fn bricks(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+        let query = self.brick_search.read(cx).text().trim().to_lowercase();
         let mut bricks: Vec<_> = self.store.read(cx).factory.bricks.iter().collect();
+        bricks.retain(|brick| {
+            [&brick.name, &brick.id, &brick.description]
+                .iter()
+                .any(|text| text.to_lowercase().contains(&query))
+        });
         bricks.sort_by_cached_key(|brick| brick.name.to_lowercase());
+        let nothing = (bricks.is_empty() && !query.is_empty())
+            .then(|| nothing_found(self.brick_search.read(cx).text().trim(), palette));
         let rows = bricks
             .into_iter()
             .enumerate()
             .map(|(index, brick)| self.brick_row(brick, index == 0, palette, cx));
+        let create = pill(
+            "new-brick",
+            tr!("Nouvelle brique", "New brick"),
+            Pill::Accent,
+            self.brick_form.is_some(),
+            palette,
+            cx.listener(|this, _, _, cx| this.describe_brick(cx)),
+        );
         div()
             .child(hint(
                 tr!(
@@ -204,6 +222,33 @@ impl SettingsView {
                 ),
                 palette,
             ))
-            .child(div().px_6().pb_4().children(rows))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_6()
+                    .pt_4()
+                    .child(
+                        search_field(&self.brick_search, palette)
+                            .flex_1()
+                            .min_w_0()
+                            .bg(palette.bubble),
+                    )
+                    .child(create),
+            )
+            .children(self.brick_form.clone().map(|form| div().px_6().pt_4().child(form)))
+            .child(div().px_6().pb_4().children(rows).children(nothing))
+    }
+
+    fn describe_brick(&mut self, cx: &mut Context<Self>) {
+        let form = cx.new(|cx| BrickForm::new(self.store.clone(), cx));
+        cx.subscribe(&form, |this, _, _: &Closed, cx| {
+            this.brick_form = None;
+            cx.notify();
+        })
+        .detach();
+        self.brick_form = Some(form);
+        cx.notify();
     }
 }

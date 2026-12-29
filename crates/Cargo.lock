@@ -683,6 +683,7 @@ dependencies = [
  "adret",
  "alacritty_terminal",
  "anyhow",
+ "ashpd 0.13.13",
  "async-channel",
  "atlas-i18n",
  "atlas-link",
@@ -705,6 +706,7 @@ dependencies = [
  "tray-icon",
  "tungstenite 0.30.0",
  "ureq",
+ "url",
  "windows-sys 0.61.2",
 ]
 
