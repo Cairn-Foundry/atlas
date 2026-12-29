@@ -1,0 +1,437 @@
+// Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The left of the window: the list of the channels, open or archived, and the rows it is made of.
+
+use std::sync::Arc;
+
+use adret::components::text_input::{InputEvent, TextInput};
+use adret::icon::{Icon, IconName};
+use atlas_i18n::tr;
+use chrono::{DateTime, TimeDelta, Utc};
+use gpui_kit::{
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
+};
+
+use crate::channel_text;
+use crate::format;
+use crate::model::{ChannelView, OnboardingStep};
+use crate::store::{LanguageChanged, Section, Store};
+use crate::theme::Palette;
+use crate::ui::{KeyboardStop as _, disc, dot, link};
+
+/// What the sheet covers of the list, under its rounded corner.
+pub const COVERED: f32 = 24.0;
+
+/// A field to search in, laid on the list.
+pub fn search_field(field: &Entity<TextInput>, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .h(px(40.0))
+        .items_center()
+        .gap_2()
+        .px_4()
+        .rounded(px(20.0))
+        .bg(palette.floating)
+        .text_color(palette.muted_foreground)
+        .child(Icon::new(IconName::Search))
+        .child(div().flex_1().min_w_0().child(field.clone()))
+}
+
+/// What a row of the list says.
+pub struct ListRow {
+    pub id: SharedString,
+    pub mark: AnyElement,
+    pub title: String,
+    pub note: String,
+    pub note_color: Hsla,
+    pub is_shown: bool,
+    /// Large for the first rows of a list, smaller for what hangs under them.
+    pub is_large: bool,
+}
+
+pub fn list_row(
+    row: ListRow,
+    palette: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let hover = palette.selected.opacity(0.5);
+    let (padding, radius) = if row.is_large { (10.0, 16.0) } else { (8.0, 14.0) };
+    div()
+        .id(row.id)
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(10.0))
+        .p(px(padding))
+        .rounded(px(radius))
+        .cursor_pointer()
+        .keyboard_stop(palette)
+        .aria_label(row.title.clone())
+        .aria_selected(row.is_shown)
+        .map(|element| {
+            if row.is_shown {
+                element.bg(palette.selected)
+            } else {
+                element.hover(move |style| style.bg(hover))
+            }
+        })
+        .on_click(on_click)
+        .child(row.mark)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(14.0))
+                        .line_height(px(20.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(row.title),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
+                        .text_color(row.note_color)
+                        .child(row.note),
+                ),
+        )
+}
+
+/// The line that ties a row to the one above it.
+pub fn branch(index: usize, palette: &Palette) -> Div {
+    let (top, height) = if index == 0 { (-6.0, 32.0) } else { (-34.0, 60.0) };
+    div()
+        .absolute()
+        .left(px(27.0))
+        .top(px(top))
+        .w(px(14.0))
+        .h(px(height))
+        .border_l(px(1.5))
+        .border_b(px(1.5))
+        .border_color(palette.border)
+        .rounded_bl(px(8.0))
+}
+
+/// The disc of the main thread.
+pub fn main_mark(side: f32, palette: &Palette) -> Div {
+    disc(IconName::Agent, side, palette.primary, palette.primary_foreground)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Age {
+    Week,
+    Month,
+    Older,
+}
+
+fn age(archived_at: Option<&str>, now: DateTime<Utc>) -> Age {
+    let days = archived_at
+        .and_then(format::parse_date)
+        .map_or(TimeDelta::MAX, |at| now - at);
+    if days < TimeDelta::days(7) {
+        Age::Week
+    } else if days < TimeDelta::days(31) {
+        Age::Month
+    } else {
+        Age::Older
+    }
+}
+
+pub struct ChannelList {
+    store: Entity<Store>,
+    search: Entity<TextInput>,
+}
+
+fn is_found(channel: &ChannelView, query: &str) -> bool {
+    let holds = |text: &str| text.to_lowercase().contains(query);
+    query.is_empty()
+        || holds(&channel_text::title(channel))
+        || [&channel.project, &channel.ticket_ref, &channel.summary]
+            .into_iter()
+            .flatten()
+            .any(|text| holds(text))
+}
+
+impl ChannelList {
+    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+        let label = tr!("Rechercher un channel", "Search a channel");
+        let search = cx.new(|cx| TextInput::new(label.clone(), cx).placeholder(label).bare());
+        cx.observe(&store, |list, store, cx| {
+            // The two lists are searched apart: what was typed for one means nothing in the other.
+            let placeholder = if store.read(cx).section == Section::Archives {
+                tr!("Rechercher dans les archives", "Search the archives")
+            } else {
+                tr!("Rechercher un channel", "Search a channel")
+            };
+            list.search
+                .update(cx, |search, cx| search.set_placeholder(placeholder, cx));
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&store, |_, _, _: &LanguageChanged, cx| cx.notify())
+            .detach();
+        cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()).detach();
+        Self { store, search }
+    }
+
+    fn query(&self, cx: &App) -> String {
+        self.search.read(cx).text().trim().to_lowercase()
+    }
+
+    fn channel_row(&self, channel: &Arc<ChannelView>, note: String, palette: &Palette, cx: &App) -> Stateful<Div> {
+        let store = self.store.read(cx);
+        let is_archived = channel.archived_at.is_some();
+        let id = channel.id.clone();
+        let is_shown = store.thread.as_ref() == Some(&id);
+        let is_busy = store.factory.is_busy(&Some(id.clone()));
+        let mark = disc(
+            channel_text::icon(channel),
+            32.0,
+            palette.floating,
+            if is_archived {
+                palette.muted_foreground
+            } else {
+                palette.foreground
+            },
+        );
+        let row = ListRow {
+            id: SharedString::from(format!("channel:{id}")),
+            mark: mark.into_any_element(),
+            title: channel_text::title(channel),
+            note,
+            note_color: channel_text::tone(channel.state, palette),
+            is_shown,
+            is_large: false,
+        };
+        let handle = self.store.clone();
+        list_row(row, palette, move |_, _, cx| {
+            handle.update(cx, |store, cx| store.open_channel(&id, cx));
+        })
+        .when(is_busy, |row| row.child(dot(8.0, palette.working)))
+    }
+
+    fn open_channels(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+        let store = self.store.read(cx);
+        let factory = &store.factory;
+        let query = self.query(cx);
+        let main_note = match (factory.onboarding, factory.waiting_channels().count()) {
+            (step, _) if step != OnboardingStep::Done => tr!("Mise en route", "Getting started"),
+            (_, 0) => tr!("Tout est à jour", "All caught up"),
+            (_, 1) => tr!("1 channel vous attend", "1 channel waits for you"),
+            (_, count) => tr!("{count} channels vous attendent", "{count} channels wait for you"),
+        };
+        let handle = self.store.clone();
+        let main = ListRow {
+            id: "main-thread".into(),
+            mark: main_mark(36.0, palette).into_any_element(),
+            title: tr!("Fil principal", "Main thread"),
+            note: main_note,
+            note_color: palette.muted_foreground,
+            is_shown: store.thread.is_none(),
+            is_large: true,
+        };
+        let main = list_row(main, palette, move |_, _, cx| {
+            handle.update(cx, |store, cx| store.open_thread(None, cx));
+        });
+        let hanging = |index: usize, row: AnyElement| {
+            div()
+                .relative()
+                .flex()
+                .pl(px(38.0))
+                .child(branch(index, palette))
+                .child(row)
+        };
+        let found: Vec<_> = factory
+            .channels
+            .iter()
+            .filter(|channel| is_found(channel, &query))
+            .collect();
+        let count = found.len();
+        let rows = found.into_iter().enumerate().map(|(index, channel)| {
+            let row = self.channel_row(channel, channel_text::state(channel), palette, cx);
+            hanging(index, row.into_any_element())
+        });
+        let is_searching = !query.is_empty();
+        let nothing = (is_searching && count == 0).then(|| {
+            div()
+                .pl(px(48.0))
+                .py_2()
+                .text_size(px(13.0))
+                .text_color(palette.muted_foreground)
+                .child(tr!("Aucun channel trouvé", "No channel found"))
+        });
+        let new = (!is_searching).then(|| {
+            let (handle, hover) = (self.store.clone(), palette.selected.opacity(0.5));
+            let label = tr!("Nouveau channel", "New channel");
+            let row = div()
+                .id("new-channel")
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap(px(10.0))
+                .p_2()
+                .rounded(px(14.0))
+                .cursor_pointer()
+                .keyboard_stop(palette)
+                .aria_label(label.clone())
+                .text_color(palette.subtle)
+                .hover(move |style| style.bg(hover))
+                .on_click(move |_, _, cx| handle.update(cx, Store::create_channel))
+                .child(disc(IconName::Plus, 32.0, palette.floating, palette.subtle))
+                .child(div().text_size(px(14.0)).font_weight(FontWeight::MEDIUM).child(label));
+            div().flex().pl(px(38.0)).child(row)
+        });
+        let failure = store.failure(
+            "new-channel",
+            tr!("Le channel n'a pas pu être créé.", "The channel could not be created."),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .child(div().flex().child(main))
+            .children(rows)
+            .children(nothing)
+            .children(new)
+            .children(failure.map(|failure| {
+                div()
+                    .pl(px(48.0))
+                    .text_size(px(12.0))
+                    .text_color(palette.blocked_text)
+                    .child(failure)
+            }))
+    }
+
+    fn archives_row(&self, palette: &Palette, cx: &App) -> Option<Stateful<Div>> {
+        let count = self.store.read(cx).factory.archived_channel_count;
+        let note = match count {
+            0 => return None,
+            1 => "1 channel".to_owned(),
+            count => format!("{count} channels"),
+        };
+        let row = ListRow {
+            id: "archives".into(),
+            mark: disc(IconName::Folder, 36.0, palette.floating, palette.subtle).into_any_element(),
+            title: tr!("Archivés", "Archived"),
+            note,
+            note_color: palette.muted_foreground,
+            is_shown: false,
+            is_large: true,
+        };
+        let handle = self.store.clone();
+        Some(list_row(row, palette, move |_, _, cx| {
+            handle.update(cx, |store, cx| store.show_section(Section::Archives, cx));
+        }))
+    }
+
+    fn archived_channels(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+        let store = self.store.read(cx);
+        let query = self.query(cx);
+        let handle = self.store.clone();
+        let back = link(
+            "all-channels".to_owned(),
+            tr!("Tous les channels", "All channels"),
+            palette,
+        )
+        .px(px(10.0))
+        .py_2()
+        .text_size(px(14.0))
+        .on_click(move |_, _, cx| handle.update(cx, |store, cx| store.show_section(Section::Channels, cx)));
+        let mut groups = div().flex().flex_col().child(back);
+        let is_empty = !store
+            .factory
+            .archived_channels
+            .iter()
+            .any(|channel| is_found(channel, &query));
+        if is_empty {
+            return groups.child(
+                div()
+                    .px(px(10.0))
+                    .py_2()
+                    .text_size(px(13.0))
+                    .text_color(palette.muted_foreground)
+                    .child(tr!("Aucun channel archivé", "No archived channel")),
+            );
+        }
+        for wanted in [Age::Week, Age::Month, Age::Older] {
+            let mut rows = store
+                .factory
+                .archived_channels
+                .iter()
+                .filter(|channel| is_found(channel, &query) && age(channel.archived_at.as_deref(), store.now) == wanted)
+                .map(|channel| {
+                    let at = channel
+                        .archived_at
+                        .as_deref()
+                        .map_or_else(String::new, |at| format::message_time(at, store.now));
+                    self.channel_row(channel, tr!("Archivé, {at}", "Archived, {at}"), palette, cx)
+                })
+                .peekable();
+            if rows.peek().is_none() {
+                continue;
+            }
+            let title = match wanted {
+                Age::Week => tr!("Cette semaine", "This week"),
+                Age::Month => tr!("Ce mois-ci", "This month"),
+                Age::Older => tr!("Plus ancien", "Older"),
+            };
+            groups = groups
+                .child(
+                    div()
+                        .px(px(10.0))
+                        .pt_4()
+                        .pb_1()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.muted_foreground)
+                        .child(title),
+                )
+                .children(rows.map(|row| div().flex().child(row)));
+        }
+        groups
+    }
+}
+
+impl Render for ChannelList {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::of(cx);
+        let is_archives = self.store.read(cx).section == Section::Archives;
+        let rows = if is_archives {
+            self.archived_channels(&palette, cx)
+        } else {
+            self.open_channels(&palette, cx)
+        };
+        let archives = (!is_archives).then(|| self.archives_row(&palette, cx)).flatten();
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap_2()
+            .child(search_field(&self.search, &palette))
+            .child(div().id("channels").flex_1().min_h_0().overflow_y_scroll().child(rows))
+            .children(archives.map(|row| div().flex().flex_none().child(row)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archives_are_grouped_by_their_age() {
+        let now = format::parse_date("2026-02-01T00:00:00Z").expect("a date");
+        assert_eq!(age(Some("2026-01-30T00:00:00Z"), now), Age::Week);
+        assert_eq!(age(Some("2026-01-10T00:00:00Z"), now), Age::Month);
+        assert_eq!(age(Some("2025-10-10T00:00:00Z"), now), Age::Older);
+        assert_eq!(age(None, now), Age::Older);
+    }
+}

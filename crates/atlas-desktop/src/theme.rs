@@ -21,10 +21,107 @@ pub const MONO_FONT: &str = "Commit Mono";
 /// The blue of Atlas, which its light is drawn from.
 const LIGHT: u32 = 0x2f54eb;
 
+/// The colours of Atlas that Adret has no name for, as the design of the channels draws them.
+struct Tones {
+    window: u32,
+    sidebar: u32,
+    sheet: u32,
+    /// The bubbles of Atlas and the resting fill of a control.
+    bubble: u32,
+    bubble_hover: u32,
+    /// What floats on the window or on the sidebar: the pills of the rail, the search field.
+    floating: u32,
+    high: u32,
+    mid: u32,
+    low: u32,
+    border: u32,
+    strong: u32,
+    selected: u32,
+    accent: u32,
+    accent_text: u32,
+    accent_wash: u32,
+}
+
+const LIGHT_TONES: Tones = Tones {
+    window: 0xe6e9f3,
+    sidebar: 0xf2f4fa,
+    sheet: 0xffffff,
+    bubble: 0xf1f2f6,
+    bubble_hover: 0xe6e8ef,
+    floating: 0xffffff,
+    high: 0x131313,
+    mid: 0x474747,
+    low: 0x5e5e66,
+    border: 0xe3e5ec,
+    strong: 0xc9cedf,
+    selected: 0xdde1ef,
+    accent: LIGHT,
+    accent_text: 0x2340bf,
+    accent_wash: 0xdce4ff,
+};
+
+const DARK_TONES: Tones = Tones {
+    window: 0x07080b,
+    sidebar: 0x0f1015,
+    sheet: 0x16181e,
+    bubble: 0x23262f,
+    bubble_hover: 0x2e323d,
+    floating: 0x23262f,
+    high: 0xf2f2f2,
+    mid: 0xb7b9c1,
+    low: 0x979aa5,
+    border: 0x282b35,
+    strong: 0x383d4b,
+    selected: 0x262b3b,
+    accent: 0x3f63ee,
+    accent_text: 0xa3b6ff,
+    accent_wash: 0x1d2a5e,
+};
+
+impl Tones {
+    fn of(mode: Mode) -> &'static Self {
+        if mode == Mode::Dark { &DARK_TONES } else { &LIGHT_TONES }
+    }
+}
+
+fn hex(value: u32) -> Hsla {
+    rgb(value).into()
+}
+
+/// Gives the components of Adret the colours of Atlas.
+fn recolor(theme: &mut Adret) {
+    let tones = Tones::of(theme.mode);
+    let (high, mid, low) = (hex(tones.high), hex(tones.mid), hex(tones.low));
+    theme.surface.window = hex(tones.window);
+    theme.surface.sheet = hex(tones.sheet);
+    theme.surface.control = hex(tones.bubble);
+    theme.surface.control_hover = hex(tones.bubble_hover);
+    theme.surface.control_pressed = hex(tones.bubble_hover);
+    theme.ink.high = high;
+    theme.ink.mid = mid;
+    theme.ink.low = low;
+    theme.line.hair = hex(tones.border);
+    theme.line.strong = hex(tones.strong);
+    theme.glass.smoke = hex(tones.window);
+    theme.glass.smoke_float = hex(tones.floating);
+    theme.glass.edge = hex(tones.border);
+    theme.glass.hover = hex(tones.bubble);
+    theme.glass.ink_high = high;
+    theme.glass.ink_mid = mid;
+    theme.glass.ink_low = low;
+    theme.glass.ink_inverse = theme.ink.inverse;
+    theme.glass.focus_ring = theme.focus.ring;
+    theme.slope.ink_high = high;
+    theme.slope.ink_mid = mid;
+    theme.light.solid_float = hex(tones.floating);
+    theme.light.marker = hex(tones.accent);
+}
+
 /// Sets up Adret. Before the first call to [`show`] and to [`reword`].
 pub fn init(cx: &mut App) {
     let config = Config::new()
         .light(Light::from_color("Atlas", rgb(LIGHT)))
+        .colors(recolor)
         .fonts(Fonts::default().ui(SANS_FONT).data(MONO_FONT));
     if let Err(error) = adret::init(cx, config) {
         eprintln!("[atlas] fonts of the interface not loaded: {error}");
@@ -58,8 +155,20 @@ pub struct Palette {
     /// The outline of what can be typed in or pressed, seen better than a border.
     pub control_border: Hsla,
     pub ring: Hsla,
-    pub board_dot: Hsla,
-    pub loop_box: Hsla,
+    /// Behind everything: the rail lies on it.
+    pub window: Hsla,
+    pub sidebar: Hsla,
+    /// What is laid on the window or on the sidebar.
+    pub floating: Hsla,
+    pub bubble: Hsla,
+    pub bubble_hover: Hsla,
+    pub selected: Hsla,
+    /// The fill of the main action and of what is done.
+    pub accent: Hsla,
+    pub accent_text: Hsla,
+    pub accent_wash: Hsla,
+    pub waiting_wash: Hsla,
+    pub success_text: Hsla,
     pub slot: Hsla,
     pub line: Hsla,
     pub subtle: Hsla,
@@ -82,6 +191,7 @@ impl Global for Palette {}
 impl Palette {
     fn new(theme: &Adret) -> Self {
         let (surface, ink, line, state) = (theme.surface, theme.ink, theme.line, theme.state);
+        let tones = Tones::of(theme.mode);
         // The programs of a terminal pick colours for a dark ground.
         let terminal = Adret::new(Mode::Dark, theme.light_source.clone(), theme.glass_mode);
         Self {
@@ -98,8 +208,17 @@ impl Palette {
             border: line.strong,
             control_border: line.control,
             ring: theme.focus.ring,
-            board_dot: line.strong,
-            loop_box: surface.well,
+            window: hex(tones.window),
+            sidebar: hex(tones.sidebar),
+            floating: hex(tones.floating),
+            bubble: hex(tones.bubble),
+            bubble_hover: hex(tones.bubble_hover),
+            selected: hex(tones.selected),
+            accent: hex(tones.accent),
+            accent_text: hex(tones.accent_text),
+            accent_wash: hex(tones.accent_wash),
+            waiting_wash: state.warning.wash,
+            success_text: state.success.ink,
             slot: line.control,
             line: line.hair,
             subtle: ink.mid,
@@ -137,14 +256,6 @@ impl Palette {
             AgentStatus::Working | AgentStatus::Done => self.foreground,
             AgentStatus::Waiting => self.waiting_text,
             AgentStatus::Blocked => self.blocked_text,
-        }
-    }
-
-    pub fn tone_border(&self, status: AgentStatus) -> Hsla {
-        match status {
-            AgentStatus::Working | AgentStatus::Done => self.border,
-            AgentStatus::Waiting => self.waiting_border,
-            AgentStatus::Blocked => self.blocked_border,
         }
     }
 }

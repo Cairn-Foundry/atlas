@@ -8,14 +8,15 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod archives;
-mod board;
-mod board_view;
-mod card_effects;
+mod behaviour;
+#[cfg(all(test, target_os = "macos"))]
+mod captures;
+mod channel_text;
 mod chat_card;
 mod client;
 mod composer;
 mod connection;
+mod conversation;
 mod daemon;
 mod factory;
 mod format;
@@ -27,7 +28,7 @@ mod mentions;
 mod merge_requests;
 mod message_history;
 mod model;
-mod orchestrator;
+mod navigation;
 mod plan_panel;
 mod points;
 mod preferences;
@@ -44,10 +45,13 @@ mod store;
 mod terminal;
 mod terminal_keys;
 mod theme;
+mod thread;
+mod thread_card;
 mod tray;
 mod ui;
 mod update;
 mod updater;
+mod welcome;
 mod workflow;
 
 use async_channel::Receiver;

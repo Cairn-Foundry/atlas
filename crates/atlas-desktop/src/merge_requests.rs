@@ -66,19 +66,6 @@ pub fn progress(request: &MergeRequestView) -> String {
     }
 }
 
-/// The pipeline of the merge requests taken together, the one that needs the eye most first.
-pub fn worst_pipeline(requests: &[MergeRequestView]) -> Option<PipelineState> {
-    [
-        PipelineState::Failed,
-        PipelineState::Running,
-        PipelineState::Canceled,
-        PipelineState::Success,
-        PipelineState::None,
-    ]
-    .into_iter()
-    .find(|pipeline| requests.iter().any(|request| request.pipeline == Some(*pipeline)))
-}
-
 /// The merge requests, those that need the eye first: a failed pipeline, then threads waiting, then the rest.
 pub fn by_attention(requests: &[MergeRequestView]) -> Vec<&MergeRequestView> {
     let mut sorted: Vec<_> = requests.iter().collect();
@@ -193,16 +180,14 @@ mod tests {
     }
 
     #[test]
-    fn the_worst_pipeline_speaks_for_all_and_sorts_first() {
+    fn the_merge_request_that_needs_the_eye_comes_first() {
         let requests = [
             request(json!({ "number": 1 })),
             request(json!({ "number": 2, "pendingThreads": 1 })),
             request(json!({ "number": 3, "pipeline": "failed" })),
         ];
-        assert_eq!(worst_pipeline(&requests), Some(PipelineState::Failed));
         let order: Vec<_> = by_attention(&requests).iter().map(|request| request.number).collect();
         assert_eq!(order, [Some(3), Some(2), Some(1)]);
-        assert_eq!(worst_pipeline(&[request(json!({ "pipeline": null }))]), None);
     }
 
     #[test]

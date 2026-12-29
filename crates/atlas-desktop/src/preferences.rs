@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the master chose for this window, kept in the folder of Atlas: theme, widths, folded sections.
+//! What the master chose for this window, kept in the folder of Atlas: theme, language, folded sections.
 
 use std::fs;
 use std::path::PathBuf;
@@ -19,8 +19,6 @@ pub struct Preferences {
     pub is_dark: Option<bool>,
     /// What the factory spoke last, for the screens shown before the daemon answers.
     pub language: Option<Language>,
-    /// None while the default width holds, which grows with the window.
-    pub orchestrator_width: Option<f32>,
     pub is_steps_open: bool,
     pub is_merge_requests_open: bool,
     pub is_code_open: bool,
@@ -33,7 +31,6 @@ impl Default for Preferences {
         Self {
             is_dark: None,
             language: None,
-            orchestrator_width: None,
             is_steps_open: true,
             is_merge_requests_open: true,
             is_code_open: true,

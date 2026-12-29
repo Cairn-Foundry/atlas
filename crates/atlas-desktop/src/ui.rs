@@ -10,22 +10,22 @@ pub use adret::components::button::ButtonVariant;
 use adret::components::button::Button;
 use adret::components::choice::SegmentedControl;
 use adret::components::tooltip::Tooltip;
-use adret::metrics::{radius, size, space};
+use adret::icon::IconName;
+use adret::metrics::{radius, size};
 use adret::theme::ActiveTheme as _;
 use adret::typography::TextStyles as _;
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, FocusHandle,
-    FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, pulsating_between, px,
+    FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Role, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, WindowControlArea, anchored, deferred, div, point,
+    prelude::FluentBuilder, pulsating_between, px,
 };
 
 use crate::icons::{self, Icon};
 use crate::store::Store;
 use crate::theme::Palette;
 
-/// Farthest the pointer may move between the press and the release of a click: past it, it was a drag.
-const CLICK_SLOP: Pixels = px(4.0);
 const PULSE: Duration = Duration::from_secs(2);
 /// A few pixels that slowly fade need no more, and each frame draws the view around them again.
 const PULSE_FRAMES_PER_SECOND: f32 = 12.0;
@@ -50,17 +50,6 @@ pub trait KeyboardStop: StatefulInteractiveElement + Styled {
 }
 
 impl<E: StatefulInteractiveElement + Styled> KeyboardStop for E {}
-
-/// Whether the pointer stayed in place: a drag that starts on a button moves what is under it instead.
-pub fn is_still(event: &ClickEvent) -> bool {
-    match event {
-        ClickEvent::Mouse(click) => {
-            let moved = click.up.position - click.down.position;
-            moved.x.abs() <= CLICK_SLOP && moved.y.abs() <= CLICK_SLOP
-        }
-        ClickEvent::Keyboard(_) | ClickEvent::Touch(_) => true,
-    }
-}
 
 pub fn button(
     id: impl Into<ElementId>,
@@ -122,6 +111,171 @@ pub fn icon_button(
         .child(icons::icon(icon, 16.0))
 }
 
+/// How much a pill stands out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pill {
+    /// The main action: one per card.
+    Accent,
+    Quiet,
+    /// A reply that is offered.
+    Outline,
+    Danger,
+}
+
+/// A rounded button, the shape of every action of a thread.
+pub fn pill(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    look: Pill,
+    is_disabled: bool,
+    palette: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    bare_pill(id, label.clone(), look, is_disabled, palette, on_click).child(label)
+}
+
+/// A pill named by `label`, whose content is left to the caller.
+pub fn bare_pill(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    look: Pill,
+    is_disabled: bool,
+    palette: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let (fill, hover, text) = match look {
+        Pill::Accent => (palette.accent, palette.accent.opacity(0.88), gpui_kit::white()),
+        Pill::Quiet => (palette.bubble, palette.bubble_hover, palette.foreground),
+        Pill::Outline => (palette.background, palette.bubble, palette.foreground),
+        Pill::Danger => (
+            palette.destructive,
+            palette.destructive.opacity(0.88),
+            palette.background,
+        ),
+    };
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .h(px(if look == Pill::Outline { 34.0 } else { 36.0 }))
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .px_4()
+        .rounded(px(18.0))
+        .bg(fill)
+        .text_size(px(if look == Pill::Outline { 13.0 } else { 14.0 }))
+        .line_height(px(20.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(text)
+        .whitespace_nowrap()
+        .keyboard_stop(palette)
+        .aria_label(label)
+        .when(look == Pill::Outline, |pill| {
+            pill.border_1()
+                .border_color(palette.line)
+                .font_weight(FontWeight::MEDIUM)
+        })
+        .map(|pill| {
+            if is_disabled {
+                pill.opacity(0.45)
+            } else {
+                pill.cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .on_click(on_click)
+            }
+        })
+}
+
+/// A pill that calls the daemon, and says in place when the call failed.
+pub fn call_pill(
+    key: &str,
+    label: String,
+    look: Pill,
+    store: &Store,
+    palette: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let id = SharedString::from(format!("{key}:{label}"));
+    pill(id, label, look, store.is_pending(key), palette, on_click)
+}
+
+/// Words that act, in the colour of a link.
+pub fn link(id: String, label: String, palette: &Palette) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id))
+        .flex_none()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette.accent_text)
+        .cursor_pointer()
+        .keyboard_stop(palette)
+        .hover(|style| style.underline())
+        .child(label)
+}
+
+/// An icon in the middle of a disc.
+pub fn disc(name: IconName, side: f32, fill: Hsla, color: Hsla) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .size(px(side))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(fill)
+        .child(adret::icon::Icon::new(name).color(color))
+}
+
+/// A round button that holds only an icon, named by its tooltip.
+pub fn round_button(
+    id: impl Into<ElementId>,
+    name: IconName,
+    label: impl Into<SharedString>,
+    side: f32,
+    palette: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let (hover, label) = (palette.bubble_hover, label.into());
+    disc(name, side, palette.bubble, palette.foreground)
+        .id(id)
+        .cursor_pointer()
+        .keyboard_stop(palette)
+        .aria_label(label.clone())
+        .tooltip(tip(label))
+        .hover(move |style| style.bg(hover))
+        .on_click(on_click)
+}
+
+/// An area without controls that moves the window when it is dragged, as a title bar does.
+pub fn drag_area(area: Div, id: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let is_pressed = window.use_keyed_state(id, cx, |_, _| false);
+    let (pressed, released) = (is_pressed.clone(), is_pressed.clone());
+    area.id(id)
+        .window_control_area(WindowControlArea::Drag)
+        .on_mouse_down(gpui_kit::MouseButton::Left, move |_, _, cx| {
+            pressed.update(cx, |is_pressed, _| *is_pressed = true);
+        })
+        .on_mouse_up(gpui_kit::MouseButton::Left, move |_, _, cx| {
+            released.update(cx, |is_pressed, _| *is_pressed = false);
+        })
+        .on_mouse_move(move |event, window, cx| {
+            let was_pressed = is_pressed.update(cx, |is_pressed, _| std::mem::take(is_pressed));
+            if was_pressed && event.pressed_button == Some(gpui_kit::MouseButton::Left) {
+                window.start_window_move();
+            }
+        })
+        .on_click(|event, window, _| {
+            if event.click_count() == 2 {
+                if cfg!(target_os = "macos") {
+                    window.titlebar_double_click();
+                } else {
+                    window.zoom_window();
+                }
+            }
+        })
+}
+
 /// Choices side by side, one of them in force; picking that one again changes nothing.
 pub fn segments(
     id: impl Into<ElementId>,
@@ -160,7 +314,7 @@ pub fn pulsing_dot(side: f32, color: Hsla) -> AnyElement {
 }
 
 /// Fades in an element that comes over the others.
-fn fading_in(id: &'static str, element: Stateful<Div>) -> impl IntoElement {
+fn fading_in(id: &'static str, element: impl IntoElement + Styled + 'static) -> impl IntoElement {
     element.with_animation(id, Animation::new(FADE), gpui_kit::Styled::opacity)
 }
 
@@ -199,38 +353,42 @@ pub fn ruled(palette: &Palette) -> Div {
         .border_color(palette.line)
 }
 
-/// A surface under the element it is a child of, over everything else, that a click outside closes.
-pub fn popover<V: 'static>(
-    width: f32,
+/// The actions of a thread, under the button they come from, that a click outside or Escape closes.
+/// `focus` holds the focus of the window while it is open.
+pub fn menu<V: 'static>(
+    focus: &FocusHandle,
     palette: &Palette,
     cx: &Context<V>,
-    close: impl Fn(&mut V, &mut Context<V>) + 'static,
-    content: impl IntoElement,
+    close: impl Fn(&mut V, &mut Context<V>) + Clone + 'static,
+    rows: impl IntoIterator<Item = Stateful<Div>>,
 ) -> AnyElement {
+    let close_on_escape = close.clone();
     let surface = div()
-        .id("popover")
+        .id("menu")
+        .role(Role::Menu)
         .occlude()
+        .flex()
+        .flex_col()
         .mt(px(6.0))
-        .w(px(width))
-        .max_h(px(560.0))
-        .overflow_y_scroll()
-        .rounded(radius::FLOAT)
+        .w(px(244.0))
+        .rounded(px(18.0))
+        .bg(palette.background)
         .border_1()
-        .border_color(palette.border)
-        .bg(palette.card)
-        .text_color(palette.foreground)
-        .font_weight(FontWeight::NORMAL)
-        .whitespace_normal()
+        .border_color(palette.line)
         .shadow(vec![cx.theme().shadow_float()])
-        .p(space::S4)
-        // Read here only: the board under it must not move with the popover.
-        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_scroll(|_, _, cx| cx.stop_propagation())
+        .p(px(6.0))
         .on_mouse_down_out(cx.listener(move |view, _, _, cx| {
             close(view, cx);
             cx.notify();
         }))
-        .child(content);
+        .on_key_down(cx.listener(move |view, event: &gpui_kit::KeyDownEvent, _, cx| {
+            if event.keystroke.key == "escape" {
+                close_on_escape(view, cx);
+                cx.notify();
+            }
+        }))
+        .children(rows)
+        .focus_trap("menu", focus);
     div()
         .absolute()
         .left_0()
@@ -239,95 +397,40 @@ pub fn popover<V: 'static>(
         .child(
             deferred(
                 anchored()
-                    .snap_to_window_with_margin(px(12.0))
-                    .child(fading_in("popover-fade", surface)),
+                    .snap_to_window_with_margin(px(20.0))
+                    .child(fading_in("menu-fade", surface)),
             )
             .with_priority(1),
         )
         .into_any_element()
 }
 
-/// A dialog in the middle of the window, over a veil that closes it. `focus` holds the focus of the
-/// window while it is open: Escape is heard from there, and Tab stays inside.
-pub fn dialog<V: 'static>(
-    width: f32,
-    height: f32,
-    focus: &FocusHandle,
+pub fn menu_row(
+    id: &'static str,
+    name: IconName,
+    label: String,
+    color: Hsla,
     palette: &Palette,
-    cx: &Context<V>,
-    close: impl Fn(&mut V, &mut Window, &mut Context<V>) + Clone + 'static,
-    content: impl IntoElement,
-) -> AnyElement {
-    let theme = cx.theme();
-    let close_on_veil = close.clone();
-    let panel = div()
-        .id("dialog")
-        .role(Role::Dialog)
-        .occlude()
-        .flex()
-        .flex_col()
-        .w(px(width))
-        .max_w(gpui_kit::relative(0.95))
-        .h(px(height))
-        .max_h(gpui_kit::relative(0.85))
-        .rounded(radius::FLOAT)
-        .border_1()
-        .border_color(palette.border)
-        .bg(palette.background)
-        .shadow(vec![theme.shadow_float()])
-        .overflow_hidden()
-        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(content);
-    let veil = div()
-        .id("dialog-veil")
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .occlude()
-        .bg(theme.scrim)
-        .text_body()
-        .text_color(palette.foreground)
-        .on_mouse_down(
-            gpui_kit::MouseButton::Left,
-            cx.listener(move |view, _, window, cx| {
-                close_on_veil(view, window, cx);
-                cx.notify();
-            }),
-        )
-        .on_key_down(cx.listener(move |view, event: &gpui_kit::KeyDownEvent, window, cx| {
-            if event.keystroke.key == "escape" {
-                close(view, window, cx);
-                cx.notify();
-            }
-        }))
-        .child(panel.focus_trap("dialog", focus));
-    fading_in("dialog-fade", veil).into_any_element()
-}
-
-/// The head of a dialog: its title and the button that closes it.
-pub fn dialog_head(
-    title: String,
-    palette: &Palette,
-    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let hover = palette.bubble;
     div()
+        .id(id)
         .flex()
-        .flex_none()
+        .min_h(px(40.0))
         .items_center()
-        .justify_between()
-        .py_3()
-        .pl_6()
-        .pr_3()
-        .border_b_1()
-        .border_color(palette.line)
-        .child(div().text_title().child(title))
-        .child(icon_button(
-            "close-dialog",
-            icons::CLOSE,
-            atlas_i18n::tr!("Fermer", "Close"),
-            palette,
-            on_close,
-        ))
+        .gap(px(10.0))
+        .px_3()
+        .rounded(px(12.0))
+        .text_size(px(14.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color)
+        .cursor_pointer()
+        .keyboard_stop(palette)
+        .role(Role::MenuItem)
+        .aria_label(label.clone())
+        .hover(move |style| style.bg(hover))
+        .on_click(on_click)
+        .child(adret::icon::Icon::new(name))
+        .child(label)
 }

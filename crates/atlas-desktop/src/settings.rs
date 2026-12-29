@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use adret::components::choice::Switch;
-use adret::metrics::radius;
+use adret::icon::IconName;
 use atlas_i18n::{Language, tr};
 
 use gpui_kit::{
@@ -19,15 +19,16 @@ use gpui_kit::{
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::behaviour;
 use crate::client::path_segment;
-
-use crate::board::count_with;
-use crate::model::{AgentStatus, BrickSummary, DaemonHealth, ProjectView, ToolId, ToolState, ToolView};
+use crate::factory::count_with;
+use crate::model::{AgentStatus, BrickSummary, DaemonHealth, OnboardingStep, ProjectView, ToolId, ToolState, ToolView};
+use crate::navigation::{ListRow, list_row};
 use crate::preferences::Preferences;
 use crate::settings_usage::UsageView;
 use crate::store::Store;
 use crate::theme::{self, MONO_FONT, Palette, SANS_FONT};
-use crate::ui::{ButtonVariant, KeyboardStop as _, button, dot, segments, tag, tip};
+use crate::ui::{ButtonVariant, KeyboardStop as _, button, disc, dot, drag_area, segments, tag, tip};
 use crate::updater::{Phase, Updater};
 
 const CACHE_TTLS: [&str; 2] = ["5m", "1h"];
@@ -61,6 +62,8 @@ impl<T> Loaded<T> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     General,
+    Tone,
+    Autonomy,
     Projects,
     Memory,
     Bricks,
@@ -69,8 +72,10 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 8] = [
         Self::General,
+        Self::Tone,
+        Self::Autonomy,
         Self::Projects,
         Self::Memory,
         Self::Bricks,
@@ -81,11 +86,39 @@ impl Tab {
     fn label(self) -> String {
         match self {
             Self::General => tr!("Général", "General"),
+            Self::Tone => tr!("Le ton", "Tone"),
+            Self::Autonomy => tr!("Autonomie", "Autonomy"),
             Self::Projects => tr!("Projets", "Projects"),
             Self::Memory => tr!("Mémoire", "Memory"),
-            Self::Bricks => tr!("Briques", "Bricks"),
+            Self::Bricks => "Workflow".to_owned(),
             Self::Tools => tr!("Outils", "Tools"),
-            Self::Usage => "Usage".to_owned(),
+            Self::Usage => tr!("Utilisation", "Usage"),
+        }
+    }
+
+    fn note(self) -> String {
+        match self {
+            Self::General => tr!("Langue, apparence, accueil", "Language, appearance, welcome"),
+            Self::Tone => tr!("La façon dont Atlas vous parle", "How Atlas speaks to you"),
+            Self::Autonomy => tr!("Ce qu'Atlas fait sans demander", "What Atlas does without asking"),
+            Self::Projects => tr!("Où Atlas peut travailler", "Where Atlas can work"),
+            Self::Memory => tr!("Ce qu'Atlas retient", "What Atlas remembers"),
+            Self::Bricks => tr!("Les briques des agents", "The bricks of the agents"),
+            Self::Tools => tr!("Ce dont Atlas se sert", "What Atlas relies on"),
+            Self::Usage => tr!("Tokens et temps de travail", "Tokens and working time"),
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::General => IconName::Settings,
+            Self::Tone => IconName::Chat,
+            Self::Autonomy => IconName::Play,
+            Self::Projects => IconName::Folder,
+            Self::Memory => IconName::File,
+            Self::Bricks => IconName::Components,
+            Self::Tools => IconName::Plug,
+            Self::Usage => IconName::Tokens,
         }
     }
 }
@@ -542,7 +575,7 @@ impl SettingsView {
         self.tab = tab;
         self.usage = None;
         match tab {
-            Tab::General | Tab::Bricks | Tab::Tools => {}
+            Tab::General | Tab::Tone | Tab::Autonomy | Tab::Bricks | Tab::Tools => {}
             Tab::Projects => self.read_projects(cx),
             Tab::Memory => self.read_notes(cx),
             Tab::Usage => self.usage = Some(cx.new(|cx| UsageView::new(self.store.clone(), cx))),
@@ -724,6 +757,33 @@ impl SettingsView {
                 tr!("Thème", "Theme"),
                 muted_line(tr!("Retenu sur cette machine.", "Kept on this machine."), palette),
                 Some(themes.into_any_element()),
+                false,
+                palette,
+            ))
+            .child(setting_row(
+                tr!("Accueil", "Welcome"),
+                muted_line(
+                    tr!(
+                        "Les cinq étapes de la mise en route, avec vos réglages actuels.",
+                        "The five steps of getting started, with your current settings."
+                    ),
+                    palette,
+                ),
+                Some(
+                    button(
+                        "replay-welcome",
+                        tr!("Rejouer l'accueil", "Play the welcome again"),
+                        ButtonVariant::Outline,
+                        false,
+                        cx.listener(|this, _, _, cx| {
+                            this.store.update(cx, |store, cx| {
+                                store.set_onboarding(OnboardingStep::Discover, cx);
+                                store.open_thread(None, cx);
+                            });
+                        }),
+                    )
+                    .into_any_element(),
+                ),
                 false,
                 palette,
             ))
@@ -1051,74 +1111,115 @@ impl SettingsView {
                     .children(rows),
             )
     }
+
+    fn autonomy(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+        let store = &self.store;
+        let failure = behaviour::failure(store.read(cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .px_6()
+            .py_4()
+            .children(failure.map(|failure| muted_line(failure, palette).text_color(palette.blocked_text)))
+            .child(behaviour::freedoms_card(store, palette, cx).max_w_full())
+            .child(behaviour::sessions_card(store, palette, cx).max_w_full())
+            .child(behaviour::permissions_card(store, palette, cx).max_w_full())
+    }
+
+    fn tone(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+        div()
+            .px_6()
+            .py_4()
+            .child(behaviour::tone_card(&self.store, palette, cx).max_w_full())
+    }
+
+    /// The tabs, in place of the channels.
+    pub fn tab_list(&self, cx: &Context<Self>) -> Div {
+        let palette = Palette::of(cx);
+        let tabs = Tab::ALL.into_iter().enumerate().map(|(index, tab)| {
+            let row = ListRow {
+                id: SharedString::from(format!("tab:{index}")),
+                mark: disc(tab.icon(), 32.0, palette.floating, palette.foreground).into_any_element(),
+                title: tab.label(),
+                note: tab.note(),
+                note_color: palette.muted_foreground,
+                is_shown: tab == self.tab,
+                is_large: false,
+            };
+            let on_click = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| this.show_tab(tab, cx));
+            div().flex().child(list_row(row, &palette, on_click))
+        });
+        div().flex().flex_col().gap(px(2.0)).children(tabs)
+    }
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
-        let tabs = Tab::ALL.into_iter().enumerate().map(|(index, tab)| {
-            let is_shown = tab == self.tab;
-            let strong = palette.foreground;
-            div()
-                .id(("tab", index))
-                .flex()
-                .h(px(32.0))
-                .items_center()
-                .rounded(radius::CONTROL)
-                .px_3()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .keyboard_stop(&palette)
-                .role(Role::Tab)
-                .aria_label(tab.label())
-                .aria_selected(is_shown)
-                .map(|row| {
-                    if is_shown {
-                        row.bg(palette.background).text_color(strong)
-                    } else {
-                        row.text_color(palette.muted_foreground)
-                    }
-                })
-                // On the shown tab too: gpui forgets that the pointer left an element without a hover style.
-                .hover(move |style| style.text_color(strong))
-                .on_click(cx.listener(move |this, _, _, cx| this.show_tab(tab, cx)))
-                .child(tab.label())
-        });
         let content = match self.tab {
             Tab::General => self.general(&palette, cx),
+            Tab::Tone => self.tone(&palette, cx),
+            Tab::Autonomy => self.autonomy(&palette, cx),
             Tab::Projects => self.projects(&palette, cx),
             Tab::Memory => self.memory(&palette, cx),
             Tab::Bricks => self.bricks(&palette, cx),
             Tab::Tools => self.tools(&palette, cx),
             Tab::Usage => div().children(self.usage.clone()),
         };
-        div()
+        let bar = div()
             .flex()
-            .flex_1()
-            .min_h_0()
+            .flex_none()
+            .flex_col()
+            .px_6()
+            .py(px(14.0))
+            .border_b_1()
+            .border_color(palette.line)
             .child(
                 div()
-                    .flex()
-                    .flex_none()
-                    .flex_col()
-                    .w(px(176.0))
-                    .gap(px(2.0))
-                    .border_r_1()
-                    .border_color(palette.line)
-                    .bg(palette.secondary.opacity(0.5))
-                    .rounded_bl(radius::FLOAT)
-                    .p_3()
-                    .children(tabs),
+                    .text_size(px(16.0))
+                    .line_height(px(20.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr!("Réglages", "Settings")),
             )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .line_height(px(17.0))
+                    .text_color(palette.muted_foreground)
+                    .child(tr!(
+                        "Adaptez Atlas à votre façon de travailler",
+                        "Fit Atlas to the way you work"
+                    )),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(drag_area(bar, "settings-header", window, cx))
             .child(
                 div()
                     .id(("settings", self.tab as usize))
                     .flex_1()
-                    .min_w_0()
-                    .h_full()
+                    .min_h_0()
                     .overflow_y_scroll()
-                    .child(content),
+                    .child(
+                        div()
+                            .mx_auto()
+                            .w_full()
+                            .max_w(px(768.0))
+                            .py_6()
+                            .child(
+                                div()
+                                    .px_6()
+                                    .pb_2()
+                                    .text_size(px(26.0))
+                                    .line_height(px(32.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.tab.label()),
+                            )
+                            .child(content),
+                    ),
             )
     }
 }

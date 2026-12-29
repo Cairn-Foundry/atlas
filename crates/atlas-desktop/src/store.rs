@@ -8,13 +8,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_channel::Sender;
+use atlas_i18n::tr;
 use chrono::{DateTime, Utc};
 use gpui_kit::{App, AppContext as _, Context, EventEmitter, Task};
+use serde::Deserialize;
 
-use crate::client::{ApiError, DaemonClient};
+use crate::client::{ApiError, DaemonClient, path_segment};
 use crate::connection;
-use crate::factory::Factory;
-use crate::model::{AgentStatus, AgentView, ServerEvent};
+use crate::factory::{Factory, ThreadKey};
+use crate::model::{AgentView, ChannelView, OnboardingStep, ServerEvent, ThreadView};
 use crate::preferences::Preferences;
 
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(10);
@@ -41,6 +43,15 @@ pub enum Call {
     Done,
 }
 
+/// What the window shows, picked on the rail or in the list of the channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Channels,
+    /// The channels, with the archived ones in the list.
+    Archives,
+    Settings,
+}
+
 enum StreamUpdate {
     Client(DaemonClient),
     Event(Box<ServerEvent>),
@@ -50,15 +61,24 @@ enum StreamUpdate {
 
 pub struct LanguageChanged;
 
+/// What is read of a channel that was just opened: the rest comes with the events.
+#[derive(Deserialize)]
+struct CreatedChannel {
+    id: String,
+}
+
 pub struct Store {
     pub factory: Factory,
     pub gate: Gate,
     pub is_offline: bool,
     pub now: DateTime<Utc>,
-    /// The agent whose session is shown in place of the board.
+    pub section: Section,
+    /// The thread that is shown, or that comes back once the session or the settings are left.
+    pub thread: ThreadKey,
+    /// The agent whose session is shown in place of the thread.
     pub opened_agent_id: Option<String>,
-    /// The only status the board brings out, None for all of them.
-    pub filter: Option<AgentStatus>,
+    /// Why the shown thread could not be read, none while it can.
+    pub thread_failure: Option<String>,
     client: Option<DaemonClient>,
     calls: HashMap<String, Call>,
     _clock: Task<()>,
@@ -136,14 +156,34 @@ impl Store {
             gate: Gate::Connecting,
             is_offline: false,
             now: Utc::now(),
+            section: Section::Channels,
+            thread: None,
             opened_agent_id: None,
-            filter: None,
+            thread_failure: None,
             client: None,
             calls: HashMap::new(),
             _clock: clock,
         };
         store.start(cx);
         store
+    }
+
+    /// A store that shows this factory, and never looks for a daemon.
+    #[cfg(test)]
+    pub fn showing(factory: Factory, section: Section, thread: ThreadKey) -> Self {
+        Self {
+            factory,
+            gate: Gate::Connected,
+            is_offline: false,
+            now: Utc::now(),
+            section,
+            thread,
+            opened_agent_id: None,
+            thread_failure: None,
+            client: None,
+            calls: HashMap::new(),
+            _clock: Task::ready(()),
+        }
     }
 
     /// Looks for the daemon, then follows it; called again when the master retries after a failure.
@@ -171,15 +211,135 @@ impl Store {
             StreamUpdate::Failed(reason) => self.gate = Gate::Failed(reason),
             StreamUpdate::Lost => self.lose_connection(cx),
             StreamUpdate::Event(event) => {
+                let is_snapshot = matches!(event.as_ref(), ServerEvent::Snapshot { .. });
                 if let ServerEvent::Snapshot { snapshot } = event.as_ref() {
                     self.is_offline = false;
                     self.now = Utc::now();
                     self.show_language(snapshot.language, cx);
                 }
                 self.factory.apply(*event);
+                // Deleted while it was shown, or gone while the connection was down.
+                if let Some(id) = &self.thread
+                    && self.factory.channel(id).is_none()
+                {
+                    self.thread = None;
+                }
+                if is_snapshot {
+                    self.read_thread(false, cx);
+                }
             }
         }
         cx.notify();
+    }
+
+    /// Reads the shown thread, or the messages before the first one held of it.
+    pub fn read_thread(&mut self, is_older: bool, cx: &mut Context<Self>) {
+        let key = self.thread.clone();
+        self.factory.hold_thread(key.clone());
+        self.thread_failure = None;
+        let mut path = key.as_ref().map_or_else(
+            || "/api/threads/main".to_owned(),
+            |id| format!("/api/channels/{}/thread", path_segment(id)),
+        );
+        if is_older && let Some(first) = self.factory.thread(&key).and_then(|thread| thread.messages.first()) {
+            path = format!("{path}?before={}", path_segment(&first.id));
+        }
+        let answer = self.request(cx, move |client| client.get::<ThreadView>(&path));
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                match answer {
+                    Ok(page) => this.factory.read_thread(&key, page, is_older),
+                    Err(error) if this.thread == key => {
+                        this.thread_failure = Some(error.message_or(tr!(
+                            "Les messages n'ont pas pu être lus.",
+                            "The messages could not be read."
+                        )));
+                    }
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_thread(&mut self, key: ThreadKey, cx: &mut Context<Self>) {
+        self.opened_agent_id = None;
+        if self.section == Section::Settings || key.is_none() {
+            self.section = Section::Channels;
+        }
+        self.thread = key;
+        if !self.factory.thread(&self.thread).is_some_and(|thread| thread.is_loaded) {
+            self.read_thread(false, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn open_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        self.open_thread(Some(channel_id.to_owned()), cx);
+    }
+
+    pub fn show_section(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.section = section;
+        self.opened_agent_id = None;
+        if section == Section::Archives {
+            self.read_archives(cx);
+        }
+        cx.notify();
+    }
+
+    fn read_archives(&self, cx: &Context<Self>) {
+        let answer = self.request(cx, |client| client.get::<Vec<ChannelView>>("/api/archived-channels"));
+        cx.spawn(async move |this, cx| {
+            if let Ok(channels) = answer.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.factory.archived_channels = channels.into_iter().map(Arc::new).collect();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Opens a new channel and shows it.
+    pub fn create_channel(&mut self, cx: &mut Context<Self>) {
+        const KEY: &str = "new-channel";
+        if self.is_pending(KEY) {
+            return;
+        }
+        self.calls.insert(KEY.to_owned(), Call::Pending);
+        let answer = self.request(cx, |client| {
+            client.post_for::<CreatedChannel>("/api/channels", &serde_json::json!({}))
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                match answer {
+                    Ok(created) => {
+                        this.calls.insert(KEY.to_owned(), Call::Done);
+                        this.open_channel(&created.id, cx);
+                    }
+                    Err(error) => {
+                        this.calls.insert(KEY.to_owned(), Call::Failed(error));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Changes a setting for everywhere. The daemon sends the settings back once it is kept.
+    pub fn set_setting(&mut self, key: &'static str, value: impl Into<String>, cx: &mut Context<Self>) {
+        let value = value.into();
+        self.act(format!("setting:{key}"), cx, move |client| {
+            client.set_setting(key, &value)
+        });
+    }
+
+    pub fn set_onboarding(&mut self, step: OnboardingStep, cx: &mut Context<Self>) {
+        self.act("onboarding", cx, move |client| client.set_onboarding(step));
     }
 
     pub fn show_language(&mut self, language: atlas_i18n::Language, cx: &mut Context<Self>) {
@@ -215,19 +375,14 @@ impl Store {
         cx.notify();
     }
 
-    pub fn back_to_board(&mut self, cx: &mut Context<Self>) {
+    pub fn back_to_thread(&mut self, cx: &mut Context<Self>) {
         self.opened_agent_id = None;
         cx.notify();
     }
 
-    /// The agent whose session is open; none once it has left the board.
+    /// The agent whose session is open; none once it has left the factory.
     pub fn opened_agent(&self) -> Option<&Arc<AgentView>> {
         self.factory.agent(self.opened_agent_id.as_deref()?)
-    }
-
-    pub fn set_filter(&mut self, filter: Option<AgentStatus>, cx: &mut Context<Self>) {
-        self.filter = filter;
-        cx.notify();
     }
 
     pub fn client(&self) -> Option<DaemonClient> {

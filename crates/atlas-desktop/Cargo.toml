@@ -55,4 +55,8 @@ windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 embed-resource = "3"
 
 [dev-dependencies]
+gpui-kit = { version = "1.0.0", default-features = false, features = ["test-support"] }
 serde_ignored = "0.1.14"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = { version = "0.3.0", features = ["font-kit"] }

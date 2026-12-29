@@ -51,31 +51,10 @@ pub const CHEVRON_DOWN: Icon = icon_16("M4 6l4 4 4-4");
 pub const CHEVRON_UP: Icon = icon_16("M4 10l4-4 4 4");
 pub const LOOP: Icon = icon_16("M13 6.5A5 5 0 0 0 3.6 5M3 9.5A5 5 0 0 0 12.4 11M3.3 2.5V5h2.5M12.7 13.5V11h-2.5");
 pub const COPY: Icon = icon_16("M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3");
-pub const NEW_CONVERSATION: Icon = icon_16(
-    "M8.5 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5V7.5M11.5 2.5l2 2-5 5H6.5v-2z",
-);
-pub const BROADCAST: Icon = icon_16(
-    "M6.5 8a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M4.5 4.5a5 5 0 000 7M11.5 4.5a5 5 0 010 7M2.5 2.5a8 8 0 000 11M13.5 2.5a8 8 0 010 11",
-);
-pub const SEND: Icon = icon_16("M8 13V3M3.5 7.5L8 3l4.5 4.5");
 pub const COFFEE: Icon = icon_16(
     "M3 6.5h8v3.5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM11 7.5h0.75a1.75 1.75 0 0 1 0 3.5H10.6M5.5 2.25c-.5.6.5 1.15 0 1.75M8.5 2.25c-.5.6.5 1.15 0 1.75",
 );
-pub const ZOOM_IN: Icon = icon_14("M7 2v10M2 7h10");
-pub const ZOOM_OUT: Icon = icon_14("M2 7h10");
-pub const SHOW_ALL: Icon = icon_14("M2 5V2h3M9 2h3v3M12 9v3H9M5 12H2V9");
-pub const ARCHIVES: Icon = icon_14("M1.5 2.5h11v3h-11zM2.5 5.5v6h9v-6M5.5 8h3");
 pub const CLOSE: Icon = icon_14("M3.5 3.5l7 7M10.5 3.5l-7 7");
-pub const REPORT: Icon = Icon {
-    path: "M3 1.5h4.5L9.5 3.5v7H3zM7.5 1.5v2h2M4.75 6h3M4.75 8h3",
-    side: 12.0,
-    stroke: 1.3,
-};
-pub const THREAD: Icon = Icon {
-    path: "M2 2.5h8v5.5H5.5L3 10V8H2z",
-    side: 12.0,
-    stroke: 1.3,
-};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Segment {
@@ -357,17 +336,8 @@ mod tests {
             CHEVRON_UP,
             LOOP,
             COPY,
-            NEW_CONVERSATION,
-            BROADCAST,
-            SEND,
             COFFEE,
-            ZOOM_IN,
-            ZOOM_OUT,
-            SHOW_ALL,
-            ARCHIVES,
             CLOSE,
-            REPORT,
-            THREAD,
         ];
         for path in icons
             .map(|icon| icon.path)

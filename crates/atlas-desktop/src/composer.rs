@@ -1,13 +1,13 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Where the master writes to the orchestrator: mentions, history on the arrows, broadcast, and the stop of a run.
+//! Where the master writes in a thread: mentions, history on the arrows, broadcast, and the stop of a run.
 
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use adret::metrics::radius;
+use adret::icon::{Icon, IconName};
 use adret::theme::ActiveTheme as _;
 use atlas_i18n::tr;
 use gpui_kit::component::input::{Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState};
@@ -18,23 +18,24 @@ use gpui_kit::{
 };
 use serde_json::json;
 
+use crate::channel_text;
 use crate::client::path_segment;
-use crate::icons::{self, icon};
+use crate::factory::ThreadKey;
 use crate::mentions::{self, MentionTarget};
 use crate::message_history::{Browse, recall_next, recall_previous};
-use crate::model::MessageRole;
+use crate::model::{MessageRole, OnboardingStep};
 use crate::store::{LanguageChanged, Store};
 use crate::theme::{MONO_FONT, Palette, SANS_FONT};
 use crate::ui::{KeyboardStop as _, tip};
 
-const TEXT_SIZE: Pixels = px(14.0);
-const LINE_HEIGHT: Pixels = px(21.0);
+const TEXT_SIZE: Pixels = px(15.0);
+const LINE_HEIGHT: Pixels = px(22.0);
 /// What the field keeps around its text, at its default size.
 const FIELD_PADDING_X: Pixels = px(10.0);
 const FIELD_PADDING_Y: Pixels = px(8.0);
-const MIN_ROWS: usize = 2;
-const MAX_ROWS: usize = 16;
-const BUTTON_SIDE: f32 = 32.0;
+const MIN_ROWS: usize = 1;
+const MAX_ROWS: usize = 12;
+const SIDE: f32 = 48.0;
 
 /// What the mention being typed may name.
 struct Suggestions {
@@ -45,6 +46,8 @@ struct Suggestions {
 
 pub struct Composer {
     store: Entity<Store>,
+    /// The thread its messages go to.
+    key: ThreadKey,
     field: Entity<TextareaState>,
     /// The width the text wraps in, known once the field is laid out.
     field_width: Rc<Cell<Pixels>>,
@@ -96,7 +99,7 @@ fn caret_lines(text: &str, caret: usize, width: Pixels, window: &Window) -> (boo
 }
 
 impl Composer {
-    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<Store>, key: ThreadKey, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(MIN_ROWS, MAX_ROWS)
@@ -120,6 +123,7 @@ impl Composer {
             .detach();
         Self {
             store,
+            key,
             field,
             field_width: Rc::default(),
             is_broadcast: false,
@@ -132,15 +136,34 @@ impl Composer {
         }
     }
 
-    fn placeholder(&self) -> String {
+    fn placeholder(&self, cx: &App) -> String {
         if self.is_broadcast {
-            tr!("Message pour tous les agents", "Message for all agents")
-        } else {
-            tr!(
-                "Écrire à l'orchestrateur, @ pour un agent ou un projet",
-                "Write to the orchestrator, @ for an agent or a project"
-            )
+            return tr!("Message pour tous les agents", "Message for all agents");
         }
+        let factory = &self.store.read(cx).factory;
+        let Some(id) = &self.key else {
+            return if factory.onboarding == OnboardingStep::Done {
+                tr!("Demandez n'importe quoi", "Ask anything")
+            } else {
+                tr!("Ou répondez avec vos mots", "Or answer in your own words")
+            };
+        };
+        match factory.channel(id) {
+            Some(channel) if channel.archived_at.is_some() => {
+                tr!("Écrire ici rouvre le channel", "Writing here reopens the channel")
+            }
+            Some(channel) => tr!("Répondre dans {}", "Reply in {}", channel_text::title(channel)),
+            None => String::new(),
+        }
+    }
+
+    pub fn is_broadcast(&self) -> bool {
+        self.is_broadcast
+    }
+
+    pub fn set_broadcast(&mut self, is_broadcast: bool, cx: &mut Context<Self>) {
+        self.is_broadcast = is_broadcast;
+        cx.notify();
     }
 
     fn text(&self, cx: &App) -> String {
@@ -216,8 +239,9 @@ impl Composer {
             .store
             .read(cx)
             .factory
-            .messages
-            .iter()
+            .thread(&self.key)
+            .into_iter()
+            .flat_map(|thread| &thread.messages)
             .filter(|message| message.role == MessageRole::User)
             .map(|message| message.text.clone())
             .collect();
@@ -268,7 +292,13 @@ impl Composer {
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.text(cx).trim().to_owned();
+        let text = self.text(cx);
+        self.send_text(&text, window, cx);
+    }
+
+    /// Sends words of the master: those of the field, or a reply that was offered.
+    pub fn send_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.trim().to_owned();
         if text.is_empty() || self.is_sending {
             return;
         }
@@ -277,7 +307,8 @@ impl Composer {
         cx.notify();
         let store = self.store.read(cx);
         let (agents, projects) = mentions::mentioned(&text, &store.factory.agents, &store.factory.projects);
-        let body = json!({ "text": text, "broadcast": self.is_broadcast, "mentions": agents, "projects": projects });
+        let body = json!({ "text": text, "channelId": self.key, "broadcast": self.is_broadcast, "mentions": agents,
+            "projects": projects });
         let answer = store.request(cx, move |client| client.post("/api/messages", Some(&body)));
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
@@ -341,7 +372,7 @@ impl Composer {
             .min_h(px(40.0))
             .items_center()
             .gap(px(10.0))
-            .rounded(radius::CONTROL)
+            .rounded(px(12.0))
             .px(px(10.0))
             .text_size(px(13.0))
             .when(index == self.highlighted, |line| line.bg(palette.secondary))
@@ -398,9 +429,10 @@ impl Composer {
         div()
             .id("mentions")
             .absolute()
-            .left_4()
-            .right_4()
+            .left_0()
+            .right_0()
             .bottom(relative(1.0))
+            .mb_2()
             .occlude()
             .flex()
             .flex_col()
@@ -408,7 +440,7 @@ impl Composer {
             .max_h(px(320.0))
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll)
-            .rounded(radius::FLOAT)
+            .rounded(px(18.0))
             .border_1()
             .border_color(palette.border)
             .bg(palette.card)
@@ -423,20 +455,20 @@ impl Composer {
             .store
             .read(cx)
             .factory
-            .stoppable_run_id
-            .clone()
+            .activity(&self.key)
+            .and_then(|activity| activity.stoppable_run_id.clone())
             .filter(|_| is_empty);
         let round = |id: &'static str, label: String| {
             div()
                 .id(id)
                 .flex()
                 .flex_none()
-                .size(px(BUTTON_SIDE))
+                .size(px(SIDE))
                 .items_center()
                 .justify_center()
-                .rounded(radius::CONTROL)
-                .bg(palette.primary)
-                .text_color(palette.primary_foreground)
+                .rounded_full()
+                .bg(palette.accent)
+                .text_color(gpui_kit::white())
                 .keyboard_stop(palette)
                 .aria_label(label.clone())
                 .tooltip(tip(label))
@@ -450,7 +482,7 @@ impl Composer {
                         this.stop(&run_id, cx);
                     }
                 }))
-                .child(div().size(px(8.0)).bg(palette.primary_foreground));
+                .child(div().size(px(12.0)).rounded(px(3.0)).bg(gpui_kit::white()));
         }
         let can_send = !is_empty && !self.is_sending;
         round("send", tr!("Envoyer", "Send"))
@@ -460,10 +492,10 @@ impl Composer {
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
                 } else {
-                    button.opacity(0.3)
+                    button
                 }
             })
-            .child(icon(icons::SEND, 16.0))
+            .child(Icon::new(IconName::ArrowUp).size(px(18.0)))
     }
 }
 
@@ -478,108 +510,71 @@ impl Render for Composer {
         let is_focused = self.field.focus_handle(cx).is_focused(window);
         let is_empty = self.text(cx).trim().is_empty();
         let width = Rc::clone(&self.field_width);
-        let hover = palette.secondary;
-        let broadcast = div()
-            .id("broadcast")
-            .flex()
-            .h(px(BUTTON_SIDE))
-            .items_center()
-            .gap(px(6.0))
-            .rounded(radius::CONTROL)
+        let field = div()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(SIDE))
+            .rounded(px(SIDE / 2.0))
+            .border_1()
+            .border_color(if is_focused { palette.accent } else { palette.border })
+            .bg(palette.background)
             .px(px(10.0))
-            .text_size(px(13.0))
-            .cursor_pointer()
-            .keyboard_stop(&palette)
-            .aria_toggled(self.is_broadcast.into())
-            .map(|toggle| {
-                if self.is_broadcast {
-                    toggle.bg(palette.secondary).text_color(palette.foreground)
-                } else {
-                    toggle
-                        .text_color(palette.muted_foreground)
-                        .hover(move |style| style.bg(hover))
-                }
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.is_broadcast = !this.is_broadcast;
-                cx.notify();
+            .py(px(4.0))
+            .capture_action(Self::before_field(cx, |this, _: &MoveUp, window, cx| {
+                this.press_arrow(true, window, cx)
             }))
-            .child(icon(icons::BROADCAST, 16.0))
-            .child(tr!("Diffuser à tous", "Broadcast to all"));
+            .capture_action(Self::before_field(cx, |this, _: &MoveDown, window, cx| {
+                this.press_arrow(false, window, cx)
+            }))
+            .capture_action(Self::before_field(cx, |this, enter: &Enter, window, cx| {
+                !enter.shift && this.press_pick(window, cx)
+            }))
+            .capture_action(Self::before_field(cx, |this, _: &IndentInline, window, cx| {
+                this.press_pick(window, cx)
+            }))
+            .capture_action(Self::before_field(cx, |this, _: &Escape, window, cx| {
+                this.press_escape(window, cx)
+            }))
+            .child(
+                div()
+                    .relative()
+                    .text_size(TEXT_SIZE)
+                    .line_height(LINE_HEIGHT)
+                    .child(
+                        canvas(
+                            move |bounds: Bounds<Pixels>, _, _| width.set(bounds.size.width),
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(FIELD_PADDING_X)
+                        .right(FIELD_PADDING_X),
+                    )
+                    // The field draws its own on a single line, cut at the edge.
+                    .when(self.field.read(cx).value().is_empty(), |field| {
+                        field.child(
+                            div()
+                                .absolute()
+                                .top(FIELD_PADDING_Y)
+                                .left(FIELD_PADDING_X)
+                                .right(FIELD_PADDING_X)
+                                .truncate()
+                                .text_color(palette.muted_foreground)
+                                .child(self.placeholder(cx)),
+                        )
+                    })
+                    .child(Textarea::new(&self.field).appearance(false).aria_label("Message")),
+            );
         div()
             .relative()
-            .flex_none()
-            .px_4()
-            .pt_3()
-            .pb_5()
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .rounded(radius::CONTROL)
-                    .border_1()
-                    .border_color(if is_focused { palette.ring } else { palette.border })
-                    .bg(palette.background)
-                    .p_3()
-                    .capture_action(Self::before_field(cx, |this, _: &MoveUp, window, cx| {
-                        this.press_arrow(true, window, cx)
-                    }))
-                    .capture_action(Self::before_field(cx, |this, _: &MoveDown, window, cx| {
-                        this.press_arrow(false, window, cx)
-                    }))
-                    .capture_action(Self::before_field(cx, |this, enter: &Enter, window, cx| {
-                        !enter.shift && this.press_pick(window, cx)
-                    }))
-                    .capture_action(Self::before_field(cx, |this, _: &IndentInline, window, cx| {
-                        this.press_pick(window, cx)
-                    }))
-                    .capture_action(Self::before_field(cx, |this, _: &Escape, window, cx| {
-                        this.press_escape(window, cx)
-                    }))
-                    .child(
-                        div()
-                            .relative()
-                            .text_size(TEXT_SIZE)
-                            .line_height(LINE_HEIGHT)
-                            .child(
-                                canvas(
-                                    move |bounds: Bounds<Pixels>, _, _| width.set(bounds.size.width),
-                                    |_, (), _, _| {},
-                                )
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(FIELD_PADDING_X)
-                                .right(FIELD_PADDING_X),
-                            )
-                            // The field draws its own on a single line, cut at the edge.
-                            .when(self.field.read(cx).value().is_empty(), |field| {
-                                field.child(
-                                    div()
-                                        .absolute()
-                                        .top(FIELD_PADDING_Y)
-                                        .left(FIELD_PADDING_X)
-                                        .right(FIELD_PADDING_X)
-                                        .text_color(palette.muted_foreground)
-                                        .child(self.placeholder()),
-                                )
-                            })
-                            .child(
-                                Textarea::new(&self.field)
-                                    .appearance(false)
-                                    .aria_label(tr!("Message à l'orchestrateur", "Message to the orchestrator")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(broadcast)
-                            .child(self.main_button(is_empty, &palette, cx)),
-                    ),
+                    .items_end()
+                    .gap(px(10.0))
+                    .child(field)
+                    .child(self.main_button(is_empty, &palette, cx)),
             )
             .children(self.error.clone().map(|error| {
                 div()

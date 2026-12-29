@@ -17,10 +17,10 @@ use crate::model::{
     AgentView, CardStep, CatalogueChange, CatalogueDecision, ChatMessage, MergeRequestState, MergeRequestView,
     MessageAction, MessageKind, PipelineState, StepState,
 };
-use crate::orchestrator::Thread;
 use crate::recap::{feedback_loop_line, pipeline_dot};
 use crate::store::{Call, Store};
 use crate::theme::{MONO_FONT, Palette};
+use crate::thread::Thread;
 use crate::ui::{ButtonVariant, KeyboardStop as _, button, call_button, pulsing_dot, tip};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,10 +123,10 @@ impl Card {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .rounded(radius::CONTROL)
+            .rounded(px(20.0))
             .border_1()
-            .border_color(palette.border)
-            .bg(palette.card)
+            .border_color(palette.line)
+            .bg(palette.background)
             .child(header)
             .when(has_body, |card| {
                 card.child(
@@ -180,7 +180,7 @@ fn card_text(text: String, palette: &Palette) -> AnyElement {
 
 fn look(kind: MessageKind) -> (Icon, Tone) {
     match kind {
-        MessageKind::Text => (icons::NOTE, Tone::Neutral),
+        MessageKind::Text | MessageKind::Card | MessageKind::Notice => (icons::NOTE, Tone::Neutral),
         MessageKind::Launch => (icons::LAUNCH, Tone::Working),
         MessageKind::Decision => (icons::DECISION, Tone::Neutral),
         MessageKind::Workflow => (icons::WORKFLOW, Tone::Neutral),
@@ -203,7 +203,9 @@ fn look(kind: MessageKind) -> (Icon, Tone) {
 
 fn state_label(kind: MessageKind) -> String {
     match kind {
-        MessageKind::Text | MessageKind::OrchestratorError => tr!("Orchestrateur", "Orchestrator"),
+        MessageKind::Text | MessageKind::Card | MessageKind::Notice | MessageKind::OrchestratorError => {
+            "Atlas".to_owned()
+        }
         MessageKind::Launch => tr!("Lancement", "Launch"),
         MessageKind::Decision => tr!("Décision", "Decision"),
         MessageKind::Workflow => tr!("Parcours modifié", "Workflow changed"),
@@ -410,7 +412,7 @@ fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: 
         .actions
         .iter()
         .filter(|action| match action {
-            MessageAction::ApplyCatalogueChange { .. } => false,
+            MessageAction::ApplyCatalogueChange { .. } | MessageAction::Undo { .. } => false,
             MessageAction::Session => session_call(kind).is_some(),
             _ => true,
         })
@@ -476,7 +478,14 @@ fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: 
                     false,
                 )?,
                 MessageAction::Archive => call_agent("archive", "archive", tr!("Archiver", "Archive"), true)?,
-                MessageAction::ApplyCatalogueChange { .. } => return None,
+                MessageAction::Channel { channel_id } => {
+                    let channel_id = channel_id.clone();
+                    let label = tr!("Ouvrir le channel", "Open the channel");
+                    button(id, label, look, false, move |_, _, cx| {
+                        handle.update(cx, |store, cx| store.open_channel(&channel_id, cx));
+                    })
+                }
+                MessageAction::ApplyCatalogueChange { .. } | MessageAction::Undo { .. } => return None,
             };
             Some(shown.into_any_element())
         })
@@ -885,7 +894,7 @@ mod tests {
     fn message(kind: &str, card: &Value) -> ChatMessage {
         serde_json::from_value(
             json!({ "id": "m", "role": "assistant", "kind": kind, "text": "said", "card": card,
-            "actions": [], "agentId": null, "createdAt": "2026-01-01T00:00:00Z" }),
+            "actions": [], "agentId": null, "channelId": null, "cardId": null, "suggestions": [], "createdAt": "2026-01-01T00:00:00Z" }),
         )
         .expect("a message")
     }

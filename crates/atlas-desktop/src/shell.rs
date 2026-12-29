@@ -1,127 +1,102 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the window holds: the startup screen, then the header, the board or a session, and the orchestrator.
+//! What the window holds: the startup screen, then the rail, the list and the sheet that shows a
+//! thread, a session or the settings.
 
-use adret::components::button::{Button, IconButton};
-use adret::components::navigation::Tabs;
-use adret::components::window::{Shell as Frame, TitleBar, ViewHeader};
-use adret::icon::IconName;
-use adret::metrics::{size, space};
-use adret::theme::ActiveTheme as _;
+use std::collections::HashMap;
+
+use adret::components::window::{Shell as Frame, TitleBar};
+use adret::icon::{Icon, IconName};
 use adret::typography::TextStyles as _;
 use atlas_i18n::tr;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Render,
+    Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use crate::archives::ArchivesView;
-use crate::board::count_with;
-use crate::board_view::BoardView;
+use crate::conversation::ConversationView;
+use crate::factory::ThreadKey;
 use crate::icons::{self, icon, logo};
-use crate::model::AgentStatus;
-use crate::orchestrator::OrchestratorPanel;
+use crate::model::OnboardingStep;
+use crate::navigation::{COVERED, ChannelList};
 use crate::resident::close_window;
 use crate::session_view::SessionView;
 use crate::settings::SettingsView;
-use crate::store::{Gate, Store};
+use crate::store::{Gate, Section, Store};
 use crate::theme::Palette;
-use crate::ui::{ButtonVariant, button, dialog, dialog_head, tip};
+use crate::ui::{ButtonVariant, KeyboardStop as _, Pill, button, drag_area, pill, tip};
 use crate::updater::Updater;
+use crate::welcome;
 
 const STARTUP_LOGO_HEIGHT: f32 = 14.0;
-/// What the board can be narrowed to, in the order of its tabs.
-const FILTERS: [Option<AgentStatus>; 5] = [
-    None,
-    Some(AgentStatus::Working),
-    Some(AgentStatus::Waiting),
-    Some(AgentStatus::Blocked),
-    Some(AgentStatus::Done),
-];
-
-enum OpenDialog {
-    Archives(Entity<ArchivesView>),
-    Settings(Entity<SettingsView>),
-}
+/// What the window keeps around the rail, the list and the sheet.
+const MARGIN: f32 = 10.0;
+const RAIL_WIDTH: f32 = 60.0;
+const LIST_WIDTH: f32 = 288.0;
+/// Where the rail starts: on macOS the buttons of the window are above it.
+const RAIL_TOP: f32 = if cfg!(target_os = "macos") { 38.0 } else { 0.0 };
 
 pub struct Shell {
     store: Entity<Store>,
     updater: Entity<Updater>,
-    board: Entity<BoardView>,
+    list: Entity<ChannelList>,
+    /// The threads that were opened: what is typed in one is still there on the way back.
+    conversations: HashMap<ThreadKey, Entity<ConversationView>>,
     session: Option<Entity<SessionView>>,
-    orchestrator: Entity<OrchestratorPanel>,
-    dialog: Option<OpenDialog>,
-    dialog_focus: FocusHandle,
-    /// What had the focus before the dialog, and gets it back.
-    focus_before: Option<FocusHandle>,
+    settings: Option<Entity<SettingsView>>,
 }
 
 impl Shell {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_in(&store, window, |shell, _, window, cx| {
-            shell.follow_session(window, cx);
+            shell.follow(window, cx);
             cx.notify();
         })
         .detach();
         let updater = cx.new(Updater::new);
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
-        let shell = cx.weak_entity();
-        let board = cx.new(|cx| {
-            let on_archives = move |window: &mut Window, cx: &mut gpui_kit::App| {
-                let _ = shell.update(cx, |shell, cx| shell.open_archives(window, cx));
-            };
-            BoardView::new(store.clone(), on_archives, cx)
-        });
-        Self {
-            orchestrator: cx.new(|cx| OrchestratorPanel::new(store.clone(), window, cx)),
+        let mut shell = Self {
+            list: cx.new(|cx| ChannelList::new(store.clone(), cx)),
             store,
             updater,
-            board,
+            conversations: HashMap::new(),
             session: None,
-            dialog: None,
-            dialog_focus: cx.focus_handle(),
-            focus_before: None,
-        }
+            settings: None,
+        };
+        shell.follow(window, cx);
+        shell
     }
 
-    /// One view per session: opening another agent starts afresh, with a terminal of its own.
-    fn follow_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let opened = self.store.read(cx).opened_agent().map(|agent| agent.id.clone());
-        let shown = self.session.as_ref().map(|session| session.read(cx).agent_id());
-        if opened.as_deref() != shown {
+    /// Opens the view of what the store shows, and drops those of what is gone.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        // One view per session: opening another agent starts afresh, with a terminal of its own.
+        let opened = store.opened_agent().map(|agent| agent.id.clone());
+        let key = store.thread.clone();
+        let is_settings = store.section == Section::Settings;
+        self.conversations
+            .retain(|held, _| held.as_ref().is_none_or(|id| store.factory.channel(id).is_some()));
+        if opened.as_deref() != self.session.as_ref().map(|session| session.read(cx).agent_id()) {
             let store = self.store.clone();
             self.session = opened.map(|agent_id| cx.new(|cx| SessionView::new(store, agent_id, window, cx)));
         }
-    }
-
-    fn open_archives(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let store = self.store.clone();
-        let archives = cx.new(|cx| ArchivesView::new(store, window, cx));
-        self.show_dialog(OpenDialog::Archives(archives), window, cx);
-    }
-
-    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (store, updater) = (self.store.clone(), self.updater.clone());
-        let settings = cx.new(|cx| SettingsView::new(store, updater, cx));
-        self.show_dialog(OpenDialog::Settings(settings), window, cx);
-    }
-
-    fn show_dialog(&mut self, dialog: OpenDialog, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dialog.is_none() {
-            self.focus_before = window.focused(cx);
+        if !self.conversations.contains_key(&key) {
+            let store = self.store.clone();
+            let view = cx.new(|cx| ConversationView::new(store, key.clone(), window, cx));
+            self.conversations.insert(key, view);
         }
-        self.dialog = Some(dialog);
-        self.dialog_focus.focus(window, cx);
-        cx.notify();
+        if !is_settings {
+            self.settings = None;
+        } else if self.settings.is_none() {
+            let (store, updater) = (self.store.clone(), self.updater.clone());
+            self.settings = Some(cx.new(|cx| SettingsView::new(store, updater, cx)));
+        }
     }
 
-    fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dialog = None;
-        if let Some(focus) = self.focus_before.take() {
-            focus.focus(window, cx);
-        }
-        cx.notify();
+    pub fn open_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.store
+            .update(cx, |store, cx| store.show_section(Section::Settings, cx));
     }
 
     fn gate(&self, reason: Option<&str>, palette: &Palette) -> Div {
@@ -157,171 +132,234 @@ impl Shell {
             .items_center()
             .justify_center()
             .p_6()
+            .bg(palette.background)
             .text_color(palette.foreground)
             .child(screen)
     }
 
-    fn title_bar(&self, cx: &Context<Self>) -> TitleBar {
-        let store = self.store.read(cx);
-        let glass = cx.theme().glass;
-        let mut bar = TitleBar::new().on_close(close_window).start(logo(16.0, glass.ink_high));
-        if store.factory.is_keeping_awake {
-            bar = bar.start(
-                div()
-                    .id("keep-awake")
-                    .flex()
-                    .size(size::CONTROL)
-                    .items_center()
-                    .justify_center()
-                    .text_color(glass.ink_mid)
-                    .tooltip(tip(tr!(
-                        "Machine maintenue éveillée. Atlas empêche la mise en veille tant qu'un agent est encore dans son workflow (caffeinate).",
-                        "Machine kept awake. Atlas prevents sleep while an agent is still in its workflow (caffeinate)."
-                    )))
-                    .child(icon(icons::COFFEE, 16.0)),
-            );
-        }
-        if store.is_offline {
-            bar = bar.start(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space::S2)
-                    .text_label()
-                    .text_color(glass.ink_high)
-                    .child(icon(icons::WARNING, 16.0))
-                    .child(tr!("Hors ligne, reconnexion...", "Offline, reconnecting...")),
-            );
-        }
-        if let Some(update) = self.update_button(cx) {
-            bar = bar.end(update);
-        }
-        bar.end(
-            IconButton::new("settings", IconName::Settings, tr!("Paramètres", "Settings"))
-                .on_glass()
-                .on_click(cx.listener(|shell, _, window, cx| shell.open_settings(window, cx))),
-        )
+    fn rail_item(
+        &self,
+        id: &'static str,
+        name: IconName,
+        label: String,
+        section: Section,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let shown = self.store.read(cx).section;
+        // The archives are a list of channels too.
+        let is_shown = section == shown || (section == Section::Channels && shown == Section::Archives);
+        let (store, hover) = (self.store.clone(), palette.bubble);
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .size(px(44.0))
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .keyboard_stop(palette)
+            .aria_label(label.clone())
+            .aria_selected(is_shown)
+            .tooltip(tip(label))
+            .map(|item| {
+                if is_shown {
+                    item.bg(palette.accent_wash)
+                } else {
+                    item.hover(move |style| style.bg(hover))
+                }
+            })
+            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.show_section(section, cx)))
+            .child(Icon::new(name).active(is_shown).size(px(18.0)).color(if is_shown {
+                palette.accent_text
+            } else {
+                palette.subtle
+            }))
+    }
+
+    fn rail(&self, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let group = || {
+            div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .w(px(RAIL_WIDTH))
+                .rounded(px(RAIL_WIDTH / 2.0))
+                .bg(palette.floating)
+                .p_2()
+                .occlude()
+        };
+        let channels = self.rail_item(
+            "rail-channels",
+            IconName::Chat,
+            "Channels".to_owned(),
+            Section::Channels,
+            palette,
+            cx,
+        );
+        let settings = self.rail_item(
+            "rail-settings",
+            IconName::Settings,
+            tr!("Réglages", "Settings"),
+            Section::Settings,
+            palette,
+            cx,
+        );
+        let awake = self.store.read(cx).factory.is_keeping_awake.then(|| {
+            div()
+                .id("keep-awake")
+                .flex()
+                .size(px(36.0))
+                .items_center()
+                .justify_center()
+                .text_color(palette.subtle)
+                .tooltip(tip(tr!(
+                    "Machine maintenue éveillée. Atlas empêche la mise en veille tant qu'un agent est encore dans son workflow (caffeinate).",
+                    "Machine kept awake. Atlas prevents sleep while an agent is still in its workflow (caffeinate)."
+                )))
+                .child(icon(icons::COFFEE, 18.0))
+        });
+        let column = div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .justify_between()
+            .h_full()
+            .pt(px(RAIL_TOP))
+            .child(group().child(channels))
+            .child(group().children(awake).child(settings));
+        drag_area(column, "rail", window, cx)
     }
 
     /// The new version, once one is found; a click opens the settings, where it is installed.
-    fn update_button(&self, cx: &Context<Self>) -> Option<Button> {
+    fn update_pill(&self, palette: &Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let updater = self.updater.read(cx);
         let version = &updater.available.as_ref()?.version;
         let label = updater
             .progress()
             .unwrap_or_else(|| tr!("Mettre à jour vers {version}", "Update to {version}"));
-        Some(
-            Button::new("update", label)
-                .variant(ButtonVariant::Outline)
-                .on_glass()
-                .on_click(cx.listener(|shell, _, window, cx| shell.open_settings(window, cx))),
-        )
+        let on_click = cx.listener(|shell, _, window, cx| shell.open_settings(window, cx));
+        Some(pill("update", label, Pill::Accent, false, palette, on_click))
     }
 
-    /// The name of the board, and the statuses its agents can be sorted by.
-    fn board_header(&self, cx: &Context<Self>) -> ViewHeader {
+    fn list(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let store = self.store.read(cx);
-        let agents = &store.factory.agents;
-        let labels = FILTERS.map(|status| {
-            let label = match status {
-                None => tr!("Tous", "All"),
-                Some(AgentStatus::Working) => tr!("Au travail", "Working"),
-                Some(AgentStatus::Waiting) => tr!("Vous attendent", "Waiting for you"),
-                Some(AgentStatus::Blocked) => tr!("Bloqués", "Blocked"),
-                Some(AgentStatus::Done) => tr!("Terminés", "Done"),
-            };
-            let count = status.map_or(agents.len(), |status| count_with(agents, status));
-            format!("{label} {count}")
-        });
-        let picked = FILTERS
-            .iter()
-            .position(|status| *status == store.filter)
-            .unwrap_or_default();
-        let handle = self.store.clone();
-        let filters = Tabs::new(
-            "filters",
-            tr!("Filtrer les agents", "Filter the agents"),
-            labels,
-            picked,
-        )
-        .on_change(move |index, _, cx| {
-            handle.update(cx, |store, cx| store.set_filter(FILTERS[index], cx));
-        });
-        ViewHeader::new(tr!("Usine", "Factory")).tabs(filters)
-    }
-
-    fn open_dialog(&self, palette: &Palette, cx: &Context<Self>) -> Option<AnyElement> {
-        let on_close = cx.listener(|shell, _, window, cx| shell.close_dialog(window, cx));
-        let (title, width, height, view) = match self.dialog.as_ref()? {
-            OpenDialog::Archives(view) => {
-                let title = tr!("Workflows archivés", "Archived workflows");
-                (title, 560.0, 560.0, view.clone().into_any_element())
-            }
-            OpenDialog::Settings(view) => {
-                let title = tr!("Paramètres", "Settings");
-                (title, 760.0, 600.0, view.clone().into_any_element())
-            }
-        };
-        let content = div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(dialog_head(title, palette, on_close))
-            .child(div().flex().flex_col().flex_1().min_h_0().child(view));
-        Some(dialog(
-            width,
-            height,
-            &self.dialog_focus,
-            palette,
-            cx,
-            Self::close_dialog,
-            content,
-        ))
-    }
-}
-
-impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = Palette::of(cx);
-        let gate = match &self.store.read(cx).gate {
-            Gate::Connecting => Some(self.gate(None, &palette)),
-            Gate::Failed(reason) => Some(self.gate(Some(reason), &palette)),
-            Gate::Connected => None,
-        };
-        let root = div().relative().size_full();
-        if let Some(gate) = gate {
-            return root.child(Frame::new(gate).title_bar(TitleBar::new().on_close(close_window)));
-        }
-        // Cached: the sphere of the orchestrator never stops, and each of its frames would lay them out again.
-        let filling = StyleRefinement::default().size_full();
-        let header = match &self.session {
-            Some(session) => session.update(cx, |session, cx| session.view_header(cx)),
-            None => Some(self.board_header(cx)),
-        };
-        let main = if let Some(session) = &self.session {
-            session.clone().cached(filling).into_any_element()
-        } else if self.store.read(cx).factory.is_loaded {
-            self.board.clone().cached(filling).into_any_element()
+        let is_welcome = store.factory.is_loaded && store.factory.onboarding != OnboardingStep::Done;
+        let content = if let Some(settings) = &self.settings {
+            settings.update(cx, |settings, cx| settings.tab_list(cx).into_any_element())
+        } else if is_welcome {
+            welcome::step_list(&self.store, palette, cx).into_any_element()
         } else {
+            self.list.clone().into_any_element()
+        };
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .gap_2()
+            .w(px(LIST_WIDTH + COVERED))
+            .h_full()
+            .rounded(px(22.0))
+            .bg(palette.sidebar)
+            .p(px(MARGIN))
+            .pr(px(MARGIN + COVERED))
+            .child(div().flex_1().min_h_0().child(content))
+            .children(self.update_pill(palette, cx))
+    }
+
+    fn sheet(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
+        let filling = StyleRefinement::default().size_full();
+        let content: AnyElement = if let Some(settings) = &self.settings {
+            settings.clone().into_any_element()
+        } else if let Some(session) = &self.session {
+            let header = session.update(cx, |session, cx| session.view_header(cx));
+            // Cached: what moves elsewhere in the window would lay the terminal out again.
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .children(header)
+                .child(div().flex_1().min_h_0().child(session.clone().cached(filling)))
+                .into_any_element()
+        } else if self.store.read(cx).factory.is_loaded {
+            let key = &self.store.read(cx).thread;
             div()
                 .size_full()
-                .px_8()
-                .py_7()
+                .children(self.conversations.get(key).cloned())
+                .into_any_element()
+        } else {
+            div()
+                .p_8()
                 .text_color(palette.muted_foreground)
                 .child(tr!("Connexion au daemon...", "Connecting to the daemon..."))
                 .into_any_element()
         };
-        let content = div()
+        let offline = self.store.read(cx).is_offline.then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .bg(palette.waiting_wash)
+                .text_color(palette.waiting_text)
+                .px_4()
+                .py_2()
+                .text_size(px(13.0))
+                .child(icon(icons::WARNING, 16.0))
+                .child(tr!(
+                    "Atlas ne répond plus. Je le relance ; les actions sensibles des agents restent bloquées d'ici là.",
+                    "Atlas no longer answers. It is being restarted; the sensitive actions of the agents stay blocked until then."
+                ))
+        });
+        div()
             .flex()
-            .size_full()
-            .text_color(palette.foreground)
-            .child(div().flex_1().min_w_0().h_full().child(main))
-            .child(self.orchestrator.clone());
-        let mut frame = Frame::new(content).title_bar(self.title_bar(cx));
-        if let Some(header) = header {
-            frame = frame.header(header);
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .ml(px(-COVERED))
+            .overflow_hidden()
+            .rounded(px(22.0))
+            .border_1()
+            .border_color(palette.line)
+            .bg(palette.background)
+            .children(offline)
+            .child(div().flex_1().min_h_0().child(content))
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::of(cx);
+        let content = match &self.store.read(cx).gate {
+            Gate::Connecting => self.gate(None, &palette),
+            Gate::Failed(reason) => self.gate(Some(reason), &palette),
+            Gate::Connected => {
+                let rail = self.rail(&palette, window, cx).into_any_element();
+                let list = self.list(&palette, cx);
+                let sheet = self.sheet(&palette, cx);
+                div()
+                    .flex()
+                    .size_full()
+                    .bg(palette.window)
+                    .text_color(palette.foreground)
+                    .p(px(MARGIN))
+                    .child(rail)
+                    .child(div().flex_none().w(px(MARGIN)))
+                    .child(list)
+                    .child(sheet)
+            }
+        };
+        let frame = Frame::new(content);
+        // The system draws the buttons of the window on macOS only.
+        if cfg!(target_os = "macos") {
+            frame
+        } else {
+            frame.title_bar(TitleBar::new().on_close(close_window))
         }
-        // Beside the frame, not in it: the frame takes Tab for itself, and would lead it out of the dialog.
-        root.child(frame).children(self.open_dialog(&palette, cx))
     }
 }

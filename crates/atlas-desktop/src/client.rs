@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tungstenite::protocol::Role;
 use tungstenite::{Message, WebSocket};
 
-use crate::model::{CatalogueDecision, TerminalClientEvent};
+use crate::model::{CardAnswer, CatalogueDecision, OnboardingStep, TerminalClientEvent};
 
 /// The daemon runs the tools of the machine to answer some calls: it may take a few seconds.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -83,6 +83,35 @@ impl DaemonClient {
 
     pub fn post(&self, path: &str, body: Option<&Value>) -> Result<(), ApiError> {
         self.call("POST", path, body).map(drop)
+    }
+
+    /// Posts, and reads what the daemon made of it.
+    pub fn post_for<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T, ApiError> {
+        let body = self.call("POST", path, Some(body))?;
+        serde_json::from_str(&body).map_err(|_| ApiError::Unreachable)
+    }
+
+    pub fn delete(&self, path: &str) -> Result<(), ApiError> {
+        self.call("DELETE", path, None).map(drop)
+    }
+
+    pub fn answer_card(&self, card_id: &str, answer: &CardAnswer) -> Result<(), ApiError> {
+        self.post(
+            &format!("/api/cards/{}/answer", path_segment(card_id)),
+            Some(&json!(answer)),
+        )
+    }
+
+    /// Changes a setting for everywhere.
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), ApiError> {
+        self.post(
+            "/api/settings",
+            Some(&json!({ "key": key, "value": value, "scope": { "type": "everywhere" } })),
+        )
+    }
+
+    pub fn set_onboarding(&self, step: OnboardingStep) -> Result<(), ApiError> {
+        self.post("/api/onboarding", Some(&json!({ "step": step })))
     }
 
     /// Runs one of the actions of an agent that take no argument: resume, close, skip-step, archive, restore.
@@ -265,14 +294,17 @@ mod tests {
         std::thread::spawn(move || {
             let (stream, _) = listener.accept().expect("connection");
             let mut socket = tungstenite::accept(stream).expect("handshake");
-            for text in [r#"{"type":"tomorrow"}"#, r#"{"type":"orchestrator","busy":true}"#] {
+            for text in [
+                r#"{"type":"tomorrow"}"#,
+                r#"{"type":"keepingAwake","isKeepingAwake":true}"#,
+            ] {
                 socket.send(Message::text(text)).expect("event");
             }
         });
         let mut reader = client.open_events().expect("stream");
         assert!(matches!(
             reader.next_event::<ServerEvent>(),
-            Some(ServerEvent::Orchestrator { busy: true })
+            Some(ServerEvent::KeepingAwake { is_keeping_awake: true })
         ));
         assert!(reader.next_event::<ServerEvent>().is_none());
     }

@@ -1,0 +1,266 @@
+// Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Draws the window without opening one, on an invented factory, to check it by eye.
+//!
+//! `ATLAS_CAPTURES=<folder> cargo test -p atlas-desktop captures -- --ignored`
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{SecondsFormat, TimeDelta, Utc};
+use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
+use serde_json::{Value, json};
+
+use crate::factory::tests::{agent_json, event};
+use crate::factory::{Factory, ThreadKey};
+use crate::preferences::Preferences;
+use crate::shell::Shell;
+use crate::store::{Section, Store};
+use crate::{terminal, theme};
+
+const WIDTH: f32 = 1440.0;
+const HEIGHT: f32 = 900.0;
+
+fn ago(minutes: i64) -> String {
+    (Utc::now() - TimeDelta::minutes(minutes)).to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn channel(id: &str, title: &str, project: &str, state: &str, detail: Option<&str>, minutes: i64) -> Value {
+    json!({ "id": id, "kind": if id == "upkeep" { "upkeep" } else { "topic" }, "title": title, "project": project,
+        "ticketRef": (id == "export").then_some("SHOP-12"), "summary": null, "origin": null, "state": state,
+        "stateDetail": detail, "waitingCount": u8::from(matches!(state, "question" | "plan")),
+        "agentCount": u8::from(state != "quiet"), "activeAt": ago(minutes), "archivedAt": null })
+}
+
+fn message(id: &str, role: &str, text: &str, channel: Option<&str>, card: Option<&str>, minutes: i64) -> Value {
+    json!({ "id": id, "role": role, "kind": if card.is_some() { "card" } else { "text" }, "text": text, "card": null,
+        "actions": [], "agentId": null, "channelId": channel, "cardId": card, "suggestions": [],
+        "createdAt": ago(minutes) })
+}
+
+fn card(id: &str, channel: Option<&str>, kind: &str, content: Value) -> Value {
+    let mut full = json!({ "title": "", "body": null, "options": [], "advice": null, "sections": [],
+        "suggestions": [], "command": null, "mergeRequests": [], "launchId": null });
+    for (key, value) in content.as_object().expect("an object") {
+        full[key] = value.clone();
+    }
+    json!({ "id": id, "channelId": channel, "agentId": null, "kind": kind, "state": "open", "content": full,
+        "answer": null })
+}
+
+fn step(name: &str, state: &str) -> Value {
+    json!({ "id": name, "brickId": name, "name": name, "state": state, "pass": 1, "model": "opus", "effort": "high",
+        "startedAt": ago(40), "endedAt": (state == "done").then(|| ago(20)), "waitMs": 0, "usage": null,
+        "toolCalls": 12, "findings": null, "delivered": [] })
+}
+
+fn settings() -> Value {
+    let values = [
+        ("tone.style", "direct"),
+        ("tone.address", "formal"),
+        ("instructions", ""),
+        ("allow.merge", "ask"),
+        ("allow.write", "ask"),
+        ("allow.install", "ask"),
+        ("allow.delete", "ask"),
+        ("allow.launch", "ask"),
+        ("autonomy.explore", "on"),
+        ("autonomy.fixes", "on"),
+        ("autonomy.advised", "on"),
+        ("autonomy.resume", "on"),
+        ("autonomy.sessions", "3"),
+        ("notifications", "all"),
+    ];
+    values
+        .iter()
+        .map(|(key, value)| json!({ "key": key, "value": value, "scope": { "type": "everywhere" } }))
+        .collect()
+}
+
+fn factory(onboarding: &str) -> Factory {
+    let export = json!({ "id": "export", "title": "Export des commandes" });
+    let steps = [
+        step("Explorer", "done"),
+        step("Planifier", "done"),
+        step("Coder", "current"),
+        step("Relire", "upcoming"),
+        step("Livrer", "upcoming"),
+    ];
+    let mut routed = message("m4", "assistant", "Transmis à Export des commandes.", None, None, 12);
+    routed["kind"] = json!("notice");
+    routed["actions"] = json!([{ "type": "channel", "channelId": "export" }, { "type": "undo", "isUndone": false }]);
+    let mut factory = Factory::default();
+    factory.apply(event(json!({ "type": "snapshot", "snapshot": {
+        "language": "fr", "bricks": [],
+        "projects": [{ "name": "shop", "path": "/repos/shop" }, { "name": "docs", "path": "/repos/docs" }],
+        "agents": [
+            agent_json("a", json!({ "title": "Export CSV des commandes", "channel": export, "steps": steps,
+                "stepStartedAt": ago(20), "branch": "feat/SHOP-12/export" })),
+        ],
+        "channels": [
+            channel("export", "Export des commandes", "shop", "working", Some("Coder"), 3),
+            channel("payment", "Échecs de paiement", "shop", "question", None, 12),
+            channel("migration", "Migration de la base", "shop", "plan", None, 50),
+            channel("guide", "Guide de démarrage", "docs", "merged", None, 60 * 20),
+            channel("upkeep", "Entretien", "shop", "quiet", None, 60 * 30),
+        ],
+        "archivedChannelCount": 4,
+        "messages": [
+            message("m1", "assistant", "Bonjour. Deux sujets vous attendent, le reste avance sans vous.", None, None, 95),
+            message("m2", "user", "Où en est l'export des commandes ?", None, None, 14),
+            message("m3", "assistant", "Il est en cours de code : le format CSV est prêt, il reste **le filtre par date**. La relecture suivra, sans action de votre part.", None, None, 13),
+            message("m4b", "user", "Ajoute aussi le numéro de client dans le fichier", None, None, 12),
+            routed,
+        ],
+        "cards": [
+            card("question", Some("payment"), "question", json!({ "title": "Que faire d'un paiement refusé deux fois ?",
+                "body": "Le code actuel réessaie sans fin.",
+                "options": [
+                    { "label": "Arrêter et prévenir le client", "detail": "Un e-mail part, la commande reste en attente.", "isAdvised": true },
+                    { "label": "Réessayer le lendemain", "detail": null, "isAdvised": false },
+                ],
+                "advice": "Le client sait quoi faire, et rien ne se perd.",
+                "suggestions": ["Pourquoi pas les deux ?"] })),
+            card("plan", Some("migration"), "plan", json!({ "title": "Migration de la base en deux temps",
+                "body": "Une copie, puis la bascule.",
+                "sections": [{ "name": "approach", "text": "Copier les tables, vérifier, basculer." },
+                    { "name": "risks", "text": "Une minute de lecture seule." }],
+                "suggestions": ["C'est trop risqué"] })),
+        ],
+        "activities": [], "onboarding": onboarding, "settings": settings(), "isKeepingAwake": true
+    }})));
+    let threads = [
+        (
+            "payment",
+            vec![
+                message(
+                    "p1",
+                    "user",
+                    "Regarde pourquoi des paiements échouent en boucle",
+                    Some("payment"),
+                    None,
+                    30,
+                ),
+                message(
+                    "p2",
+                    "assistant",
+                    "Trouvé : la reprise n'a pas de limite.",
+                    Some("payment"),
+                    None,
+                    14,
+                ),
+                message("p3", "assistant", "", Some("payment"), Some("question"), 12),
+            ],
+        ),
+        (
+            "migration",
+            vec![message("g1", "assistant", "", Some("migration"), Some("plan"), 50)],
+        ),
+        (
+            "export",
+            vec![
+                message(
+                    "e1",
+                    "user",
+                    "Il me faut un export CSV des commandes",
+                    Some("export"),
+                    None,
+                    45,
+                ),
+                message(
+                    "e2",
+                    "assistant",
+                    "C'est parti. Je code sur `feat/SHOP-12/export`.",
+                    Some("export"),
+                    None,
+                    41,
+                ),
+            ],
+        ),
+    ];
+    for (id, messages) in threads {
+        let page = json!({ "messages": messages, "cards": [], "agents": [], "launches": [], "hasMore": false,
+            "decisions": if id == "export" { json!([{ "id": "d1", "author": "agent", "subject": "Séparateur",
+                "choice": "point-virgule", "reason": "Celui des tableurs en français.", "correction": null }]) }
+                else { json!([]) } });
+        let page = serde_json::from_value(page).expect("a page");
+        factory.read_thread(&Some(id.to_owned()), page, false);
+    }
+    factory
+}
+
+struct Scene {
+    name: &'static str,
+    onboarding: &'static str,
+    section: Section,
+    thread: Option<&'static str>,
+}
+
+const fn scene(name: &'static str, onboarding: &'static str, section: Section, thread: Option<&'static str>) -> Scene {
+    Scene {
+        name,
+        onboarding,
+        section,
+        thread,
+    }
+}
+
+const SCENES: [Scene; 10] = [
+    scene("main", "done", Section::Channels, None),
+    scene("question", "done", Section::Channels, Some("payment")),
+    scene("plan", "done", Section::Channels, Some("migration")),
+    scene("progress", "done", Section::Channels, Some("export")),
+    scene("settings", "done", Section::Settings, None),
+    scene("welcome-1", "discover", Section::Channels, None),
+    scene("welcome-2", "tone", Section::Channels, None),
+    scene("welcome-3", "autonomy", Section::Channels, None),
+    scene("welcome-4", "habits", Section::Channels, None),
+    scene("welcome-5", "projects", Section::Channels, None),
+];
+
+fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
+    // The platform itself only starts on the main thread, which a test never runs on.
+    let text_system = Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
+        gpui_kit::platform::current_headless_renderer()
+    });
+    atlas_i18n::set_current(atlas_i18n::Language::Fr);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        terminal::init(cx);
+        theme::init(cx);
+        cx.set_global(Preferences::default());
+        theme::show(is_dark, cx);
+    });
+    let window = cx
+        .open_window(size(px(WIDTH), px(HEIGHT)), |window, cx| {
+            let thread: ThreadKey = scene.thread.map(str::to_owned);
+            let store = cx.new(|_| Store::showing(factory(scene.onboarding), scene.section, thread));
+            cx.new(|cx| Shell::new(store, window, cx))
+        })
+        .expect("a window");
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.advance_clock(Duration::from_millis(400));
+    }
+    let suffix = if is_dark { "dark" } else { "light" };
+    let path = folder.join(format!("{}-{suffix}.png", scene.name));
+    cx.capture_screenshot(window.into())
+        .expect("a picture")
+        .save(path)
+        .expect("a file");
+}
+
+#[test]
+#[ignore = "draws pictures to look at"]
+fn captures() {
+    let folder = std::env::var("ATLAS_CAPTURES").expect("ATLAS_CAPTURES names the folder of the pictures");
+    let only = std::env::var("ATLAS_CAPTURES_ONLY").unwrap_or_default();
+    for scene in SCENES.iter().filter(|scene| scene.name.contains(&only)) {
+        for is_dark in [false, true] {
+            capture(scene, is_dark, Path::new(&folder));
+        }
+    }
+}

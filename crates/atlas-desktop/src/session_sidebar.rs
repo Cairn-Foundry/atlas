@@ -785,9 +785,9 @@ impl SessionView {
                             .cursor_pointer()
                             .keyboard_stop(palette)
                             .hover(move |style| style.text_color(strong))
-                            .on_click(move |_, _, cx| back.update(cx, |store, cx| store.back_to_board(cx)))
+                            .on_click(move |_, _, cx| back.update(cx, |store, cx| store.back_to_thread(cx)))
                             .child(icon(icons::CHEVRON_LEFT, 14.0))
-                            .child(tr!("Usine", "Factory")),
+                            .child(tr!("Retour", "Back")),
                     )
                     .child("/")
                     .child(

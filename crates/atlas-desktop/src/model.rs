@@ -122,10 +122,202 @@ pub struct AgentReport {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FeatureView {
+pub struct ChannelRef {
     pub id: String,
     pub title: String,
-    pub epic_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChannelKind {
+    Topic,
+    Upkeep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChannelState {
+    Quiet,
+    Working,
+    Question,
+    Plan,
+    Blocked,
+    Planned,
+    Ready,
+    Merged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelView {
+    pub id: String,
+    pub kind: ChannelKind,
+    pub title: String,
+    pub project: Option<String>,
+    pub ticket_ref: Option<String>,
+    pub summary: Option<String>,
+    pub origin: Option<String>,
+    pub state: ChannelState,
+    pub state_detail: Option<String>,
+    pub waiting_count: u32,
+    pub agent_count: u32,
+    pub active_at: String,
+    pub archived_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CardKind {
+    Question,
+    Plan,
+    Progress,
+    Result,
+    Block,
+    Exploration,
+    Confirmation,
+    Setting,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CardState {
+    Open,
+    Answered,
+    Closed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardOption {
+    pub label: String,
+    pub detail: Option<String>,
+    pub is_advised: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardContent {
+    pub title: String,
+    pub body: Option<String>,
+    pub options: Vec<CardOption>,
+    pub advice: Option<String>,
+    pub sections: Vec<StepField>,
+    pub suggestions: Vec<String>,
+    pub command: Option<String>,
+    pub merge_requests: Vec<String>,
+    pub launch_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardView {
+    pub id: String,
+    pub channel_id: Option<String>,
+    pub agent_id: Option<String>,
+    pub kind: CardKind,
+    pub state: CardState,
+    pub content: CardContent,
+    pub answer: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum CardAnswer {
+    Reply { text: String },
+    Approve,
+    Refuse,
+    ApproveAlways,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DecisionAuthor {
+    Master,
+    Agent,
+    Orchestrator,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionView {
+    pub id: String,
+    pub author: DecisionAuthor,
+    pub subject: String,
+    pub choice: String,
+    pub reason: Option<String>,
+    pub correction: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum LaunchCondition {
+    AgentMerged { label: String },
+    MergeRequestMerged { url: String },
+    Date { at: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedLaunchView {
+    pub id: String,
+    pub title: String,
+    pub conditions: Vec<LaunchCondition>,
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadView {
+    pub messages: Vec<ChatMessage>,
+    pub cards: Vec<CardView>,
+    pub agents: Vec<AgentView>,
+    pub decisions: Vec<DecisionView>,
+    pub launches: Vec<PlannedLaunchView>,
+    pub has_more: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadActivity {
+    pub channel_id: Option<String>,
+    pub is_busy: bool,
+    pub queued_message_ids: Vec<String>,
+    pub stoppable_run_id: Option<String>,
+}
+
+/// What deleting a channel would lose.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelDeletionView {
+    pub refusal: Option<String>,
+    pub dependents: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum SettingScope {
+    Everywhere,
+    Project { name: String },
+    Channel { id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SettingView {
+    pub key: String,
+    pub value: String,
+    pub scope: SettingScope,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OnboardingStep {
+    Discover,
+    Tone,
+    Autonomy,
+    Habits,
+    Projects,
+    #[default]
+    Done,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -195,17 +387,6 @@ pub struct WorkflowSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ArchivedWorkflowView {
-    pub id: String,
-    pub ticket_ref: String,
-    pub title: String,
-    pub repo_name: String,
-    pub branch: String,
-    pub archived_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AgentView {
     pub id: String,
     pub ticket_ref: String,
@@ -222,7 +403,7 @@ pub struct AgentView {
     pub merge_requests: Vec<MergeRequestView>,
     pub live_session_id: Option<String>,
     pub report: Option<AgentReport>,
-    pub feature: Option<FeatureView>,
+    pub channel: Option<ChannelRef>,
     pub pending_plan: Option<PendingPlanView>,
     pub created_at: String,
 }
@@ -248,6 +429,8 @@ pub enum MessageKind {
     OrchestratorError,
     CatalogueRejected,
     Broadcast,
+    Card,
+    Notice,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -316,6 +499,14 @@ pub enum MessageAction {
         #[serde(default)]
         decision: Option<CatalogueDecision>,
     },
+    #[serde(rename_all = "camelCase")]
+    Channel {
+        channel_id: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Undo {
+        is_undone: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -335,6 +526,10 @@ pub struct ChatMessage {
     pub card: Option<MessageCard>,
     pub actions: Vec<MessageAction>,
     pub agent_id: Option<String>,
+    /// None for the main thread.
+    pub channel_id: Option<String>,
+    pub card_id: Option<String>,
+    pub suggestions: Vec<String>,
     pub created_at: String,
 }
 
@@ -365,25 +560,63 @@ pub struct Snapshot {
     pub bricks: Vec<BrickSummary>,
     pub projects: Vec<ProjectSummary>,
     pub agents: Vec<AgentView>,
+    pub channels: Vec<ChannelView>,
+    pub archived_channel_count: u32,
+    /// The latest messages of the main thread.
     pub messages: Vec<ChatMessage>,
-    pub orchestrator_busy: bool,
-    pub queued_message_ids: Vec<String>,
-    pub stoppable_run_id: Option<String>,
+    pub cards: Vec<CardView>,
+    pub activities: Vec<ThreadActivity>,
+    pub onboarding: OnboardingStep,
+    pub settings: Vec<SettingView>,
     pub is_keeping_awake: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ServerEvent {
-    Snapshot { snapshot: Box<Snapshot> },
-    Agent { agent: Box<AgentView> },
-    Archived { agent_id: String },
-    Message { message: Box<ChatMessage> },
-    Orchestrator { busy: bool },
-    Queued { message_ids: Vec<String> },
-    Running { run_id: Option<String> },
-    MessagesRemoved { message_ids: Vec<String> },
-    KeepingAwake { is_keeping_awake: bool },
+    Snapshot {
+        snapshot: Box<Snapshot>,
+    },
+    Agent {
+        agent: Box<AgentView>,
+    },
+    Archived {
+        agent_id: String,
+    },
+    Message {
+        message: Box<ChatMessage>,
+    },
+    Activity {
+        activity: ThreadActivity,
+    },
+    Channel {
+        channel: Box<ChannelView>,
+        archived_count: u32,
+    },
+    ChannelRemoved {
+        channel_id: String,
+        archived_count: u32,
+    },
+    Card {
+        card: Box<CardView>,
+    },
+    Notes {
+        channel_id: String,
+        decisions: Vec<DecisionView>,
+        launches: Vec<PlannedLaunchView>,
+    },
+    Settings {
+        settings: Vec<SettingView>,
+    },
+    Onboarding {
+        step: OnboardingStep,
+    },
+    MessagesRemoved {
+        message_ids: Vec<String>,
+    },
+    KeepingAwake {
+        is_keeping_awake: bool,
+    },
     Reset,
 }
 
@@ -472,18 +705,24 @@ mod tests {
     fn every_field_the_daemon_sends_is_read_or_left_aside_on_purpose() {
         let sample = sample();
         let left_aside = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect::<BTreeSet<_>>();
-        let agent = ["repoPath", "stepId", "updatedAt", "worktreePath"];
+        let agent = ["repoPath", "stepId", "ticketRef", "updatedAt", "worktreePath"];
+        // A card says in its text the setting it changes, and its message when it came.
+        let card = ["createdAt", "setting", "version"];
+        let everything = left_aside(&[agent.as_slice(), card.as_slice()].concat());
         let events = &sample["serverEvents"];
-        assert_eq!(read::<Snapshot>(&events[0]["snapshot"]), left_aside(&agent));
+        assert_eq!(read::<Snapshot>(&events[0]["snapshot"]), everything);
         // The second one holds a plan to decide on.
         assert_eq!(read::<AgentView>(&events[2]["agent"]), left_aside(&agent));
         assert_eq!(read::<Vec<UsageReport>>(&sample["usage"]), left_aside(&["id", "since"]));
         assert_eq!(read::<Vec<ProjectView>>(&sample["projects"]), left_aside(&[]));
         assert_eq!(read::<Vec<ToolView>>(&sample["tools"]), left_aside(&[]));
-        assert_eq!(
-            read::<Vec<ArchivedWorkflowView>>(&sample["archivedWorkflows"]),
-            left_aside(&[])
-        );
+        // A page is read for a channel already known, and its decisions and launches are shown there.
+        let page = everything
+            .union(&left_aside(&["agentId", "channelId"]))
+            .cloned()
+            .collect();
+        assert_eq!(read::<ThreadView>(&sample["thread"]), page);
+        assert_eq!(read::<ChannelDeletionView>(&sample["channelDeletion"]), left_aside(&[]));
         assert_eq!(read::<DaemonHealth>(&sample["health"]), left_aside(&["name"]));
     }
 
@@ -508,5 +747,11 @@ mod tests {
         read::<Vec<CatalogueDecision>>(&names["catalogueDecision"]);
         read::<Vec<ToolId>>(&names["toolId"]);
         read::<Vec<ToolState>>(&names["toolState"]);
+        read::<Vec<ChannelKind>>(&names["channelKind"]);
+        read::<Vec<ChannelState>>(&names["channelState"]);
+        read::<Vec<CardKind>>(&names["cardKind"]);
+        read::<Vec<CardState>>(&names["cardState"]);
+        read::<Vec<DecisionAuthor>>(&names["decisionAuthor"]);
+        read::<Vec<OnboardingStep>>(&names["onboardingStep"]);
     }
 }
