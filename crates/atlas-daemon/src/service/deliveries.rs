@@ -407,10 +407,8 @@ mod tests {
     use crate::contract::{SettingInput, SettingScope};
     use crate::forge::{Changes, ForgeReading};
     use crate::service::CompleteStepInput;
-    use crate::testing::{Env, reading, refusal};
+    use crate::testing::{Env, MR, reading, refusal};
     use atlas_link::settings::ON;
-
-    const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
 
     fn small() -> Changes {
         Changes::of(&[("src/export.rs", "@@ -1 +1 @@\n-a\n+b")])

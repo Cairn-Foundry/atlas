@@ -583,9 +583,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::testing::{Env, reading, refusal};
-
-    const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
+    use crate::testing::{Env, MR, reading, refusal};
 
     fn save(env: &Env, input: Value) -> String {
         env.service

@@ -3987,9 +3987,7 @@ mod grouping_agents_into_channels {
 mod following_merge_requests {
     use super::*;
     use crate::forge::{FailedJob, ForgeThread, ThreadNote};
-    use crate::testing::thread;
-
-    const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
+    use crate::testing::{MR, thread};
 
     async fn launch_on_merge_request(env: &Env) -> AgentRecord {
         env.launch(CreateAgentInput {

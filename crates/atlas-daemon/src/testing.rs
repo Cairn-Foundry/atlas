@@ -34,6 +34,9 @@ use crate::terminal::{SpawnRequest, TerminalLauncher, TerminalProcess, TerminalS
 pub(crate) const TOKEN: &str = "secret";
 pub(crate) const DAEMON_URL: &str = "http://127.0.0.1:4317";
 pub(crate) const HOOK_EXECUTABLE: &str = "/opt/atlas/atlas-daemon";
+/// The merge request the agents of the tests open.
+pub(crate) const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
+pub(crate) const DAY_MINUTES: i64 = 24 * 60;
 const CONFIG: &str = "agentArgs: [\"--effort\", \"high\"]\napprovalTimeoutSeconds: 1\n";
 /// Long enough for the timers a closed step arms (the session switch) to run.
 const TIMER_SLACK: Duration = Duration::from_millis(250);

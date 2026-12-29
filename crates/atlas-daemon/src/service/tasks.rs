@@ -612,10 +612,7 @@ mod tests {
 
     use super::*;
     use crate::contract::{MergeRequestState, RepoInput, SettingInput, SettingScope};
-    use crate::testing::{Env, reading, refusal};
-
-    const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
-    const DAY_MINUTES: i64 = 24 * 60;
+    use crate::testing::{DAY_MINUTES, Env, MR, reading, refusal};
 
     async fn env_with_project() -> Env {
         let env = Env::new();

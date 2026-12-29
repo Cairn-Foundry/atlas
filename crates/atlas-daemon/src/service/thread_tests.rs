@@ -13,10 +13,7 @@ use crate::contract::{
 };
 use crate::forge::ForgeReading;
 use crate::sensitive::Sensitive;
-use crate::testing::{Env, planned, reading, refusal, settle};
-
-const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
-const DAY_MINUTES: i64 = 24 * 60;
+use crate::testing::{DAY_MINUTES, Env, MR, planned, reading, refusal, settle};
 
 fn open_card(env: &Env, kind: CardKind) -> CardView {
     let cards = env.store.open_cards().expect("cards");
