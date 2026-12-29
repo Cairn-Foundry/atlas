@@ -126,6 +126,16 @@ mod launching_an_agent {
     }
 
     #[tokio::test]
+    async fn leaves_a_disabled_brick_out_of_the_default_workflow() {
+        let env = Env::new();
+        env.service.set_brick_enabled("plan", false).expect("disable");
+        let agent = env.launch_default().await;
+        let bricks: Vec<&str> = agent.steps.iter().map(|step| step.brick_id.as_str()).collect();
+        let expected: Vec<&String> = env.config.default_steps.iter().filter(|step| *step != "plan").collect();
+        assert_eq!(bricks, expected);
+    }
+
+    #[tokio::test]
     async fn starts_where_the_orchestrator_says_the_earlier_bricks_recorded_as_done_outside_atlas() {
         let env = Env::new();
         let input = CreateAgentInput {

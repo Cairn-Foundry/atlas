@@ -11,7 +11,7 @@ use crate::error::{Result, refuse};
 use crate::projects::{LaunchRepo, ticket_prefix};
 use crate::store::{AgentRecord, NewAgent};
 use crate::text::to_camel_case;
-use crate::workflow::{command_placeholders, workflow_issues};
+use crate::workflow::{command_placeholders, default_workflow, workflow_issues};
 
 use super::AgentService;
 use super::steps::brick_ids;
@@ -79,11 +79,12 @@ impl AgentService {
 
     /// The workflow of a launch, refused when its bricks do not follow each other.
     pub(super) fn launch_steps(&self, input: &CreateAgentInput) -> Result<Vec<PlannedStep>> {
+        let catalogue = self.catalogue();
         let planned: Vec<PlannedStep> = input.steps.clone().unwrap_or_else(|| {
-            let defaults = self.0.deps.config.default_steps.iter();
-            defaults.cloned().map(PlannedStep::from).collect()
+            let defaults = default_workflow(&catalogue, &self.0.deps.config.default_steps);
+            defaults.into_iter().map(PlannedStep::from).collect()
         });
-        let issues = workflow_issues(&self.catalogue(), &brick_ids(&planned), &[]);
+        let issues = workflow_issues(&catalogue, &brick_ids(&planned), &[]);
         if !issues.is_empty() {
             refuse!("parcours refusé : {}", "workflow refused: {}", issues.join(" ; "));
         }

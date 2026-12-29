@@ -20,7 +20,7 @@ use crate::files::write_whole;
 
 mod change;
 
-pub use change::{apply_change, check_change, describe_change, set_cache_ttl};
+pub use change::{apply_change, check_change, describe_change, described_brick, set_cache_ttl};
 
 /// The bricks by id, in the order of their file names.
 pub type Catalogue = IndexMap<String, Brick>;

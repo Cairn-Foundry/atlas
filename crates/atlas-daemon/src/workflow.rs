@@ -55,6 +55,21 @@ pub fn workflow_issues(catalogue: &Catalogue, brick_ids: &[String], before: &[St
     issues
 }
 
+/// The bricks of `default_steps` an agent goes through: those the master disabled are left out.
+pub fn default_workflow(catalogue: &Catalogue, default_steps: &[String]) -> Vec<String> {
+    let is_in_service = |id: &&String| catalogue.get(*id).is_none_or(|brick| !brick.is_disabled);
+    default_steps.iter().filter(is_in_service).cloned().collect()
+}
+
+/// Why the default workflow would not hold, empty when it does.
+pub fn default_workflow_issues(catalogue: &Catalogue, default_steps: &[String]) -> Vec<String> {
+    let steps = default_workflow(catalogue, default_steps);
+    if steps.is_empty() {
+        return vec![tr!("il n'aurait plus aucune brique", "it would have no brick left")];
+    }
+    workflow_issues(catalogue, &steps, &[])
+}
+
 /// What makes a brick a review whose findings call for a correction and another pass: a review
 /// by an agent, or the feedback of the merge requests the daemon watches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

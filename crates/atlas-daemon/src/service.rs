@@ -23,13 +23,15 @@ use foundry_pty::{PtyEvent, TerminalMirror};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::brick::{Brick, CacheTtl, Effort};
-use crate::catalogue::{Catalogue, LiveCatalogue, Refresh, apply_change, check_change, describe_change, set_cache_ttl};
+use crate::catalogue::{
+    Catalogue, LiveCatalogue, Refresh, apply_change, check_change, describe_change, described_brick, set_cache_ttl,
+};
 use crate::clock::Clock;
 use crate::config::AtlasConfig;
 use crate::contract::{
-    AgentStatus, CardContent, CardKind, CardStep, CardView, CatalogueChange, CatalogueDecision, ChannelView,
-    ChatMessage, DecisionView, MessageAction, MessageCard, MessageKind, MessageRole, OnboardingStep, PlannedLaunchView,
-    TaskView, ThreadActivity, parse_repo_note,
+    AgentStatus, BrickInput, CardContent, CardKind, CardStep, CardView, CatalogueChange, CatalogueDecision,
+    ChannelView, ChatMessage, DecisionView, MessageAction, MessageCard, MessageKind, MessageRole, OnboardingStep,
+    PlannedLaunchView, TaskView, ThreadActivity, parse_repo_note,
 };
 use crate::error::{Error, Result, refuse};
 use crate::forge::ForgeClient;
@@ -782,8 +784,22 @@ impl AgentService {
         Ok(message)
     }
 
-    /// The master puts a brick out of service, or back in, from the settings: the same checks as
-    /// a change the orchestrator proposes, without the proposal.
+    /// Applies a change the master makes from the settings: the same checks as one the orchestrator
+    /// proposes, without the proposal.
+    fn change_catalogue(&self, change: &CatalogueChange) -> Result<()> {
+        let deps = &self.0.deps;
+        apply_change(&deps.home, &self.catalogue(), &deps.config.default_steps, change)?;
+        self.catalogue();
+        self.emit(Event::Catalogue);
+        Ok(())
+    }
+
+    /// The master adds a brick of his own.
+    pub fn create_brick(&self, input: &BrickInput) -> Result<()> {
+        self.change_catalogue(&described_brick(&self.catalogue(), input)?)
+    }
+
+    /// The master puts a brick out of service, or back in.
     pub fn set_brick_enabled(&self, brick_id: &str, is_enabled: bool) -> Result<()> {
         let change = if is_enabled {
             CatalogueChange::Enable {
@@ -794,11 +810,7 @@ impl AgentService {
                 id: brick_id.to_owned(),
             }
         };
-        let deps = &self.0.deps;
-        apply_change(&deps.home, &self.catalogue(), &deps.config.default_steps, &change)?;
-        self.catalogue();
-        self.emit(Event::Catalogue);
-        Ok(())
+        self.change_catalogue(&change)
     }
 
     /// The master picks the prompt cache TTL of a brick from the settings, for the sessions it

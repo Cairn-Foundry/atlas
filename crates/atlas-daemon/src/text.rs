@@ -18,9 +18,14 @@ fn capitalized(word: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The letters without their accents: `Été` gives `Ete`.
+pub fn without_accents(value: &str) -> String {
+    value.nfd().filter(|character| !is_combining_mark(*character)).collect()
+}
+
 /// A short camelCase name out of free words: `Rename SHOP account` gives `renameShopAccount`.
 pub fn to_camel_case(value: &str) -> String {
-    let unaccented: String = value.nfd().filter(|character| !is_combining_mark(*character)).collect();
+    let unaccented = without_accents(value);
     let words: Vec<&str> = unaccented
         .split(|character: char| !character.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())

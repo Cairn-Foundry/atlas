@@ -25,7 +25,7 @@ use crate::service::{AgentService, DEFAULT_CLOSE_DELAY, ServiceDeps};
 use crate::store::Store;
 use crate::terminal::PtyLauncher;
 use crate::tools::MachineTools;
-use crate::workflow::workflow_issues;
+use crate::workflow::default_workflow_issues;
 
 /// Longest the daemon waits for its clients to hang up once asked to stop.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -139,7 +139,7 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
         language::speak(picked);
     }
     let catalogue = LiveCatalogue::load(&home)?;
-    let issues = workflow_issues(&catalogue.current(), &config.default_steps, &[]);
+    let issues = default_workflow_issues(&catalogue.current(), &config.default_steps);
     if !issues.is_empty() {
         anyhow::bail!(
             "{}",

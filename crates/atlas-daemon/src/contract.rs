@@ -114,11 +114,27 @@ pub struct Snapshot {
     pub onboarding: OnboardingStep,
     /// The value of every setting, for the scopes that set one and for everywhere.
     pub settings: Vec<SettingView>,
-    /// True while `caffeinate` keeps the machine awake for the agents still in their workflow.
+    /// True while Atlas keeps the machine awake for the agents still in their workflow.
     pub is_keeping_awake: bool,
 }
 
-/// Body of `POST /api/bricks/:id/enabled`: the master puts a brick out of service or back in.
+/// Body of `POST /api/bricks`: a brick the master describes in the settings.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrickInput {
+    pub name: String,
+    /// What it does and when to use it: all the orchestrator reads to put it in a workflow.
+    pub description: String,
+    pub instructions: String,
+    /// What the agent hands back at its end.
+    pub result: String,
+    pub model: String,
+    /// Whether its end waits for the master.
+    pub needs_approval: bool,
+}
+
+/// Body of `POST /api/bricks/:id/enabled`:the master puts a brick out of service or back in.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -217,7 +233,7 @@ pub enum ServerEvent {
         #[serde(rename = "messageIds")]
         message_ids: Vec<String>,
     },
-    /// `caffeinate` started or stopped keeping the machine awake.
+    /// Atlas started or stopped keeping the machine awake.
     #[serde(rename = "keepingAwake")]
     KeepingAwake {
         #[serde(rename = "isKeepingAwake")]

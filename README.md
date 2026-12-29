@@ -120,7 +120,12 @@ touched again.
 A brick is never deleted, it is disabled: switch it off in the settings, or list its id in
 `bricks/.disabled.json` (for example `["rapport"]`). It leaves the orchestrator's catalogue and no
 new workflow may take it, while the agents that already have it keep it; a shipped brick stays
-disabled through the updates. Atlas refuses to disable a brick that a brick in service needs (`requires`, `fixedBy`).
+disabled through the updates, and `defaultSteps` goes on without it. Atlas refuses to disable a brick
+that a brick in service needs (`requires`, `fixedBy`), or without which the default workflow no
+longer holds.
+
+You add a brick of your own from the settings, under Workflow: its name, when to use it, what the
+agent must do and hand back. Atlas writes its file in `bricks/`, where you can take it further.
 
 The orchestrator can change the catalogue for you: ask it to add, edit, disable or re-enable a
 brick, or to install a skill or a subagent, or give it a link or a path (a repository, a folder, a
@@ -207,8 +212,8 @@ launches.
 
 | OS | Specifics |
 | --- | --- |
-| macOS | Native notifications through `osascript`: macOS attributes them to Script Editor, which may have to be allowed in the notification settings. While an agent is still in its workflow, `caffeinate` keeps the Mac from sleeping on idle, and a cup of coffee in the header says so |
-| Linux | Packaged as `.deb` and AppImage, for glibc 2.35 or newer (Ubuntu 22.04, Debian 12). The window is drawn through Vulkan, or OpenGL without it, on X11 or XWayland. Without a graphics card, the software Vulkan of an old Mesa (23.2, the one of Ubuntu 22.04) leaves it black: start Atlas with `VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent` to draw through OpenGL. Notifications through `notify-send` (package `libnotify-bin`). While an agent is still in its workflow, `caffeinate` (package `caffeine`), when installed, keeps the machine awake. Closing the window quits the interface, the daemon and its agents carry on: a desktop without a tray (stock GNOME) would have no way to bring a hidden window back. A `setup` command runs under `sh`, which is `dash` on Debian and Ubuntu: no `source`, no `[[ ]]`. Started from the desktop menu, Atlas may not see the `PATH` of your terminal: give `claudeCommand` an absolute path if `claude` is not found |
+| macOS | Native notifications through `osascript`: macOS attributes them to Script Editor, which may have to be allowed in the notification settings. While an agent is still in its workflow, `caffeinate` keeps the Mac from sleeping on idle, and a cup of coffee says so; the settings turn it off |
+| Linux | Packaged as `.deb` and AppImage, for glibc 2.35 or newer (Ubuntu 22.04, Debian 12). The window is drawn through Vulkan, or OpenGL without it, on X11 or XWayland. Without a graphics card, the software Vulkan of an old Mesa (23.2, the one of Ubuntu 22.04) leaves it black: start Atlas with `VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent` to draw through OpenGL. Notifications through `notify-send` (package `libnotify-bin`). While an agent is still in its workflow, the first of `systemd-inhibit`, `elogind-inhibit`, `gnome-session-inhibit`, `kde-inhibit` and `caffeinate` found on the `PATH` keeps the machine awake; the settings turn it off. Closing the window quits the interface, the daemon and its agents carry on: a desktop without a tray (stock GNOME) would have no way to bring a hidden window back. A `setup` command runs under `sh`, which is `dash` on Debian and Ubuntu: no `source`, no `[[ ]]`. Started from the desktop menu, Atlas may not see the `PATH` of your terminal: give `claudeCommand` an absolute path if `claude` is not found |
 | Windows | Terminal through ConPTY; `claude.exe` (native installer) is started directly, a `claude.cmd` (npm) goes through `cmd.exe` |
 
 ## Layout

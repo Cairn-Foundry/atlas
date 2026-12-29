@@ -28,9 +28,9 @@ use serde_json::json;
 use tokio::sync::Notify;
 
 use crate::contract::{
-    BrickCacheTtlInput, BrickEnabledInput, BrickSummary, CardState, DAEMON_NAME, DAEMON_VERSION, DaemonHealth,
-    ForgeAccountInput, Issue, JiraInput, LanguageInput, ProjectFolderInput, ProjectSummary, Snapshot, ToolView,
-    UsageReport, parse_repo_note,
+    BrickCacheTtlInput, BrickEnabledInput, BrickInput, BrickSummary, CardState, DAEMON_NAME, DAEMON_VERSION,
+    DaemonHealth, ForgeAccountInput, Issue, JiraInput, LanguageInput, ProjectFolderInput, ProjectSummary, Snapshot,
+    ToolView, UsageReport, parse_repo_note,
 };
 use crate::error::{Error, Result};
 use crate::language::tr;
@@ -314,6 +314,15 @@ async fn add_global_note(State(state): State<AppState>, body: Bytes) -> Response
     }
 }
 
+/// The master adds a brick of his own to the catalogue; every client is told with a new snapshot.
+async fn create_brick(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: BrickInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.create_brick(&input))
+}
+
 /// The master puts a brick out of service or back in; every client is told with a new snapshot.
 async fn set_brick_enabled(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
     let input: BrickEnabledInput = match parse_body(&body, Ok) {
@@ -387,6 +396,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route(routes::ORCHESTRATOR_RUN_STOP, post(stop_orchestrator_run))
         .route(routes::MESSAGE_WITHDRAW, post(withdraw_message))
         .route(routes::LANGUAGE, post(set_language))
+        .route(routes::BRICKS, post(create_brick))
         .route(routes::BRICK_ENABLED, post(set_brick_enabled))
         .route(routes::BRICK_CACHE_TTL, post(set_brick_cache_ttl))
         .route(routes::MESSAGES, post(post_message))

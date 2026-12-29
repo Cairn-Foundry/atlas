@@ -34,6 +34,7 @@ pub const REPO: &str = "/api/repos/{name}";
 pub const REPO_NOTES: &str = "/api/repos/{name}/notes";
 pub const FOUND_REPOS: &str = "/api/found-repos";
 
+pub const BRICKS: &str = "/api/bricks";
 pub const BRICK_ENABLED: &str = "/api/bricks/{id}/enabled";
 pub const BRICK_CACHE_TTL: &str = "/api/bricks/{id}/cache-ttl";
 

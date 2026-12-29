@@ -382,7 +382,7 @@ mod rest_api {
             (refused.status, refused.json()),
             (
                 StatusCode::UNPROCESSABLE_ENTITY,
-                json!({ "error": "le catalogue ne tiendrait plus : mr-watch : fixedBy cite une brique désactivée (address-threads)" })
+                json!({ "error": "la brique address-threads sert encore, désactivez d'abord mr-watch : mr-watch : fixedBy cite une brique désactivée (address-threads)" })
             )
         );
         let disabled = factory
@@ -395,6 +395,30 @@ mod rest_api {
             .await;
         assert_eq!(enabled.status, StatusCode::NO_CONTENT);
         assert_eq!(is_disabled(factory.get("/api/state").await.json(), "mr-watch"), false);
+    }
+
+    #[tokio::test]
+    async fn adds_a_brick_the_master_describes_once() {
+        let factory = factory();
+        let input = json!({ "name": "Vérifier l'accessibilité", "description": "Après l'implémentation: \"écrans\" # modifiés",
+            "instructions": "Vérifie:\n  - le contraste\n", "result": "Ce qui bloque", "model": "sonnet", "needsApproval": true });
+        let created = factory.post("/api/bricks", Some(input.clone())).await;
+        assert_eq!(created.status, StatusCode::NO_CONTENT);
+        let state = factory.get("/api/state").await.json();
+        let bricks = state["bricks"].as_array().expect("bricks");
+        let added = bricks.iter().find(|brick| brick["id"] == "verifier-l-accessibilite");
+        assert_eq!(
+            added.expect("brick")["description"],
+            "Après l'implémentation: \"écrans\" # modifiés"
+        );
+        let again = factory.post("/api/bricks", Some(input.clone())).await;
+        assert_eq!(again.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let mut unnamed = input;
+        unnamed["name"] = json!("42");
+        let refused = factory.post("/api/bricks", Some(unnamed)).await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let anonymous = factory.without_token(Method::POST, "/api/bricks").await;
+        assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
