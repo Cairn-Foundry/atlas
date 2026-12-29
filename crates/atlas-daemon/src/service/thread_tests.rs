@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::contract::{
-    AgentStatus, CardAnswerInput, CardContent, CardKind, CardOption, CardState, CardView, ChannelKind, ChannelState,
+    AgentStatus, CardAnswerInput, CardContent, CardKind, CardOption, CardState, CardView, ChannelState,
     CreateAgentInput, MergeRequestState, MessageAction, OnboardingStep, RepoInput, SettingInput, SettingScope,
 };
 use crate::forge::ForgeReading;
@@ -388,7 +388,7 @@ mod archiving {
     }
 
     #[tokio::test]
-    async fn gives_each_project_one_permanent_channel() {
+    async fn opens_no_channel_for_a_project_that_is_only_declared() {
         let env = Env::new();
         let projects = env.service.projects();
         let shop = RepoInput {
@@ -397,14 +397,6 @@ mod archiving {
             ..RepoInput::default()
         };
         projects.add(shop).await.expect("project");
-        env.service.ensure_upkeep_channels().expect("first");
-        env.service.ensure_upkeep_channels().expect("second");
-        let channel = env.service.channel_views(false).expect("channels");
-        assert_eq!(channel.len(), 1);
-        assert_eq!(channel[0].kind, ChannelKind::Upkeep);
-        assert!(refusal(env.service.archive_channel(&channel[0].id)).contains("permanent"));
-        projects.remove("shop").expect("remove");
-        env.service.ensure_upkeep_channels().expect("third");
         assert!(env.service.channel_views(false).expect("channels").is_empty());
     }
 }

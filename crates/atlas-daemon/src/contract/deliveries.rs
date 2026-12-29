@@ -299,6 +299,58 @@ pub struct DeliveryChangeInput {
     pub text: String,
 }
 
+/// Someone a merge request can be given to.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PersonView {
+    /// What the forge knows the account by.
+    pub login: String,
+    /// None on a forge that does not say it.
+    pub name: Option<String>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LabelView {
+    pub name: String,
+    /// Six hexadecimal digits.
+    pub color: String,
+}
+
+/// Answer of `GET` and `POST /api/deliveries/triage`: who the merge request is given to and its
+/// labels, as its forge has them now, with those it could get.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriageView {
+    pub author: String,
+    pub people: Vec<PersonView>,
+    pub labels: Vec<LabelView>,
+    pub assignees: Vec<String>,
+    pub reviewers: Vec<String>,
+    pub chosen_labels: Vec<String>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TriageField {
+    Assignees,
+    Reviewers,
+    Labels,
+}
+
+/// Body of `POST /api/deliveries/triage`: the field then holds these names, and only them.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriageInput {
+    #[serde(flatten)]
+    pub delivery: DeliveryRef,
+    pub field: TriageField,
+    pub names: Vec<String>,
+}
+
 /// Body of `POST /api/deliveries/merge`.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

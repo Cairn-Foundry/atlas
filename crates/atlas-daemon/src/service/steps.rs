@@ -13,7 +13,8 @@ use crate::brick::{Brick, BrickApproval, NOTE_SECTION};
 use crate::claude::read_activity;
 use crate::clock::{elapsed_ms, iso};
 use crate::contract::{
-    AgentStatus, CardContent, CardKind, MessageAction, MessageKind, PlannedStep, StepOutput, StepState,
+    AgentStatus, CardContent, CardKind, MergeRequestState, MessageAction, MessageKind, PlannedStep, StepOutput,
+    StepState,
 };
 use crate::error::{Error, Result, refuse};
 use crate::forge::{merge_request_urls, parse_merge_request_url};
@@ -25,7 +26,7 @@ use crate::workflow::{
     workflow_issues,
 };
 
-use super::channels::block_card;
+use super::channels::{block_card, cut_at_word};
 use super::plan_reviews::require_no_pending_plan;
 use super::{AgentService, Alert, ApprovalDecision, Event, SetupRun, blocking};
 
@@ -106,6 +107,49 @@ struct Hold {
     reason: String,
     /// What the card says instead of the reason, when there is more to hand over.
     detail: Option<String>,
+}
+
+/// Fields that hold the outcome of a work written for the master, the best one first.
+const OUTCOME_FIELDS: [&str; 2] = ["report", "result"];
+/// How much of an outcome the main thread quotes: the rest is read in the channel.
+const QUOTE_MAX_CHARS: usize = 280;
+
+/// What a work that opens no merge request leaves the master to read: its report, else its result,
+/// else all its last step handed over.
+fn work_report(agent: &AgentRecord) -> Option<String> {
+    let outputs = || agent.steps.iter().rev().filter_map(|step| step.output.as_ref());
+    let outcome = OUTCOME_FIELDS
+        .iter()
+        .find_map(|field| outputs().find_map(|output| output.get(*field)));
+    if let Some(outcome) = outcome {
+        return Some(outcome.clone());
+    }
+    let fields: Vec<String> = outputs()
+        .next()?
+        .iter()
+        .map(|(name, text)| format!("### {name}\n\n{text}"))
+        .collect();
+    Some(fields.join("\n\n")).filter(|report| !report.is_empty())
+}
+
+/// The first paragraph of a report, on one line: its headings say nothing on their own.
+fn first_words(report: &str) -> String {
+    let paragraph: Vec<&str> = report
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| line.is_empty() || line.starts_with('#'))
+        .take_while(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    cut_at_word(&paragraph.join(" "), QUOTE_MAX_CHARS)
+}
+
+/// Whether all the merge requests of an agent, if it has any, are merged.
+pub(super) fn has_all_merged(agent: &AgentRecord) -> bool {
+    !agent.merge_requests.is_empty()
+        && agent
+            .merge_requests
+            .iter()
+            .all(|merge_request| merge_request.state == Some(MergeRequestState::Merged))
 }
 
 fn plural(count: u32) -> &'static str {
@@ -658,10 +702,27 @@ impl AgentService {
                     .iter()
                     .map(|reviewed| reviewed.url.clone())
                     .collect();
+                if !self.is_reviewing_assigned(&done)? {
+                    self.tell_main_thread(
+                        &done,
+                        &tr!(
+                            "**{}** : j'ai terminé la relecture, le rapport est dans Livraison.",
+                            "**{}**: I finished the review, the report is under Deliveries.",
+                            done.title
+                        ),
+                    )?;
+                }
                 self.alert_master(&text, Some(&done), alert)?;
                 return Ok("Report filed. This session is about to close.".to_owned());
             }
-            let what = if has_opened_mr {
+            let is_merged = has_opened_mr && has_all_merged(&done);
+            let what = if is_merged {
+                tr!(
+                    "Le travail de {} est mergé",
+                    "The work of {} is merged",
+                    agent.ticket_ref
+                )
+            } else if has_opened_mr {
                 tr!("La MR de {} est ouverte", "The MR of {} is open", agent.ticket_ref)
             } else {
                 tr!("{} est terminé", "{} is done", agent.ticket_ref)
@@ -676,6 +737,7 @@ impl AgentService {
             let hold_reason = hold.map(|hold| hold.reason);
             let text = match &hold_reason {
                 Some(reason) => tr!("{what}, mais {reason}.", "{what}, but {reason}."),
+                None if is_merged => format!("{what}."),
                 None => tr!("{what} et attend votre relecture.", "{what} and waits for your review."),
             };
             let opened = if has_opened_mr {
@@ -685,6 +747,24 @@ impl AgentService {
             };
             let mut alert = Alert::new(MessageKind::Delivered, vec![open, MessageAction::Archive]);
             alert.merge_requests = opened;
+            if !has_opened_mr {
+                alert.report = work_report(&done);
+                alert.suggestions = vec![
+                    tr!("Que faire ensuite ?", "What comes next?"),
+                    tr!("Note les suites en tâches", "Write the follow-ups down as tasks"),
+                ];
+            }
+            let ending = match (&hold_reason, &alert.report) {
+                (Some(reason), _) => tr!("j'ai terminé, mais {reason}.", "I am done, but {reason}."),
+                (None, _) if is_merged => tr!("c'est mergé, le travail est terminé.", "merged, the work is over."),
+                (None, _) if has_opened_mr => tr!(
+                    "j'ai terminé, la MR est ouverte et attend votre relecture.",
+                    "I am done, the MR is open and waits for your review."
+                ),
+                (None, Some(report)) => tr!("j'ai terminé. {}", "I am done. {}", first_words(report)),
+                (None, None) => tr!("j'ai terminé.", "I am done."),
+            };
+            self.tell_main_thread(&done, &tr!("**{}** : {ending}", "**{}**: {ending}", done.title))?;
             alert.detail = hold_reason;
             self.alert_master(&text, Some(&done), alert)?;
             return Ok("Work delivered. This session is about to close; its id is kept for a resume.".to_owned());

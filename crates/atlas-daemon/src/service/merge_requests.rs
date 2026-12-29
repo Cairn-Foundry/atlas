@@ -18,6 +18,7 @@ use crate::language::tr;
 use crate::store::{AgentPatch, AgentRecord, MergeRequestRecord, StepRecord};
 use crate::workflow::is_over_threshold;
 
+use super::steps::has_all_merged;
 use super::{AgentService, Alert, Event};
 
 /// Field a watch step writes: the feedback the next steps fix and answer.
@@ -106,6 +107,21 @@ impl AgentService {
             .find(|candidate| candidate.url == merge_request.url);
         if let Some(read) = read.filter(|read| without_stamp(read) != without_stamp(merge_request)) {
             self.note_merge_request_events(agent, merge_request, read)?;
+            // An agent still at work says it itself, once it sees the end of its watch.
+            let is_just_merged = merge_request.checked_at.is_some()
+                && merge_request.state != read.state
+                && has_all_merged(&fresh)
+                && fresh.status == AgentStatus::Done;
+            if is_just_merged && !self.is_reviewing(&fresh)? {
+                self.tell_main_thread(
+                    &fresh,
+                    &tr!(
+                        "**{}** : c'est mergé, le travail est terminé.",
+                        "**{}**: merged, the work is over.",
+                        fresh.title
+                    ),
+                )?;
+            }
             // An agent archived during the reading stays off the board.
             if fresh.archived_at.is_none() {
                 self.emit(Event::Agent(Box::new(fresh)));

@@ -87,11 +87,7 @@ impl AgentService {
 
     /// Whether the issues of a project are followed, or those of no known project.
     fn follows_issues(&self, repo_path: Option<&str>) -> Result<bool> {
-        let upkeep = match repo_path {
-            Some(path) => self.store().upkeep_channel(path)?,
-            None => None,
-        };
-        self.is_on(ISSUES, upkeep.as_ref())
+        self.is_on_in(ISSUES, repo_path)
     }
 
     async fn poll_forge_issues(&self) -> Result<usize> {
@@ -277,7 +273,6 @@ mod tests {
             ..RepoInput::default()
         };
         env.service.projects().add(shop).await.expect("project");
-        env.service.ensure_upkeep_channels().expect("upkeep");
         env.forge.set_issues(vec![ForgeIssue {
             title: "Bug du panier".to_owned(),
             body: RAW.to_owned(),

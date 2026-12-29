@@ -4,14 +4,18 @@
 //! The channels: opening them, naming them, telling where they stand from their agents and their
 //! cards, archiving the ones that are over, and deleting one without losing work.
 
+use std::collections::HashSet;
+use std::sync::{MutexGuard, PoisonError};
+
 use atlas_link::settings::{MERGED_DAYS, QUIET_DAYS};
 use chrono::Duration;
+use serde::Deserialize;
 
 use crate::clock::{iso, parse_iso};
 use crate::contract::{
-    AgentStatus, CardContent, CardKind, CardOption, ChannelDeletionView, ChannelKind, ChannelState, ChannelView,
-    CreateChannelInput, LaunchCondition, MergeRequestState, MessageAction, MessageKind, MessageRole, ProjectSummary,
-    StepField, ThreadView, UndoTarget, is_unmerged,
+    AgentStatus, CardContent, CardKind, CardOption, ChannelDeletionView, ChannelState, ChannelView, CreateChannelInput,
+    LaunchCondition, MergeRequestState, MessageAction, MessageKind, MessageRole, ProjectSummary, StepField, ThreadView,
+    UndoTarget, is_unmerged,
 };
 use crate::error::{Result, refuse};
 use crate::language::tr;
@@ -53,15 +57,44 @@ fn clean_title(title: &str) -> Result<String> {
     Ok(title.to_owned())
 }
 
-/// A title cut at a word so it holds in the list of channels.
-fn short_title(title: &str) -> String {
-    let title = title.trim();
-    if title.chars().count() <= TITLE_MAX_CHARS {
-        return title.to_owned();
+/// A text on one line, cut at a word so it holds in `most` characters.
+pub(super) fn cut_at_word(text: &str, most: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= most {
+        return text;
     }
-    let cut: String = title.chars().take(TITLE_MAX_CHARS - 3).collect();
+    let cut: String = text.chars().take(most - 3).collect();
     let kept = cut.rsplit_once(' ').map_or(cut.as_str(), |(kept, _)| kept);
     format!("{kept}...")
+}
+
+/// A title that holds in the list of channels.
+pub(super) fn short_title(title: &str) -> String {
+    cut_at_word(title, TITLE_MAX_CHARS)
+}
+
+/// The name of a channel nobody named yet, in the language of the master.
+fn unnamed_title() -> String {
+    tr!("Nouveau channel", "New channel")
+}
+
+/// Whether a title says nothing yet, in whichever language it was opened.
+fn is_unnamed(title: &str) -> bool {
+    matches!(title, "Nouveau channel" | "New channel")
+}
+
+/// What a session draws from the first words of a channel.
+#[derive(Deserialize)]
+struct ChannelName {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    summary: String,
+}
+
+fn parse_channel_name(answer: &str) -> Option<ChannelName> {
+    let (start, end) = (answer.find('{')?, answer.rfind('}')?);
+    serde_json::from_str(answer.get(start..=end)?).ok()
 }
 
 impl AgentService {
@@ -110,8 +143,8 @@ impl AgentService {
         };
         Ok(ChannelView {
             id: channel.id.clone(),
-            kind: channel.kind,
             title: channel.title.clone(),
+            is_naming: self.naming().contains(&channel.id) && !channel.is_title_chosen && is_unnamed(&channel.title),
             project: channel.project.clone(),
             ticket_ref: channel.ticket_ref.clone(),
             summary: channel.summary.clone(),
@@ -215,7 +248,6 @@ impl AgentService {
             },
         };
         let channel = self.store().create_channel(&NewChannel {
-            kind: ChannelKind::Topic,
             title: clean_title(title)?,
             is_title_chosen,
             repo_path,
@@ -232,14 +264,56 @@ impl AgentService {
     /// The master opens a channel; without a name, the discussion will give it one.
     pub fn open_channel(&self, input: &CreateChannelInput) -> Result<ChannelView> {
         let chosen = input.title.as_deref().map(str::trim).filter(|title| !title.is_empty());
-        let unnamed = tr!("Nouveau channel", "New channel");
         let channel = self.create_channel(
-            chosen.unwrap_or(&unnamed),
+            chosen.unwrap_or(&unnamed_title()),
             chosen.is_some(),
             input.project.as_deref(),
             None,
         )?;
         self.channel_view(&channel)
+    }
+
+    fn naming(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.0.naming.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the first words of a channel should be read for its name and its summary. True once:
+    /// the caller then reads them, and hands what came out to `end_naming`.
+    pub fn start_naming(&self, channel_id: &str) -> Result<bool> {
+        let channel = self.store().require_channel(channel_id)?;
+        // The main session reads the summaries: none is drawn from a text of someone outside.
+        if channel.summary.is_some() || channel.origin.is_some() || !self.naming().insert(channel.id.clone()) {
+            return Ok(false);
+        }
+        self.emit_channel(Some(channel_id))?;
+        Ok(true)
+    }
+
+    /// Names a channel after its first words, and sums it up. A name already given stays, and
+    /// without an answer the words themselves make one.
+    pub fn end_naming(&self, channel_id: &str, words: &str, answer: Option<&str>) -> Result<()> {
+        self.naming().remove(channel_id);
+        // Deleted meanwhile.
+        let Some(channel) = self.store().get_channel(channel_id)? else {
+            return Ok(());
+        };
+        let drawn = answer.and_then(parse_channel_name);
+        let is_title_free = !channel.is_title_chosen && is_unnamed(&channel.title);
+        let title = [drawn.as_ref().map_or("", |drawn| &drawn.title), words]
+            .into_iter()
+            .map(short_title)
+            .find(|title| !title.is_empty())
+            .filter(|_| is_title_free);
+        let summary = drawn
+            .map(|drawn| cut_at_word(&drawn.summary, SUMMARY_MAX_CHARS))
+            .filter(|summary| !summary.is_empty() && channel.summary.is_none());
+        let patch = ChannelPatch {
+            title,
+            summary: summary.map(Some),
+            ..ChannelPatch::default()
+        };
+        self.patch_channel(channel_id, patch)?;
+        Ok(())
     }
 
     /// The channel of a launch: the one it names, opened again if it was archived, or a new one in
@@ -253,7 +327,6 @@ impl AgentService {
     ) -> Result<String> {
         let Some(id) = channel_id else {
             let channel = self.store().create_channel(&NewChannel {
-                kind: ChannelKind::Topic,
                 title: short_title(title),
                 is_title_chosen: false,
                 repo_path: Some(repo_path.to_owned()),
@@ -295,7 +368,7 @@ impl AgentService {
         ticket_ref: Option<&str>,
     ) -> Result<String> {
         let channel = self.store().require_channel(channel_id)?;
-        let is_kept = channel.is_title_chosen || channel.kind == ChannelKind::Upkeep;
+        let is_kept = channel.is_title_chosen;
         if let Some(summary) = summary
             && summary.chars().count() > SUMMARY_MAX_CHARS
         {
@@ -322,12 +395,6 @@ impl AgentService {
     /// Takes a channel and its agents off the list. Refused while one of them works.
     pub fn archive_channel(&self, channel_id: &str) -> Result<()> {
         let channel = self.store().require_channel(channel_id)?;
-        if channel.kind == ChannelKind::Upkeep {
-            refuse!(
-                "le channel d'entretien d'un projet est permanent",
-                "the upkeep channel of a project is permanent"
-            );
-        }
         let agents = self.store().channel_agents(channel_id)?;
         if agents
             .iter()
@@ -398,14 +465,9 @@ impl AgentService {
 
     /// What stands against deleting a channel, and the launches elsewhere that wait for it.
     pub fn channel_deletion(&self, channel_id: &str) -> Result<ChannelDeletionView> {
-        let channel = self.store().require_channel(channel_id)?;
+        self.store().require_channel(channel_id)?;
         let agents = self.store().channel_agents(channel_id)?;
-        let refusal = if channel.kind == ChannelKind::Upkeep {
-            Some(tr!(
-                "Le channel d'entretien d'un projet est permanent.",
-                "The upkeep channel of a project is permanent."
-            ))
-        } else if agents.iter().any(is_active) {
+        let refusal = if agents.iter().any(is_active) {
             Some(tr!(
                 "Un agent n'a pas fini son travail dans ce channel.",
                 "An agent has not finished its work in this channel."
@@ -454,40 +516,6 @@ impl AgentService {
         self.projects().found(&self.0.deps.claude_state_path)
     }
 
-    /// Gives each declared project its permanent channel, and puts away those of the projects that left.
-    pub fn ensure_upkeep_channels(&self) -> Result<()> {
-        let repos = self.projects().list()?;
-        for repo in &repos {
-            match self.store().upkeep_channel(&repo.path)? {
-                Some(channel) if channel.archived_at.is_some() => self.reopen_channel(&channel.id)?,
-                Some(_) => {}
-                None => {
-                    let channel = self.store().create_channel(&NewChannel {
-                        kind: ChannelKind::Upkeep,
-                        title: tr!("Entretien {}", "Upkeep {}", repo.name),
-                        is_title_chosen: false,
-                        repo_path: Some(repo.path.clone()),
-                        ticket_ref: None,
-                        origin: None,
-                    })?;
-                    self.emit_channel(Some(&channel.id))?;
-                }
-            }
-        }
-        for channel in self.store().list_channels(false)? {
-            let is_left = channel.kind == ChannelKind::Upkeep
-                && !repos.iter().any(|repo| Some(&repo.path) == channel.repo_path.as_ref());
-            if is_left {
-                let patch = ChannelPatch {
-                    archived_at: Some(Some(iso(self.now()))),
-                    ..ChannelPatch::default()
-                };
-                self.patch_channel(&channel.id, patch)?;
-            }
-        }
-        Ok(())
-    }
-
     /// Archives the channels that are over: merged for a while, or quiet for longer. One that holds
     /// code that is not merged is never put away without asking.
     pub fn sweep_channels(&self) -> Result<()> {
@@ -498,7 +526,7 @@ impl AgentService {
                 continue;
             };
             let idle = self.now() - active_at;
-            if channel.kind == ChannelKind::Upkeep || idle < merged_for.min(quiet_for) {
+            if idle < merged_for.min(quiet_for) {
                 continue;
             }
             match self.channel_view(&channel)?.state {
@@ -600,7 +628,7 @@ impl AgentService {
         let mut channels = self.store().list_channels(false)?;
         channels.extend(self.store().list_channels(true)?);
         for channel in channels {
-            if channel.kind == ChannelKind::Upkeep || channel.summary.is_some() {
+            if channel.summary.is_some() {
                 continue;
             }
             let agents = self.store().channel_agents(&channel.id)?;

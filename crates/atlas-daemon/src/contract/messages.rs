@@ -126,6 +126,9 @@ pub struct MessageCard {
     /// of a repository. The sentences around it are the client's.
     #[serde(default)]
     pub detail: Option<String>,
+    /// What a work that opened no merge request leaves the master to read, in Markdown.
+    #[serde(default)]
+    pub report: Option<String>,
 }
 
 /// A change to the master's catalogue in `~/.atlas`, proposed by the orchestrator and applied only

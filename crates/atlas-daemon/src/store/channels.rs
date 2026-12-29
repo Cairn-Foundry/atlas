@@ -6,7 +6,7 @@
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
-use crate::contract::{ChannelKind, DecisionAuthor, DecisionView, LaunchCondition, PlannedLaunchView};
+use crate::contract::{DecisionAuthor, DecisionView, LaunchCondition, PlannedLaunchView};
 use crate::error::{Error, Result};
 use crate::language::tr;
 
@@ -16,7 +16,6 @@ use super::{Store, agent_of, new_id, skip_unreadable};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelRecord {
     pub id: String,
-    pub kind: ChannelKind,
     pub title: String,
     /// The master picked the name: nothing changes it any more.
     pub is_title_chosen: bool,
@@ -38,7 +37,6 @@ pub struct ChannelRecord {
 
 #[derive(Debug, Clone)]
 pub struct NewChannel {
-    pub kind: ChannelKind,
     pub title: String,
     pub is_title_chosen: bool,
     pub repo_path: Option<String>,
@@ -83,10 +81,8 @@ const SELECT_CHANNELS: &str =
     "SELECT channels.*, repos.name AS project FROM channels LEFT JOIN repos ON repos.path = channels.repo_path";
 
 fn to_channel(row: &Row<'_>) -> rusqlite::Result<ChannelRecord> {
-    let kind: String = row.get("kind")?;
     Ok(ChannelRecord {
         id: row.get("id")?,
-        kind: ChannelKind::parse(&kind).ok_or_else(|| invalid("kind", &kind))?,
         title: row.get("title")?,
         is_title_chosen: row.get("is_title_chosen")?,
         repo_path: row.get("repo_path")?,
@@ -135,10 +131,9 @@ fn to_launch(row: &Row<'_>) -> rusqlite::Result<PlannedLaunch> {
 pub(super) fn insert_channel(db: &Connection, id: &str, channel: &NewChannel, stamp: &str) -> rusqlite::Result<()> {
     db.execute(
         "INSERT INTO channels (id, kind, title, is_title_chosen, repo_path, ticket_ref, origin, active_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, 'topic', ?, ?, ?, ?, ?, ?, ?)",
         params![
             id,
-            channel.kind.as_str(),
             channel.title,
             channel.is_title_chosen,
             channel.repo_path,
@@ -176,23 +171,11 @@ impl Store {
         let channels = self
             .db()
             .prepare(&format!(
-                "{SELECT_CHANNELS} WHERE channels.archived_at {filter} ORDER BY channels.kind, channels.active_at DESC, channels.rowid DESC"
+                "{SELECT_CHANNELS} WHERE channels.archived_at {filter} ORDER BY channels.active_at DESC, channels.rowid DESC"
             ))?
             .query_map([], to_channel)?
             .collect::<rusqlite::Result<_>>()?;
         Ok(channels)
-    }
-
-    /// The permanent channel of the project at `repo_path`.
-    pub fn upkeep_channel(&self, repo_path: &str) -> Result<Option<ChannelRecord>> {
-        Ok(self
-            .db()
-            .query_row(
-                &format!("{SELECT_CHANNELS} WHERE channels.kind = 'upkeep' AND channels.repo_path = ?"),
-                [repo_path],
-                to_channel,
-            )
-            .optional()?)
     }
 
     pub fn update_channel(&self, id: &str, patch: ChannelPatch) -> Result<ChannelRecord> {

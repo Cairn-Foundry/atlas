@@ -19,6 +19,7 @@ use crate::error::{Result, refuse};
 use crate::language::tr;
 use crate::store::{ChannelPatch, ChannelRecord, MessageExtras, TaskContent, TaskRecord};
 
+use super::channels::short_title;
 use super::launches::Progress;
 use super::{AgentService, ConditionInput, Event, ThreadMessage, Wakeup};
 
@@ -64,6 +65,8 @@ pub struct TaskInput {
     pub priority: Option<TaskPriority>,
     pub priority_reason: Option<String>,
     pub is_small: Option<bool>,
+    /// Whether it deserves a channel of its own rather than the one it was found in.
+    pub is_apart: Option<bool>,
     /// Where it comes from when that is outside Atlas.
     pub source: Option<TaskSource>,
 }
@@ -106,6 +109,7 @@ pub(super) fn new_content(title: String, origin: TaskOrigin) -> TaskContent {
         started_at: None,
         is_raw: false,
         digest_tries: 0,
+        source_channel_id: None,
     }
 }
 
@@ -229,7 +233,7 @@ impl AgentService {
         let Some(title) = text(input.title.clone()) else {
             refuse!("title : texte vide", "title: empty text");
         };
-        let content = new_content(
+        let mut content = new_content(
             clean_title(&title)?,
             TaskOrigin {
                 author: TaskAuthor::Agent,
@@ -237,6 +241,7 @@ impl AgentService {
                 url: None,
             },
         );
+        content.source_channel_id = agent.channel.as_ref().map(|channel| channel.id.clone());
         // Where it was found, unless it names another project.
         let mut task = self
             .store()
@@ -277,6 +282,9 @@ impl AgentService {
         content.priority = input.priority.unwrap_or(content.priority);
         content.priority_reason = text(input.priority_reason).or(content.priority_reason.take());
         content.is_small = input.is_small.unwrap_or(content.is_small);
+        if input.is_apart == Some(true) {
+            content.source_channel_id = None;
+        }
         if let Some(source) = input.source {
             content.origins[0] = TaskOrigin {
                 author: TaskAuthor::External,
@@ -293,8 +301,9 @@ impl AgentService {
         Ok(())
     }
 
-    /// A session of the orchestrator writes a task down, or changes the one it names.
-    pub fn save_task(&self, task_id: Option<&str>, input: TaskInput) -> Result<String> {
+    /// A session of the orchestrator writes a task down, or changes the one it names. `thread` is
+    /// the channel of that session, none for the main one.
+    pub fn save_task(&self, task_id: Option<&str>, input: TaskInput, thread: Option<&str>) -> Result<String> {
         let mut task = match task_id.filter(|id| !id.is_empty()) {
             Some(id) => self.store().require_task(id)?,
             None => {
@@ -306,13 +315,15 @@ impl AgentService {
                     label: None,
                     url: None,
                 };
+                let mut content = new_content(clean_title(&title)?, origin);
+                content.source_channel_id = thread.map(str::to_owned);
                 TaskRecord {
                     id: String::new(),
                     state: TaskState::Waiting,
                     repo_path: None,
                     project: None,
                     channel_id: None,
-                    content: new_content(clean_title(&title)?, origin),
+                    content,
                     created_at: String::new(),
                     updated_at: String::new(),
                 }
@@ -409,7 +420,7 @@ impl AgentService {
     pub fn decide_task(&self, task_id: &str, decision: &TaskDecision) -> Result<Option<ThreadMessage>> {
         let mut task = self.store().require_task(task_id)?;
         match decision {
-            TaskDecision::Start => return self.start_task(task).map(Some),
+            TaskDecision::Start => return self.start_task(task, None).map(Some),
             TaskDecision::Later { at } => {
                 task.content.conditions = match at {
                     None => Vec::new(),
@@ -432,22 +443,35 @@ impl AgentService {
         Ok(None)
     }
 
-    /// Hands a task to a channel: the upkeep one of its project for a small task, else its own.
-    pub fn start_task(&self, mut task: TaskRecord) -> Result<ThreadMessage> {
+    /// The channel a task goes to when one is there for it: the one it is started from, else the one
+    /// it was found in, as long as it is about the same project.
+    fn channel_of_task(&self, task: &TaskRecord, thread: Option<&str>) -> Result<Option<ChannelRecord>> {
+        // A text of others changes how the agents of its channel are held: it gets one of its own.
+        if task.is_from_outside() {
+            return Ok(None);
+        }
+        if let Some(id) = thread {
+            return self.store().get_channel(id);
+        }
+        let Some(id) = &task.content.source_channel_id else {
+            return Ok(None);
+        };
+        let source = self.store().get_channel(id)?;
+        Ok(source.filter(|channel| channel.repo_path.is_none() || channel.repo_path == task.repo_path))
+    }
+
+    /// Hands a task to a channel, a new one when none is there for it. `thread` is the channel it is
+    /// started from.
+    pub fn start_task(&self, mut task: TaskRecord, thread: Option<&str>) -> Result<ThreadMessage> {
         if !task.state.is_open() || task.state == TaskState::Running {
             refuse!(
                 "cette tâche est déjà lancée ou terminée",
                 "this task is already started or over"
             );
         }
-        let upkeep = match &task.repo_path {
-            // The upkeep channel lasts: it does not become one that comes from outside.
-            Some(path) if task.content.is_small && !task.is_from_outside() => self.store().upkeep_channel(path)?,
-            _ => None,
-        };
-        let channel = match upkeep {
+        let channel = match self.channel_of_task(&task, thread)? {
             Some(channel) => channel,
-            None => self.create_channel(&task.content.title, false, task.project.as_deref(), None)?,
+            None => self.create_channel(&short_title(&task.content.title), false, task.project.as_deref(), None)?,
         };
         let mut words = tr!("Fais cette tâche : {}", "Do this task: {}", task.describe());
         if let Some(source) = task
@@ -525,10 +549,9 @@ impl AgentService {
         let mut started = Vec::new();
         let mut waiting = Vec::new();
         for task in returned {
-            let channel = self.scope_of_task(&task)?;
             let may_start = task.content.is_small
                 && !task.is_from_outside()
-                && self.is_on(FIXES, channel.as_ref())?
+                && self.is_on_in(FIXES, task.repo_path.as_deref())?
                 && self.has_quota()?
                 && self.has_room()?;
             let title = task.content.title.clone();
@@ -536,7 +559,7 @@ impl AgentService {
                 waiting.push(title);
                 continue;
             }
-            let message = self.start_task(task)?;
+            let message = self.start_task(task, None)?;
             let extras = MessageExtras {
                 kind: Some(MessageKind::Notice),
                 actions: message
@@ -575,16 +598,8 @@ impl AgentService {
         Ok(started)
     }
 
-    /// The upkeep channel of the project of a task, whose settings hold for it.
-    fn scope_of_task(&self, task: &TaskRecord) -> Result<Option<ChannelRecord>> {
-        match &task.repo_path {
-            Some(path) => self.store().upkeep_channel(path),
-            None => Ok(None),
-        }
-    }
-
-    /// A task ends with its channel, or once all the work launched there is merged. In the upkeep
-    /// channel, which never ends, only the work launched since counts.
+    /// A task ends with its channel, or once all the work launched there since it started is merged:
+    /// what the channel did before is not its work.
     fn close_finished_task(&self, mut task: TaskRecord) -> Result<()> {
         let channel = match &task.channel_id {
             Some(id) => self.store().get_channel(id)?,
@@ -624,7 +639,7 @@ impl AgentService {
         }
         for mut task in self.store().open_tasks()? {
             let is_ready = !task.content.is_explored && task.project.is_some() && task.state != TaskState::Running;
-            if !is_ready || !self.is_on(EXPLORE, self.scope_of_task(&task)?.as_ref())? {
+            if !is_ready || !self.is_on_in(EXPLORE, task.repo_path.as_deref())? {
                 continue;
             }
             // Marked first: an exploration that fails is not tried again and again.
@@ -654,14 +669,13 @@ mod tests {
             ..RepoInput::default()
         };
         env.service.projects().add(shop).await.expect("project");
-        env.service.ensure_upkeep_channels().expect("upkeep");
         env
     }
 
     fn save(env: &Env, input: Value) -> String {
         let answer = env
             .service
-            .save_task(None, serde_json::from_value(input).expect("input"))
+            .save_task(None, serde_json::from_value(input).expect("input"), None)
             .expect("task");
         answer.rsplit(' ').next().expect("id").to_owned()
     }
@@ -724,12 +738,54 @@ mod tests {
             ids.map(|id| state(&env, &id)),
             [TaskState::Running, TaskState::Due, TaskState::Due]
         );
-        let upkeep = env
-            .store
-            .upkeep_channel(&env.repo_path())
-            .expect("read")
-            .expect("upkeep");
-        assert_eq!(started[0].channel_id.as_deref(), Some(upkeep.id.as_str()));
+    }
+
+    #[tokio::test]
+    async fn does_a_task_in_the_channel_it_was_found_in_whatever_the_length_of_its_title() {
+        let env = env_with_project().await;
+        let agent = env.launch_default().await;
+        let channel_id = agent.channel.expect("channel").id;
+        let title = "Corriger le calcul du total du panier quand une remise expire pendant le paiement";
+        let title: String = title.chars().take(TITLE_MAX_CHARS).collect();
+        let propose = |is_apart: bool| {
+            let found = json!({ "title": title, "isApart": is_apart });
+            env.service
+                .propose_task(&agent.id, serde_json::from_value(found).expect("input"))
+                .expect("task");
+            let task = env.service.task_views().expect("tasks").remove(0);
+            let message = env.service.decide_task(&task.id, &TaskDecision::Start);
+            message.expect("start").expect("message").channel_id.expect("channel")
+        };
+        assert_eq!(propose(false), channel_id);
+        let task = env.service.task_views().expect("tasks").remove(0);
+        env.service.decide_task(&task.id, &TaskDecision::Done).expect("done");
+
+        // A subject of its own gets a channel, under a name cut to hold in the list.
+        let own = env.store.require_channel(&propose(true)).expect("channel");
+        assert_ne!(own.id, channel_id);
+        assert!(own.title.starts_with("Corriger le calcul") && own.title.chars().count() <= 60);
+    }
+
+    #[tokio::test]
+    async fn starts_the_tasks_validated_in_a_channel_there_and_nowhere_else() {
+        let env = env_with_project().await;
+        let channel = env
+            .service
+            .create_channel("Panier", false, Some("shop"), None)
+            .expect("channel");
+        let before = env.service.channel_views(false).expect("channels").len();
+        for title in ["Remise", "Arrondi", "Libellé"] {
+            let id = save(&env, json!({ "title": title, "project": "shop" }));
+            let task = env.store.require_task(&id).expect("task");
+            let message = env.service.start_task(task, Some(&channel.id)).expect("start");
+            assert_eq!(message.channel_id.as_deref(), Some(channel.id.as_str()));
+        }
+        assert_eq!(env.service.channel_views(false).expect("channels").len(), before);
+
+        let outside = json!({ "title": "Bug", "project": "shop", "source": { "label": "GitHub, team/shop 12" } });
+        let task = env.store.require_task(&save(&env, outside)).expect("task");
+        let message = env.service.start_task(task, Some(&channel.id)).expect("start");
+        assert_ne!(message.channel_id.as_deref(), Some(channel.id.as_str()));
     }
 
     #[tokio::test]

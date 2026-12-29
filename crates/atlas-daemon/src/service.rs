@@ -11,7 +11,7 @@
 //! This file holds the shared state and what every part of the lifecycle needs; each submodule
 //! adds the methods of one part to `AgentService`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -113,6 +113,9 @@ struct Alert {
     actions: Vec<MessageAction>,
     merge_requests: Vec<String>,
     detail: Option<String>,
+    /// What a finished work leaves to read, in Markdown.
+    report: Option<String>,
+    suggestions: Vec<String>,
     /// The card of the agent it shows, which the master answers.
     card: Option<(CardKind, CardContent)>,
 }
@@ -124,6 +127,8 @@ impl Alert {
             actions,
             merge_requests: Vec::new(),
             detail: None,
+            report: None,
+            suggestions: Vec::new(),
             card: None,
         }
     }
@@ -322,6 +327,11 @@ struct Inner {
     connection_problems: Mutex<HashMap<String, String>>,
     /// The comments of the master Atlas has yet to answer, counted by task.
     unanswered: Mutex<HashMap<String, usize>>,
+    /// The channels whose name is being drawn from their first words.
+    naming: Mutex<HashSet<String>>,
+    /// Held while Atlas looks for the merge requests given to the master: two looks at once would
+    /// review the same one twice.
+    assigning: tokio::sync::Mutex<()>,
 }
 
 pub const DEFAULT_CLOSE_DELAY: Duration = Duration::from_millis(1500);
@@ -366,6 +376,8 @@ impl AgentService {
             paused: Mutex::new(HashMap::new()),
             connection_problems: Mutex::new(HashMap::new()),
             unanswered: Mutex::new(HashMap::new()),
+            naming: Mutex::new(HashSet::new()),
+            assigning: tokio::sync::Mutex::default(),
         }));
         let weak: Weak<Inner> = Arc::downgrade(&service.0);
         tokio::spawn(async move {
@@ -639,6 +651,7 @@ impl AgentService {
         let card = MessageCard {
             merge_requests: Vec::new(),
             detail: None,
+            report: None,
             ticket_ref: Some(agent.ticket_ref.clone()),
             steps: agent
                 .steps
@@ -668,11 +681,26 @@ impl AgentService {
                 steps: Vec::new(),
                 merge_requests: urls,
                 detail: None,
+                report: None,
             }),
             actions: vec![MessageAction::Session],
             ..MessageExtras::default()
         };
         self.post_message(text, Some(&agent.id), extras)?;
+        Ok(())
+    }
+
+    /// Says in the main thread what became of the work of an agent, with a way to its channel: the
+    /// master need not open the channels one by one to learn what is over.
+    fn tell_main_thread(&self, agent: &AgentRecord, text: &str) -> Result<()> {
+        let actions = agent.channel.iter().map(|channel| MessageAction::Channel {
+            channel_id: channel.id.clone(),
+        });
+        let extras = MessageExtras {
+            actions: actions.collect(),
+            ..MessageExtras::default()
+        };
+        self.post_message(text, None, extras)?;
         Ok(())
     }
 
@@ -693,11 +721,13 @@ impl AgentService {
             steps: Vec::new(),
             merge_requests: alert.merge_requests,
             detail: alert.detail,
+            report: alert.report,
         };
         let extras = MessageExtras {
             kind: Some(alert.kind),
             card: Some(card),
             actions: alert.actions,
+            suggestions: alert.suggestions,
             card_id,
             ..MessageExtras::default()
         };

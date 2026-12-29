@@ -105,6 +105,7 @@ impl AgentService {
                     steps: Vec::new(),
                     merge_requests: Vec::new(),
                     detail: Some(tr!("{}, voir {}", "{}, see {}", started.command, started.log_path)),
+                    report: None,
                 }),
                 ..MessageExtras::default()
             };

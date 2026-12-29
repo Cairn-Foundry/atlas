@@ -40,11 +40,11 @@ const READY: &str = "mutation($id: ID!) {
   markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { id } }
 }";
 
-fn repository_path(pull: &MergeRequestRef) -> String {
+pub(super) fn repository_path(pull: &MergeRequestRef) -> String {
     format!("repos/{}", pull.project)
 }
 
-fn pull_path(pull: &MergeRequestRef) -> String {
+pub(super) fn pull_path(pull: &MergeRequestRef) -> String {
     format!("{}/pulls/{}", repository_path(pull), pull.number)
 }
 

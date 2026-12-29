@@ -2009,8 +2009,6 @@ mod websockets {
             next_event(&mut socket).await["snapshot"]["projects"],
             json!([{ "name": "shop", "path": declared.path }])
         );
-        // Each project has its channel for the small fixes.
-        assert_eq!(next_event(&mut socket).await["channel"]["kind"], "upkeep");
 
         factory
             .call_tool("/mcp/orchestrator", "remove_repo", json!({ "name": "shop" }))

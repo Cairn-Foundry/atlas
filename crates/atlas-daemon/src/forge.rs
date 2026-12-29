@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::clock::parse_iso;
-use crate::contract::{FileChange, Forge, JobView, MergeRequestState, PipelineState};
+use crate::contract::{FileChange, Forge, JobView, MergeRequestState, PipelineState, TriageField, TriageView};
 use crate::language::tr;
 use crate::ticket::Stage;
 use crate::tools::{first_line, run_tool};
@@ -26,6 +26,7 @@ mod github;
 mod gitlab;
 mod issues;
 mod jobs;
+mod triage;
 
 pub use accounts::{ForgeAccount, ForgeAccounts, UNAUTHORIZED, accounts_path};
 pub use issues::{IssueRef, parse_issue_url};
@@ -175,6 +176,10 @@ pub trait ForgeClient: Send + Sync {
     fn jobs(&self, merge_request: MergeRequestRef, head_sha: String) -> ForgeFuture<Vec<JobView>>;
     /// The text of a file at a commit of a merge request.
     fn file(&self, merge_request: MergeRequestRef, sha: String, path: String) -> ForgeFuture<String>;
+    /// Who a merge request is given to and its labels, with those it could get.
+    fn triage(&self, merge_request: MergeRequestRef) -> ForgeFuture<TriageView>;
+    /// Gives a field of a merge request these names, and only them.
+    fn set_triage(&self, merge_request: MergeRequestRef, field: TriageField, names: Vec<String>) -> ForgeFuture<()>;
 }
 
 /// A merge request someone gave to the master.
@@ -522,6 +527,16 @@ impl ForgeClient for RealForge {
     fn file(&self, merge_request: MergeRequestRef, sha: String, path: String) -> ForgeFuture<String> {
         let api = self.api(merge_request.forge, &merge_request.host);
         Box::pin(async move { files::read(&api?, &merge_request, &sha, &path).await })
+    }
+
+    fn triage(&self, merge_request: MergeRequestRef) -> ForgeFuture<TriageView> {
+        let api = self.api(merge_request.forge, &merge_request.host);
+        Box::pin(async move { triage::read(&api?, &merge_request).await })
+    }
+
+    fn set_triage(&self, merge_request: MergeRequestRef, field: TriageField, names: Vec<String>) -> ForgeFuture<()> {
+        let api = self.api(merge_request.forge, &merge_request.host);
+        Box::pin(async move { triage::set(&api?, &merge_request, field, &names).await })
     }
 }
 

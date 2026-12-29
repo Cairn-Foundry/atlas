@@ -1386,11 +1386,77 @@ async fn refuses_to_withdraw_a_message_that_is_not_waiting() {
     assert!(script.dropped().is_empty());
 }
 
+/// A channel already named and summed up, as the main session opens one.
 fn open_channel(env: &Env, title: &str) -> String {
+    let channel = env.service.create_channel(title, false, None, None).expect("channel");
     env.service
-        .create_channel(title, false, None, None)
-        .expect("channel")
-        .id
+        .describe_channel(&channel.id, None, Some("Le panier de la boutique."), None)
+        .expect("summary");
+    channel.id
+}
+
+#[tokio::test]
+async fn names_a_new_channel_from_its_first_message_and_never_again() {
+    let (env, script) = (Env::new(), Script::default());
+    let orchestrator = orchestrator(&env, &script);
+    let channel = env.service.open_channel(&Default::default()).expect("channel");
+    script.answer(said(
+        r#"{"title": "TVA des factures", "summary": "Ajouter le numéro de TVA."}"#,
+        "naming-1",
+    ));
+    orchestrator
+        .name_channel(channel.id.clone(), "Il manque la TVA".to_owned())
+        .await;
+    let named = env.store.require_channel(&channel.id).expect("channel");
+    assert_eq!(
+        (named.title.as_str(), named.summary.as_deref()),
+        ("TVA des factures", Some("Ajouter le numéro de TVA."))
+    );
+    assert_eq!(script.runs()[0].scope, RunScope::Naming);
+    orchestrator.name_channel(channel.id, "Autre chose".to_owned()).await;
+    assert_eq!(script.runs().len(), 1);
+}
+
+#[tokio::test]
+async fn names_a_channel_from_its_words_when_the_model_fails() {
+    let (env, script) = (Env::new(), Script::default());
+    let orchestrator = orchestrator(&env, &script);
+    let channel = env.service.open_channel(&Default::default()).expect("channel");
+    script.fail("quota");
+    orchestrator
+        .name_channel(channel.id.clone(), "Il manque la TVA".to_owned())
+        .await;
+    let named = env.store.require_channel(&channel.id).expect("channel");
+    assert_eq!(named.title, "Il manque la TVA");
+}
+
+#[tokio::test]
+async fn brings_the_answer_of_a_channel_back_to_the_main_thread() {
+    let (env, script) = (Env::new(), Script::default());
+    let orchestrator = orchestrator(&env, &script);
+    let channel_id = open_channel(&env, "Panier");
+    script.answer(said("Le total est corrigé.", "there-1"));
+    orchestrator.route(&channel_id, "Où en est-on ?").expect("route");
+    settle().await;
+    let told = orchestrator.conversation(&None).expect("main").pop().expect("answer");
+    assert_eq!(told.text, "**Panier**\n\nLe total est corrigé.");
+    assert_eq!(told.actions, [MessageAction::Channel { channel_id }]);
+}
+
+#[tokio::test]
+async fn tells_a_habit_ran_even_when_its_session_says_nothing() {
+    let (env, script) = (Env::new(), Script::default());
+    script.answer(said("-", "main-1"));
+    let orchestrator = orchestrator(&env, &script);
+    let input = serde_json::json!({ "text": "Les nouvelles MRs", "moments": [{ "type": "every", "minutes": 60 }] });
+    env.service
+        .save_habit(None, serde_json::from_value(input).expect("input"), None, false)
+        .expect("habit");
+    env.clock.advance_minutes(60);
+    orchestrator
+        .handle_habits(env.service.take_due_habits().expect("due"))
+        .await;
+    assert_eq!(texts(&env), ["Habitude faite : Les nouvelles MRs"]);
 }
 
 #[tokio::test]

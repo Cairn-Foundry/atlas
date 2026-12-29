@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS agents (
 );
 CREATE TABLE IF NOT EXISTS channels (
   id TEXT PRIMARY KEY,
+  -- Read only to retire the permanent channels of an earlier version: 'topic' for every other one.
   kind TEXT NOT NULL,
   title TEXT NOT NULL,
   is_title_chosen INTEGER NOT NULL DEFAULT 0,
@@ -54,7 +55,6 @@ CREATE TABLE IF NOT EXISTS channels (
   archived_at TEXT,
   created_at TEXT NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS channels_upkeep ON channels(repo_path) WHERE kind = 'upkeep';
 CREATE TABLE IF NOT EXISTS cards (
   id TEXT PRIMARY KEY,
   channel_id TEXT,
@@ -425,5 +425,23 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     add_column(db, "messages", "card_id", "TEXT")?;
     add_column(db, "messages", "suggestions", "TEXT")?;
     db.execute_batch("CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id)")?;
+    retire_upkeep_channels(db)?;
     migrate_legacy_agents(db)
+}
+
+/// An earlier version opened a permanent channel for each project. Those nothing happened in go, the
+/// others live on as ordinary channels.
+fn retire_upkeep_channels(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "DROP INDEX IF EXISTS channels_upkeep;
+         CREATE TEMP TABLE unused_channels AS SELECT id FROM channels WHERE kind = 'upkeep'
+           AND id NOT IN (SELECT channel_id FROM messages WHERE channel_id IS NOT NULL)
+           AND id NOT IN (SELECT channel_id FROM agents WHERE channel_id IS NOT NULL)
+           AND id NOT IN (SELECT channel_id FROM tasks WHERE channel_id IS NOT NULL)
+           AND id NOT IN (SELECT channel_id FROM planned_launches);
+         DELETE FROM settings WHERE scope IN (SELECT 'channel:' || id FROM unused_channels);
+         DELETE FROM channels WHERE id IN (SELECT id FROM unused_channels);
+         DROP TABLE unused_channels;
+         UPDATE channels SET kind = 'topic' WHERE kind = 'upkeep';",
+    )
 }

@@ -6,7 +6,7 @@
 use super::*;
 use crate::catalogue::Catalogue;
 use crate::clock::tests::TestClock;
-use crate::contract::{ChannelKind, REPORT_FIELD};
+use crate::contract::REPORT_FIELD;
 use crate::testing::ids;
 
 pub(crate) fn step(brick_id: &str, state: StepState) -> NewStep {
@@ -123,7 +123,6 @@ fn reads_each_agent_with_its_channel() {
     let (store, _) = store();
     let channel = store
         .create_channel(&NewChannel {
-            kind: ChannelKind::Topic,
             title: "Compte boutique".to_owned(),
             is_title_chosen: false,
             repo_path: None,
@@ -143,6 +142,38 @@ fn reads_each_agent_with_its_channel() {
     assert_eq!(alone.channel, None);
     assert_eq!(store.get_channel(&channel.id).expect("read"), Some(channel));
     assert_eq!(store.get_channel("channel-x").expect("read"), None);
+}
+
+#[test]
+fn retires_the_permanent_channels_of_an_earlier_version_and_keeps_those_that_hold_something() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    drop(Store::open(&path, TestClock::new().clock()).expect("store"));
+    Connection::open(&path)
+        .expect("db")
+        .execute_batch(
+            "INSERT INTO channels (id, kind, title, repo_path, active_at, created_at) VALUES
+               ('empty', 'upkeep', 'Entretien docs', '/repos/docs', '2026-01-01', '2026-01-01'),
+               ('used', 'upkeep', 'Entretien shop', '/repos/shop', '2026-01-01', '2026-01-01');
+             INSERT INTO messages (id, role, text, channel_id, created_at) VALUES ('m', 'user', 'Bonjour', 'used', '2026-01-01');
+             INSERT INTO settings (scope, key, value) VALUES ('channel:empty', 'k', 'v'), ('channel:used', 'k', 'v');",
+        )
+        .expect("earlier registry");
+    let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
+    let titles: Vec<String> = store
+        .list_channels(false)
+        .expect("channels")
+        .into_iter()
+        .map(|channel| channel.title)
+        .collect();
+    assert_eq!(titles, ["Entretien shop"]);
+    let scopes: Vec<String> = store
+        .list_settings()
+        .expect("settings")
+        .into_iter()
+        .map(|(scope, ..)| scope)
+        .collect();
+    assert_eq!(scopes, ["channel:used"]);
 }
 
 #[test]
@@ -440,6 +471,7 @@ fn lists_the_messages_after_a_date_with_their_card_and_actions() {
     let card = MessageCard {
         merge_requests: Vec::new(),
         detail: None,
+        report: None,
         ticket_ref: Some("SHOP-1".into()),
         steps: vec![CardStep {
             name: "Plan".into(),

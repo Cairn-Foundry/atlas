@@ -196,8 +196,7 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
         }
     }
     service
-        .ensure_upkeep_channels()
-        .and_then(|()| service.introduce_converted_channels())
+        .introduce_converted_channels()
         .context(tr!("préparation des channels", "preparing the channels"))?;
     let link = RunnerLink {
         daemon_url: daemon_url.clone(),

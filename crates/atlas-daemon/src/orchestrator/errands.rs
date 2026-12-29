@@ -76,6 +76,29 @@ impl Orchestrator {
         self.0.service.keep_digest(&task.id, &answer)
     }
 
+    /// Draws the name and the summary of a channel from its first words, while its session already
+    /// answers them. A failure is not told: the words themselves then make the name.
+    pub fn name_channel(&self, channel_id: String, words: String) -> impl Future<Output = ()> + Send + 'static {
+        let orchestrator = self.clone();
+        async move {
+            let service = &orchestrator.0.service;
+            if !service.start_naming(&channel_id).unwrap_or(false) {
+                return;
+            }
+            let answer = orchestrator
+                .background_answer(format!("The first message:\n\n{words}"), RunScope::Naming)
+                .await;
+            if let Err(error) = &answer {
+                tracing::warn!(
+                    "{}",
+                    tr!("channel sans nom : {error}", "channel without a name: {error}")
+                );
+            }
+            let named = service.end_naming(&channel_id, &words, answer.ok().as_deref());
+            orchestrator.report(&Some(channel_id), named);
+        }
+    }
+
     async fn errand_answer(&self, prompt: String, is_deep: bool) -> Result<String> {
         self.background_answer(prompt, RunScope::Errand { is_deep }).await
     }
@@ -129,6 +152,7 @@ impl Orchestrator {
                 "Errand: a task just came in. Clear it up with save_task and its taskId, without changing what it asks for:",
                 "- title: a few words that say what to do. summary: one or two sentences. project: when it is clear which one it is, among those of list_repos.",
                 "- priority, and priorityReason in one sentence. isSmall: true only when it is quick, asks no question, touches neither data, authentication, payment nor an interface used elsewhere, and is easy to take back.",
+                "- isApart: true only for a large subject that has nothing to do with the work it was found in. Left out, it is done in the channel it comes from.",
                 "- reason: why it can wait. after: only when it names or implies a date or something to wait for; otherwise leave it out, it comes back at the next regular point.",
                 "- list_tasks: another open task asks for the same thing: merge_tasks, the older one stays.",
                 "Do not look into the code. Answer \"-\".",

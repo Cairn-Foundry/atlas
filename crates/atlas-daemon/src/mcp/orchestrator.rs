@@ -150,8 +150,11 @@ struct ListChannels {
 #[serde(rename_all = "camelCase")]
 struct NewChannelInput {
     title: String,
+    summary: Option<String>,
     project: Option<String>,
     ticket_ref: Option<String>,
+    #[serde(default)]
+    is_asked_by_master: bool,
 }
 
 #[derive(Deserialize)]
@@ -225,7 +228,7 @@ struct DecideTask {
     at: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 enum DecisionName {
     Start,
@@ -339,11 +342,15 @@ fn channel_of(hands: &Hands, named: Option<String>) -> Result<String> {
 
 async fn launch_agent(hands: &Hands, mut input: Value) -> Result<String> {
     let tool = "launch_agent";
-    // The work of a channel stays in it.
-    if let (Some(thread), Some(fields)) = (&hands.thread, input.as_object_mut())
-        && fields.get("channelId").is_none_or(Value::is_null)
-    {
-        fields.insert("channelId".to_owned(), json!(thread));
+    if let (Some(thread), Some(fields)) = (&hands.thread, input.as_object_mut()) {
+        match fields.get("channelId").and_then(Value::as_str) {
+            Some(elsewhere) if elsewhere != thread => {
+                return Err(Error::refusal(
+                    "The work of a channel stays in it: leave channelId out. Work about another subject goes to its channel with route_message.",
+                ));
+            }
+            _ => drop(fields.insert("channelId".to_owned(), json!(thread))),
+        }
     }
     let timing: LaunchTiming = arguments(tool, input.clone())?;
     let launch = arguments::<CreateAgentInput>(tool, input.clone())?
@@ -392,12 +399,20 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
         }
         "create_channel" => {
             let input: NewChannelInput = arguments(tool, input)?;
+            if thread.is_some() && !input.is_asked_by_master {
+                return Err(Error::refusal(
+                    "The work agreed on in this channel stays in it, however many tasks or agents it takes: launch_agent without a channelId, once per piece of work. Another channel only when the master asks for one in words: isAskedByMaster.",
+                ));
+            }
             let channel = service.create_channel(
                 &input.title,
                 false,
                 input.project.as_deref(),
                 input.ticket_ref.as_deref(),
             )?;
+            if input.summary.is_some() {
+                service.describe_channel(&channel.id, None, input.summary.as_deref(), None)?;
+            }
             format!("Channel opened. channelId {}", channel.id)
         }
         "route_message" => {
@@ -508,7 +523,7 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
         }
         "save_task" => {
             let id = input.get("taskId").and_then(Value::as_str).map(str::to_owned);
-            service.save_task(id.as_deref(), arguments(tool, input)?)?
+            service.save_task(id.as_deref(), arguments(tool, input)?, thread)?
         }
         "merge_tasks" => {
             let input: MergeTasks = arguments(tool, input)?;
@@ -516,6 +531,20 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
         }
         "decide_task" => {
             let input: DecideTask = arguments(tool, input)?;
+            if input.decision == DecisionName::Start && thread.is_some() {
+                let message = service.start_task(hands.store.require_task(&input.task_id)?, thread)?;
+                if message.channel_id.as_deref() == thread {
+                    return Ok(Some(format!(
+                        "Task started in this channel: do it here, with launch_agent and without a channelId when it calls for an agent.\n\n{}",
+                        message.text
+                    )));
+                }
+                hands.orchestrator.say(message)?;
+                return Ok(Some(
+                    "Task handed to a channel of its own, for its text comes from outside. Its session does it."
+                        .to_owned(),
+                ));
+            }
             let decision = match input.decision {
                 DecisionName::Start => TaskDecision::Start,
                 DecisionName::Later => TaskDecision::Later { at: input.at },
@@ -582,13 +611,11 @@ pub(super) async fn call_orchestrator_tool(hands: &Hands, tool: &str, input: Val
         }
         "add_repo" => {
             let repo = projects.add(arguments::<RepoInput>(tool, input)?).await?;
-            service.ensure_upkeep_channels()?;
             to_json(&repo)
         }
         "remove_repo" => {
             let input: Named = arguments(tool, input)?;
             projects.remove(&input.name)?;
-            service.ensure_upkeep_channels()?;
             Ok(format!("Project {} removed.", input.name))
         }
         "list_agents" => {

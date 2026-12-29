@@ -74,14 +74,14 @@ pub(super) fn assigned_view(
 impl AgentService {
     /// Looks for the merge requests the master was given, and has the new ones reviewed.
     pub async fn poll_assigned_reviews(&self) -> Result<()> {
+        let _alone = self.0.assigning.lock().await;
         // Disabled, the brick turns the reviews off as the setting does.
         if self.brick(REVIEW_BRICK).map_or(true, |brick| brick.is_disabled) {
             return Ok(());
         }
         let accounts = self.forge_accounts()?;
         for project in self.projects().views().await? {
-            let upkeep = self.store().upkeep_channel(&project.path)?;
-            let is_reviewed = |is_reviewer| self.is_on(setting_of(is_reviewer), upkeep.as_ref());
+            let is_reviewed = |is_reviewer| self.is_on_in(setting_of(is_reviewer), Some(&project.path));
             if !is_reviewed(true)? && !is_reviewed(false)? {
                 continue;
             }
@@ -340,7 +340,6 @@ mod tests {
             ..RepoInput::default()
         };
         env.service.projects().add(shop).await.expect("project");
-        env.service.ensure_upkeep_channels().expect("upkeep");
         let mut given = assigned();
         given.updated_at = iso(env.service.now());
         env.forge.set_assigned(vec![given]);
@@ -381,6 +380,45 @@ mod tests {
         env.forge.set(MR, Ok(pushed));
         env.clock.advance_minutes(6);
         env.service.poll_merge_requests().await.expect("poll");
+    }
+
+    #[tokio::test]
+    async fn looks_at_the_forges_at_once_when_the_master_asks_and_reviews_nothing_twice() {
+        let env = factory().await;
+        let (first, second) = tokio::join!(env.service.refresh_deliveries(), env.service.refresh_deliveries());
+        first.expect("refresh");
+        second.expect("refresh");
+        let merged = ForgeReading {
+            state: MergeRequestState::Merged,
+            ..reading()
+        };
+        env.service.refresh_deliveries().await.expect("read");
+        assert!(shown(&env).assigned.is_some());
+        // Read a moment ago: only the master asking makes it due.
+        env.forge.set(MR, Ok(merged));
+        env.service.poll_merge_requests().await.expect("poll");
+        assert_eq!(env.service.delivery_views().expect("views").len(), 1);
+        env.service.refresh_deliveries().await.expect("refresh");
+        assert!(env.service.delivery_views().expect("views").is_empty());
+    }
+
+    #[tokio::test]
+    async fn sets_the_labels_on_the_forge_and_reads_them_back() {
+        let env = factory().await;
+        env.service.refresh_deliveries().await.expect("refresh");
+        env.service.refresh_deliveries().await.expect("read");
+        let view = shown(&env);
+        let input = crate::contract::TriageInput {
+            delivery: DeliveryRef {
+                agent_id: view.agent_id,
+                url: view.url,
+                head_sha: view.head_sha,
+            },
+            field: crate::contract::TriageField::Labels,
+            names: vec!["bug".to_owned()],
+        };
+        let triage = env.service.set_triage(input).await.expect("triage");
+        assert_eq!(triage.chosen_labels, ["bug"]);
     }
 
     #[tokio::test]

@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, params};
 
-use crate::contract::ChannelKind;
 use crate::error::{Error, Result};
 use crate::language::tr;
 
@@ -140,7 +139,6 @@ fn to_work(row: &rusqlite::Row<'_>) -> rusqlite::Result<Work> {
 
 fn add_channel(db: &Connection, id: &str, work: &Work, stamp: &str) -> rusqlite::Result<()> {
     let channel = NewChannel {
-        kind: ChannelKind::Topic,
         title: work.title.clone(),
         is_title_chosen: true,
         repo_path: work.repo_path.clone(),

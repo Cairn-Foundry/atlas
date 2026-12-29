@@ -29,18 +29,6 @@ macro_rules! named {
 }
 pub(super) use named;
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ChannelKind {
-    /// One subject, from the idea to the delivery.
-    Topic,
-    /// The permanent channel of a project, where its small fixes go.
-    Upkeep,
-}
-
-named!(ChannelKind { Topic => "topic", Upkeep => "upkeep" });
-
 /// Where a channel stands, worked out from its cards and its agents, never told by a model.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -69,8 +57,9 @@ pub enum ChannelState {
 #[serde(rename_all = "camelCase")]
 pub struct ChannelView {
     pub id: String,
-    pub kind: ChannelKind,
     pub title: String,
+    /// Whether its name is being drawn from what the master just wrote.
+    pub is_naming: bool,
     /// Name of its project, none for a subject that has none yet.
     pub project: Option<String>,
     /// Reference of its ticket or epic, when there is one.

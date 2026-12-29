@@ -1420,6 +1420,64 @@ mod review_passes {
         );
     }
 
+    /// What the main thread was told, without the channels.
+    fn told_in_main(env: &Env) -> Vec<String> {
+        let page = env.service.thread(None, None, None).expect("main thread");
+        page.messages.into_iter().map(|message| message.text).collect()
+    }
+
+    #[tokio::test]
+    async fn hands_over_the_report_of_a_work_without_a_merge_request_and_tells_the_main_thread() {
+        let env = Env::new();
+        let agent = env.launch_with(&["tache", "rapport"]).await;
+        env.close_step(&agent.id).await;
+        let report = "# Analyse\n\nTrois requêtes sont\nlentes.\n\n## Détail\n\n- la recherche";
+        env.service
+            .complete_step(&agent.id, env.fields_for("rapport", &[("report", report)]))
+            .await
+            .expect("report");
+        settle().await;
+        assert_eq!(env.card_of(MessageKind::Delivered).report.as_deref(), Some(report));
+        let expected = format!("**{}** : j'ai terminé. Trois requêtes sont lentes.", agent.title);
+        assert_eq!(told_in_main(&env), [expected]);
+    }
+
+    #[tokio::test]
+    async fn tells_the_main_thread_once_that_a_delivered_work_is_merged() {
+        const MR: &str = "https://github.com/team/shop/pull/7";
+        let env = Env::new();
+        env.forge.set(MR, Ok(reading()));
+        let agent = env
+            .launch_with(&["qualification", "implementation", "review", "ship"])
+            .await;
+        env.walk_to(&agent.id, "ship").await;
+        env.service
+            .complete_step(&agent.id, env.fields_for("ship", &[("mrUrl", MR)]))
+            .await
+            .expect("ship");
+        settle().await;
+        for state in [
+            MergeRequestState::Open,
+            MergeRequestState::Open,
+            MergeRequestState::Merged,
+        ] {
+            env.forge.set(MR, Ok(ForgeReading { state, ..reading() }));
+            env.clock.advance_minutes(6);
+            env.service.poll_merge_requests().await.expect("poll");
+            settle().await;
+        }
+        env.clock.advance_minutes(6);
+        env.service.poll_merge_requests().await.expect("poll");
+        let title = &agent.title;
+        assert_eq!(
+            told_in_main(&env),
+            [
+                format!("**{title}** : j'ai terminé, la MR est ouverte et attend votre relecture."),
+                format!("**{title}** : c'est mergé, le travail est terminé."),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn stops_for_the_master_after_three_passes_that_still_find_something() {
         let env = Env::new();

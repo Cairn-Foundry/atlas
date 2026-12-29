@@ -80,10 +80,6 @@
       "unavailable",
       "unsupported"
     ],
-    "channelKind": [
-      "topic",
-      "upkeep"
-    ],
     "channelState": [
       "quiet",
       "working",
@@ -206,7 +202,8 @@
           "mergeRequests": [
             "https://github.test/team/shop/pull/4"
           ],
-          "detail": "un test échoue"
+          "detail": "un test échoue",
+          "report": "Trois causes trouvées."
         },
         "actions": [
           {
@@ -692,6 +689,30 @@
   "deliveryFile": {
     "text": "fn main() {}"
   },
+  "deliveryTriage": {
+    "author": "jane",
+    "people": [
+      {
+        "login": "john",
+        "name": "John Doe"
+      }
+    ],
+    "labels": [
+      {
+        "name": "bug",
+        "color": "d9534f"
+      }
+    ],
+    "assignees": [
+      "jane"
+    ],
+    "reviewers": [
+      "john"
+    ],
+    "chosenLabels": [
+      "bug"
+    ]
+  },
   "localEnvironment": {
     "type": "local"
   },
@@ -993,8 +1014,8 @@
         "channels": [
           {
             "id": "channel-1",
-            "kind": "topic",
             "title": "Paiement",
+            "isNaming": true,
             "project": "shop",
             "ticketRef": "SHOP-1",
             "summary": "Payer en deux fois.",
@@ -1025,7 +1046,8 @@
               "mergeRequests": [
                 "https://github.test/team/shop/pull/4"
               ],
-              "detail": "un test échoue"
+              "detail": "un test échoue",
+              "report": "Trois causes trouvées."
             },
             "actions": [
               {
@@ -1792,7 +1814,8 @@
           "mergeRequests": [
             "https://github.test/team/shop/pull/4"
           ],
-          "detail": "un test échoue"
+          "detail": "un test échoue",
+          "report": "Trois causes trouvées."
         },
         "actions": [
           {
@@ -1934,8 +1957,8 @@
       "type": "channel",
       "channel": {
         "id": "channel-1",
-        "kind": "topic",
         "title": "Paiement",
+        "isNaming": true,
         "project": "shop",
         "ticketRef": "SHOP-1",
         "summary": "Payer en deux fois.",

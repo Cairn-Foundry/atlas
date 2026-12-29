@@ -42,6 +42,9 @@ pub struct TaskContent {
     /// How many times its digest was asked for.
     #[serde(default)]
     pub digest_tries: u8,
+    /// The channel it was found in, where its work goes on; none when it deserves its own.
+    #[serde(default)]
+    pub source_channel_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

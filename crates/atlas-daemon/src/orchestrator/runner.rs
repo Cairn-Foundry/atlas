@@ -128,8 +128,9 @@ impl Runner {
         let url = &self.link.daemon_url;
         let text = |path: PathBuf| path.to_string_lossy().into_owned();
         let (dir, endpoint) = match &run.scope {
-            RunScope::Digest => {
-                let dir = self.dir.join("digest");
+            RunScope::Digest | RunScope::Naming => {
+                let is_digest = run.scope == RunScope::Digest;
+                let dir = self.dir.join(if is_digest { "digest" } else { "naming" });
                 std::fs::create_dir_all(&dir)?;
                 let system_prompt = dir.join("system-prompt.md");
                 write_whole(&system_prompt, &run.role)?;

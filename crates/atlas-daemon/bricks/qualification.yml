@@ -54,10 +54,12 @@ instructions: |
 
   Forbidden: writing code, running the build or the tests, launching a subagent.
 
-  If questions remain for the master: ask_user once, all numbered, each with your default
-  answer. Then wait.
+  Questions for the master: ask_user only for an answer without which you cannot tell what to
+  build, once, the question alone: no restated need, no approach, no list of files. Every other
+  question goes in the field questions with the default answer you take: he settles it on the
+  plan. He is never asked to read the same thing twice.
 
-  Done when: you can fill each field without assuming anything.
+  Done when: you can fill each field without assuming anything he alone knows.
 
   The rest of the workflow may change after this step: the orchestrator reads your estimate
   and decides whether a plan validated by the master is needed. Call next_step again to learn

@@ -17,7 +17,7 @@ use crate::clock::tests::TestClock;
 use crate::config::{AtlasConfig, parse_config};
 use crate::contract::{
     ChatMessage, CreateAgentInput, FileChange, JobView, MergeRequestState, PipelineState, PlanDecision,
-    PlanDecisionInput, PlannedStep, StepState,
+    PlanDecisionInput, PlannedStep, StepState, TriageField, TriageView,
 };
 use crate::contract::{MessageCard, MessageKind};
 use crate::forge::{
@@ -291,6 +291,8 @@ pub(crate) struct FakeForge {
     assigned: Mutex<Vec<AssignedMergeRequest>>,
     advanced: Mutex<Vec<(String, Stage)>>,
     environment: Mutex<Option<String>>,
+    /// The names last given to a field of a merge request, read back as its labels.
+    labels: Mutex<Vec<String>>,
     /// When set, what the forge says to every question about a project.
     failure: Mutex<Option<String>>,
 }
@@ -418,6 +420,21 @@ impl ForgeClient for FakeForge {
     }
     fn file(&self, _merge_request: MergeRequestRef, sha: String, path: String) -> ForgeFuture<String> {
         self.answer(&Mutex::new(format!("{path} at {sha}")))
+    }
+    fn triage(&self, _merge_request: MergeRequestRef) -> ForgeFuture<TriageView> {
+        let labels = self.labels.lock().expect("labels").clone();
+        self.answer(&Mutex::new(TriageView {
+            author: "jane".to_owned(),
+            people: Vec::new(),
+            labels: Vec::new(),
+            assignees: Vec::new(),
+            reviewers: Vec::new(),
+            chosen_labels: labels,
+        }))
+    }
+    fn set_triage(&self, _merge_request: MergeRequestRef, _field: TriageField, names: Vec<String>) -> ForgeFuture<()> {
+        *self.labels.lock().expect("labels") = names;
+        self.answer(&Mutex::new(()))
     }
 }
 

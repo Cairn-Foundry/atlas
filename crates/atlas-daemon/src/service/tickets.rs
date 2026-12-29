@@ -291,7 +291,7 @@ mod tests {
             .store
             .add_task(TaskState::Proposed, Some(&env.repo_path()), &content)
             .expect("task");
-        let message = env.service.start_task(task).expect("start");
+        let message = env.service.start_task(task, None).expect("start");
         let agent = env
             .launch(CreateAgentInput {
                 channel_id: message.channel_id,

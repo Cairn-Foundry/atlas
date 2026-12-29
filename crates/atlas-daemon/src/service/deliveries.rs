@@ -8,7 +8,7 @@ use atlas_link::settings::APPROVE;
 use crate::contract::{
     AgentStatus, ApprovalRecord, DeliveryApproval, DeliveryDetail, DeliveryFileQuery, DeliveryKind, DeliveryRef,
     DeliverySection, DeliveryView, FileText, JobView, MergeRequestState, PipelineState, ReviewProgress, RiskLevel,
-    StepState,
+    StepState, TriageInput, TriageView,
 };
 use crate::error::{Result, refuse};
 use crate::forge::{MergeRequestRef, parse_merge_request_url};
@@ -20,6 +20,8 @@ use crate::store::{AgentRecord, DeliveryContent, MergeRequestRecord, StepRecord}
 use super::reviews::assigned_view;
 use super::{AgentService, Event};
 
+/// Merge requests read at the same time when the master asks for all of them.
+const READ_TOGETHER: usize = 6;
 /// The field a review writes to raise the risk of what it read.
 const RISK_FIELD: &str = "risk";
 
@@ -309,6 +311,48 @@ impl AgentService {
             Ok(text) => Ok(FileText { text }),
             Err(error) => refuse!("fichier illisible : {error}", "unreadable file: {error}"),
         }
+    }
+
+    /// Who a delivery is given to on its forge, and its labels.
+    pub async fn triage(&self, delivery: &DeliveryRef) -> Result<TriageView> {
+        let (_, _, reference) = self.require_delivery(delivery)?;
+        match self.0.deps.forge.triage(reference).await {
+            Ok(triage) => Ok(triage),
+            Err(error) => refuse!("MR illisible : {error}", "unreadable MR: {error}"),
+        }
+    }
+
+    /// The master sets who a delivery is given to, or its labels, on its forge. Answers what the
+    /// forge then has: it may keep one assignee out of several.
+    pub async fn set_triage(&self, input: TriageInput) -> Result<TriageView> {
+        let (_, _, reference) = self.require_delivery(&input.delivery)?;
+        if let Err(error) = self.0.deps.forge.set_triage(reference, input.field, input.names).await {
+            refuse!("la forge a refusé : {error}", "the forge refused: {error}");
+        }
+        self.triage(&input.delivery).await
+    }
+
+    /// Reads every open merge request again, then looks for those given to the master meanwhile.
+    pub async fn refresh_deliveries(&self) -> Result<()> {
+        let mut open = Vec::new();
+        for agent in self.store().list_agents(false)? {
+            for merge_request in &agent.merge_requests {
+                if merge_request.state.is_none_or(|state| !state.is_final()) {
+                    open.push((agent.clone(), merge_request.clone()));
+                }
+            }
+        }
+        for batch in open.chunks(READ_TOGETHER) {
+            let mut readings = tokio::task::JoinSet::new();
+            for (agent, merge_request) in batch {
+                let (service, agent, merge_request) = (self.clone(), agent.clone(), merge_request.clone());
+                readings.spawn(async move { service.read_merge_request(&agent, &merge_request).await });
+            }
+            for outcome in readings.join_all().await {
+                outcome?;
+            }
+        }
+        self.poll_assigned_reviews().await
     }
 
     /// The master approves, or takes his approval back. It stays in Atlas.

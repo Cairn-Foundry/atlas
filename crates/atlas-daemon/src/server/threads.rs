@@ -13,7 +13,7 @@ use crate::contract::{
     ApproveDeliveryInput, CardAnswerInput, CatalogueDecisionInput, ChangeHabitInput, ChannelTitleInput,
     CreateChannelInput, CreateHabitInput, CreateTaskInput, DeliveryChangeInput, DeliveryFileQuery, DeliveryRef,
     MergeDeliveriesInput, MessageKind, MessageRole, OnboardingInput, PostMessageInput, SettingInput, TaskCommentInput,
-    TaskDecision,
+    TaskDecision, TriageInput,
 };
 use crate::error::{Error, Result};
 use crate::language::tr;
@@ -142,6 +142,34 @@ pub(super) async fn get_delivery_jobs(State(state): State<AppState>, Query(deliv
     match state.service.delivery_jobs(&delivery).await {
         Ok(jobs) => axum::Json(jobs).into_response(),
         Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+pub(super) async fn get_triage(State(state): State<AppState>, Query(delivery): Query<DeliveryRef>) -> Response {
+    match state.service.triage(&delivery).await {
+        Ok(triage) => axum::Json(triage).into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+pub(super) async fn set_triage(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: TriageInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    match state.service.set_triage(input).await {
+        Ok(triage) => axum::Json(triage).into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+/// The master does not wait for the next look at the forges.
+pub(super) async fn refresh_deliveries(State(state): State<AppState>) -> Response {
+    // Apart from the request: a client that hangs up must not leave a review half launched.
+    let service = state.service.clone();
+    match tokio::spawn(async move { service.refresh_deliveries().await }).await {
+        Ok(outcome) => done(outcome),
+        Err(error) => internal(Error::internal(error.to_string())),
     }
 }
 

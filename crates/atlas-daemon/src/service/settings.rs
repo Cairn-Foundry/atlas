@@ -9,8 +9,8 @@ use std::ops::RangeInclusive;
 use atlas_link::settings::{self, ALLOW, ASK, OFF, ON, label};
 
 use crate::contract::{
-    CardContent, CardKind, ChannelKind, MessageAction, MessageKind, OnboardingStep, SettingInput, SettingScope,
-    SettingView, UndoTarget,
+    CardContent, CardKind, MessageAction, MessageKind, OnboardingStep, SettingInput, SettingScope, SettingView,
+    UndoTarget,
 };
 use crate::error::{Result, refuse};
 use crate::language::tr;
@@ -205,14 +205,17 @@ impl AgentService {
 
     /// The value that holds for a channel, or everywhere without one: the most precise scope wins.
     pub fn setting(&self, key: &str, channel: Option<&ChannelRecord>) -> Result<String> {
+        let own = channel.map(|channel| format!("{CHANNEL_PREFIX}{}", channel.id));
+        self.scoped_setting(key, own, channel.and_then(|channel| channel.repo_path.as_deref()))
+    }
+
+    fn scoped_setting(&self, key: &str, channel_scope: Option<String>, repo_path: Option<&str>) -> Result<String> {
         let setting = find(key)?;
-        let mut scopes = Vec::new();
-        if let Some(channel) = channel {
-            scopes.push(format!("{CHANNEL_PREFIX}{}", channel.id));
-            scopes.extend(channel.repo_path.iter().map(|path| format!("{PROJECT_PREFIX}{path}")));
-        }
-        scopes.push(EVERYWHERE.to_owned());
-        for scope in scopes {
+        let project_scope = repo_path.map(|path| format!("{PROJECT_PREFIX}{path}"));
+        for scope in [channel_scope, project_scope, Some(EVERYWHERE.to_owned())]
+            .into_iter()
+            .flatten()
+        {
             if let Some(value) = self.store().get_setting(&scope, key)? {
                 return Ok(value);
             }
@@ -228,6 +231,11 @@ impl AgentService {
     /// Whether what a switch controls is on for a channel, or everywhere without one.
     pub fn is_on(&self, key: &str, channel: Option<&ChannelRecord>) -> Result<bool> {
         Ok(self.setting(key, channel)? == ON)
+    }
+
+    /// The same for the project at `repo_path`, or everywhere without one.
+    pub fn is_on_in(&self, key: &str, repo_path: Option<&str>) -> Result<bool> {
+        Ok(self.scoped_setting(key, None, repo_path)? == ON)
     }
 
     /// The same for the work of an agent, in its own project when it has no channel.
@@ -409,8 +417,7 @@ impl AgentService {
         if self.store().get_value(CONVERTED_KEY)?.is_none() {
             return Ok(());
         }
-        let open = self.store().list_channels(false)?;
-        let topics = open.iter().filter(|channel| channel.kind == ChannelKind::Topic).count();
+        let topics = self.store().list_channels(false)?.len();
         let archived = self.store().list_channels(true)?.len();
         self.post_message(
             &tr!(

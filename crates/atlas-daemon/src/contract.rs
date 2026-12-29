@@ -592,6 +592,7 @@ mod tests {
             card: Some(MessageCard {
                 merge_requests: vec!["https://github.test/team/shop/pull/4".into()],
                 detail: Some("un test échoue".into()),
+                report: Some("Trois causes trouvées.".into()),
                 ticket_ref: Some(agent.ticket_ref.clone()),
                 steps: vec![CardStep {
                     name: "Review".into(),
@@ -680,8 +681,8 @@ mod tests {
         };
         let channel = ChannelView {
             id: "channel-1".into(),
-            kind: ChannelKind::Topic,
             title: "Paiement".into(),
+            is_naming: true,
             project: Some("shop".into()),
             ticket_ref: Some("SHOP-1".into()),
             summary: Some("Payer en deux fois.".into()),
@@ -962,7 +963,6 @@ mod tests {
                 "catalogueDecision": names_of::<CatalogueDecision>(),
                 "toolId": names_of::<ToolId>(),
                 "toolState": names_of::<ToolState>(),
-                "channelKind": names_of::<ChannelKind>(),
                 "channelState": names_of::<ChannelState>(),
                 "cardKind": names_of::<CardKind>(),
                 "cardState": names_of::<CardState>(),
@@ -999,6 +999,14 @@ mod tests {
                 ended_at: Some("2026-01-01T10:02:00.000Z".into()),
             }],
             "deliveryFile": FileText { text: "fn main() {}".into() },
+            "deliveryTriage": TriageView {
+                author: "jane".into(),
+                people: vec![PersonView { login: "john".into(), name: Some("John Doe".into()) }],
+                labels: vec![LabelView { name: "bug".into(), color: "d9534f".into() }],
+                assignees: vec!["jane".into()],
+                reviewers: vec!["john".into()],
+                chosen_labels: vec!["bug".into()],
+            },
             "localEnvironment": EnvironmentView::Local,
             "environmentAddress": EnvironmentAddress { url: "http://localhost:4000".into() },
             "channelDeletion": ChannelDeletionView {

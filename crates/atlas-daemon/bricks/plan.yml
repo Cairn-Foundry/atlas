@@ -30,6 +30,10 @@ instructions: |
   Goal: have the master validate the trajectory before the code is written.
 
   To do: a short plan, grounded in files and functions that exist.
+  - The field plan opens with two or three plain sentences: what the master will get, then the
+    choices left to him, each with the answer you take. He decides on these lines alone.
+  - Do not restate the ticket, the qualification or an answer he already gave, and do not repeat
+    in plan what commits and tests hold.
   - The approach, and the serious alternative set aside when there is one.
   - The files to create or change, in the order of the commits.
   - Several working folders: what changes in each repository, with its commits and its tests,

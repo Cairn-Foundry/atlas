@@ -18,7 +18,7 @@ pub(super) fn project_path(project: &str) -> String {
     format!("projects/{}", project.replace('/', "%2F"))
 }
 
-fn merge_request_path(merge_request: &MergeRequestRef) -> String {
+pub(super) fn merge_request_path(merge_request: &MergeRequestRef) -> String {
     let project = project_path(&merge_request.project);
     format!("{project}/merge_requests/{}", merge_request.number)
 }
