@@ -54,10 +54,10 @@ use sockets::{open_factory_socket, open_terminal_socket};
 use threads::{
     answer_card, approve_delivery, archive_channel, cancel_launch, change_delivery, change_habit, close_environment,
     comment_task, correct_decision, decide_catalogue_change, decide_task, delete_channel, get_archived_channels,
-    get_channel_deletion, get_channel_thread, get_delivery, get_main_thread, merge_deliveries, open_channel,
-    open_environment, post_message, remove_habit, rename_channel, reopen_channel, reset_orchestrator, review_delivery,
-    set_onboarding, set_setting, start_launch, stop_orchestrator_run, undo_message, withdraw_message, write_habit,
-    write_task,
+    get_channel_deletion, get_channel_thread, get_delivery, get_delivery_file, get_delivery_jobs, get_main_thread,
+    merge_deliveries, open_channel, open_environment, post_message, remove_habit, rename_channel, reopen_channel,
+    reset_orchestrator, review_delivery, set_onboarding, set_setting, start_launch, stop_orchestrator_run,
+    undo_message, withdraw_message, write_habit, write_task,
 };
 
 pub struct ServerDeps {
@@ -420,6 +420,8 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route(routes::DELIVERIES, get(get_delivery))
         .route(routes::DELIVERY_APPROVE, post(approve_delivery))
         .route(routes::DELIVERY_CHANGE, post(change_delivery))
+        .route(routes::DELIVERY_FILE, get(get_delivery_file))
+        .route(routes::DELIVERY_PIPELINE, get(get_delivery_jobs))
         .route(routes::DELIVERY_REVIEW, post(review_delivery))
         .route(routes::DELIVERY_ENVIRONMENT, post(open_environment))
         .route(routes::DELIVERY_ENVIRONMENT_STOP, post(close_environment))

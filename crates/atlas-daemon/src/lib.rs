@@ -30,6 +30,7 @@ mod preview;
 mod process_tree;
 mod projects;
 mod prompts;
+mod report;
 mod risk;
 mod sensitive;
 mod server;

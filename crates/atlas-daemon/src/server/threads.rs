@@ -11,8 +11,9 @@ use serde::Deserialize;
 
 use crate::contract::{
     ApproveDeliveryInput, CardAnswerInput, CatalogueDecisionInput, ChangeHabitInput, ChannelTitleInput,
-    CreateChannelInput, CreateHabitInput, CreateTaskInput, DeliveryChangeInput, DeliveryRef, MergeDeliveriesInput,
-    MessageKind, MessageRole, OnboardingInput, PostMessageInput, SettingInput, TaskCommentInput, TaskDecision,
+    CreateChannelInput, CreateHabitInput, CreateTaskInput, DeliveryChangeInput, DeliveryFileQuery, DeliveryRef,
+    MergeDeliveriesInput, MessageKind, MessageRole, OnboardingInput, PostMessageInput, SettingInput, TaskCommentInput,
+    TaskDecision,
 };
 use crate::error::{Error, Result};
 use crate::language::tr;
@@ -123,6 +124,23 @@ pub(super) async fn decide_task(State(state): State<AppState>, Path(id): Path<St
 pub(super) async fn get_delivery(State(state): State<AppState>, Query(delivery): Query<DeliveryRef>) -> Response {
     match state.service.delivery_detail(&delivery).await {
         Ok(detail) => axum::Json(detail).into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+pub(super) async fn get_delivery_file(
+    State(state): State<AppState>,
+    Query(query): Query<DeliveryFileQuery>,
+) -> Response {
+    match state.service.delivery_file(query).await {
+        Ok(file) => axum::Json(file).into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+pub(super) async fn get_delivery_jobs(State(state): State<AppState>, Query(delivery): Query<DeliveryRef>) -> Response {
+    match state.service.delivery_jobs(&delivery).await {
+        Ok(jobs) => axum::Json(jobs).into_response(),
         Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
     }
 }

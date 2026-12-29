@@ -37,8 +37,9 @@ command: >
   holds a previous review of this merge request, review only what changed since the commit it
   names, and check whether its findings are closed. Once the report is done, call complete_step.
 writes:
-  summary: "What the merge request changes and why, for the master who has not read it: a few sentences."
-  findings: "Each real finding still open, the most severe first: severity, file and line, scenario that triggers it. none when there is none."
+  summary: "What the merge request changes and why, for the master who has not read it: three short sentences at most."
+  # Read back by Atlas, which shows a card per finding.
+  findings: "One list item per real finding still open, the most severe first, on one line, in four parts: `- severity | path:line | title of ten words at most | scenario that triggers it, in two short sentences at most`. The severity stays critical, high, medium, low or nitpick. No other text. none when there is none."
   closed: "After a previous review: each finding it had that is closed now, and what was pushed since. none for a first review."
   risk: "How risky it is to merge it as it is: starts with very low, low, medium or high, then why in one sentence."
   commit: "The full SHA of the head commit you reviewed."

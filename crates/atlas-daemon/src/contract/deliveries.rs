@@ -107,16 +107,96 @@ pub struct FileChange {
 /// What the agent said of its work, under a title for the master.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DeliverySection {
     pub title: String,
+    pub text: String,
+    /// To read first; the others are details the master opens when he wants them.
+    pub is_main: bool,
+}
+
+/// From the most serious to the least.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FindingSeverity {
+    Critical,
+    High,
+    Medium,
+    Low,
+    Nitpick,
+}
+
+/// One thing a review found.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FindingView {
+    pub severity: Option<FindingSeverity>,
+    /// Such as `Data Integrity`.
+    pub category: Option<String>,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+    pub title: String,
+    /// In Markdown, empty when the title says it all.
+    pub text: String,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum JobState {
+    Pending,
+    Running,
+    Success,
+    Failed,
+    Canceled,
+    /// Not run, or waiting for someone to start it.
+    Skipped,
+}
+
+/// A job of the pipeline of a delivery. `GET /api/deliveries/pipeline` answers a list of them.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobView {
+    pub name: String,
+    /// The stage or the workflow it belongs to.
+    pub stage: Option<String>,
+    pub state: JobState,
+    /// Its failure does not fail the pipeline.
+    pub is_optional: bool,
+    pub url: Option<String>,
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+}
+
+/// Query of `GET /api/deliveries/file`: a file as the merge request leaves it.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryFileQuery {
+    pub agent_id: String,
+    pub url: String,
+    pub path: String,
+}
+
+/// Answer of `GET /api/deliveries/file`.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileText {
     pub text: String,
 }
 
 /// Answer of `GET /api/deliveries`.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DeliveryDetail {
     pub sections: Vec<DeliverySection>,
+    /// None without a review, or when its report could not be told apart: it is then a section.
+    pub findings: Option<Vec<FindingView>>,
+    /// Why the review gave its level of risk.
+    pub risk_note: Option<String>,
     pub captures: Vec<CaptureView>,
     /// None when nothing says where to try it.
     pub environment: Option<EnvironmentView>,

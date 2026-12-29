@@ -170,6 +170,21 @@
       "under-way",
       "up-to-date",
       "outdated"
+    ],
+    "findingSeverity": [
+      "critical",
+      "high",
+      "medium",
+      "low",
+      "nitpick"
+    ],
+    "jobState": [
+      "pending",
+      "running",
+      "success",
+      "failed",
+      "canceled",
+      "skipped"
     ]
   },
   "thread": {
@@ -620,9 +635,21 @@
     "sections": [
       {
         "title": "Tests",
-        "text": "12 passent"
+        "text": "12 passent",
+        "isMain": true
       }
     ],
+    "findings": [
+      {
+        "severity": "high",
+        "category": "Data Integrity",
+        "path": "src/export.rs",
+        "line": 12,
+        "title": "Le fichier perd une ligne",
+        "text": "Avec plus de mille factures."
+      }
+    ],
+    "riskNote": "Un seul écran change.",
     "captures": [
       {
         "screen": "Factures",
@@ -650,6 +677,20 @@
         "isTest": true
       }
     ]
+  },
+  "deliveryJobs": [
+    {
+      "name": "lint",
+      "stage": "test",
+      "state": "failed",
+      "isOptional": true,
+      "url": "https://gitlab.com/cairn/shop/-/jobs/1",
+      "startedAt": "2026-01-01T10:00:00.000Z",
+      "endedAt": "2026-01-01T10:02:00.000Z"
+    }
+  ],
+  "deliveryFile": {
+    "text": "fn main() {}"
   },
   "localEnvironment": {
     "type": "local"

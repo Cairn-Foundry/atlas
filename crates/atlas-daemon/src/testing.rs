@@ -16,8 +16,8 @@ use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::clock::tests::TestClock;
 use crate::config::{AtlasConfig, parse_config};
 use crate::contract::{
-    ChatMessage, CreateAgentInput, FileChange, MergeRequestState, PipelineState, PlanDecision, PlanDecisionInput,
-    PlannedStep, StepState,
+    ChatMessage, CreateAgentInput, FileChange, JobView, MergeRequestState, PipelineState, PlanDecision,
+    PlanDecisionInput, PlannedStep, StepState,
 };
 use crate::contract::{MessageCard, MessageKind};
 use crate::forge::{
@@ -412,6 +412,12 @@ impl ForgeClient for FakeForge {
     }
     fn environment(&self, _merge_request: MergeRequestRef, _head_sha: String) -> ForgeFuture<Option<String>> {
         self.answer(&self.environment)
+    }
+    fn jobs(&self, _merge_request: MergeRequestRef, _head_sha: String) -> ForgeFuture<Vec<JobView>> {
+        self.answer(&Mutex::new(Vec::new()))
+    }
+    fn file(&self, _merge_request: MergeRequestRef, sha: String, path: String) -> ForgeFuture<String> {
+        self.answer(&Mutex::new(format!("{path} at {sha}")))
     }
 }
 

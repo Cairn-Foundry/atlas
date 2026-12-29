@@ -6,12 +6,14 @@
 use atlas_link::settings::APPROVE;
 
 use crate::contract::{
-    AgentStatus, ApprovalRecord, DeliveryApproval, DeliveryDetail, DeliveryKind, DeliveryRef, DeliverySection,
-    DeliveryView, MergeRequestState, PipelineState, ReviewProgress, RiskLevel, StepState,
+    AgentStatus, ApprovalRecord, DeliveryApproval, DeliveryDetail, DeliveryFileQuery, DeliveryKind, DeliveryRef,
+    DeliverySection, DeliveryView, FileText, JobView, MergeRequestState, PipelineState, ReviewProgress, RiskLevel,
+    StepState,
 };
 use crate::error::{Result, refuse};
 use crate::forge::{MergeRequestRef, parse_merge_request_url};
 use crate::language::tr;
+use crate::report::{read_findings, risk_note};
 use crate::risk::{assess, kind_of, read_level};
 use crate::store::{AgentRecord, DeliveryContent, MergeRequestRecord, StepRecord};
 
@@ -21,16 +23,17 @@ use super::{AgentService, Event};
 /// The field a review writes to raise the risk of what it read.
 const RISK_FIELD: &str = "risk";
 
-/// What the last finished step that wrote `field` said in it.
-fn last_output<'a>(agent: &'a AgentRecord, field: &str) -> Option<&'a str> {
-    agent
-        .steps
-        .iter()
-        .rev()
-        .filter(|step| step.is_finished())
+/// What the last finished step that has `field` wrote in it, word for word.
+fn last_written<'a>(agent: &'a AgentRecord, field: &str) -> Option<&'a str> {
+    let mut finished = agent.steps.iter().rev().filter(|step| step.is_finished());
+    finished
         .find_map(|step| step.output.as_ref()?.get(field))
         .map(String::as_str)
-        .filter(|text| !matches!(text.trim(), "" | "none"))
+}
+
+/// What the last finished step that wrote `field` said in it.
+fn last_output<'a>(agent: &'a AgentRecord, field: &str) -> Option<&'a str> {
+    last_written(agent, field).filter(|text| !matches!(text.trim(), "" | "none"))
 }
 
 fn last_review(agent: &AgentRecord) -> Option<&StepRecord> {
@@ -239,24 +242,27 @@ impl AgentService {
     /// What the master reads before he decides: what the agent said of its work, and the changes.
     pub async fn delivery_detail(&self, delivery: &DeliveryRef) -> Result<DeliveryDetail> {
         let (agent, merge_request, reference) = self.require_delivery(delivery)?;
+        let findings = last_written(&agent, "findings").and_then(read_findings);
+        let report = tr!("Rapport de la review", "Report of the review");
         let sections = [
-            ("done", tr!("Ce qui change", "What changes")),
-            ("summary", tr!("Ce qui change", "What changes")),
-            ("result", tr!("Résultat", "Result")),
-            ("criteria", tr!("Critères", "Criteria")),
-            ("checks", tr!("Vérifié", "Checked")),
-            ("findings", tr!("Review de l'agent", "Review of the agent")),
+            ("done", tr!("Ce qui change", "What changes"), true),
+            ("summary", tr!("Ce qui change", "What changes"), true),
+            // Whole among the details as well: nothing of it is lost by telling the findings apart.
+            ("findings", report, findings.is_none()),
+            ("result", tr!("Résultat", "Result"), false),
+            ("criteria", tr!("Critères", "Criteria"), false),
+            ("checks", tr!("Vérifié", "Checked"), false),
             (
                 "closed",
                 tr!("Depuis la review précédente", "Since the previous review"),
+                false,
             ),
-            (RISK_FIELD, tr!("Risque selon la review", "Risk, says the review")),
         ];
         let sections = sections
             .into_iter()
-            .filter_map(|(field, title)| {
+            .filter_map(|(field, title, is_main)| {
                 let text = last_output(&agent, field)?.to_owned();
-                Some(DeliverySection { title, text })
+                Some(DeliverySection { title, text, is_main })
             })
             .collect();
         let (changes, environment) = tokio::join!(
@@ -266,11 +272,42 @@ impl AgentService {
         match changes {
             Ok(changes) => Ok(DeliveryDetail {
                 sections,
+                findings,
+                risk_note: last_output(&agent, RISK_FIELD).and_then(risk_note),
                 captures: self.capture_views(&agent.id)?,
                 environment: environment?,
                 files: changes.files,
             }),
             Err(error) => refuse!("changements illisibles : {error}", "unreadable changes: {error}"),
+        }
+    }
+
+    /// The jobs of the last commit of a delivery, asked of the forge at each call.
+    pub async fn delivery_jobs(&self, delivery: &DeliveryRef) -> Result<Vec<JobView>> {
+        let (_, merge_request, reference) = self.require_delivery(delivery)?;
+        let Some(head) = merge_request.head_sha else {
+            return Ok(Vec::new());
+        };
+        match self.0.deps.forge.jobs(reference, head).await {
+            Ok(jobs) => Ok(jobs),
+            Err(error) => refuse!("pipeline illisible : {error}", "unreadable pipeline: {error}"),
+        }
+    }
+
+    /// A file of a delivery as its last commit leaves it.
+    pub async fn delivery_file(&self, query: DeliveryFileQuery) -> Result<FileText> {
+        let delivery = DeliveryRef {
+            agent_id: query.agent_id,
+            url: query.url,
+            head_sha: None,
+        };
+        let (_, merge_request, reference) = self.require_delivery(&delivery)?;
+        let Some(head) = merge_request.head_sha else {
+            refuse!("cette MR n'a pas encore été lue", "this MR was not read yet");
+        };
+        match self.0.deps.forge.file(reference, head, query.path).await {
+            Ok(text) => Ok(FileText { text }),
+            Err(error) => refuse!("fichier illisible : {error}", "unreadable file: {error}"),
         }
     }
 

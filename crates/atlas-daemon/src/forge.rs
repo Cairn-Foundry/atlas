@@ -14,16 +14,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::clock::parse_iso;
-use crate::contract::{FileChange, Forge, MergeRequestState, PipelineState};
+use crate::contract::{FileChange, Forge, JobView, MergeRequestState, PipelineState};
 use crate::language::tr;
 use crate::ticket::Stage;
 use crate::tools::{first_line, run_tool};
 
 mod accounts;
 mod environments;
+mod files;
 mod github;
 mod gitlab;
 mod issues;
+mod jobs;
 
 pub use accounts::{ForgeAccount, ForgeAccounts, UNAUTHORIZED, accounts_path};
 pub use issues::{IssueRef, parse_issue_url};
@@ -169,6 +171,10 @@ pub trait ForgeClient: Send + Sync {
     fn advance_issue(&self, issue: IssueRef, stage: Stage, last: Option<String>) -> ForgeFuture<Option<String>>;
     /// The page of the environment deployed for a commit of a merge request, none without one.
     fn environment(&self, merge_request: MergeRequestRef, head_sha: String) -> ForgeFuture<Option<String>>;
+    /// The jobs of the pipeline of a commit, in the order they run.
+    fn jobs(&self, merge_request: MergeRequestRef, head_sha: String) -> ForgeFuture<Vec<JobView>>;
+    /// The text of a file at a commit of a merge request.
+    fn file(&self, merge_request: MergeRequestRef, sha: String, path: String) -> ForgeFuture<String>;
 }
 
 /// A merge request someone gave to the master.
@@ -506,6 +512,16 @@ impl ForgeClient for RealForge {
     fn environment(&self, merge_request: MergeRequestRef, head_sha: String) -> ForgeFuture<Option<String>> {
         let api = self.api(merge_request.forge, &merge_request.host);
         Box::pin(async move { environments::deployed(&api?, &merge_request, &head_sha).await })
+    }
+
+    fn jobs(&self, merge_request: MergeRequestRef, head_sha: String) -> ForgeFuture<Vec<JobView>> {
+        let api = self.api(merge_request.forge, &merge_request.host);
+        Box::pin(async move { jobs::read(&api?, &merge_request, &head_sha).await })
+    }
+
+    fn file(&self, merge_request: MergeRequestRef, sha: String, path: String) -> ForgeFuture<String> {
+        let api = self.api(merge_request.forge, &merge_request.host);
+        Box::pin(async move { files::read(&api?, &merge_request, &sha, &path).await })
     }
 }
 

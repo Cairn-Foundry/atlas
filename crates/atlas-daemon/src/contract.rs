@@ -851,7 +851,17 @@ mod tests {
             sections: vec![DeliverySection {
                 title: "Tests".into(),
                 text: "12 passent".into(),
+                is_main: true,
             }],
+            findings: Some(vec![FindingView {
+                severity: Some(FindingSeverity::High),
+                category: Some("Data Integrity".into()),
+                path: Some("src/export.rs".into()),
+                line: Some(12),
+                title: "Le fichier perd une ligne".into(),
+                text: "Avec plus de mille factures.".into(),
+            }]),
+            risk_note: Some("Un seul écran change.".into()),
             captures: vec![CaptureView {
                 screen: "Factures".into(),
                 before: Some(PictureView {
@@ -966,6 +976,8 @@ mod tests {
                 "deliveryKind": names_of::<DeliveryKind>(),
                 "deliveryApproval": names_of::<DeliveryApproval>(),
                 "reviewProgress": names_of::<ReviewProgress>(),
+                "findingSeverity": names_of::<FindingSeverity>(),
+                "jobState": names_of::<JobState>(),
             },
             "thread": ThreadView {
                 channel_id: Some("channel-1".into()),
@@ -977,6 +989,16 @@ mod tests {
                 has_more: true,
             },
             "deliveryDetail": delivery_detail,
+            "deliveryJobs": [JobView {
+                name: "lint".into(),
+                stage: Some("test".into()),
+                state: JobState::Failed,
+                is_optional: true,
+                url: Some("https://gitlab.com/cairn/shop/-/jobs/1".into()),
+                started_at: Some("2026-01-01T10:00:00.000Z".into()),
+                ended_at: Some("2026-01-01T10:02:00.000Z".into()),
+            }],
+            "deliveryFile": FileText { text: "fn main() {}".into() },
             "localEnvironment": EnvironmentView::Local,
             "environmentAddress": EnvironmentAddress { url: "http://localhost:4000".into() },
             "channelDeletion": ChannelDeletionView {
