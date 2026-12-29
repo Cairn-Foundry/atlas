@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::contract::StepUsage;
 use crate::error::{Error, Result};
+use crate::forge::accounts_path;
 use crate::jira::connection_path;
 
 /// Variables a running Claude Code session sets for its own children. Inherited by an agent or the
@@ -173,7 +174,8 @@ fn permission_hook(executable: &str) -> Value {
 /// Settings of a session of the orchestrator: its sensitive actions wait for the master, and the
 /// secrets of the master in `home` stay out of what it reads.
 pub fn write_orchestrator_settings(path: &Path, daemon_executable: &str, home: &Path) -> Result<()> {
-    let deny = [atlas_link::token_path(home), connection_path(home)].map(|secret| {
+    let secrets = [atlas_link::token_path(home), connection_path(home), accounts_path(home)];
+    let deny = secrets.map(|secret| {
         let secret = secret.to_string_lossy().replace('\\', "/");
         // Claude Code writes an absolute path with a second slash, and a Windows drive as a folder.
         let secret = match secret.split_once(":/") {
@@ -518,7 +520,11 @@ mod tests {
         let settings = read("orchestrator.json");
         assert_eq!(
             settings["permissions"]["deny"],
-            json!(["Read(//home/jane/.atlas/token)", "Read(//home/jane/.atlas/jira.json)"])
+            json!([
+                "Read(//home/jane/.atlas/token)",
+                "Read(//home/jane/.atlas/jira.json)",
+                "Read(//home/jane/.atlas/forges.json)"
+            ])
         );
         assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"], "block");
         let arguments: Vec<&str> = AGENT_HOOKS.iter().map(|(_, argument, _)| *argument).collect();

@@ -16,6 +16,7 @@ pub use atlas_link::DAEMON_NAME;
 mod agents;
 mod channels;
 mod deliveries;
+mod forges;
 mod habits;
 mod jira;
 mod launch;
@@ -30,6 +31,7 @@ mod usage;
 pub use agents::*;
 pub use channels::*;
 pub use deliveries::*;
+pub use forges::*;
 pub use habits::*;
 pub use jira::*;
 pub use launch::*;
@@ -953,6 +955,12 @@ mod tests {
                 account: "Jane Doe".into(),
                 problem: Some("Jira refuse le jeton".into()),
             },
+            "forges": [ForgeAccountView {
+                forge: Forge::Gitlab,
+                host: "gitlab.example.com".into(),
+                account: "jane".into(),
+                problem: Some("gitlab.example.com refuse le jeton".into()),
+            }],
             "archivedWorkflows": [ArchivedWorkflowView {
                 id: agent.id.clone(),
                 ticket_ref: agent.ticket_ref.clone(),

@@ -5,17 +5,12 @@
 //! Their text is written by others: a session without any tool puts it in its own words, and the
 //! others read that digest only.
 
-use std::sync::{MutexGuard, PoisonError};
-
-use atlas_link::settings::{ISSUES, ON};
+use atlas_link::settings::ISSUES;
 use serde::Deserialize;
 
-use crate::contract::{
-    JiraInput, JiraView, MessageAction, SettingInput, SettingScope, StepField, TaskAuthor, TaskOrigin, TaskPriority,
-    TaskState,
-};
+use crate::contract::{MessageAction, StepField, TaskAuthor, TaskOrigin, TaskPriority, TaskState};
 use crate::error::{Error, Result};
-use crate::forge::{ForgeIssue, parse_remote};
+use crate::forge::ForgeIssue;
 use crate::jira::JiraConnection;
 use crate::language::tr;
 use crate::projects::ticket_prefix;
@@ -102,20 +97,17 @@ impl AgentService {
 
     async fn poll_forge_issues(&self) -> Result<usize> {
         let mut count = 0;
+        let accounts = self.forge_accounts()?;
         for project in self.projects().views().await? {
             if !self.follows_issues(Some(&project.path))? {
                 continue;
             }
-            let Some(source) = project.remote_url.as_deref().and_then(parse_remote) else {
+            let Some(source) = project.remote_url.as_deref().and_then(|url| accounts.project_of(url)) else {
                 continue;
             };
-            match self.0.deps.forge.issues(source).await {
-                Ok(issues) => {
-                    for issue in issues {
-                        count += usize::from(self.keep_issue(Some(&project.path), issue)?);
-                    }
-                }
-                Err(error) => tracing::warn!("{} : {error}", project.name),
+            let issues = self.0.deps.forge.issues(source.clone()).await;
+            for issue in self.note_forge_answer(&source, issues)?.unwrap_or_default() {
+                count += usize::from(self.keep_issue(Some(&project.path), issue)?);
             }
         }
         Ok(count)
@@ -125,15 +117,16 @@ impl AgentService {
         let Some(connection) = JiraConnection::read(&self.0.deps.home)? else {
             return Ok(0);
         };
+        let site = connection.site.clone();
         let read = blocking(move || connection.assigned()).await?;
         let issues = match read {
             Ok(issues) => issues,
             Err(error) => {
-                self.report_jira(error.to_string())?;
+                self.report_connection(&site, error.to_string())?;
                 return Ok(0);
             }
         };
-        *self.jira_problem() = None;
+        self.settle_connection(&site);
         let mut count = 0;
         for jira in issues {
             let repo_path = self.repo_of_prefix(&ticket_prefix(&jira.key))?;
@@ -164,53 +157,6 @@ impl AgentService {
             paths.dedup();
         }
         Ok(paths.pop().filter(|_| paths.is_empty()))
-    }
-
-    fn jira_problem(&self) -> MutexGuard<'_, Option<String>> {
-        self.0.jira_problem.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Tells the master once of a Jira that stops answering, not at each reading.
-    fn report_jira(&self, problem: String) -> Result<()> {
-        let is_new = self.jira_problem().replace(problem.clone()).is_none();
-        if is_new {
-            self.post_message(&problem, None, MessageExtras::default())?;
-        }
-        Ok(())
-    }
-
-    /// The connection to Jira, as the settings show it.
-    pub fn jira_view(&self) -> Result<Option<JiraView>> {
-        Ok(JiraConnection::read(&self.0.deps.home)?.map(|connection| JiraView {
-            site: connection.site,
-            account: connection.account,
-            problem: self.jira_problem().clone(),
-        }))
-    }
-
-    /// Connects Jira once it answered, and follows its issues: that is what the master connects it for.
-    pub async fn connect_jira(&self, input: JiraInput) -> Result<()> {
-        let connection = blocking(move || JiraConnection::open(&input)).await??;
-        connection.save(&self.0.deps.home)?;
-        *self.jira_problem() = None;
-        self.set_setting(&SettingInput {
-            key: ISSUES.to_owned(),
-            value: Some(ON.to_owned()),
-            scope: SettingScope::Everywhere,
-        })?;
-        let service = self.clone();
-        tokio::spawn(async move {
-            if let Err(error) = service.poll_issues().await {
-                tracing::error!("{}", tr!("tickets : {error}", "issues: {error}"));
-            }
-        });
-        Ok(())
-    }
-
-    /// Forgets the token of Jira. The tasks that came from it stay.
-    pub fn disconnect_jira(&self) -> Result<()> {
-        *self.jira_problem() = None;
-        JiraConnection::forget(&self.0.deps.home)
     }
 
     /// Whether the issue is new: one the master dropped or finished does not come back.
@@ -308,8 +254,10 @@ impl AgentService {
 mod tests {
     use serde_json::json;
 
+    use atlas_link::settings::ON;
+
     use super::*;
-    use crate::contract::{CreateAgentInput, RepoInput, TaskDecision};
+    use crate::contract::{CreateAgentInput, JiraInput, RepoInput, SettingInput, SettingScope, TaskDecision};
     use crate::service::Wakeup;
     use crate::testing::{Env, FakeJira, git};
 

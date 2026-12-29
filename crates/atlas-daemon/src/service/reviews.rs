@@ -13,7 +13,7 @@ use crate::contract::{
     PlannedStep, ProjectView, ReviewProgress, is_unmerged,
 };
 use crate::error::{Result, refuse};
-use crate::forge::{AssignedMergeRequest, parse_merge_request_url, parse_remote};
+use crate::forge::{AssignedMergeRequest, parse_merge_request_url};
 use crate::language::tr;
 use crate::store::{AgentRecord, Assignment, ChannelPatch, DeliveryContent, MergeRequestRecord, MessageExtras};
 
@@ -69,22 +69,17 @@ impl AgentService {
         if self.brick(REVIEW_BRICK).map_or(true, |brick| brick.is_disabled) {
             return Ok(());
         }
+        let accounts = self.forge_accounts()?;
         for project in self.projects().views().await? {
             let upkeep = self.store().upkeep_channel(&project.path)?;
             if !self.is_on(REVIEWS, upkeep.as_ref())? {
                 continue;
             }
-            let Some(source) = project.remote_url.as_deref().and_then(parse_remote) else {
+            let Some(source) = project.remote_url.as_deref().and_then(|url| accounts.project_of(url)) else {
                 continue;
             };
-            let assigned = match self.0.deps.forge.assigned(source).await {
-                Ok(assigned) => assigned,
-                Err(error) => {
-                    tracing::warn!("{} : {error}", project.name);
-                    continue;
-                }
-            };
-            for merge_request in assigned {
+            let assigned = self.0.deps.forge.assigned(source.clone()).await;
+            for merge_request in self.note_forge_answer(&source, assigned)?.unwrap_or_default() {
                 if !self.is_new_assignment(&merge_request)? {
                     continue;
                 }

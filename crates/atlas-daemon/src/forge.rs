@@ -1,24 +1,28 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The forges Atlas reads merge requests from, GitHub and GitLab, through the `gh` and `glab`
-//! tools already set up on the machine: Atlas keeps no token of its own.
+//! The forges Atlas works with, GitHub and GitLab: through the account the master connected for the
+//! host, else through the `gh` and `glab` tools already set up on the machine.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::clock::parse_iso;
 use crate::contract::{FileChange, Forge, MergeRequestState, PipelineState};
 use crate::language::tr;
 use crate::tools::{first_line, run_tool};
 
+mod accounts;
 mod github;
 mod gitlab;
+
+pub use accounts::{ForgeAccount, ForgeAccounts, UNAUTHORIZED, accounts_path};
 
 /// A forge tool that has not answered by then waits for something it will never get, such as a login.
 const CLI_TIMEOUT: Duration = Duration::from_secs(60);
@@ -108,7 +112,7 @@ pub struct ForgeThread {
 #[serde(rename_all = "camelCase")]
 pub struct ThreadNote {
     pub id: String,
-    /// Written by the account `gh` or `glab` is signed in with, which the agent answers through.
+    /// Written by the account Atlas is signed in with, which the agent answers through.
     pub is_viewer: bool,
     pub is_bot: bool,
     /// Older than the last push; false when a date is unknown, which keeps the thread waiting.
@@ -137,7 +141,7 @@ pub struct ForgeReading {
 
 pub type ForgeFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
 
-/// What Atlas asks a forge. The real one runs `gh` or `glab`; the tests hand a fake.
+/// What Atlas asks a forge. The tests hand a fake.
 pub trait ForgeClient: Send + Sync {
     fn read(&self, merge_request: MergeRequestRef) -> ForgeFuture<ForgeReading>;
     /// Posts `body` as an answer in the thread; returns the id of the new comment.
@@ -184,8 +188,8 @@ pub struct ForgeIssue {
     pub label: String,
 }
 
-/// The project a git remote points to, none when its host does not say which forge it is.
-pub fn parse_remote(url: &str) -> Option<ForgeProject> {
+/// The host and the path of a git remote, none for a folder of the machine.
+fn split_remote(url: &str) -> Option<(&str, &str)> {
     let (host, path) = match url.split_once("://") {
         Some((_, rest)) => rest.split_once('/')?,
         None => url.split_once(':')?,
@@ -199,18 +203,7 @@ pub fn parse_remote(url: &str) -> Option<ForgeProject> {
     };
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
-    let forge = if host.contains("github") {
-        Forge::Github
-    } else if host.contains("gitlab") {
-        Forge::Gitlab
-    } else {
-        return None;
-    };
-    path.contains('/').then(|| ForgeProject {
-        forge,
-        host: host.to_owned(),
-        path: path.to_owned(),
-    })
+    (!host.is_empty() && path.contains('/')).then_some((host, path))
 }
 
 fn parse_issues(answer: &Value, project: &ForgeProject) -> Option<Vec<ForgeIssue>> {
@@ -301,60 +294,114 @@ impl Changes {
     }
 }
 
-/// The API of one host, through the tool of its forge.
-struct Api<'a> {
-    environment: &'a [(String, String)],
-    program: &'static str,
-    host: &'a str,
+/// How the API of a host is reached.
+enum Access {
+    Account(ForgeAccount),
+    /// The tool of the forge, run with this environment.
+    Tool(&'static str, Vec<(String, String)>),
 }
 
-impl<'a> Api<'a> {
-    fn new(environment: &'a [(String, String)], forge: Forge, host: &'a str) -> Self {
-        let program = match forge {
-            Forge::Github => "gh",
-            Forge::Gitlab => "glab",
-        };
-        Self {
-            environment,
-            program,
-            host,
-        }
-    }
+/// The API of one host.
+struct Api {
+    access: Access,
+    host: String,
+}
 
+impl Api {
     async fn get(&self, path: &str) -> Result<Value, String> {
-        self.run(&[path], None).await
+        self.call("GET", path, None).await
     }
 
-    /// Runs `api` and returns what it printed, or why it failed in the words of the tool. `body`
-    /// goes on stdin, where `--input -` reads it.
-    async fn run(&self, args: &[&str], body: Option<&Value>) -> Result<Value, String> {
-        let program = self.program;
-        let args = [&["api", "--hostname", self.host], args].concat();
-        let stdin = body.map(Value::to_string);
-        let output = run_tool(self.environment, program, &args, stdin, CLI_TIMEOUT).await?;
-        if !output.status.success() {
-            let detail = first_line(&output);
-            return Err(tr!("{program} a échoué : {detail}", "{program} failed: {detail}"));
+    /// Asks the API, or says why it could not be, the HTTP status of its answer included.
+    async fn call(&self, method: &'static str, path: &str, body: Option<Value>) -> Result<Value, String> {
+        match &self.access {
+            Access::Account(account) => {
+                let (account, path) = (account.clone(), path.to_owned());
+                let answer = tokio::task::spawn_blocking(move || account.call(method, &path, body.as_ref())).await;
+                answer.map_err(|error| error.to_string())?
+            }
+            Access::Tool(program, environment) => {
+                let mut args = vec!["api", "--hostname", &self.host, "-X", method, path];
+                if body.is_some() {
+                    // On stdin, so no free text goes through a command line.
+                    args.extend(["--input", "-", "-H", "Content-Type: application/json"]);
+                }
+                let stdin = body.map(|body| body.to_string());
+                let output = run_tool(environment, program, &args, stdin, CLI_TIMEOUT).await?;
+                if !output.status.success() {
+                    return Err(self.failed(&first_line(&output)));
+                }
+                if output.stdout.is_empty() {
+                    return Ok(Value::Null);
+                }
+                serde_json::from_slice(&output.stdout).map_err(|_| self.unexpected_answer())
+            }
         }
-        serde_json::from_slice(&output.stdout).map_err(|_| self.unexpected_answer())
+    }
+
+    async fn graphql(&self, query: &str, variables: Value) -> Result<Value, String> {
+        let request = json!({ "query": query, "variables": variables });
+        let answer = self.call("POST", "graphql", Some(request)).await?;
+        match text_at(&answer, "/errors/0/message") {
+            Some(message) => Err(self.failed(&message)),
+            None => Ok(answer),
+        }
+    }
+
+    /// Who answers: the host, or the tool that asks it.
+    fn name(&self) -> &str {
+        match &self.access {
+            Access::Account(_) => &self.host,
+            Access::Tool(program, _) => program,
+        }
+    }
+
+    fn failed(&self, detail: &str) -> String {
+        let name = self.name();
+        tr!("{name} a échoué : {detail}", "{name} failed: {detail}")
     }
 
     fn unexpected_answer(&self) -> String {
-        let program = self.program;
-        tr!("réponse inattendue de {program}", "unexpected answer from {program}")
+        let name = self.name();
+        tr!("réponse inattendue de {name}", "unexpected answer from {name}")
     }
 }
 
-/// The forge tools of the machine, run with the environment the agents get.
-pub struct CliForge {
+/// The forges of the outside.
+pub struct RealForge {
+    /// Where the accounts the master connected are kept, read at each call: a new one holds at once.
+    pub home: PathBuf,
+    /// The one the agents get, which the tools of the machine run with.
     pub environment: Vec<(String, String)>,
 }
 
-impl ForgeClient for CliForge {
+impl RealForge {
+    fn api(&self, forge: Forge, host: &str) -> Result<Api, String> {
+        let accounts = ForgeAccounts::read(&self.home).map_err(|error| error.to_string())?;
+        Ok(match accounts.of(host) {
+            Some(account) => Api {
+                host: account.host().to_owned(),
+                access: Access::Account(account.clone()),
+            },
+            None => {
+                let program = match forge {
+                    Forge::Github => "gh",
+                    Forge::Gitlab => "glab",
+                };
+                Api {
+                    host: host.to_owned(),
+                    access: Access::Tool(program, self.environment.clone()),
+                }
+            }
+        })
+    }
+}
+
+impl ForgeClient for RealForge {
     fn read(&self, merge_request: MergeRequestRef) -> ForgeFuture<ForgeReading> {
-        let environment = self.environment.clone();
+        let api = self.api(merge_request.forge, &merge_request.host);
         Box::pin(async move {
-            let api = Api::new(&environment, merge_request.forge, &merge_request.host);
+            let api = api?;
             match merge_request.forge {
                 Forge::Github => github::read(&api, &merge_request).await,
                 Forge::Gitlab => gitlab::read(&api, &merge_request).await,
@@ -363,9 +410,9 @@ impl ForgeClient for CliForge {
     }
 
     fn reply(&self, merge_request: MergeRequestRef, thread_id: String, body: String) -> ForgeFuture<String> {
-        let environment = self.environment.clone();
+        let api = self.api(merge_request.forge, &merge_request.host);
         Box::pin(async move {
-            let api = Api::new(&environment, merge_request.forge, &merge_request.host);
+            let api = api?;
             match merge_request.forge {
                 Forge::Github => github::reply(&api, &thread_id, &body).await,
                 Forge::Gitlab => gitlab::reply(&api, &merge_request, &thread_id, &body).await,
@@ -374,9 +421,9 @@ impl ForgeClient for CliForge {
     }
 
     fn changes(&self, merge_request: MergeRequestRef) -> ForgeFuture<Changes> {
-        let environment = self.environment.clone();
+        let api = self.api(merge_request.forge, &merge_request.host);
         Box::pin(async move {
-            let api = Api::new(&environment, merge_request.forge, &merge_request.host);
+            let api = api?;
             match merge_request.forge {
                 Forge::Github => github::changes(&api, &merge_request).await,
                 Forge::Gitlab => gitlab::changes(&api, &merge_request).await,
@@ -385,9 +432,9 @@ impl ForgeClient for CliForge {
     }
 
     fn merge(&self, merge_request: MergeRequestRef, head_sha: String, is_draft: bool) -> ForgeFuture<()> {
-        let environment = self.environment.clone();
+        let api = self.api(merge_request.forge, &merge_request.host);
         Box::pin(async move {
-            let api = Api::new(&environment, merge_request.forge, &merge_request.host);
+            let api = api?;
             match merge_request.forge {
                 Forge::Github => github::merge(&api, &merge_request, &head_sha, is_draft).await,
                 Forge::Gitlab => gitlab::merge(&api, &merge_request, &head_sha, is_draft).await,
@@ -396,9 +443,9 @@ impl ForgeClient for CliForge {
     }
 
     fn issues(&self, project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>> {
-        let environment = self.environment.clone();
+        let api = self.api(project.forge, &project.host);
         Box::pin(async move {
-            let api = Api::new(&environment, project.forge, &project.host);
+            let api = api?;
             let path = match project.forge {
                 Forge::Github => format!(
                     "search/issues?q=repo:{}+is:issue+is:open+assignee:@me&per_page={PAGE_SIZE}",
@@ -414,30 +461,35 @@ impl ForgeClient for CliForge {
     }
 
     fn assigned(&self, project: ForgeProject) -> ForgeFuture<Vec<AssignedMergeRequest>> {
-        let environment = self.environment.clone();
+        let api = self.api(project.forge, &project.host);
         Box::pin(async move {
-            let api = Api::new(&environment, project.forge, &project.host);
+            let api = api?;
             // The list says who each merge request is for: one call for a project, where the search
             // of GitHub takes one per role and refuses more than a few of them a minute.
-            let (login, path) = match project.forge {
-                Forge::Github => (
-                    "/login",
-                    format!(
-                        "repos/{}/pulls?state=open&sort=updated&direction=desc&per_page={PAGE_SIZE}",
-                        project.path
-                    ),
+            let path = match project.forge {
+                Forge::Github => format!(
+                    "repos/{}/pulls?state=open&sort=updated&direction=desc&per_page={PAGE_SIZE}",
+                    project.path
                 ),
-                Forge::Gitlab => (
-                    "/username",
-                    format!(
-                        "{}/merge_requests?state=opened&order_by=updated_at&sort=desc&per_page={PAGE_SIZE}",
-                        gitlab::project_path(&project.path)
-                    ),
+                Forge::Gitlab => format!(
+                    "{}/merge_requests?state=opened&order_by=updated_at&sort=desc&per_page={PAGE_SIZE}",
+                    gitlab::project_path(&project.path)
                 ),
             };
-            let viewer = text_at(&api.get("user").await?, login).ok_or_else(|| api.unexpected_answer())?;
+            let viewer = text_at(&api.get("user").await?, project.forge.login_pointer());
+            let viewer = viewer.ok_or_else(|| api.unexpected_answer())?;
             parse_assigned(&api.get(&path).await?, &viewer, &project).ok_or_else(|| api.unexpected_answer())
         })
+    }
+}
+
+impl Forge {
+    /// Where the API names the account in what it says of a user.
+    fn login_pointer(self) -> &'static str {
+        match self {
+            Self::Github => "/login",
+            Self::Gitlab => "/username",
+        }
     }
 }
 
@@ -462,10 +514,60 @@ fn is_before(created_at: Option<&str>, pushed_at: Option<DateTime<Utc>>) -> bool
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+    use crate::contract::ForgeAccountInput;
     use crate::store::{MergeRequestRecord, ThreadAnswer};
+    use crate::testing::FakeServer;
+
+    fn parse_remote(url: &str) -> Option<ForgeProject> {
+        ForgeAccounts::default().project_of(url)
+    }
+
+    /// A forge at `server`, connected with a token.
+    pub(super) fn connected(server: &FakeServer, home: &std::path::Path) -> RealForge {
+        let input = ForgeAccountInput {
+            address: server.address.clone(),
+            token: "secret".to_owned(),
+        };
+        let account = ForgeAccount::open(&input).expect("account");
+        ForgeAccounts::default().keep(account, home).expect("save");
+        RealForge {
+            home: home.to_owned(),
+            // No tool would be found: nothing falls back on one.
+            environment: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn merges_through_the_account_connected_for_the_host() {
+        let server = FakeServer::start(|request| match request.path.as_str() {
+            "/api/v4/user" => (200, json!({ "username": "jane" })),
+            path if path.ends_with("/merge") => (409, json!({ "message": "SHA does not match HEAD" })),
+            _ => (200, json!({ "title": "Draft: feat: export" })),
+        });
+        let home = tempfile::tempdir().expect("home");
+        let forge = connected(&server, home.path());
+        let url = format!("{}/team/shop/-/merge_requests/7", server.address);
+        let merge_request = parse_merge_request_url(&url).expect("link");
+        let merged = forge.merge(merge_request, "abc".to_owned(), true).await;
+        assert!(merged.unwrap_err().ends_with("SHA does not match HEAD (HTTP 409)"));
+        let asked: Vec<_> = server
+            .requests()
+            .into_iter()
+            .skip(1)
+            .map(|request| (request.method, request.path, request.body))
+            .collect();
+        let path = "/api/v4/projects/team%2Fshop/merge_requests/7";
+        let of = |method: &str, path: String, body| (method.to_owned(), path, body);
+        assert_eq!(
+            asked,
+            [
+                of("GET", path.to_owned(), Value::Null),
+                of("PUT", path.to_owned(), json!({ "title": "feat: export" })),
+                of("PUT", format!("{path}/merge"), json!({ "sha": "abc" })),
+            ]
+        );
+    }
 
     #[test]
     fn finds_the_project_of_a_remote_whatever_its_spelling() {

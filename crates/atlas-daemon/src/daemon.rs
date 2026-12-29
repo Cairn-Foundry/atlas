@@ -16,7 +16,7 @@ use crate::catalogue::LiveCatalogue;
 use crate::claude::{claude_dir, claude_state_path, process_env, write_secret};
 use crate::clock::system_clock;
 use crate::config::load_config;
-use crate::forge::CliForge;
+use crate::forge::RealForge;
 use crate::language::{self, tr};
 use crate::notifier::OsNotifier;
 use crate::orchestrator::{Orchestrator, RunnerLink, create_claude_runner};
@@ -167,7 +167,8 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
         hook_executable: hook_executable.clone(),
         launcher: Box::new(PtyLauncher),
         notifier: Box::new(OsNotifier),
-        forge: Arc::new(CliForge {
+        forge: Arc::new(RealForge {
+            home: home.clone(),
             environment: process_env(),
         }),
         claude_dir: claude_dir(),

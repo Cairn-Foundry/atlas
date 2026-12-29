@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The merge requests of GitLab, through `glab`.
+//! The merge requests of GitLab.
 
 use serde_json::{Value, json};
 
@@ -23,20 +23,7 @@ fn merge_request_path(merge_request: &MergeRequestRef) -> String {
     format!("{project}/merge_requests/{}", merge_request.number)
 }
 
-async fn send(api: &Api<'_>, method: &str, path: &str, request: Value) -> Result<Value, String> {
-    let args = [
-        "-X",
-        method,
-        path,
-        "--input",
-        "-",
-        "-H",
-        "Content-Type: application/json",
-    ];
-    api.run(&args, Some(&request)).await
-}
-
-pub async fn read(api: &Api<'_>, merge_request: &MergeRequestRef) -> Result<ForgeReading, String> {
+pub async fn read(api: &Api, merge_request: &MergeRequestRef) -> Result<ForgeReading, String> {
     let base = merge_request_path(merge_request);
     let details = api.get(&base).await?;
     let discussions = api.get(&format!("{base}/discussions?per_page={PAGE_SIZE}")).await?;
@@ -55,35 +42,27 @@ pub async fn read(api: &Api<'_>, merge_request: &MergeRequestRef) -> Result<Forg
     parse(&details, &discussions, jobs.as_ref(), viewer.as_deref(), &versions).ok_or_else(|| api.unexpected_answer())
 }
 
-pub async fn reply(
-    api: &Api<'_>,
-    merge_request: &MergeRequestRef,
-    thread_id: &str,
-    body: &str,
-) -> Result<String, String> {
+pub async fn reply(api: &Api, merge_request: &MergeRequestRef, thread_id: &str, body: &str) -> Result<String, String> {
     let path = format!("{}/discussions/{thread_id}/notes", merge_request_path(merge_request));
-    let answer = send(api, "POST", &path, json!({ "body": body })).await?;
+    let answer = api.call("POST", &path, Some(json!({ "body": body }))).await?;
     id_at(&answer, "/id").ok_or_else(|| api.unexpected_answer())
 }
 
-pub async fn changes(api: &Api<'_>, merge_request: &MergeRequestRef) -> Result<Changes, String> {
+pub async fn changes(api: &Api, merge_request: &MergeRequestRef) -> Result<Changes, String> {
     let path = format!("{}/diffs?per_page={PAGE_SIZE}", merge_request_path(merge_request));
     parse_changes(&api.get(&path).await?).ok_or_else(|| api.unexpected_answer())
 }
 
-pub async fn merge(
-    api: &Api<'_>,
-    merge_request: &MergeRequestRef,
-    head_sha: &str,
-    is_draft: bool,
-) -> Result<(), String> {
+pub async fn merge(api: &Api, merge_request: &MergeRequestRef, head_sha: &str, is_draft: bool) -> Result<(), String> {
     let path = merge_request_path(merge_request);
     if is_draft {
         let details = api.get(&path).await?;
         let title = text_at(&details, "/title").ok_or_else(|| api.unexpected_answer())?;
-        send(api, "PUT", &path, json!({ "title": without_draft_prefix(&title) })).await?;
+        api.call("PUT", &path, Some(json!({ "title": without_draft_prefix(&title) })))
+            .await?;
     }
-    send(api, "PUT", &format!("{path}/merge"), json!({ "sha": head_sha })).await?;
+    api.call("PUT", &format!("{path}/merge"), Some(json!({ "sha": head_sha })))
+        .await?;
     Ok(())
 }
 

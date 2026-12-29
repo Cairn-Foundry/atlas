@@ -28,8 +28,9 @@ use serde_json::json;
 use tokio::sync::Notify;
 
 use crate::contract::{
-    BrickCacheTtlInput, BrickEnabledInput, BrickSummary, CardState, DAEMON_NAME, DAEMON_VERSION, DaemonHealth, Issue,
-    JiraInput, LanguageInput, ProjectFolderInput, ProjectSummary, Snapshot, ToolView, UsageReport, parse_repo_note,
+    BrickCacheTtlInput, BrickEnabledInput, BrickSummary, CardState, DAEMON_NAME, DAEMON_VERSION, DaemonHealth,
+    ForgeAccountInput, Issue, JiraInput, LanguageInput, ProjectFolderInput, ProjectSummary, Snapshot, ToolView,
+    UsageReport, parse_repo_note,
 };
 use crate::error::{Error, Result};
 use crate::language::tr;
@@ -192,6 +193,23 @@ async fn disconnect_jira(State(state): State<AppState>) -> Response {
     done(state.service.disconnect_jira())
 }
 
+async fn list_forges(State(state): State<AppState>) -> Response {
+    let views = state.service.forge_views();
+    views.map_or_else(internal, |views| axum::Json(views).into_response())
+}
+
+async fn connect_forge(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: ForgeAccountInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.connect_forge(input).await)
+}
+
+async fn disconnect_forge(State(state): State<AppState>, Path(host): Path<String>) -> Response {
+    done(state.service.disconnect_forge(&host))
+}
+
 /// The periods the usage report covers, in days; without one it covers all time.
 const USAGE_PERIOD_DAYS: [u32; 3] = [7, 30, 90];
 
@@ -345,6 +363,8 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route(routes::STATE, get(get_state))
         .route(routes::TOOLS, get(check_tools))
         .route(routes::JIRA, get(get_jira).post(connect_jira).delete(disconnect_jira))
+        .route(routes::FORGES, get(list_forges).post(connect_forge))
+        .route(routes::FORGE, axum::routing::delete(disconnect_forge))
         .route(routes::USAGE, get(get_usage))
         .route(routes::ARCHIVED_WORKFLOWS, get(get_archived_workflows))
         .route(routes::DAEMON_STOP, post(stop_daemon))

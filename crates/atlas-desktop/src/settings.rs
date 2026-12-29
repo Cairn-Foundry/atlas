@@ -23,9 +23,9 @@ use gpui_kit::{
 };
 use serde::de::DeserializeOwned;
 
+use crate::accounts::AccountCards;
 use crate::behaviour;
 use crate::habits::HabitsView;
-use crate::jira::JiraCard;
 use crate::model::{DaemonHealth, ProjectView, ToolView};
 use crate::navigation::{ListRow, list_row};
 use crate::projects::ProjectPicker;
@@ -148,7 +148,7 @@ pub struct SettingsView {
     notes: Loaded<Vec<String>>,
     usage: Option<Entity<UsageView>>,
     habits: Entity<HabitsView>,
-    jira: Entity<JiraCard>,
+    accounts: Entity<AccountCards>,
     picker: Entity<ProjectPicker>,
     /// The refusal of the last change of a brick, on the row of that brick.
     brick_failure: Option<(String, String)>,
@@ -173,7 +173,7 @@ impl SettingsView {
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         let mut view = Self {
             habits: cx.new(|cx| HabitsView::new(store.clone(), cx)),
-            jira: cx.new(|cx| JiraCard::new(store.clone(), cx)),
+            accounts: cx.new(|cx| AccountCards::new(store.clone(), cx)),
             picker: cx.new(|cx| ProjectPicker::new(store.clone(), cx)),
             store,
             updater,

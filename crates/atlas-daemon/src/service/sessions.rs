@@ -253,15 +253,15 @@ impl AgentService {
         args.extend(["--".to_owned(), prompt.clone()]);
         let session_token = agent_token(&deps.token, &agent.id);
         let cache_ttl = brick.effective_cache_ttl();
-        let mut env = claude_env(
-            &deps.environment,
-            &[
-                (URL_VARIABLE, &deps.daemon_url),
-                (TOKEN_VARIABLE, &session_token),
-                (AGENT_VARIABLE, &agent.id),
-                (SESSION_VARIABLE, &session_id),
-            ],
-        );
+        let accounts = self.forge_environment(agent)?;
+        let mut variables = vec![
+            (URL_VARIABLE, deps.daemon_url.as_str()),
+            (TOKEN_VARIABLE, &session_token),
+            (AGENT_VARIABLE, &agent.id),
+            (SESSION_VARIABLE, &session_id),
+        ];
+        variables.extend(accounts.iter().map(|(name, value)| (*name, value.as_str())));
+        let mut env = claude_env(&deps.environment, &variables);
         // Windows reads variable names in any case: no inherited spelling may stay next to ours.
         env.retain(|(key, _)| {
             !CACHE_TTL_VARIABLES

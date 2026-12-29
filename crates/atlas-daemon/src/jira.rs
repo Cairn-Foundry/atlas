@@ -5,8 +5,8 @@
 //! Jira Data Center alike.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
+use atlas_link::routes::encoded;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
@@ -16,12 +16,11 @@ use crate::claude::write_secret;
 use crate::contract::JiraInput;
 use crate::error::{Error, Result, refuse};
 use crate::forge::ForgeIssue;
+use crate::http::{call, clean_token, safe_address};
 use crate::language::tr;
 
 const FILE: &str = "jira.json";
-const TIMEOUT: Duration = Duration::from_secs(20);
-const MAX_ANSWER_BYTES: u64 = 10 * 1024 * 1024;
-const PAGE_SIZE: &str = "50";
+const PAGE_SIZE: u32 = 50;
 const ASSIGNED: &str = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC";
 
 /// Where the connection is kept, its token included.
@@ -46,29 +45,14 @@ pub struct JiraIssue {
     pub issue: ForgeIssue,
 }
 
-/// The root of the site, whatever page of it was pasted. A token never travels in the clear, but
-/// to this machine.
+/// The root of the site, whatever page of it was pasted.
 fn clean_site(site: &str) -> Result<String> {
-    let site = site.trim().trim_end_matches('/');
-    let site = if site.contains("://") {
-        site.to_owned()
-    } else {
-        format!("https://{site}")
-    };
-    let is_local = |host: &str| matches!(host, "localhost" | "127.0.0.1");
-    let uri: Option<ureq::http::Uri> = site.parse().ok();
-    let host = uri.as_ref().and_then(|uri| uri.host()).unwrap_or_default();
-    let is_safe = match uri.as_ref().and_then(|uri| uri.scheme_str()) {
-        Some("https") => !host.is_empty(),
-        Some("http") => is_local(host),
-        _ => false,
-    };
-    if !is_safe || site.contains(['@', '?', '#']) {
+    let Some(site) = safe_address(site) else {
         refuse!(
             "adresse de Jira : une adresse https, comme https://exemple.atlassian.net",
             "address of Jira: an https address, like https://example.atlassian.net"
         );
-    }
+    };
     // A Data Center may live under a path of its own: only the pages of Jira are cut.
     let root = ["/browse/", "/jira/", "/projects/", "/secure/", "/issues/"]
         .iter()
@@ -107,16 +91,10 @@ impl JiraConnection {
         let mut connection = Self {
             site: clean_site(&input.site)?,
             email: input.email.trim().to_owned(),
-            token: input.token.trim().to_owned(),
+            token: clean_token(&input.token)?,
             account: String::new(),
         };
-        if connection.token.is_empty() || connection.token.contains(char::is_whitespace) {
-            refuse!(
-                "le jeton de Jira est vide ou mal copié",
-                "the token of Jira is empty or badly copied"
-            );
-        }
-        let me = connection.get("/rest/api/2/myself", &[])?;
+        let me = connection.get("/rest/api/2/myself")?;
         let name = ["displayName", "emailAddress", "name"]
             .iter()
             .find_map(|field| me[*field].as_str().filter(|name| !name.is_empty()));
@@ -166,24 +144,17 @@ impl JiraConnection {
         }
     }
 
-    fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
-        let agent = atlas_link::https::client()
-            .timeout_global(Some(TIMEOUT))
-            // A page to sign in is where a wrong address leads: the token does not follow.
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-        let mut answer = agent
-            .get(format!("{}{path}", self.site))
-            .query_pairs(query.iter().copied())
-            .header("Authorization", self.authorization())
-            .header("Accept", "application/json")
-            .call()
-            .map_err(|error| failed(&self.site, error))?;
-        match answer.status().as_u16() {
+    fn get(&self, path: &str) -> Result<Value> {
+        self.call("GET", path, None)
+    }
+
+    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+        let url = format!("{}{path}", self.site);
+        // A page to sign in is where a wrong address leads: no redirection is followed.
+        let answer = call(method, &url, &self.authorization(), body, 0).map_err(|error| failed(&self.site, error))?;
+        match answer.status {
             200 => {}
+            204 => return Ok(Value::Null),
             401 | 403 => refuse!(
                 "Jira ({}) refuse ce compte : vérifiez l'adresse e-mail et le jeton, qui a pu expirer",
                 "Jira ({}) turns this account down: check the email address and the token, which may have expired",
@@ -191,13 +162,7 @@ impl JiraConnection {
             ),
             status => return Err(failed(&self.site, format!("HTTP {status}"))),
         }
-        let body = answer
-            .body_mut()
-            .with_config()
-            .limit(MAX_ANSWER_BYTES)
-            .read_to_string()
-            .map_err(|error| failed(&self.site, error))?;
-        serde_json::from_str(&body)
+        serde_json::from_str(&answer.body)
             .map_err(|_| failed(&self.site, tr!("réponse illisible", "its answer cannot be read")))
     }
 
@@ -208,12 +173,11 @@ impl JiraConnection {
         } else {
             "/rest/api/2/search"
         };
-        let query = [
-            ("jql", ASSIGNED),
-            ("fields", "summary,description"),
-            ("maxResults", PAGE_SIZE),
-        ];
-        let answer = self.get(path, &query)?;
+        let query = format!(
+            "jql={}&fields=summary,description&maxResults={PAGE_SIZE}",
+            encoded(ASSIGNED)
+        );
+        let answer = self.get(&format!("{path}?{query}"))?;
         let Some(issues) = answer["issues"].as_array() else {
             return Err(failed(
                 &self.site,

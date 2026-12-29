@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod accounts;
 mod behaviour;
 #[cfg(all(test, target_os = "macos"))]
 mod captures;
@@ -24,7 +25,6 @@ mod format;
 mod frames;
 mod habits;
 mod icons;
-mod jira;
 mod logger;
 mod markdown;
 mod mentions;

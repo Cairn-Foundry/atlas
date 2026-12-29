@@ -1,8 +1,9 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The pull requests of GitHub, through `gh`.
+//! The pull requests of GitHub.
 
+use atlas_link::routes::encoded;
 use serde_json::{Value, json};
 
 use super::{
@@ -11,7 +12,6 @@ use super::{
 };
 use crate::clock::parse_iso;
 use crate::contract::{FileChange, MergeRequestState, PipelineState};
-use crate::language::tr;
 use crate::risk::is_test;
 
 const READ: &str = "query($owner: String!, $name: String!, $number: Int!) {
@@ -40,16 +40,6 @@ const READY: &str = "mutation($id: ID!) {
   markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { id } }
 }";
 
-/// A GraphQL request, its body on stdin so no free text goes through a command line.
-async fn graphql(api: &Api<'_>, query: &str, variables: Value) -> Result<Value, String> {
-    let request = json!({ "query": query, "variables": variables });
-    let answer = api.run(&["graphql", "--input", "-"], Some(&request)).await?;
-    if let Some(message) = text_at(&answer, "/errors/0/message") {
-        return Err(tr!("gh a échoué : {message}", "gh failed: {message}"));
-    }
-    Ok(answer)
-}
-
 fn repository_path(pull: &MergeRequestRef) -> String {
     format!("repos/{}", pull.project)
 }
@@ -58,37 +48,37 @@ fn pull_path(pull: &MergeRequestRef) -> String {
     format!("{}/pulls/{}", repository_path(pull), pull.number)
 }
 
-pub async fn read(api: &Api<'_>, pull: &MergeRequestRef) -> Result<ForgeReading, String> {
+pub async fn read(api: &Api, pull: &MergeRequestRef) -> Result<ForgeReading, String> {
     let (owner, name) = pull.project.split_once('/').unwrap_or_default();
     let variables = json!({ "owner": owner, "name": name, "number": pull.number });
-    let answer = graphql(api, READ, variables).await?;
+    let answer = api.graphql(READ, variables).await?;
     let activity = read_activity(api, pull, &answer).await?;
     parse(&answer, &activity).ok_or_else(|| api.unexpected_answer())
 }
 
-pub async fn reply(api: &Api<'_>, thread_id: &str, body: &str) -> Result<String, String> {
-    let answer = graphql(api, REPLY, json!({ "thread": thread_id, "body": body })).await?;
+pub async fn reply(api: &Api, thread_id: &str, body: &str) -> Result<String, String> {
+    let answer = api.graphql(REPLY, json!({ "thread": thread_id, "body": body })).await?;
     text_at(&answer, "/data/addPullRequestReviewThreadReply/comment/id").ok_or_else(|| api.unexpected_answer())
 }
 
-pub async fn changes(api: &Api<'_>, pull: &MergeRequestRef) -> Result<Changes, String> {
+pub async fn changes(api: &Api, pull: &MergeRequestRef) -> Result<Changes, String> {
     let answer = api
         .get(&format!("{}/files?per_page={PAGE_SIZE}", pull_path(pull)))
         .await?;
     parse_changes(&answer).ok_or_else(|| api.unexpected_answer())
 }
 
-pub async fn merge(api: &Api<'_>, pull: &MergeRequestRef, head_sha: &str, is_draft: bool) -> Result<(), String> {
+pub async fn merge(api: &Api, pull: &MergeRequestRef, head_sha: &str, is_draft: bool) -> Result<(), String> {
     let pull_path = pull_path(pull);
     if is_draft {
         let details = api.get(&pull_path).await?;
         let id = text_at(&details, "/node_id").ok_or_else(|| api.unexpected_answer())?;
-        graphql(api, READY, json!({ "id": id })).await?;
+        api.graphql(READY, json!({ "id": id })).await?;
     }
     let method = merge_method(&api.get(&repository_path(pull)).await?);
     let request = json!({ "sha": head_sha, "merge_method": method });
     let path = format!("{pull_path}/merge");
-    api.run(&["-X", "PUT", &path, "--input", "-"], Some(&request)).await?;
+    api.call("PUT", &path, Some(request)).await?;
     Ok(())
 }
 
@@ -106,18 +96,19 @@ pub(super) fn merge_method(repository: &Value) -> &'static str {
 }
 
 /// The latest updates of the source branch, which only the REST API dates.
-async fn read_activity(api: &Api<'_>, pull: &MergeRequestRef, answer: &Value) -> Result<Value, String> {
+async fn read_activity(api: &Api, pull: &MergeRequestRef, answer: &Value) -> Result<Value, String> {
     let details = "/data/repository/pullRequest";
     let repository = text_at(answer, &format!("{details}/headRepository/nameWithOwner"));
     let branch = text_at(answer, &format!("{details}/headRefName"));
     let Some((repository, branch)) = repository.zip(branch) else {
         return Ok(Value::Null);
     };
-    let path = format!("repos/{repository}/activity");
-    let branch = format!("ref=refs/heads/{branch}");
-    let per_page = format!("per_page={PAGE_SIZE}");
-    let args = ["-X", "GET", &path, "-f", &branch, "-f", &per_page];
-    activity_or_undated(pull, api.run(&args, None).await)
+    let branch = format!("refs/heads/{branch}");
+    let path = format!(
+        "repos/{repository}/activity?ref={}&per_page={PAGE_SIZE}",
+        encoded(&branch)
+    );
+    activity_or_undated(pull, api.get(&path).await)
 }
 
 /// An activity GitHub does not find (deleted fork, older GitHub Enterprise) leaves the push undated and

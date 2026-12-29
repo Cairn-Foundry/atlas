@@ -652,6 +652,14 @@
     "account": "Jane Doe",
     "problem": "Jira refuse le jeton"
   },
+  "forges": [
+    {
+      "forge": "gitlab",
+      "host": "gitlab.example.com",
+      "account": "jane",
+      "problem": "gitlab.example.com refuse le jeton"
+    }
+  ],
   "archivedWorkflows": [
     {
       "id": "agent-1",

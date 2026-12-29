@@ -44,6 +44,7 @@ use crate::workflow::require_brick;
 mod approvals;
 mod cards;
 mod channels;
+mod connections;
 mod deliveries;
 mod habits;
 mod hooks;
@@ -309,8 +310,8 @@ struct Inner {
     interrupted: Mutex<VecDeque<String>>,
     /// The agents stopped by the limit of the subscription, and when it is reset.
     paused: Mutex<HashMap<String, DateTime<Utc>>>,
-    /// Why Jira could not be read the last time, none when it was.
-    jira_problem: Mutex<Option<String>>,
+    /// Why a server connected with a token could not be read the last time, by its address or host.
+    connection_problems: Mutex<HashMap<String, String>>,
 }
 
 pub const DEFAULT_CLOSE_DELAY: Duration = Duration::from_millis(1500);
@@ -352,7 +353,7 @@ impl AgentService {
             failed_readings: Mutex::new(HashMap::new()),
             interrupted: Mutex::new(VecDeque::new()),
             paused: Mutex::new(HashMap::new()),
-            jira_problem: Mutex::new(None),
+            connection_problems: Mutex::new(HashMap::new()),
         }));
         let weak: Weak<Inner> = Arc::downgrade(&service.0);
         tokio::spawn(async move {

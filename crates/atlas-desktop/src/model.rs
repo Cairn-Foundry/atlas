@@ -893,6 +893,14 @@ pub struct ToolView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ForgeAccountView {
+    pub forge: Forge,
+    pub host: String,
+    pub account: String,
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct JiraView {
     pub site: String,
     pub account: String,
@@ -952,6 +960,7 @@ mod tests {
         assert_eq!(read::<Vec<ProjectView>>(&sample["projects"]), left_aside(&[]));
         assert_eq!(read::<Vec<ToolView>>(&sample["tools"]), left_aside(&[]));
         assert_eq!(read::<JiraView>(&sample["jira"]), left_aside(&[]));
+        assert_eq!(read::<Vec<ForgeAccountView>>(&sample["forges"]), left_aside(&[]));
         // A page is read for a channel already known, and its decisions and launches are shown there.
         let page = everything
             .union(&left_aside(&["agentId", "channelId"]))

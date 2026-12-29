@@ -207,6 +207,6 @@ impl SettingsView {
                     .when(is_checking, |list| list.opacity(0.6))
                     .children(rows),
             )
-            .child(div().px_6().pb_4().child(self.jira.clone()))
+            .child(div().px_6().pb_4().child(self.accounts.clone()))
     }
 }

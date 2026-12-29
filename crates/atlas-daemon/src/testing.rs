@@ -168,49 +168,62 @@ impl Notifier for RecordingNotifier {
     }
 }
 
-/// A Jira on this machine, which answers over HTTP with the account of Jane Doe and its issues.
-pub(crate) struct FakeJira {
-    pub(crate) site: String,
-    status: Arc<Mutex<u16>>,
-    requests: Arc<Mutex<Vec<(String, String)>>>,
+#[derive(Debug, Clone)]
+pub(crate) struct HttpRequest {
+    pub(crate) method: String,
+    /// The query included.
+    pub(crate) path: String,
+    pub(crate) authorization: String,
+    /// Null without one.
+    pub(crate) body: serde_json::Value,
 }
 
-impl FakeJira {
-    pub(crate) fn start(issues: &[serde_json::Value]) -> Self {
-        use std::io::{BufRead, BufReader, Write};
+/// A server on this machine that answers JSON over HTTP and keeps what it was asked.
+pub(crate) struct FakeServer {
+    pub(crate) address: String,
+    requests: Arc<Mutex<Vec<HttpRequest>>>,
+}
+
+impl FakeServer {
+    pub(crate) fn start(answer: impl Fn(&HttpRequest) -> (u16, serde_json::Value) + Send + 'static) -> Self {
+        use std::io::{BufRead, BufReader, Read, Write};
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
-        let jira = Self {
-            site: format!("http://{}", listener.local_addr().expect("address")),
-            status: Arc::new(Mutex::new(200)),
+        let server = Self {
+            address: format!("http://{}", listener.local_addr().expect("address")),
             requests: Arc::default(),
         };
-        let (status, requests) = (Arc::clone(&jira.status), Arc::clone(&jira.requests));
-        let found = serde_json::json!({ "issues": issues }).to_string();
+        let requests = Arc::clone(&server.requests);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.expect("connection");
-                let lines: Vec<String> = BufReader::new(&stream)
+                let mut reader = BufReader::new(&stream);
+                let lines: Vec<String> = reader
+                    .by_ref()
                     .lines()
                     .map(|line| line.expect("line"))
                     .take_while(|line| !line.is_empty())
                     .collect();
-                let path = lines[0].split(' ').nth(1).expect("path").to_owned();
-                let authorization = lines
-                    .iter()
-                    .filter_map(|line| line.split_once(": "))
-                    .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-                    .map(|(_, value)| value.to_owned());
-                let body = if path == "/rest/api/2/myself" {
-                    r#"{"displayName":"Jane Doe"}"#
-                } else {
-                    &found
+                let header = |wanted: &str| {
+                    lines
+                        .iter()
+                        .filter_map(|line| line.split_once(": "))
+                        .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+                        .map(|(_, value)| value.to_owned())
                 };
-                requests
-                    .lock()
-                    .expect("requests")
-                    .push((path, authorization.unwrap_or_default()));
-                let status = *status.lock().expect("status");
+                let length = header("content-length").map_or(0, |length| length.parse().expect("length"));
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).expect("body");
+                let mut start = lines[0].split(' ').map(str::to_owned);
+                let request = HttpRequest {
+                    method: start.next().expect("method"),
+                    path: start.next().expect("path"),
+                    authorization: header("authorization").unwrap_or_default(),
+                    body: serde_json::from_slice(&body).unwrap_or_default(),
+                };
+                let (status, body) = answer(&request);
+                requests.lock().expect("requests").push(request);
+                let body = body.to_string();
                 write!(
                     stream,
                     "HTTP/1.1 {status} Answer\r\nLocation: /login\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -219,7 +232,39 @@ impl FakeJira {
                 .expect("answer");
             }
         });
-        jira
+        server
+    }
+
+    pub(crate) fn requests(&self) -> Vec<HttpRequest> {
+        self.requests.lock().expect("requests").clone()
+    }
+}
+
+/// A Jira with the account of Jane Doe and its issues.
+pub(crate) struct FakeJira {
+    pub(crate) site: String,
+    status: Arc<Mutex<u16>>,
+    server: FakeServer,
+}
+
+impl FakeJira {
+    pub(crate) fn start(issues: &[serde_json::Value]) -> Self {
+        let status = Arc::new(Mutex::new(200));
+        let answered = Arc::clone(&status);
+        let found = serde_json::json!({ "issues": issues });
+        let server = FakeServer::start(move |request| {
+            let body = if request.path == "/rest/api/2/myself" {
+                serde_json::json!({ "displayName": "Jane Doe" })
+            } else {
+                found.clone()
+            };
+            (*answered.lock().expect("status"), body)
+        });
+        Self {
+            site: server.address.clone(),
+            status,
+            server,
+        }
     }
 
     pub(crate) fn answer_with(&self, status: u16) {
@@ -228,7 +273,8 @@ impl FakeJira {
 
     /// The path and the authorization of each request.
     pub(crate) fn requests(&self) -> Vec<(String, String)> {
-        self.requests.lock().expect("requests").clone()
+        let requests = self.server.requests().into_iter();
+        requests.map(|request| (request.path, request.authorization)).collect()
     }
 }
 
@@ -242,9 +288,23 @@ pub(crate) struct FakeForge {
     merged: Mutex<Vec<(String, String)>>,
     issues: Mutex<Vec<ForgeIssue>>,
     assigned: Mutex<Vec<AssignedMergeRequest>>,
+    /// When set, what the forge says to every question about a project.
+    failure: Mutex<Option<String>>,
 }
 
 impl FakeForge {
+    pub(crate) fn fail_with(&self, failure: Option<String>) {
+        *self.failure.lock().expect("failure") = failure;
+    }
+
+    fn answer<T: Clone + Send + 'static>(&self, value: &Mutex<T>) -> ForgeFuture<T> {
+        let answer = match self.failure.lock().expect("failure").clone() {
+            Some(failure) => Err(failure),
+            None => Ok(value.lock().expect("value").clone()),
+        };
+        Box::pin(async move { answer })
+    }
+
     pub(crate) fn set_assigned(&self, assigned: Vec<AssignedMergeRequest>) {
         *self.assigned.lock().expect("assigned") = assigned;
     }
@@ -328,12 +388,10 @@ impl ForgeClient for FakeForge {
         Box::pin(async { Ok(()) })
     }
     fn issues(&self, _project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>> {
-        let issues = self.issues.lock().expect("issues").clone();
-        Box::pin(async move { Ok(issues) })
+        self.answer(&self.issues)
     }
     fn assigned(&self, _project: ForgeProject) -> ForgeFuture<Vec<AssignedMergeRequest>> {
-        let assigned = self.assigned.lock().expect("assigned").clone();
-        Box::pin(async move { Ok(assigned) })
+        self.answer(&self.assigned)
     }
 }
 
