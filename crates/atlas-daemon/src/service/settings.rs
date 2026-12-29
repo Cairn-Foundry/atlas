@@ -79,6 +79,7 @@ pub const FIXES: &str = "autonomy.fixes";
 pub const ADVISED: &str = "autonomy.advised";
 pub const RESUME: &str = "autonomy.resume";
 pub const APPROVE: &str = "autonomy.approve";
+pub const ISSUES: &str = "sources.issues";
 pub const SESSIONS: &str = "autonomy.sessions";
 pub const MAIN_MODEL: &str = "models.main";
 pub const CHANNEL_MODEL: &str = "models.channel";
@@ -89,7 +90,7 @@ pub const QUOTA_WEEK_START: &str = "quota.weekStart";
 pub const QUOTA_WEEK_MAX: &str = "quota.weekMax";
 pub const NOTIFICATIONS: &str = "notifications";
 
-const SETTINGS: [Setting; 22] = [
+const SETTINGS: [Setting; 23] = [
     setting(TONE_STYLE, "direct", Values::OneOf(&["direct", "detailed", "warm"])),
     setting(TONE_ADDRESS, "formal", Values::OneOf(&["formal", "informal"])),
     setting(INSTRUCTIONS, "", Values::Text(INSTRUCTIONS_MAX_CHARS)),
@@ -106,6 +107,11 @@ const SETTINGS: [Setting; 22] = [
     Setting {
         default: "off",
         ..freedom(APPROVE)
+    },
+    // Off, no text written by others comes in without the master asking for it.
+    Setting {
+        default: "off",
+        ..freedom(ISSUES)
     },
     bound(SESSIONS, "3", 1, 10),
     setting(MAIN_MODEL, "sonnet", Values::Text(100)),
@@ -169,6 +175,7 @@ fn label(key: &str) -> String {
         ADVISED => tr!("Suivre l'option conseillée", "Follow the advised option"),
         RESUME => tr!("Reprendre quand le quota revient", "Resume when the quota is back"),
         APPROVE => tr!("Approuver les MR à faible risque", "Approve low-risk MRs"),
+        ISSUES => tr!("Suivre les tickets assignés", "Follow the assigned issues"),
         SESSIONS => tr!("Sessions autonomes à la fois", "Autonomous sessions at once"),
         MAIN_MODEL => tr!("Modèle du fil principal", "Model of the main thread"),
         CHANNEL_MODEL => tr!("Modèle des channels", "Model of the channels"),

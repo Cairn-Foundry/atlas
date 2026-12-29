@@ -113,6 +113,16 @@ impl Store {
         self.require_task(&task.id)
     }
 
+    /// Whether a task, over or not, comes from the page at `url`.
+    pub fn has_task_from(&self, url: &str) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS (SELECT 1 FROM tasks, json_each(tasks.content, '$.origins') AS origin
+             WHERE json_extract(origin.value, '$.url') = ?)",
+            [url],
+            |row| row.get(0),
+        )?)
+    }
+
     /// The tasks that are not over, oldest first.
     pub fn open_tasks(&self) -> Result<Vec<TaskRecord>> {
         let tasks = self

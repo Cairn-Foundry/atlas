@@ -195,14 +195,7 @@ impl AgentService {
                 Some(review) => review.findings == Some(0),
                 None => view.risk == Some(RiskLevel::VeryLow),
             };
-            let is_from_outside = match &agent.channel {
-                Some(channel) => self
-                    .store()
-                    .get_channel(&channel.id)?
-                    .is_some_and(|channel| channel.origin.is_some()),
-                None => false,
-            };
-            if !is_reviewed || is_from_outside {
+            if !is_reviewed || self.is_agent_from_outside(&agent)? {
                 continue;
             }
             let mut content = self.store().delivery(&view.agent_id, &view.url)?;

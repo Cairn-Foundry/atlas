@@ -21,7 +21,8 @@ use crate::contract::{
 };
 use crate::contract::{MessageCard, MessageKind};
 use crate::forge::{
-    Changes, ForgeClient, ForgeFuture, ForgeReading, ForgeThread, MergeRequestRef, parse_merge_request_url,
+    Changes, ForgeClient, ForgeFuture, ForgeIssue, ForgeProject, ForgeReading, ForgeThread, MergeRequestRef,
+    parse_merge_request_url,
 };
 use crate::mcp::{Hands, McpServer};
 use crate::notifier::Notifier;
@@ -172,9 +173,14 @@ pub(crate) struct FakeForge {
     reads: AtomicUsize,
     changes: Mutex<std::collections::HashMap<String, Changes>>,
     merged: Mutex<Vec<(String, String)>>,
+    issues: Mutex<Vec<ForgeIssue>>,
 }
 
 impl FakeForge {
+    pub(crate) fn set_issues(&self, issues: Vec<ForgeIssue>) {
+        *self.issues.lock().expect("issues") = issues;
+    }
+
     pub(crate) fn set_changes(&self, url: &str, changes: Changes) {
         let reference = parse_merge_request_url(url).expect("merge request link");
         self.changes
@@ -248,6 +254,10 @@ impl ForgeClient for FakeForge {
         }
         self.merged.lock().expect("merged").push((key, head_sha));
         Box::pin(async { Ok(()) })
+    }
+    fn issues(&self, _project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>> {
+        let issues = self.issues.lock().expect("issues").clone();
+        Box::pin(async move { Ok(issues) })
     }
 }
 

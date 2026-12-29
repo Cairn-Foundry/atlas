@@ -194,6 +194,13 @@ impl AgentService {
         let deps = &self.0.deps;
         let session_id = resume_id.clone().unwrap_or_else(|| Uuid::new_v4().to_string());
         let (mcp_config, settings) = self.write_session_files(agent, &session_id)?;
+        // Agents run unattended in their own folder: no permission prompt stops them. One that reads
+        // a text written outside has each risky action judged by Claude Code first.
+        let permission_mode = if self.is_agent_from_outside(agent)? {
+            "auto"
+        } else {
+            "bypassPermissions"
+        };
         let mut args: Vec<String> = match &resume_id {
             Some(resume_id) => vec!["--resume".to_owned(), resume_id.clone()],
             None => vec!["--session-id".to_owned(), session_id.clone()],
@@ -208,9 +215,8 @@ impl AgentService {
                 &settings,
                 "--allowedTools",
                 "mcp__atlas",
-                // Agents run unattended in their own folder: no permission prompt stops them.
                 "--permission-mode",
-                "bypassPermissions",
+                permission_mode,
             ]
             .map(str::to_owned),
         );

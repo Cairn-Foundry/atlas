@@ -128,6 +128,14 @@ pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
             tr!("Approuver les MR à faible risque", "Approve low-risk MRs"),
             approval_text(store.read(cx).factory.approval_record),
         ),
+        (
+            "sources.issues",
+            tr!("Suivre les tickets assignés", "Follow the assigned issues"),
+            tr!(
+                "Ceux de GitHub et GitLab entrent dans vos tâches, à vous de les lancer",
+                "Those of GitHub and GitLab enter your tasks, for you to start"
+            ),
+        ),
     ];
     frame(palette)
         .child(card_title(tr!("Sans vous demander", "Without asking you")))
@@ -442,6 +450,7 @@ pub fn failure(store: &Store) -> Option<String> {
             "autonomy.advised",
             "autonomy.resume",
             "autonomy.approve",
+            "sources.issues",
         ])
         .find_map(|key| store.failure(&format!("setting:{key}"), fallback()))
 }

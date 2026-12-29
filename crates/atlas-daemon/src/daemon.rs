@@ -31,6 +31,8 @@ use crate::workflow::workflow_issues;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 /// How often the daemon looks for merge requests due for a reading; each has its own pace.
 const MERGE_REQUEST_TICK: Duration = Duration::from_secs(10);
+/// How often the issues assigned to the master are read.
+const ISSUES_TICK: Duration = Duration::from_secs(5 * 60);
 
 /// The secret shared between the daemon, the hooks and the MCP clients of the agents, created on first run.
 pub fn load_token(home: &Path) -> anyhow::Result<String> {
@@ -240,6 +242,16 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
                 .and_then(|()| supervisor.resume_interrupted());
             if let Err(error) = resumed {
                 tracing::error!("{}", tr!("reprise des agents : {error}", "resuming agents: {error}"));
+            }
+        }
+    });
+    let reader = service.clone();
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + MERGE_REQUEST_TICK, ISSUES_TICK);
+        loop {
+            ticks.tick().await;
+            if let Err(error) = reader.poll_issues().await {
+                tracing::error!("{}", tr!("tickets : {error}", "issues: {error}"));
             }
         }
     });

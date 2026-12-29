@@ -47,6 +47,7 @@ mod deliveries;
 mod habits;
 mod hooks;
 mod installs;
+mod issues;
 mod language;
 mod launch;
 mod launches;

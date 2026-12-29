@@ -144,6 +144,73 @@ pub trait ForgeClient: Send + Sync {
     /// Merges at `head_sha`, and only there: the forge refuses if something was pushed since. A
     /// draft is marked ready first.
     fn merge(&self, merge_request: MergeRequestRef, head_sha: String, is_draft: bool) -> ForgeFuture<()>;
+    /// The open issues of a project assigned to the master.
+    fn issues(&self, project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>>;
+}
+
+/// A project on its forge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgeProject {
+    pub forge: Forge,
+    pub host: String,
+    pub path: String,
+}
+
+/// An issue, in the words of whoever wrote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgeIssue {
+    pub title: String,
+    pub body: String,
+    pub url: String,
+    /// Where it comes from, as the master reads it.
+    pub label: String,
+}
+
+/// The project a git remote points to, none when its host does not say which forge it is.
+pub fn parse_remote(url: &str) -> Option<ForgeProject> {
+    let (host, path) = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/')?,
+        None => url.split_once(':')?,
+    };
+    let host = host.rsplit('@').next()?;
+    // The port of SSH is not the one of the API.
+    let host = if url.starts_with("ssh://") {
+        host.split(':').next()?
+    } else {
+        host
+    };
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let forge = if host.contains("github") {
+        Forge::Github
+    } else if host.contains("gitlab") {
+        Forge::Gitlab
+    } else {
+        return None;
+    };
+    path.contains('/').then(|| ForgeProject {
+        forge,
+        host: host.to_owned(),
+        path: path.to_owned(),
+    })
+}
+
+fn parse_issues(answer: &Value, project: &ForgeProject) -> Option<Vec<ForgeIssue>> {
+    let (list, name, number, body, url) = match project.forge {
+        Forge::Github => (answer.get("items")?, "GitHub", "number", "body", "html_url"),
+        Forge::Gitlab => (answer, "GitLab", "iid", "description", "web_url"),
+    };
+    list.as_array()?
+        .iter()
+        .map(|issue| {
+            Some(ForgeIssue {
+                title: issue["title"].as_str()?.to_owned(),
+                body: issue[body].as_str().unwrap_or_default().to_owned(),
+                url: issue[url].as_str()?.to_owned(),
+                label: format!("{name}, {}#{}", project.path, issue[number].as_u64()?),
+            })
+        })
+        .collect()
 }
 
 /// What a merge request changes.
@@ -389,6 +456,36 @@ impl ForgeClient for CliForge {
                 Forge::Github => merge_github(&environment, &merge_request, &head_sha, is_draft).await,
                 Forge::Gitlab => merge_gitlab(&environment, &merge_request, &head_sha, is_draft).await,
             }
+        })
+    }
+
+    fn issues(&self, project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>> {
+        let environment = self.environment.clone();
+        Box::pin(async move {
+            let (program, path) = match project.forge {
+                Forge::Github => (
+                    "gh",
+                    format!(
+                        "search/issues?q=repo:{}+is:issue+is:open+assignee:@me&per_page={PAGE_SIZE}",
+                        project.path
+                    ),
+                ),
+                Forge::Gitlab => (
+                    "glab",
+                    format!(
+                        "projects/{}/issues?state=opened&scope=assigned_to_me&per_page={PAGE_SIZE}",
+                        project.path.replace('/', "%2F")
+                    ),
+                ),
+            };
+            let answer = run_cli(
+                &environment,
+                program,
+                &["api", "--hostname", &project.host, &path],
+                None,
+            )
+            .await?;
+            parse_issues(&answer, &project).ok_or_else(|| unexpected_answer(program))
         })
     }
 }
@@ -800,6 +897,59 @@ fn parse_gitlab(
 mod tests {
     use super::*;
     use crate::store::{MergeRequestRecord, ThreadAnswer};
+
+    #[test]
+    fn finds_the_project_of_a_remote_whatever_its_spelling() {
+        let project = |forge, host: &str, path: &str| {
+            Some(ForgeProject {
+                forge,
+                host: host.to_owned(),
+                path: path.to_owned(),
+            })
+        };
+        for url in [
+            "git@github.com:team/shop.git",
+            "https://github.com/team/shop",
+            "ssh://git@github.com:22/team/shop.git",
+        ] {
+            assert_eq!(
+                parse_remote(url),
+                project(Forge::Github, "github.com", "team/shop"),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            parse_remote("https://gitlab.example.com:8443/team/web/shop.git"),
+            project(Forge::Gitlab, "gitlab.example.com:8443", "team/web/shop")
+        );
+        assert_eq!(parse_remote("/srv/git/shop.git"), None);
+        assert_eq!(parse_remote("git@example.com:team/shop.git"), None);
+    }
+
+    #[test]
+    fn reads_the_issues_of_both_forges() {
+        let read = |remote: &str, answer: &Value| parse_issues(answer, &parse_remote(remote).expect("project"));
+        let issue = |label: &str, body: &str, url: &str| ForgeIssue {
+            title: "Bug".to_owned(),
+            body: body.to_owned(),
+            url: url.to_owned(),
+            label: label.to_owned(),
+        };
+        let url = "https://github.com/team/shop/issues/12";
+        let answer = json!({ "items": [{ "number": 12, "title": "Bug", "body": null, "html_url": url }] });
+        assert_eq!(
+            read("git@github.com:team/shop.git", &answer),
+            Some(vec![issue("GitHub, team/shop#12", "", url)])
+        );
+        let url = "https://gitlab.com/team/shop/-/issues/3";
+        let answer = json!([{ "iid": 3, "title": "Bug", "description": "Slow", "web_url": url }]);
+        let gitlab = "git@gitlab.com:team/shop.git";
+        assert_eq!(
+            read(gitlab, &answer),
+            Some(vec![issue("GitLab, team/shop#3", "Slow", url)])
+        );
+        assert_eq!(read(gitlab, &json!({ "message": "404" })), None);
+    }
 
     #[test]
     fn recognises_a_pull_request_and_a_merge_request() {

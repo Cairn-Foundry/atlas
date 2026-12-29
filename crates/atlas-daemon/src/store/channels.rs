@@ -53,6 +53,7 @@ pub struct ChannelPatch {
     pub is_title_chosen: Option<bool>,
     pub repo_path: Option<Option<String>>,
     pub ticket_ref: Option<Option<String>>,
+    pub origin: Option<Option<String>>,
     pub summary: Option<Option<String>>,
     pub session_id: Option<Option<String>>,
     pub context_tokens: Option<u64>,
@@ -213,6 +214,9 @@ impl Store {
         }
         if let Some(value) = patch.ticket_ref {
             set("ticket_ref = ?", text(value));
+        }
+        if let Some(value) = patch.origin {
+            set("origin = ?", text(value));
         }
         if let Some(value) = patch.summary {
             set("summary = ?", text(value));
