@@ -20,6 +20,8 @@ use super::settings::REVIEWS;
 use super::{AgentService, Event};
 
 const REVIEW_BRICK: &str = "review-assigned";
+/// The field of its report that names the commit it read.
+const COMMIT_FIELD: &str = "commit";
 /// A merge request nobody touched for longer is not news: the first look at a project would start a
 /// review of each one left behind.
 const NEWS_DAYS: i64 = 30;
@@ -37,10 +39,16 @@ pub(super) fn assigned_view(
     content: &DeliveryContent,
 ) -> Option<AssignedView> {
     let assignment = content.assignment.as_ref()?;
+    // A push that came between the last look at the forge and the review is in the report already.
+    let read_sha = agent
+        .steps
+        .iter()
+        .rev()
+        .find_map(|step| step.output.as_ref()?.get(COMMIT_FIELD));
     let is_outdated = merge_request
         .head_sha
         .as_ref()
-        .is_some_and(|head| *head != assignment.reviewed_sha);
+        .is_some_and(|head| *head != assignment.reviewed_sha && read_sha.is_none_or(|sha| sha.trim() != head));
     let review = if agent.status != AgentStatus::Done {
         ReviewProgress::UnderWay
     } else if is_outdated {
@@ -392,6 +400,20 @@ mod tests {
         env.clock.advance_minutes(30);
         env.service.poll_merge_requests().await.expect("poll");
         assert_eq!((env.terminals.count(), progress(&env)), (2, ReviewProgress::UpToDate));
+    }
+
+    #[tokio::test]
+    async fn does_not_review_again_a_push_the_report_already_covers() {
+        let env = factory().await;
+        env.service.poll_assigned_reviews().await.expect("reviews");
+        env.service.poll_merge_requests().await.expect("poll");
+        let agent = shown(&env).agent_id;
+        let report = env.fields_for(REVIEW_BRICK, &[(COMMIT_FIELD, "def456")]);
+        env.service.complete_step(&agent, report).await.expect("report");
+        push(&env, "def456").await;
+        assert_eq!(progress(&env), ReviewProgress::UpToDate);
+        push(&env, "fed789").await;
+        assert_eq!(progress(&env), ReviewProgress::Outdated);
     }
 
     #[tokio::test]
