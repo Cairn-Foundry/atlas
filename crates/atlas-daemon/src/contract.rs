@@ -15,10 +15,12 @@ pub use atlas_i18n::Language;
 pub use atlas_link::DAEMON_NAME;
 
 mod channels;
+mod habits;
 mod settings;
 mod tasks;
 
 pub use channels::*;
+pub use habits::*;
 pub use settings::*;
 pub use tasks::*;
 
@@ -668,6 +670,8 @@ pub enum MessageAction {
     Channel { channel_id: String },
     /// Open the tasks.
     Tasks,
+    /// Open the habits.
+    Habits,
     /// Take back what the message tells; the message keeps it once it is.
     #[serde(rename_all = "camelCase")]
     Undo { target: UndoTarget, is_undone: bool },
@@ -684,6 +688,8 @@ pub enum UndoTarget {
     Archive { channel_id: String },
     /// A setting changed.
     Setting { change_id: String },
+    /// A habit written down.
+    Habit { habit_id: String },
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -777,6 +783,7 @@ pub struct Snapshot {
     pub activities: Vec<ThreadActivity>,
     /// The tasks that are open, then the latest that are over.
     pub tasks: Vec<TaskView>,
+    pub habits: Vec<HabitView>,
     pub onboarding: OnboardingStep,
     /// The value of every setting, for the scopes that set one and for everywhere.
     pub settings: Vec<SettingView>,
@@ -855,6 +862,10 @@ pub enum ServerEvent {
     },
     Task {
         task: Box<TaskView>,
+    },
+    /// A habit changed: all of them.
+    Habits {
+        habits: Vec<HabitView>,
     },
     /// A setting changed: all of them.
     Settings {
@@ -1704,6 +1715,13 @@ mod tests {
                     channel_id: "channel-1".into(),
                 },
                 MessageAction::Tasks,
+                MessageAction::Habits,
+                MessageAction::Undo {
+                    target: UndoTarget::Habit {
+                        habit_id: "habit-1".into(),
+                    },
+                    is_undone: false,
+                },
                 MessageAction::Undo {
                     target: UndoTarget::Route {
                         message_id: "message-3".into(),
@@ -1873,6 +1891,17 @@ mod tests {
             created_at: "2026-01-01T10:00:00.000Z".into(),
             updated_at: "2026-01-01T11:00:00.000Z".into(),
         };
+        let habits = vec![HabitView {
+            id: "habit-1".into(),
+            text: "Le matin, dis-moi par quoi commencer.".into(),
+            state: HabitState::On,
+            when: Some("Chaque jour à 9 h".into()),
+            action: Some("Un point sur ce qui attend".into()),
+            exception: Some("Le vendredi".into()),
+            project: Some("shop".into()),
+            problem: Some("Quel moment du matin ?".into()),
+            next_at: Some("2026-01-02T08:00:00.000Z".into()),
+        }];
         let snapshot = Snapshot {
             language: Language::Fr,
             bricks: vec![BrickSummary {
@@ -1897,6 +1926,7 @@ mod tests {
             cards: vec![card.clone()],
             activities: vec![activity.clone()],
             tasks: vec![task.clone()],
+            habits: habits.clone(),
             onboarding: OnboardingStep::Tone,
             settings: settings.clone(),
             is_keeping_awake: true,
@@ -1946,6 +1976,7 @@ mod tests {
                 "taskState": names_of::<TaskState>(),
                 "taskAuthor": names_of::<TaskAuthor>(),
                 "taskPriority": names_of::<TaskPriority>(),
+                "habitState": names_of::<HabitState>(),
             },
             "thread": ThreadView {
                 channel_id: Some("channel-1".into()),
@@ -2003,6 +2034,7 @@ mod tests {
                     launches: vec![launch],
                 },
                 ServerEvent::Task { task: Box::new(task) },
+                ServerEvent::Habits { habits },
                 ServerEvent::Settings { settings },
                 ServerEvent::Onboarding { step: OnboardingStep::Done },
                 ServerEvent::MessagesRemoved { message_ids: vec!["message-2".into()] },

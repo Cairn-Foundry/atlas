@@ -140,6 +140,12 @@
       "high",
       "normal",
       "low"
+    ],
+    "habitState": [
+      "reading",
+      "on",
+      "off",
+      "unclear"
     ]
   },
   "thread": {
@@ -239,6 +245,17 @@
           },
           {
             "type": "tasks"
+          },
+          {
+            "type": "habits"
+          },
+          {
+            "type": "undo",
+            "target": {
+              "kind": "habit",
+              "habitId": "habit-1"
+            },
+            "isUndone": false
           },
           {
             "type": "undo",
@@ -964,6 +981,17 @@
                 "type": "tasks"
               },
               {
+                "type": "habits"
+              },
+              {
+                "type": "undo",
+                "target": {
+                  "kind": "habit",
+                  "habitId": "habit-1"
+                },
+                "isUndone": false
+              },
+              {
                 "type": "undo",
                 "target": {
                   "kind": "route",
@@ -1108,6 +1136,19 @@
             ],
             "createdAt": "2026-01-01T10:00:00.000Z",
             "updatedAt": "2026-01-01T11:00:00.000Z"
+          }
+        ],
+        "habits": [
+          {
+            "id": "habit-1",
+            "text": "Le matin, dis-moi par quoi commencer.",
+            "state": "on",
+            "when": "Chaque jour à 9 h",
+            "action": "Un point sur ce qui attend",
+            "exception": "Le vendredi",
+            "project": "shop",
+            "problem": "Quel moment du matin ?",
+            "nextAt": "2026-01-02T08:00:00.000Z"
           }
         ],
         "onboarding": "tone",
@@ -1661,6 +1702,17 @@
             "type": "tasks"
           },
           {
+            "type": "habits"
+          },
+          {
+            "type": "undo",
+            "target": {
+              "kind": "habit",
+              "habitId": "habit-1"
+            },
+            "isUndone": false
+          },
+          {
             "type": "undo",
             "target": {
               "kind": "route",
@@ -1864,6 +1916,22 @@
         "createdAt": "2026-01-01T10:00:00.000Z",
         "updatedAt": "2026-01-01T11:00:00.000Z"
       }
+    },
+    {
+      "type": "habits",
+      "habits": [
+        {
+          "id": "habit-1",
+          "text": "Le matin, dis-moi par quoi commencer.",
+          "state": "on",
+          "when": "Chaque jour à 9 h",
+          "action": "Un point sur ce qui attend",
+          "exception": "Le vendredi",
+          "project": "shop",
+          "problem": "Quel moment du matin ?",
+          "nextAt": "2026-01-02T08:00:00.000Z"
+        }
+      ]
     },
     {
       "type": "settings",

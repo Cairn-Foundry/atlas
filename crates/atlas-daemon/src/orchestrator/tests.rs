@@ -1419,6 +1419,47 @@ async fn answers_under_the_task_and_leaves_the_thread_and_its_session_alone() {
 }
 
 #[tokio::test]
+async fn does_the_habits_due_together_in_the_conversation_of_the_main_thread() {
+    let (env, script) = (Env::new(), Script::default());
+    script.answer(said("Deux points ce matin.", "main-1"));
+    script.answer(said("Le premier.", "main-1"));
+    let orchestrator = orchestrator(&env, &script);
+    for text in ["Un point sur les tickets", "Les dépendances"] {
+        let input = serde_json::from_value(
+            serde_json::json!({ "text": text, "moments": [{ "type": "every", "minutes": 60 }] }),
+        );
+        env.service
+            .save_habit(None, input.expect("input"), None, false)
+            .expect("habit");
+    }
+    env.clock.advance_minutes(60);
+    orchestrator
+        .handle_habits(env.service.take_due_habits().expect("due"))
+        .await;
+    assert_eq!(texts(&env), ["Deux points ce matin."]);
+    let prompt = &prompts(&script)[0];
+    assert!(
+        prompt.contains("Un point sur les tickets") && prompt.contains("Les dépendances"),
+        "{prompt}"
+    );
+    post(&env, &orchestrator, "Lequel d'abord ?").await.expect("run");
+    assert_eq!(script.runs()[1].resume_id.as_deref(), Some("main-1"));
+}
+
+#[tokio::test]
+async fn asks_the_master_about_a_habit_whose_reading_understood_nothing() {
+    let (env, script) = (Env::new(), Script::default());
+    script.answer(said("-", "errand-1"));
+    let orchestrator = orchestrator(&env, &script);
+    let habit = env.service.write_habit("Fais au mieux").expect("habit");
+    orchestrator.handle_new_habit(habit.id).await;
+    let habit = env.service.habit_views().expect("habits").remove(0);
+    assert_eq!(habit.state, crate::contract::HabitState::Unclear);
+    assert!(habit.problem.is_some());
+    assert!(texts(&env).is_empty());
+}
+
+#[tokio::test]
 async fn says_in_english_that_a_stopped_run_had_done_nothing() {
     crate::language::speak(Language::En);
     let (env, script) = (Env::new(), Script::gated());

@@ -105,6 +105,11 @@ CREATE TABLE IF NOT EXISTS task_comments (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS task_comments_task ON task_comments(task_id);
+CREATE TABLE IF NOT EXISTS habits (
+  id TEXT PRIMARY KEY,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 -- The scope is '' for everywhere, 'project:<repo path>' or 'channel:<id>'.
 CREATE TABLE IF NOT EXISTS settings (
   scope TEXT NOT NULL,

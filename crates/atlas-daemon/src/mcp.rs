@@ -454,6 +454,12 @@ struct MergeTasks {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct HabitOnly {
+    habit_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct DecideTask {
     task_id: String,
     decision: DecisionName,
@@ -766,6 +772,18 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
                 }
             }
         }
+        "list_habits" => to_json(&service.habit_views()?)?,
+        "save_habit" => {
+            let id = input.get("habitId").and_then(Value::as_str).map(str::to_owned);
+            // An errand has no conversation: the settings show what it understood.
+            let is_in_conversation = hands.actions.is_some();
+            service.save_habit(id.as_deref(), arguments(tool, input)?, thread, is_in_conversation)?
+        }
+        "remove_habit" => {
+            let input: HabitOnly = arguments(tool, input)?;
+            service.remove_habit(&input.habit_id)?;
+            "Habit removed.".to_owned()
+        }
         _ => return Ok(None),
     }))
 }
@@ -1007,6 +1025,8 @@ fn describe_action(tool: &str, input: &Value, store: &Store) -> Result<Option<St
         "save_task" => tr!("Tâche notée", "Task written down"),
         "merge_tasks" => tr!("Deux tâches réunies", "Two tasks merged"),
         "decide_task" => tr!("Tâche mise à jour", "Task updated"),
+        "save_habit" => tr!("Habitude notée", "Habit kept"),
+        "remove_habit" => tr!("Habitude retirée", "Habit removed"),
         "create_channel" => tr!("Channel {} ouvert", "Channel {} opened", text("title")),
         "route_message" => tr!("Message transmis à un channel", "Message handed to a channel"),
         "describe_channel" => tr!(
@@ -1211,7 +1231,7 @@ mod tests {
 
     #[test]
     fn ships_every_tool_with_a_description_and_an_object_schema() {
-        for (tools, count) in [(&*AGENT_TOOLS, 10), (&*ORCHESTRATOR_TOOLS, 37)] {
+        for (tools, count) in [(&*AGENT_TOOLS, 10), (&*ORCHESTRATOR_TOOLS, 40)] {
             let tools = tools.as_array().expect("array");
             assert_eq!(tools.len(), count);
             for tool in tools {
@@ -1244,7 +1264,8 @@ mod tests {
     #[tokio::test]
     async fn words_what_every_tool_that_acts_has_done_and_nothing_for_one_that_reads() {
         // The replies offered under an answer go with it: a run that is stopped offers none.
-        const READ_ONLY: [&str; 9] = [
+        const READ_ONLY: [&str; 10] = [
+            "list_habits",
             "list_tasks",
             "list_repos",
             "list_agents",

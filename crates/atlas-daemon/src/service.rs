@@ -43,6 +43,7 @@ use crate::workflow::require_brick;
 mod approvals;
 mod cards;
 mod channels;
+mod habits;
 mod hooks;
 mod installs;
 mod language;
@@ -63,6 +64,7 @@ mod thread_tests;
 mod workspaces;
 
 pub use cards::{SUGGESTION_LIMIT, ThreadMessage};
+pub use habits::DueHabit;
 pub use launches::ConditionInput;
 pub use permissions::{Permission, Requester};
 pub use steps::CompleteStepInput;
@@ -140,6 +142,8 @@ pub enum Wakeup {
     Anomaly(Anomaly),
     Approval(ApprovalRequest),
     Errand(Errand),
+    /// The master wrote this habit: work out when it applies.
+    Habit(String),
 }
 
 /// What the clients of the factory are told as it happens.
@@ -164,6 +168,8 @@ pub enum Event {
     },
     /// A task was written down, or anything of it changed.
     Task(Box<TaskView>),
+    /// A habit was written, or anything of it changed.
+    Habits,
     /// A setting changed.
     Settings,
     Onboarding(OnboardingStep),

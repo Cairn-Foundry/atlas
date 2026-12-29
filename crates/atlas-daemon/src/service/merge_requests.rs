@@ -90,11 +90,14 @@ impl AgentService {
             let Some(fresh) = self.store().get_agent(&agent.id)? else {
                 return Ok(());
             };
-            is_changed |= fresh
+            let read = fresh
                 .merge_requests
                 .iter()
-                .find(|candidate| candidate.url == merge_request.url)
-                .is_some_and(|candidate| without_stamp(candidate) != without_stamp(merge_request));
+                .find(|candidate| candidate.url == merge_request.url);
+            if let Some(read) = read.filter(|read| without_stamp(read) != without_stamp(merge_request)) {
+                is_changed = true;
+                self.note_merge_request_events(agent, merge_request, read)?;
+            }
         }
         if is_changed && let Some(fresh) = self.store().get_agent(&agent.id)? {
             // An agent archived during the reading stays off the board.

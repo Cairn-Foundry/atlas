@@ -207,6 +207,7 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
         "rotating the sessions of the orchestrator"
     ))?;
     orchestrator.listen();
+    service.read_habits_again()?;
 
     let speaker = orchestrator.clone();
     let stop = Arc::new(Notify::new());
@@ -258,6 +259,11 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             });
             if let Err(error) = advanced {
                 tracing::error!("{}", tr!("tâches : {error}", "tasks: {error}"));
+            }
+            match watcher.take_due_habits() {
+                Ok(due) if due.is_empty() => {}
+                Ok(due) => drop(tokio::spawn(speaker.handle_habits(due))),
+                Err(error) => tracing::error!("{}", tr!("habitudes : {error}", "habits: {error}")),
             }
         }
     });

@@ -543,7 +543,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// Takes back what a message tells: a message handed to a channel, an archiving, a setting.
+    /// Takes back what a message tells: a message handed to a channel, an archiving, a setting, a habit.
     /// A route is undone by the caller first, which holds the runs of the threads.
     pub fn undo(&self, message_id: &str, target: &UndoTarget) -> Result<()> {
         match target {
@@ -553,6 +553,7 @@ impl AgentService {
             }
             UndoTarget::Archive { channel_id } => self.reopen_channel(channel_id)?,
             UndoTarget::Setting { change_id } => self.undo_setting(change_id)?,
+            UndoTarget::Habit { habit_id } => self.remove_habit(habit_id)?,
         }
         let undone = MessageAction::Undo {
             target: target.clone(),

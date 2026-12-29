@@ -340,6 +340,133 @@
     }
   },
   {
+    "name": "list_habits",
+    "description": "The habits of the master: what you do by yourself, when, and the ones that are off or unclear.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "save_habit",
+    "description": "Writes down a habit the master asked for or accepted, with habitId absent, or changes the one it names: a field left out keeps its value, an empty one is taken away. Atlas wakes you when its moment comes. Write it in the language of the master.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "habitId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "The habit in the words of the master. Required for a new one."
+        },
+        "moments": {
+          "type": "array",
+          "minItems": 1,
+          "description": "When it applies; any of them is enough. Replaces them all.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "daily",
+                  "monthly",
+                  "every",
+                  "date",
+                  "event"
+                ]
+              },
+              "time": {
+                "type": "string",
+                "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+                "description": "daily and monthly: the hour of the master, HH:MM."
+              },
+              "days": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 7
+                },
+                "description": "daily: the days, 1 for Monday to 7 for Sunday. Every day without it."
+              },
+              "day": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 31,
+                "description": "monthly: the day of the month."
+              },
+              "minutes": {
+                "type": "integer",
+                "minimum": 15,
+                "maximum": 10080,
+                "description": "every: the time between two checks. Each one costs a run: as long as the need allows."
+              },
+              "at": {
+                "type": "string",
+                "description": "date: once, an ISO date with its offset."
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "pipeline-failed",
+                  "merged",
+                  "commented"
+                ],
+                "description": "event: what happens to a merge request of an agent, which Atlas watches itself."
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "action": {
+          "type": "string",
+          "description": "What you do then, in a few words."
+        },
+        "condition": {
+          "type": "string",
+          "description": "What else must hold, which you check then: \"si une MR attend depuis 24 h\"."
+        },
+        "exception": {
+          "type": "string",
+          "description": "When not to do it."
+        },
+        "project": {
+          "type": "string",
+          "description": "Name of the only project it concerns, taken from list_repos. All of them without it."
+        },
+        "problem": {
+          "type": "string",
+          "description": "Instead of moments: what keeps you from telling when it applies, in one sentence."
+        },
+        "isOn": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  {
+    "name": "remove_habit",
+    "description": "Removes a habit the master no longer wants. To pause it, save_habit with isOn false.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "habitId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "habitId"
+      ]
+    }
+  },
+  {
     "name": "save_task",
     "description": "Writes down something useful that is not for now, with taskId absent, or changes the task it names: a field left out keeps its value. Write it in the language of the master.",
     "inputSchema": {
