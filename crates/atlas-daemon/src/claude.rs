@@ -130,7 +130,7 @@ pub fn write_secret(path: &Path, content: &str) -> std::io::Result<()> {
 /// Hook events Atlas listens to, as Claude Code names them, with the argument the hook command takes.
 const AGENT_HOOKS: [(&str, &str, Option<&str>); 6] = [
     ("Stop", "stop", None),
-    ("Notification", "notification", Some("idle_prompt")),
+    ("Notification", "notification", Some("idle_prompt|permission_prompt")),
     ("PostToolUse", "post-tool-use", None),
     ("SessionStart", "session-start", None),
     ("UserPromptSubmit", "user-prompt-submit", None),
@@ -199,8 +199,8 @@ pub fn write_atlas_mcp_config(path: &Path, url: &str, token: &str) -> Result<()>
 }
 
 /// Settings of an agent session: its hooks go to the `hook` command of `daemon_executable`, and the
-/// warning of bypassPermissions is skipped, since nobody is at the terminal to accept it and its
-/// default answer exits.
+/// question each permission mode asks on its first run is skipped, since nobody is at the terminal
+/// to accept it.
 pub fn write_agent_settings(path: &Path, daemon_executable: &str) -> Result<()> {
     let executable = daemon_executable.replace('\\', "/");
     let mut hooks = Map::new();
@@ -221,6 +221,7 @@ pub fn write_agent_settings(path: &Path, daemon_executable: &str) -> Result<()> 
         &json!({
             "hooks": hooks,
             "skipDangerousModePermissionPrompt": true,
+            "skipAutoPermissionPrompt": true,
             "statusLine": { "type": "command", "command": format!("\"{executable}\" hook {STATUS_LINE}") },
         }),
     )
@@ -480,7 +481,10 @@ mod tests {
             settings["hooks"]["Stop"],
             json!([{ "hooks": [{ "type": "command", "command": "\"C:/Atlas/atlas-daemon.exe\" hook stop" }] }])
         );
-        assert_eq!(settings["hooks"]["Notification"][0]["matcher"], "idle_prompt");
+        assert_eq!(
+            settings["hooks"]["Notification"][0]["matcher"],
+            "idle_prompt|permission_prompt"
+        );
         let hold = &settings["hooks"]["PreToolUse"][0]["hooks"][0];
         assert_eq!(hold["command"], "\"C:/Atlas/atlas-daemon.exe\" hook pre-tool-use");
         assert_eq!(hold["onFailure"], "block", "an action nobody could allow never runs");
