@@ -17,6 +17,12 @@ const MAIN_ROLE: &str = include_str!("../assets/main-thread-role.txt");
 const CHANNEL_ROLE: &str = include_str!("../assets/channel-role.txt");
 /// What a session is there for when it works apart from the threads.
 pub const ERRAND_ROLE: &str = include_str!("../assets/errand-role.txt");
+const DIGEST_ROLE: &str = include_str!("../assets/digest-role.txt");
+
+/// The whole system prompt of a session that only reads a text of someone outside.
+pub fn digest_role() -> String {
+    format!("{}\n\nWrite in {}.", DIGEST_ROLE.trim_end(), language::name())
+}
 
 /// One line per brick: what the orchestrator needs to choose it, never its instructions.
 pub fn describe_brick(brick: &Brick) -> String {

@@ -736,7 +736,7 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
         "list_tasks" => {
             let input: ListTasks = arguments(tool, input)?;
             let lines: Vec<String> = service
-                .task_views()?
+                .tasks_for_sessions()?
                 .iter()
                 .filter(|task| task.state.is_open() != input.ended)
                 .map(|task| describe_task_line(service, task))

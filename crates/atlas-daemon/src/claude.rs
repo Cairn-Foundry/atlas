@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::contract::StepUsage;
 use crate::error::{Error, Result};
+use crate::jira::connection_path;
 
 /// Variables a running Claude Code session sets for its own children. Inherited by an agent or the
 /// orchestrator (when the daemon itself was started from a Claude Code session), they turn the new
@@ -170,19 +171,22 @@ fn permission_hook(executable: &str) -> Value {
 }
 
 /// Settings of a session of the orchestrator: its sensitive actions wait for the master, and the
-/// secret of the master in `home` stays out of what it reads.
+/// secrets of the master in `home` stay out of what it reads.
 pub fn write_orchestrator_settings(path: &Path, daemon_executable: &str, home: &Path) -> Result<()> {
-    let secret = atlas_link::token_path(home).to_string_lossy().replace('\\', "/");
-    // Claude Code writes an absolute path with a second slash, and a Windows drive as a folder.
-    let secret = match secret.split_once(":/") {
-        Some((drive, rest)) => format!("/{}/{rest}", drive.to_lowercase()),
-        None => secret,
-    };
+    let deny = [atlas_link::token_path(home), connection_path(home)].map(|secret| {
+        let secret = secret.to_string_lossy().replace('\\', "/");
+        // Claude Code writes an absolute path with a second slash, and a Windows drive as a folder.
+        let secret = match secret.split_once(":/") {
+            Some((drive, rest)) => format!("/{}/{rest}", drive.to_lowercase()),
+            None => secret,
+        };
+        format!("Read(/{secret})")
+    });
     write_json(
         path,
         &json!({
             "hooks": { "PreToolUse": permission_hook(&daemon_executable.replace('\\', "/")) },
-            "permissions": { "deny": [format!("Read(/{secret})")] },
+            "permissions": { "deny": deny },
         }),
     )
 }
@@ -198,11 +202,19 @@ pub fn write_atlas_mcp_config(path: &Path, url: &str, token: &str) -> Result<()>
     Ok(write_secret(path, &serde_json::to_string_pretty(&config)?)?)
 }
 
+/// The name Claude Code puts before the skills and the subagents Atlas gives a session.
+const PLUGIN_NAME: &str = "atlas";
+
 /// Settings of an agent session: its hooks go to the `hook` command of `daemon_executable`, and the
 /// question each permission mode asks on its first run is skipped, since nobody is at the terminal
-/// to accept it.
-pub fn write_agent_settings(path: &Path, daemon_executable: &str) -> Result<()> {
+/// to accept it. A confined one reads nothing outside its working folder and `confined_to`, named
+/// here because `--add-dir` has Claude Code ask whether to trust them, and nobody would answer.
+pub fn write_agent_settings(path: &Path, daemon_executable: &str, confined_to: Option<&[String]>) -> Result<()> {
     let executable = daemon_executable.replace('\\', "/");
+    let permissions = confined_to.map_or_else(
+        || json!({}),
+        |folders| json!({ "blockReadsOutsideWorkingDirectories": true, "additionalDirectories": folders }),
+    );
     let mut hooks = Map::new();
     for (event, argument, matcher) in AGENT_HOOKS {
         let mut entry = Map::new();
@@ -222,6 +234,7 @@ pub fn write_agent_settings(path: &Path, daemon_executable: &str) -> Result<()> 
             "hooks": hooks,
             "skipDangerousModePermissionPrompt": true,
             "skipAutoPermissionPrompt": true,
+            "permissions": permissions,
             "statusLine": { "type": "command", "command": format!("\"{executable}\" hook {STATUS_LINE}") },
         }),
     )
@@ -241,6 +254,18 @@ fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The command of a brick with the skill it starts named in full: `/deep-review` alone is the one of
+/// `~/.claude` when the master has one there, whose files a confined session cannot read.
+pub fn with_plugin_skill(command: &str, skills: &[String]) -> String {
+    skills
+        .iter()
+        .find_map(|skill| {
+            let rest = command.strip_prefix('/')?.strip_prefix(skill.as_str())?;
+            (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| format!("/{PLUGIN_NAME}:{skill}{rest}"))
+        })
+        .unwrap_or_else(|| command.to_owned())
+}
+
 /// Writes in `dir`, from scratch, the plugin that gives a session the named skills of `skills_dir`
 /// and subagents of `subagents_dir`: a plugin loads for one session only, so an agent gets what its
 /// brick names and nothing else of the master's collection. Claude Code calls the subagents
@@ -257,7 +282,7 @@ pub fn write_session_plugin(
         std::fs::remove_dir_all(dir)?;
     }
     std::fs::create_dir_all(dir.join(".claude-plugin"))?;
-    write_json(&dir.join(".claude-plugin/plugin.json"), &json!({ "name": "atlas" }))?;
+    write_json(&dir.join(".claude-plugin/plugin.json"), &json!({ "name": PLUGIN_NAME }))?;
     for skill in skills {
         copy_folder(&skills_dir.join(skill), &dir.join("skills").join(skill)).map_err(|error| {
             Error::refusal(tr!(
@@ -474,7 +499,7 @@ mod tests {
             read("mcp.json"),
             json!({ "mcpServers": { "atlas": { "type": "http", "url": "http://127.0.0.1:4317/mcp/agent/a1", "headers": { "Authorization": "Bearer secret" } } } })
         );
-        write_agent_settings(&dir.path().join("settings.json"), "C:\\Atlas\\atlas-daemon.exe").expect("settings");
+        write_agent_settings(&dir.path().join("settings.json"), "C:\\Atlas\\atlas-daemon.exe", None).expect("settings");
         let settings = read("settings.json");
         assert_eq!(settings["skipDangerousModePermissionPrompt"], true);
         assert_eq!(
@@ -493,7 +518,7 @@ mod tests {
         let settings = read("orchestrator.json");
         assert_eq!(
             settings["permissions"]["deny"],
-            json!(["Read(//home/jane/.atlas/token)"])
+            json!(["Read(//home/jane/.atlas/token)", "Read(//home/jane/.atlas/jira.json)"])
         );
         assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"], "block");
         let arguments: Vec<&str> = AGENT_HOOKS.iter().map(|(_, argument, _)| *argument).collect();

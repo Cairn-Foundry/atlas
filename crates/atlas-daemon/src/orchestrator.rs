@@ -31,7 +31,7 @@ use crate::contract::{
 use crate::error::{Error, Result, refuse};
 use crate::files::write_whole;
 use crate::language::tr;
-use crate::orchestrator_prompt::{ERRAND_ROLE, build_orchestrator_prompt, thread_role};
+use crate::orchestrator_prompt::{ERRAND_ROLE, build_orchestrator_prompt, digest_role, thread_role};
 use crate::process_tree::{TreeKiller, in_own_group};
 use crate::service::settings::{CHANNEL_MODEL, MAIN_MODEL};
 use crate::service::{AgentService, Anomaly, ApprovalRequest, DueHabit, Errand, Event, ThreadMessage, Wakeup};
@@ -61,6 +61,8 @@ pub enum RunScope {
     Errand {
         is_deep: bool,
     },
+    /// The reading of a text written outside Atlas: no tool at all.
+    Digest,
     Thread(ThreadId),
 }
 
@@ -157,8 +159,13 @@ struct Runner {
 
 /// The files one run is started with.
 struct RunFiles {
-    mcp_config: String,
     system_prompt: String,
+    /// None for a run that has no tool.
+    tools: Option<ToolFiles>,
+}
+
+struct ToolFiles {
+    mcp_config: String,
     settings: String,
 }
 
@@ -167,7 +174,18 @@ impl Runner {
     /// of them may start at once.
     fn write_files(&self, run: &ClaudeRun) -> Result<RunFiles> {
         let url = &self.link.daemon_url;
+        let text = |path: PathBuf| path.to_string_lossy().into_owned();
         let (dir, endpoint) = match &run.scope {
+            RunScope::Digest => {
+                let dir = self.dir.join("digest");
+                std::fs::create_dir_all(&dir)?;
+                let system_prompt = dir.join("system-prompt.md");
+                write_whole(&system_prompt, &run.role)?;
+                return Ok(RunFiles {
+                    system_prompt: text(system_prompt),
+                    tools: None,
+                });
+            }
             RunScope::Approval => (self.dir.join("approval"), format!("{url}/mcp/orchestrator")),
             RunScope::Errand { .. } => (self.dir.join("errand"), format!("{url}/mcp/orchestrator")),
             RunScope::Thread(None) => (self.dir.join(MAIN_THREAD), format!("{url}/mcp/orchestrator/queue")),
@@ -189,11 +207,12 @@ impl Runner {
             build_orchestrator_prompt(self.catalogue.current().values(), &run.role),
         )?;
         write_orchestrator_settings(&settings, &self.link.hook_executable, &self.home)?;
-        let text = |path: PathBuf| path.to_string_lossy().into_owned();
         Ok(RunFiles {
-            mcp_config: text(mcp_config),
             system_prompt: text(system_prompt),
-            settings: text(settings),
+            tools: Some(ToolFiles {
+                mcp_config: text(mcp_config),
+                settings: text(settings),
+            }),
         })
     }
 }
@@ -225,32 +244,31 @@ async fn run_claude(runner: &Runner, run: ClaudeRun) -> std::result::Result<Clau
         command,
         environment.iter().map(|(key, value)| (key.as_str(), value.as_str())),
     );
+    let tools = match &files.tools {
+        // No built-in tool, and no MCP server either, those of the master included.
+        None => vec!["--tools", "", "--strict-mcp-config"],
+        // Built-in tools to explore the machine for context, and the search that loads the MCP tools,
+        // Atlas's and the master's (the forge). No prompt can be answered in a headless run: in auto
+        // mode a classifier decides instead, and turns down what the master did not ask for.
+        Some(tools) => vec![
+            "--mcp-config",
+            &tools.mcp_config,
+            "--settings",
+            &tools.settings,
+            "--tools",
+            "ToolSearch,Read,Glob,Grep,Bash,WebFetch",
+            "--permission-mode",
+            "auto",
+        ],
+    };
     // The prompt goes through stdin and the system prompt through a file: no free text in the
     // command line for cmd.exe to reinterpret when Windows runs `claude` through its shim.
     let mut claude = Command::new(&resolved.file);
     let mut child = in_own_group(&mut claude)
         .args(&resolved.prefix)
-        .args([
-            "-p",
-            "--output-format",
-            "json",
-            "--model",
-            &run.model,
-            "--mcp-config",
-            &files.mcp_config,
-            "--settings",
-            &files.settings,
-        ])
+        .args(["-p", "--output-format", "json", "--model", &run.model])
         .args(["--system-prompt-file", &files.system_prompt, "--disable-slash-commands"])
-        // Built-in tools to explore the machine for context, and the search that loads the MCP tools,
-        // Atlas's and the master's (the forge). No prompt can be answered in a headless run: in auto
-        // mode a classifier decides instead, and turns down what the master did not ask for.
-        .args([
-            "--tools",
-            "ToolSearch,Read,Glob,Grep,Bash,WebFetch",
-            "--permission-mode",
-            "auto",
-        ])
+        .args(tools)
         .args(
             run.resume_id
                 .iter()
@@ -760,6 +778,9 @@ impl Orchestrator {
     }
 
     fn model_and_role(&self, scope: &RunScope) -> Result<(String, String)> {
+        if *scope == RunScope::Digest {
+            return Ok((self.0.service.setting(MAIN_MODEL, None)?, digest_role()));
+        }
         if let RunScope::Errand { is_deep } = scope {
             let key = if *is_deep { CHANNEL_MODEL } else { MAIN_MODEL };
             let role = format!("{}\n\n{}", ERRAND_ROLE.trim_end(), self.0.service.preferences(None)?);
@@ -1354,6 +1375,16 @@ impl Orchestrator {
         if !task.state.is_open() && !matches!(errand, Errand::Comment { .. }) {
             return Ok(());
         }
+        if matches!(errand, Errand::Digest { .. }) {
+            // Asked for again at the next reading of the tickets: the master has the text meanwhile.
+            if let Err(error) = self.digest(task).await {
+                tracing::warn!(
+                    "{}",
+                    tr!("ticket non résumé : {error}", "ticket without a digest: {error}")
+                );
+            }
+            return Ok(());
+        }
         let prompt = self.describe_errand(errand, task)?;
         let answer = self
             .errand_answer(prompt, matches!(errand, Errand::Explore { .. }))
@@ -1365,8 +1396,20 @@ impl Orchestrator {
         Ok(())
     }
 
+    async fn digest(&self, task: TaskRecord) -> Result<()> {
+        if !task.content.is_raw {
+            return Ok(());
+        }
+        let prompt = format!("The ticket:\n\n{}\n\n{}", task.content.title, task.content.summary);
+        let answer = self.background_answer(prompt, RunScope::Digest).await?;
+        self.0.service.keep_digest(&task.id, &answer)
+    }
+
     async fn errand_answer(&self, prompt: String, is_deep: bool) -> Result<String> {
-        let scope = RunScope::Errand { is_deep };
+        self.background_answer(prompt, RunScope::Errand { is_deep }).await
+    }
+
+    async fn background_answer(&self, prompt: String, scope: RunScope) -> Result<String> {
         let result = self.run(prompt, None, scope.clone()).await?;
         self.record(OrchestratorRunKind::Errand, &scope, &result)?;
         if result.is_error {
@@ -1407,9 +1450,10 @@ impl Orchestrator {
 
     fn describe_errand(&self, errand: &Errand, task: TaskRecord) -> Result<String> {
         let (id, folder) = (task.id.clone(), task.repo_path.clone());
-        let task = serde_json::to_string(&self.0.store.task_view(task)?)?;
+        let task = serde_json::to_string(&self.0.store.task_view(task.without_raw_text())?)?;
         let today = self.today();
         let errand = match errand {
+            Errand::Digest { .. } => return Err(Error::internal("a digest has a prompt of its own")),
             Errand::Sort { .. } => [
                 "Errand: a task just came in. Clear it up with save_task and its taskId, without changing what it asks for:",
                 "- title: a few words that say what to do. summary: one or two sentences. project: when it is clear which one it is, among those of list_repos.",

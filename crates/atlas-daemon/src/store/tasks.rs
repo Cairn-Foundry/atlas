@@ -36,6 +36,12 @@ pub struct TaskContent {
     pub is_explored: bool,
     /// When its work was handed to a channel.
     pub started_at: Option<String>,
+    /// Still in the words of someone outside Atlas: no session that has tools reads it as it is.
+    #[serde(default)]
+    pub is_raw: bool,
+    /// How many times its digest was asked for.
+    #[serde(default)]
+    pub digest_tries: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

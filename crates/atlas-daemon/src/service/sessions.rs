@@ -14,7 +14,9 @@ use uuid::Uuid;
 
 use crate::brick::{Brick, Effort};
 use crate::catalogue::{SKILLS_DIR, SUBAGENTS_DIR};
-use crate::claude::{claude_env, write_agent_settings, write_atlas_mcp_config, write_session_plugin};
+use crate::claude::{
+    claude_env, with_plugin_skill, write_agent_settings, write_atlas_mcp_config, write_session_plugin,
+};
 use crate::clock::iso;
 use crate::contract::{AgentStatus, MessageAction, MessageKind, TERMINAL_SCROLLBACK_LINES};
 use crate::error::{Error, Result, refuse};
@@ -26,6 +28,9 @@ use crate::server::agent_token;
 use crate::store::{AgentPatch, AgentRecord, NewSession, StepPatch, StepRecord};
 use crate::terminal::{INITIAL_SIZE, MAX_SIZE, SpawnRequest, Utf8Chunks};
 use crate::text::strip_terminal_escapes;
+
+/// Where the skills and the subagents of a session are, in the folder of its agent.
+const PLUGIN_DIR: &str = "plugin";
 
 use super::{AgentService, Alert, Anomaly, LiveSession, LiveState, TerminalEvent, Wakeup};
 
@@ -130,7 +135,12 @@ impl AgentService {
             // A rebase or an amend leaves the last head behind: a range from it would not be the fixes.
             let reviewed_head =
                 previous_review_head(&agent, step).filter(|head| foundry_git::is_ancestor(&agent.worktree_path, head));
-            let prompt = command_prompt(&agent, step, brick, command, reviewed_head);
+            let command = if self.is_agent_from_outside(&agent)? {
+                with_plugin_skill(command, &brick.skills)
+            } else {
+                command.clone()
+            };
+            let prompt = command_prompt(&agent, step, brick, &command, reviewed_head);
             return self.start_session(&agent, step, brick, prompt, None);
         }
         let shared = if is_fresh || brick.fresh_session {
@@ -169,7 +179,12 @@ impl AgentService {
             &format!("{}/mcp/agent/{}?session={session_id}", deps.daemon_url, agent.id),
             &agent_token(&deps.token, &agent.id),
         )?;
-        write_agent_settings(&settings, &deps.hook_executable)?;
+        let confined_to = self.is_agent_from_outside(agent)?.then(|| {
+            let workspaces = agent.workspaces.iter().map(|workspace| workspace.worktree_path.clone());
+            let plugin = dir.join(PLUGIN_DIR).to_string_lossy().into_owned();
+            std::iter::once(plugin).chain(workspaces).collect::<Vec<_>>()
+        });
+        write_agent_settings(&settings, &deps.hook_executable, confined_to.as_deref())?;
         Ok((
             mcp_config.to_string_lossy().into_owned(),
             settings.to_string_lossy().into_owned(),
@@ -196,11 +211,8 @@ impl AgentService {
         let (mcp_config, settings) = self.write_session_files(agent, &session_id)?;
         // Agents run unattended in their own folder: no permission prompt stops them. One that reads
         // a text written outside has each risky action judged by Claude Code first.
-        let permission_mode = if self.is_agent_from_outside(agent)? {
-            "auto"
-        } else {
-            "bypassPermissions"
-        };
+        let is_confined = self.is_agent_from_outside(agent)?;
+        let permission_mode = if is_confined { "auto" } else { "bypassPermissions" };
         let mut args: Vec<String> = match &resume_id {
             Some(resume_id) => vec!["--resume".to_owned(), resume_id.clone()],
             None => vec!["--session-id".to_owned(), session_id.clone()],
@@ -221,7 +233,7 @@ impl AgentService {
             .map(str::to_owned),
         );
         if !brick.skills.is_empty() || !brick.subagent_types.is_empty() {
-            let plugin = self.agent_dir(&agent.id)?.join("plugin");
+            let plugin = self.agent_dir(&agent.id)?.join(PLUGIN_DIR);
             write_session_plugin(
                 &plugin,
                 &deps.home.join(SKILLS_DIR),
@@ -231,7 +243,8 @@ impl AgentService {
             )?;
             args.extend(["--plugin-dir".to_owned(), plugin.to_string_lossy().into_owned()]);
         }
-        for workspace in &agent.workspaces {
+        // The settings of a confined session name them.
+        for workspace in agent.workspaces.iter().filter(|_| !is_confined) {
             args.extend(["--add-dir".to_owned(), workspace.worktree_path.clone()]);
         }
         args.extend(session_agent_args(&deps.config.agent_args, step.effort));

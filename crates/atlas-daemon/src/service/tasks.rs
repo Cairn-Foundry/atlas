@@ -33,12 +33,17 @@ pub enum Errand {
     Comment { task_id: String },
     /// Look into a task, without changing anything.
     Explore { task_id: String },
+    /// Put a text written outside Atlas in words of its own, without any tool.
+    Digest { task_id: String },
 }
 
 impl Errand {
     pub fn task_id(&self) -> &str {
         match self {
-            Self::Sort { task_id } | Self::Comment { task_id } | Self::Explore { task_id } => task_id,
+            Self::Sort { task_id }
+            | Self::Comment { task_id }
+            | Self::Explore { task_id }
+            | Self::Digest { task_id } => task_id,
         }
     }
 }
@@ -96,6 +101,8 @@ pub(super) fn new_content(title: String, origin: TaskOrigin) -> TaskContent {
         is_small: false,
         is_explored: false,
         started_at: None,
+        is_raw: false,
+        digest_tries: 0,
     }
 }
 
@@ -105,6 +112,16 @@ impl TaskRecord {
             .origins
             .iter()
             .any(|origin| origin.author == TaskAuthor::External)
+    }
+
+    /// What stands for the words of someone outside while a session that has tools reads the task.
+    pub fn without_raw_text(mut self) -> Self {
+        if self.content.is_raw {
+            let label = self.content.origins[0].label.clone().unwrap_or_default();
+            self.content.title = label;
+            self.content.summary = "(not digested yet, only the master sees its text)".to_owned();
+        }
+        self
     }
 
     /// The whole of it, as the session that will work on it reads it.
@@ -125,13 +142,25 @@ impl TaskRecord {
 impl AgentService {
     /// The tasks the clients show: those that are open, then the latest that are over.
     pub fn task_views(&self) -> Result<Vec<TaskView>> {
-        let store = self.store();
-        let mut tasks = store.open_tasks()?;
-        tasks.extend(store.ended_tasks()?);
-        tasks.into_iter().map(|task| store.task_view(task)).collect()
+        let tasks = self.shown_tasks()?.into_iter();
+        tasks.map(|task| self.store().task_view(task)).collect()
     }
 
-    fn save_and_tell(&self, task: &TaskRecord) -> Result<TaskRecord> {
+    /// The same ones as a session of the orchestrator reads them.
+    pub fn tasks_for_sessions(&self) -> Result<Vec<TaskView>> {
+        let tasks = self.shown_tasks()?.into_iter();
+        tasks
+            .map(|task| self.store().task_view(task.without_raw_text()))
+            .collect()
+    }
+
+    fn shown_tasks(&self) -> Result<Vec<TaskRecord>> {
+        let mut tasks = self.store().open_tasks()?;
+        tasks.extend(self.store().ended_tasks()?);
+        Ok(tasks)
+    }
+
+    pub(super) fn save_and_tell(&self, task: &TaskRecord) -> Result<TaskRecord> {
         let task = self.store().save_task(task)?;
         self.tell_task(&task)?;
         Ok(task)
@@ -142,7 +171,7 @@ impl AgentService {
         Ok(())
     }
 
-    fn send_errand(&self, errand: Errand) {
+    pub(super) fn send_errand(&self, errand: Errand) {
         self.send_wakeup(Wakeup::Errand(errand));
     }
 

@@ -27,7 +27,7 @@ use crate::workflow::{
 
 use super::channels::block_card;
 use super::plan_reviews::require_no_pending_plan;
-use super::{AgentService, Alert, ApprovalDecision, SetupRun, blocking};
+use super::{AgentService, Alert, ApprovalDecision, Event, SetupRun, blocking};
 
 /// Longest a step that builds waits for an install before it starts anyway.
 const SETUP_WAIT: Duration = Duration::from_secs(15 * 60);
@@ -640,6 +640,17 @@ impl AgentService {
                     ..start
                 },
             )?;
+            if self.is_reviewing_assigned(&done)? {
+                self.emit(Event::Deliveries);
+                let text = tr!(
+                    "{} est relue, le rapport est dans Livraison.",
+                    "{} is reviewed, the report is under Deliveries.",
+                    agent.ticket_ref
+                );
+                let alert = Alert::new(MessageKind::Delivered, vec![MessageAction::Deliveries]);
+                self.alert_master(&text, Some(&done), alert)?;
+                return Ok("Report filed. This session is about to close.".to_owned());
+            }
             // A merge request the agent was given to read is not one it opened.
             let has_opened_mr = agent
                 .steps

@@ -21,8 +21,8 @@ use crate::contract::{
 };
 use crate::contract::{MessageCard, MessageKind};
 use crate::forge::{
-    Changes, ForgeClient, ForgeFuture, ForgeIssue, ForgeProject, ForgeReading, ForgeThread, MergeRequestRef,
-    parse_merge_request_url,
+    AssignedMergeRequest, Changes, ForgeClient, ForgeFuture, ForgeIssue, ForgeProject, ForgeReading, ForgeThread,
+    MergeRequestRef, parse_merge_request_url,
 };
 use crate::mcp::{Hands, McpServer};
 use crate::notifier::Notifier;
@@ -165,6 +165,70 @@ impl Notifier for RecordingNotifier {
     }
 }
 
+/// A Jira on this machine, which answers over HTTP with the account of Jane Doe and its issues.
+pub(crate) struct FakeJira {
+    pub(crate) site: String,
+    status: Arc<Mutex<u16>>,
+    requests: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl FakeJira {
+    pub(crate) fn start(issues: &[serde_json::Value]) -> Self {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+        let jira = Self {
+            site: format!("http://{}", listener.local_addr().expect("address")),
+            status: Arc::new(Mutex::new(200)),
+            requests: Arc::default(),
+        };
+        let (status, requests) = (Arc::clone(&jira.status), Arc::clone(&jira.requests));
+        let found = serde_json::json!({ "issues": issues }).to_string();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.expect("connection");
+                let lines: Vec<String> = BufReader::new(&stream)
+                    .lines()
+                    .map(|line| line.expect("line"))
+                    .take_while(|line| !line.is_empty())
+                    .collect();
+                let path = lines[0].split(' ').nth(1).expect("path").to_owned();
+                let authorization = lines
+                    .iter()
+                    .filter_map(|line| line.split_once(": "))
+                    .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                    .map(|(_, value)| value.to_owned());
+                let body = if path == "/rest/api/2/myself" {
+                    r#"{"displayName":"Jane Doe"}"#
+                } else {
+                    &found
+                };
+                requests
+                    .lock()
+                    .expect("requests")
+                    .push((path, authorization.unwrap_or_default()));
+                let status = *status.lock().expect("status");
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} Answer\r\nLocation: /login\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .expect("answer");
+            }
+        });
+        jira
+    }
+
+    pub(crate) fn answer_with(&self, status: u16) {
+        *self.status.lock().expect("status") = status;
+    }
+
+    /// The path and the authorization of each request.
+    pub(crate) fn requests(&self) -> Vec<(String, String)> {
+        self.requests.lock().expect("requests").clone()
+    }
+}
+
 /// A forge whose merge requests a test sets, recording the answers the agents post.
 #[derive(Default)]
 pub(crate) struct FakeForge {
@@ -174,9 +238,14 @@ pub(crate) struct FakeForge {
     changes: Mutex<std::collections::HashMap<String, Changes>>,
     merged: Mutex<Vec<(String, String)>>,
     issues: Mutex<Vec<ForgeIssue>>,
+    assigned: Mutex<Vec<AssignedMergeRequest>>,
 }
 
 impl FakeForge {
+    pub(crate) fn set_assigned(&self, assigned: Vec<AssignedMergeRequest>) {
+        *self.assigned.lock().expect("assigned") = assigned;
+    }
+
     pub(crate) fn set_issues(&self, issues: Vec<ForgeIssue>) {
         *self.issues.lock().expect("issues") = issues;
     }
@@ -258,6 +327,10 @@ impl ForgeClient for FakeForge {
     fn issues(&self, _project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>> {
         let issues = self.issues.lock().expect("issues").clone();
         Box::pin(async move { Ok(issues) })
+    }
+    fn assigned(&self, _project: ForgeProject) -> ForgeFuture<Vec<AssignedMergeRequest>> {
+        let assigned = self.assigned.lock().expect("assigned").clone();
+        Box::pin(async move { Ok(assigned) })
     }
 }
 

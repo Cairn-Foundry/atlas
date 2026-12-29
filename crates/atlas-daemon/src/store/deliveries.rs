@@ -29,6 +29,19 @@ pub struct DeliveryContent {
     pub suggested_sha: Option<String>,
     /// For each commit Atlas would have approved, whether the master decided the same.
     pub agreements: BTreeMap<String, bool>,
+    /// Someone else's, given to the master: none for one an agent opened.
+    pub assignment: Option<Assignment>,
+}
+
+/// Where Atlas stands in the review of a merge request given to the master.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Assignment {
+    pub author: String,
+    /// The last commit a review was asked for, whatever became of it: never asked twice.
+    pub reviewed_sha: String,
+    /// A later commit, and when Atlas first saw it.
+    pub pushed: Option<(String, String)>,
 }
 
 impl Store {

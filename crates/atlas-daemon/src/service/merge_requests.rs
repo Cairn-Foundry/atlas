@@ -64,6 +64,7 @@ impl AgentService {
         for agent in self.store().list_agents(false)? {
             self.poll_agent_merge_requests(&agent).await?;
         }
+        self.renew_reviews()?;
         self.suggest_approvals()
     }
 

@@ -17,6 +17,7 @@ pub use atlas_link::DAEMON_NAME;
 mod channels;
 mod deliveries;
 mod habits;
+mod jira;
 mod quota;
 mod settings;
 mod tasks;
@@ -24,6 +25,7 @@ mod tasks;
 pub use channels::*;
 pub use deliveries::*;
 pub use habits::*;
+pub use jira::*;
 pub use quota::*;
 pub use settings::*;
 pub use tasks::*;
@@ -676,6 +678,8 @@ pub enum MessageAction {
     Tasks,
     /// Open the habits.
     Habits,
+    /// Open the deliveries.
+    Deliveries,
     /// Take back what the message tells; the message keeps it once it is.
     #[serde(rename_all = "camelCase")]
     Undo { target: UndoTarget, is_undone: bool },
@@ -1740,6 +1744,7 @@ mod tests {
                 },
                 MessageAction::Tasks,
                 MessageAction::Habits,
+                MessageAction::Deliveries,
                 MessageAction::Undo {
                     target: UndoTarget::Habit {
                         habit_id: "habit-1".into(),
@@ -1942,6 +1947,10 @@ mod tests {
             removed: 1,
             blocker: Some("pipeline en cours".into()),
             approval: Some(DeliveryApproval::Suggested),
+            assigned: Some(AssignedView {
+                author: "jane".into(),
+                review: ReviewProgress::UpToDate,
+            }),
         }];
         let approval_record = ApprovalRecord {
             agreed: 11,
@@ -2051,6 +2060,7 @@ mod tests {
                 "riskLevel": names_of::<RiskLevel>(),
                 "deliveryKind": names_of::<DeliveryKind>(),
                 "deliveryApproval": names_of::<DeliveryApproval>(),
+                "reviewProgress": names_of::<ReviewProgress>(),
             },
             "thread": ThreadView {
                 channel_id: Some("channel-1".into()),
@@ -2067,6 +2077,11 @@ mod tests {
                 dependents: vec!["Export".into()],
             },
             "tools": [ToolView { id: ToolId::Claude, state: ToolState::Ready, detail: Some("2.1.0".into()) }],
+            "jira": JiraView {
+                site: "https://example.atlassian.net".into(),
+                account: "Jane Doe".into(),
+                problem: Some("Jira refuse le jeton".into()),
+            },
             "archivedWorkflows": [ArchivedWorkflowView {
                 id: agent.id.clone(),
                 ticket_ref: agent.ticket_ref.clone(),

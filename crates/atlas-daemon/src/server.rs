@@ -33,9 +33,9 @@ use crate::contract::{
     ApproveDeliveryInput, BrickCacheTtlInput, BrickEnabledInput, BrickSummary, CardAnswerInput, CardState,
     CatalogueDecisionInput, ChangeHabitInput, ChannelTitleInput, CreateAgentInput, CreateChannelInput,
     CreateHabitInput, CreateTaskInput, DAEMON_NAME, DAEMON_VERSION, DaemonHealth, DeliveryChangeInput, DeliveryRef,
-    Issue, LanguageInput, MergeDeliveriesInput, MessageKind, MessageRole, OnboardingInput, PlanDecisionInput,
-    PostMessageInput, ProjectFolderInput, ProjectSummary, ServerEvent, SettingInput, Snapshot, TaskCommentInput,
-    TaskDecision, TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport, parse_repo_note,
+    Issue, JiraInput, LanguageInput, MergeDeliveriesInput, MessageKind, MessageRole, OnboardingInput,
+    PlanDecisionInput, PostMessageInput, ProjectFolderInput, ProjectSummary, ServerEvent, SettingInput, Snapshot,
+    TaskCommentInput, TaskDecision, TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport, parse_repo_note,
 };
 use crate::error::{Error, Result};
 use crate::mcp::{Hands, McpServer};
@@ -332,6 +332,23 @@ async fn get_health() -> axum::Json<DaemonHealth> {
 
 async fn check_tools(State(state): State<AppState>) -> axum::Json<Vec<ToolView>> {
     axum::Json(state.tools.check().await)
+}
+
+async fn get_jira(State(state): State<AppState>) -> Response {
+    let view = state.service.jira_view();
+    view.map_or_else(internal, |view| axum::Json(view).into_response())
+}
+
+async fn connect_jira(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: JiraInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.connect_jira(input).await)
+}
+
+async fn disconnect_jira(State(state): State<AppState>) -> Response {
+    done(state.service.disconnect_jira())
 }
 
 /// The periods the usage report covers, in days; without one it covers all time.
@@ -685,6 +702,14 @@ async fn change_delivery(State(state): State<AppState>, body: Bytes) -> Response
         Err(response) => return *response,
     };
     done(state.service.change_delivery(&input.delivery, &input.text))
+}
+
+async fn review_delivery(State(state): State<AppState>, body: Bytes) -> Response {
+    let delivery: DeliveryRef = match parse_body(&body, Ok) {
+        Ok(delivery) => delivery,
+        Err(response) => return *response,
+    };
+    done(state.service.review_delivery(&delivery))
 }
 
 async fn merge_deliveries(State(state): State<AppState>, body: Bytes) -> Response {
@@ -1296,6 +1321,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
     let protected = Router::new()
         .route("/api/state", get(get_state))
         .route("/api/tools", get(check_tools))
+        .route("/api/jira", get(get_jira).post(connect_jira).delete(disconnect_jira))
         .route("/api/usage", get(get_usage))
         .route("/api/archived-workflows", get(get_archived_workflows))
         .route("/api/daemon/stop", post(stop_daemon))
@@ -1340,6 +1366,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/deliveries", get(get_delivery))
         .route("/api/deliveries/approve", post(approve_delivery))
         .route("/api/deliveries/change", post(change_delivery))
+        .route("/api/deliveries/review", post(review_delivery))
         .route("/api/deliveries/merge", post(merge_deliveries))
         .route("/api/habits", post(write_habit))
         .route("/api/habits/{id}", post(change_habit).delete(remove_habit))

@@ -1138,6 +1138,61 @@ async fn hands_each_thread_its_own_way_to_the_tools() {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn reads_a_text_of_others_without_any_tool() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().expect("home");
+    let command = home.path().join("claude");
+    std::fs::write(
+        &command,
+        "#!/bin/sh\nall=\nfor argument in \"$@\"; do all=\"$all<$argument>\"; done\nprintf '{\"result\":\"%s\"}' \"$all\"\n",
+    )
+    .expect("script");
+    std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let config = AtlasConfig {
+        claude_command: command.to_string_lossy().into_owned(),
+        ..AtlasConfig::default()
+    };
+    let catalogue = LiveCatalogue::load(home.path()).expect("catalogue");
+    let runner = create_claude_runner(&config, home.path(), runner_link(), &catalogue).expect("runner");
+    let run = ClaudeRun {
+        scope: RunScope::Digest,
+        ..main_run("un ticket")
+    };
+    let arguments = runner(run).await.expect("result").text;
+    assert!(arguments.contains("<--tools><><--strict-mcp-config>"), "{arguments}");
+    assert!(!arguments.contains("<--mcp-config>"), "{arguments}");
+}
+
+#[tokio::test]
+async fn keeps_the_digest_of_a_ticket_and_says_nothing_in_the_thread_when_it_fails() {
+    let (env, script) = (Env::new(), Script::default());
+    script.answer(said("Je ne sais pas.", "digest-1"));
+    script.answer(said(
+        r#"{"title":"Corriger le total","summary":"Il ignore la remise."}"#,
+        "digest-2",
+    ));
+    let orchestrator = orchestrator(&env, &script);
+    let mut task = {
+        let view = env.service.write_task("Total faux").expect("task");
+        env.store.require_task(&view.id).expect("task")
+    };
+    task.content.is_raw = true;
+    env.store.save_task(&task).expect("save");
+    for title in ["Total faux", "Corriger le total"] {
+        orchestrator
+            .handle_errand(Errand::Digest {
+                task_id: task.id.clone(),
+            })
+            .await;
+        assert_eq!(env.service.task_views().expect("tasks")[0].title, title);
+    }
+    assert!(texts(&env).is_empty());
+    assert!(script.runs().iter().all(|run| run.scope == RunScope::Digest));
+}
+
 /// Calls a tool of the orchestrator, as the run whose actions are `actions` does.
 async fn use_tool(
     env: &Env,

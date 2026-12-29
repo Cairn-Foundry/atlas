@@ -27,7 +27,8 @@ const PAGE_MESSAGES: usize = 60;
 
 /// Whether an agent left code that is on no target branch yet.
 fn has_unmerged_code(agent: &AgentRecord) -> bool {
-    if !agent.merge_requests.is_empty() {
+    // An agent without a branch only reads the merge requests of others.
+    if !agent.merge_requests.is_empty() && !agent.branch.is_empty() {
         return agent
             .merge_requests
             .iter()
@@ -504,7 +505,9 @@ impl AgentService {
                 ChannelState::Merged if idle >= merged_for => self.archive_channel_aloud(&channel.id, None)?,
                 ChannelState::Quiet | ChannelState::Ready if idle >= quiet_for => {
                     let agents = self.store().channel_agents(&channel.id)?;
-                    if agents.iter().any(has_unmerged_code) {
+                    if self.is_following_assigned(&agents)? {
+                        // What is pushed on it next is reviewed here.
+                    } else if agents.iter().any(has_unmerged_code) {
                         self.ask_to_archive(&channel)?;
                     } else {
                         self.archive_channel_aloud(&channel.id, None)?;

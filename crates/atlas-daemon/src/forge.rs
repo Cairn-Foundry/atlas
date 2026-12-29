@@ -146,6 +146,22 @@ pub trait ForgeClient: Send + Sync {
     fn merge(&self, merge_request: MergeRequestRef, head_sha: String, is_draft: bool) -> ForgeFuture<()>;
     /// The open issues of a project assigned to the master.
     fn issues(&self, project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>>;
+    /// The open merge requests of a project, drafts apart, assigned to the master or that wait for
+    /// his review.
+    fn assigned(&self, project: ForgeProject) -> ForgeFuture<Vec<AssignedMergeRequest>>;
+}
+
+/// A merge request someone gave to the master.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssignedMergeRequest {
+    /// `shop#7` on GitHub, `shop!7` on GitLab.
+    pub reference: String,
+    /// Where it comes from, as the master reads it.
+    pub label: String,
+    pub url: String,
+    pub author: String,
+    pub head_sha: String,
+    pub updated_at: String,
 }
 
 /// A project on its forge.
@@ -208,6 +224,59 @@ fn parse_issues(answer: &Value, project: &ForgeProject) -> Option<Vec<ForgeIssue
                 body: issue[body].as_str().unwrap_or_default().to_owned(),
                 url: issue[url].as_str()?.to_owned(),
                 label: format!("{name}, {}#{}", project.path, issue[number].as_u64()?),
+            })
+        })
+        .collect()
+}
+
+/// Those of the open merge requests that name `viewer` as assignee or reviewer. A review asked of a
+/// whole team names nobody.
+fn parse_assigned(answer: &Value, viewer: &str, project: &ForgeProject) -> Option<Vec<AssignedMergeRequest>> {
+    let (forge, mark, number, url, author, login, reviewers, head) = match project.forge {
+        Forge::Github => (
+            "GitHub",
+            '#',
+            "number",
+            "html_url",
+            "user",
+            "login",
+            "requested_reviewers",
+            "/head/sha",
+        ),
+        Forge::Gitlab => (
+            "GitLab",
+            '!',
+            "iid",
+            "web_url",
+            "author",
+            "username",
+            "reviewers",
+            "/sha",
+        ),
+    };
+    let is_for_viewer = |merge_request: &&Value| {
+        let people = ["assignees", reviewers].map(|role| merge_request[role].as_array());
+        merge_request["draft"] != true
+            && people
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|person| person[login] == viewer)
+    };
+    let name = project.path.rsplit('/').next().unwrap_or(&project.path);
+    answer
+        .as_array()?
+        .iter()
+        .filter(is_for_viewer)
+        .map(|merge_request| {
+            let number = merge_request[number].as_u64()?;
+            Some(AssignedMergeRequest {
+                reference: format!("{name}{mark}{number}"),
+                label: format!("{forge}, {}{mark}{number}", project.path),
+                url: merge_request[url].as_str()?.to_owned(),
+                author: merge_request[author][login].as_str().unwrap_or_default().to_owned(),
+                head_sha: text_at(merge_request, head)?,
+                updated_at: merge_request["updated_at"].as_str()?.to_owned(),
             })
         })
         .collect()
@@ -486,6 +555,37 @@ impl ForgeClient for CliForge {
             )
             .await?;
             parse_issues(&answer, &project).ok_or_else(|| unexpected_answer(program))
+        })
+    }
+
+    fn assigned(&self, project: ForgeProject) -> ForgeFuture<Vec<AssignedMergeRequest>> {
+        let environment = self.environment.clone();
+        Box::pin(async move {
+            // The list says who each merge request is for: one call for a project, where the search
+            // of GitHub takes one per role and refuses more than a few of them a minute.
+            let (program, login, path) = match project.forge {
+                Forge::Github => (
+                    "gh",
+                    "/login",
+                    format!(
+                        "repos/{}/pulls?state=open&sort=updated&direction=desc&per_page={PAGE_SIZE}",
+                        project.path
+                    ),
+                ),
+                Forge::Gitlab => (
+                    "glab",
+                    "/username",
+                    format!(
+                        "projects/{}/merge_requests?state=opened&order_by=updated_at&sort=desc&per_page={PAGE_SIZE}",
+                        project.path.replace('/', "%2F")
+                    ),
+                ),
+            };
+            let host = project.host.as_str();
+            let user = run_cli(&environment, program, &["api", "--hostname", host, "user"], None).await?;
+            let viewer = text_at(&user, login).ok_or_else(|| unexpected_answer(program))?;
+            let answer = run_cli(&environment, program, &["api", "--hostname", host, &path], None).await?;
+            parse_assigned(&answer, &viewer, &project).ok_or_else(|| unexpected_answer(program))
         })
     }
 }
@@ -949,6 +1049,42 @@ mod tests {
             Some(vec![issue("GitLab, team/shop#3", "Slow", url)])
         );
         assert_eq!(read(gitlab, &json!({ "message": "404" })), None);
+    }
+
+    #[test]
+    fn keeps_the_merge_requests_given_to_the_viewer() {
+        let read = |remote: &str, answer: &Value| {
+            let project = parse_remote(remote).expect("project");
+            parse_assigned(answer, "jane", &project).map(|found| {
+                let names = found
+                    .into_iter()
+                    .map(|found| (found.reference, found.author, found.head_sha));
+                names.collect::<Vec<_>>()
+            })
+        };
+        let kept = |reference: &str| (reference.to_owned(), "john".to_owned(), "abc".to_owned());
+        let (jane, john) = (json!({ "login": "jane" }), json!({ "login": "john" }));
+        let pull = |number: u64, assignees: Value, reviewers: Value, is_draft: bool| {
+            json!({ "number": number, "html_url": format!("https://github.com/team/shop/pull/{number}"),
+                "user": john, "head": { "sha": "abc" }, "draft": is_draft, "updated_at": "2026-01-01T10:00:00Z",
+                "assignees": assignees, "requested_reviewers": reviewers })
+        };
+        let answer = json!([
+            pull(1, json!([jane]), json!([]), false),
+            pull(2, json!([]), json!([john, jane]), false),
+            pull(3, json!([john]), json!([john]), false),
+            pull(4, json!([jane]), json!([]), true),
+        ]);
+        let github = "git@github.com:team/shop.git";
+        assert_eq!(read(github, &answer), Some(vec![kept("shop#1"), kept("shop#2")]));
+        let answer = json!([{ "iid": 7, "web_url": "https://gitlab.com/team/shop/-/merge_requests/7",
+            "author": { "username": "john" }, "sha": "abc", "draft": false, "updated_at": "2026-01-01T10:00:00Z",
+            "assignees": [], "reviewers": [{ "username": "jane" }] }]);
+        assert_eq!(
+            read("git@gitlab.com:team/shop.git", &answer),
+            Some(vec![kept("shop!7")])
+        );
+        assert_eq!(read(github, &json!({ "message": "Not Found" })), None);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 use crate::contract::{
     AgentStatus, ApprovalRecord, DeliveryApproval, DeliveryDetail, DeliveryKind, DeliveryRef, DeliverySection,
-    DeliveryView, MergeRequestState, PipelineState, RiskLevel, StepState,
+    DeliveryView, MergeRequestState, PipelineState, ReviewProgress, RiskLevel, StepState,
 };
 use crate::error::{Result, refuse};
 use crate::forge::{MergeRequestRef, parse_merge_request_url};
@@ -13,6 +13,7 @@ use crate::language::tr;
 use crate::risk::{assess, kind_of, read_level};
 use crate::store::{AgentRecord, DeliveryContent, MergeRequestRecord, StepRecord};
 
+use super::reviews::assigned_view;
 use super::settings::APPROVE;
 use super::{AgentService, Event};
 
@@ -115,6 +116,7 @@ impl AgentService {
         if risk > assessment.map(|assessment| assessment.level) {
             reasons.push(tr!("relevé par la review", "raised by the review"));
         }
+        let assigned = assigned_view(agent, merge_request, &content);
         Ok(DeliveryView {
             agent_id: agent.id.clone(),
             url: merge_request.url.clone(),
@@ -129,17 +131,23 @@ impl AgentService {
             reasons,
             added: assessment.map_or(0, |assessment| assessment.added),
             removed: assessment.map_or(0, |assessment| assessment.removed),
-            blocker: if self.is_changing(agent) {
-                Some(tr!(
+            blocker: match assigned.as_ref().map(|assigned| assigned.review) {
+                Some(ReviewProgress::UnderWay) => Some(tr!("review en cours", "review under way")),
+                Some(ReviewProgress::Outdated) => Some(tr!(
+                    "modifiée depuis la dernière review",
+                    "changed since the last review"
+                )),
+                None if self.is_changing(agent) => Some(tr!(
                     "un agent travaille encore dessus",
                     "an agent is still working on it"
-                ))
-            } else if agent.status == AgentStatus::Working {
-                Some(tr!("attend encore des retours", "still waiting for feedback"))
-            } else {
-                blocker(merge_request, risk)
+                )),
+                None if agent.status == AgentStatus::Working => {
+                    Some(tr!("attend encore des retours", "still waiting for feedback"))
+                }
+                Some(ReviewProgress::UpToDate) | None => blocker(merge_request, risk),
             },
             approval: approval_of(merge_request, &content),
+            assigned,
         })
     }
 
@@ -210,7 +218,10 @@ impl AgentService {
         Ok(())
     }
 
-    fn require_delivery(&self, delivery: &DeliveryRef) -> Result<(AgentRecord, MergeRequestRecord, MergeRequestRef)> {
+    pub(super) fn require_delivery(
+        &self,
+        delivery: &DeliveryRef,
+    ) -> Result<(AgentRecord, MergeRequestRecord, MergeRequestRef)> {
         let agent = self.store().require_agent(&delivery.agent_id)?;
         let found = agent
             .merge_requests
@@ -228,10 +239,15 @@ impl AgentService {
         let (agent, _, reference) = self.require_delivery(delivery)?;
         let sections = [
             ("done", tr!("Ce qui change", "What changes")),
+            ("summary", tr!("Ce qui change", "What changes")),
             ("result", tr!("Résultat", "Result")),
             ("criteria", tr!("Critères", "Criteria")),
             ("checks", tr!("Vérifié", "Checked")),
             ("findings", tr!("Review de l'agent", "Review of the agent")),
+            (
+                "closed",
+                tr!("Depuis la review précédente", "Since the previous review"),
+            ),
             (RISK_FIELD, tr!("Risque selon la review", "Risk, says the review")),
         ];
         let sections = sections
@@ -277,6 +293,17 @@ impl AgentService {
             refuse!("dites ce qui doit changer", "say what must change");
         }
         self.require_delivery(delivery)?;
+        if self
+            .store()
+            .delivery(&delivery.agent_id, &delivery.url)?
+            .assignment
+            .is_some()
+        {
+            refuse!(
+                "cette MR vous est attribuée : c'est à son auteur de la changer",
+                "this MR is assigned to you: it is for its author to change it"
+            );
+        }
         self.send_to_agent(
             &delivery.agent_id,
             &format!(

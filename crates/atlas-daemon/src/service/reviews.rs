@@ -1,0 +1,448 @@
+// Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The merge requests of others given to the master: each gets a channel and a review as soon as it
+//! is seen, and another review when something is pushed on it. The report stays in Atlas.
+
+use chrono::Duration;
+
+use crate::clock::{iso, parse_iso};
+use crate::contract::{
+    AgentStatus, AssignedView, CreateAgentInput, DeliveryRef, MergeRequestState, MessageAction, MessageKind,
+    PlannedStep, ProjectView, ReviewProgress, is_unmerged,
+};
+use crate::error::{Result, refuse};
+use crate::forge::{AssignedMergeRequest, parse_merge_request_url, parse_remote};
+use crate::language::tr;
+use crate::store::{AgentRecord, Assignment, ChannelPatch, DeliveryContent, MergeRequestRecord, MessageExtras};
+
+use super::settings::REVIEWS;
+use super::{AgentService, Event};
+
+const REVIEW_BRICK: &str = "review-assigned";
+/// A merge request nobody touched for longer is not news: the first look at a project would start a
+/// review of each one left behind.
+const NEWS_DAYS: i64 = 30;
+/// How long a merge request must stay as it is before it is reviewed again: pushes come in bursts.
+const SETTLED_MINUTES: i64 = 10;
+
+fn planned_review() -> Vec<PlannedStep> {
+    vec![PlannedStep::from(REVIEW_BRICK.to_owned())]
+}
+
+/// Where the review of a merge request stands, none when it is the work of an agent.
+pub(super) fn assigned_view(
+    agent: &AgentRecord,
+    merge_request: &MergeRequestRecord,
+    content: &DeliveryContent,
+) -> Option<AssignedView> {
+    let assignment = content.assignment.as_ref()?;
+    let is_outdated = merge_request
+        .head_sha
+        .as_ref()
+        .is_some_and(|head| *head != assignment.reviewed_sha);
+    let review = if agent.status != AgentStatus::Done {
+        ReviewProgress::UnderWay
+    } else if is_outdated {
+        ReviewProgress::Outdated
+    } else {
+        ReviewProgress::UpToDate
+    };
+    Some(AssignedView {
+        author: assignment.author.clone(),
+        review,
+    })
+}
+
+impl AgentService {
+    /// Looks for the merge requests the master was given, and has the new ones reviewed.
+    pub async fn poll_assigned_reviews(&self) -> Result<()> {
+        // Disabled, the brick turns the reviews off as the setting does.
+        if self.brick(REVIEW_BRICK).map_or(true, |brick| brick.is_disabled) {
+            return Ok(());
+        }
+        for project in self.projects().views().await? {
+            let upkeep = self.store().upkeep_channel(&project.path)?;
+            if self.setting(REVIEWS, upkeep.as_ref())? != "on" {
+                continue;
+            }
+            let Some(source) = project.remote_url.as_deref().and_then(parse_remote) else {
+                continue;
+            };
+            let assigned = match self.0.deps.forge.assigned(source).await {
+                Ok(assigned) => assigned,
+                Err(error) => {
+                    tracing::warn!("{} : {error}", project.name);
+                    continue;
+                }
+            };
+            for merge_request in assigned {
+                if !self.is_new_assignment(&merge_request)? {
+                    continue;
+                }
+                // The others wait for the next look.
+                if !self.may_review()? {
+                    return Ok(());
+                }
+                if let Err(error) = self.review_assigned(&project, &merge_request).await {
+                    tracing::warn!("{} : {error}", merge_request.url);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn may_review(&self) -> Result<bool> {
+        Ok(self.has_quota()? && self.has_room()?)
+    }
+
+    /// Whether no agent ever followed it, those the master archived included.
+    fn is_new_assignment(&self, merge_request: &AssignedMergeRequest) -> Result<bool> {
+        let is_recent = parse_iso(&merge_request.updated_at)
+            .is_some_and(|updated| self.now() - updated <= Duration::days(NEWS_DAYS));
+        if !is_recent || parse_merge_request_url(&merge_request.url).is_none() {
+            return Ok(false);
+        }
+        let agents = self.store().list_agents(true)?;
+        let mut followed = agents.iter().flat_map(|agent| &agent.merge_requests);
+        Ok(!followed.any(|followed| followed.url == merge_request.url))
+    }
+
+    async fn review_assigned(&self, project: &ProjectView, merge_request: &AssignedMergeRequest) -> Result<()> {
+        // Without the title of the merge request: it is written by others, and the main session
+        // reads the names of the channels.
+        let title = tr!("Review de {}", "Review of {}", merge_request.reference);
+        let channel = self.create_channel(&title, false, Some(&project.name), None)?;
+        let origin = ChannelPatch {
+            origin: Some(Some(merge_request.label.clone())),
+            ..ChannelPatch::default()
+        };
+        self.store().update_channel(&channel.id, origin)?;
+        let launched = self
+            .launch(CreateAgentInput {
+                ticket_ref: merge_request.reference.clone(),
+                title: Some(title),
+                repo_path: Some(project.path.clone()),
+                mr_url: Some(merge_request.url.clone()),
+                channel_id: Some(channel.id.clone()),
+                steps: Some(planned_review()),
+                reason: Some(tr!(
+                    "Cette MR vous est attribuée : je la relis.",
+                    "This MR is assigned to you: I am reviewing it."
+                )),
+                ..CreateAgentInput::default()
+            })
+            .await;
+        let agent = match launched {
+            Ok(agent) => agent,
+            Err(error) => {
+                // Tried again at the next look, which opens a channel of its own.
+                self.delete_channel(&channel.id)?;
+                return Err(error);
+            }
+        };
+        let content = DeliveryContent {
+            assignment: Some(Assignment {
+                author: merge_request.author.clone(),
+                reviewed_sha: merge_request.head_sha.clone(),
+                pushed: None,
+            }),
+            ..self.store().delivery(&agent.id, &merge_request.url)?
+        };
+        self.store().save_delivery(&agent.id, &merge_request.url, &content)?;
+        self.emit(Event::Deliveries);
+        let extras = MessageExtras {
+            kind: Some(MessageKind::Notice),
+            actions: vec![MessageAction::Channel { channel_id: channel.id }],
+            ..MessageExtras::default()
+        };
+        self.post_message(
+            &tr!(
+                "{} vous est attribuée, je la relis",
+                "{} is assigned to you, I am reviewing it",
+                merge_request.reference
+            ),
+            None,
+            extras,
+        )?;
+        Ok(())
+    }
+
+    /// Has the merge requests that changed since their review reviewed again, once they settled.
+    pub(super) fn renew_reviews(&self) -> Result<()> {
+        for agent in self.store().list_agents(false)? {
+            for merge_request in &agent.merge_requests {
+                self.renew_review(&agent, merge_request)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn renew_review(&self, agent: &AgentRecord, merge_request: &MergeRequestRecord) -> Result<()> {
+        let mut content = self.store().delivery(&agent.id, &merge_request.url)?;
+        let Some(assigned) = assigned_view(agent, merge_request, &content) else {
+            return Ok(());
+        };
+        let (Some(assignment), Some(head)) = (&mut content.assignment, &merge_request.head_sha) else {
+            return Ok(());
+        };
+        if assigned.review != ReviewProgress::Outdated || merge_request.state != Some(MergeRequestState::Open) {
+            return Ok(());
+        }
+        let seen_at = assignment
+            .pushed
+            .as_ref()
+            .filter(|(sha, _)| sha == head)
+            .and_then(|(_, seen_at)| parse_iso(seen_at));
+        let Some(seen_at) = seen_at else {
+            assignment.pushed = Some((head.clone(), iso(self.now())));
+            return self.store().save_delivery(&agent.id, &merge_request.url, &content);
+        };
+        let is_settled = self.now() - seen_at >= Duration::minutes(SETTLED_MINUTES);
+        if !is_settled || self.agent_setting(REVIEWS, agent)? != "on" || !self.may_review()? {
+            return Ok(());
+        }
+        if let Err(error) = self.review_again(agent, &merge_request.url, head) {
+            tracing::warn!("{} : {error}", merge_request.url);
+        }
+        Ok(())
+    }
+
+    fn review_again(&self, agent: &AgentRecord, url: &str, head: &str) -> Result<()> {
+        let reason = tr!(
+            "La MR a changé depuis ma dernière review : je relis ce qui est nouveau.",
+            "The MR changed since my last review: I am reading what is new."
+        );
+        // Written first: a review that cannot start tells the master, and is not tried again by itself.
+        let mut content = self.store().delivery(&agent.id, url)?;
+        if let Some(assignment) = &mut content.assignment {
+            head.clone_into(&mut assignment.reviewed_sha);
+            assignment.pushed = None;
+        }
+        self.store().save_delivery(&agent.id, url, &content)?;
+        self.set_workflow(&agent.id, &planned_review(), &reason)?;
+        self.emit(Event::Deliveries);
+        Ok(())
+    }
+
+    /// The master asks for another review, without waiting for the merge request to settle.
+    pub fn review_delivery(&self, delivery: &DeliveryRef) -> Result<()> {
+        let (agent, merge_request, _) = self.require_delivery(delivery)?;
+        let content = self.store().delivery(&agent.id, &merge_request.url)?;
+        let Some(assigned) = assigned_view(&agent, &merge_request, &content) else {
+            refuse!(
+                "cette MR est celle d'un agent : demandez-lui un changement",
+                "this MR is the work of an agent: ask it for a change"
+            );
+        };
+        if assigned.review == ReviewProgress::UnderWay {
+            refuse!("la review est déjà en cours", "the review is already under way");
+        }
+        let head = merge_request.head_sha.unwrap_or_default();
+        self.review_again(&agent, &merge_request.url, &head)
+    }
+
+    /// Whether one of the agents follows a merge request given to the master that is still open.
+    pub(super) fn is_following_assigned(&self, agents: &[AgentRecord]) -> Result<bool> {
+        for agent in agents {
+            let has_open = agent
+                .merge_requests
+                .iter()
+                .any(|merge_request| is_unmerged(merge_request.state));
+            if has_open && self.is_reviewing_assigned(agent)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether the agent reviews a merge request given to the master.
+    pub(super) fn is_reviewing_assigned(&self, agent: &AgentRecord) -> Result<bool> {
+        for merge_request in &agent.merge_requests {
+            let content = self.store().delivery(&agent.id, &merge_request.url)?;
+            if content.assignment.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::{DeliveryView, RepoInput, SettingInput, SettingScope};
+    use crate::forge::{Changes, ForgeReading};
+    use crate::testing::{Env, git, reading, refusal, settle};
+
+    const MR: &str = "https://github.com/team/shop/pull/7";
+
+    fn assigned() -> AssignedMergeRequest {
+        AssignedMergeRequest {
+            reference: "shop#7".to_owned(),
+            label: "GitHub, team/shop#7".to_owned(),
+            url: MR.to_owned(),
+            author: "jane".to_owned(),
+            head_sha: "abc123".to_owned(),
+            updated_at: "2026-01-01T09:00:00.000Z".to_owned(),
+        }
+    }
+
+    /// A project on GitHub with one merge request given to the master.
+    async fn factory() -> Env {
+        let env = Env::new();
+        let path = env.repo_path();
+        let remote = ["remote", "add", "origin", "git@github.com:team/shop.git"];
+        git(&env.repo, &remote);
+        let shop = RepoInput {
+            name: "shop".to_owned(),
+            path,
+            ..RepoInput::default()
+        };
+        env.service.projects().add(shop).await.expect("project");
+        env.service.ensure_upkeep_channels().expect("upkeep");
+        let mut given = assigned();
+        given.updated_at = iso(env.service.now());
+        env.forge.set_assigned(vec![given]);
+        env.forge.set(MR, Ok(reading()));
+        env.forge
+            .set_changes(MR, Changes::of(&[("src/export.rs", "@@ -1 +1 @@\n-a\n+b")]));
+        env
+    }
+
+    fn shown(env: &Env) -> DeliveryView {
+        let mut views = env.service.delivery_views().expect("views");
+        assert_eq!(views.len(), 1);
+        views.remove(0)
+    }
+
+    fn progress(env: &Env) -> ReviewProgress {
+        shown(env).assigned.expect("assigned").review
+    }
+
+    /// Looks at the forge, then has the only agent hand its report.
+    async fn reviewed(env: &Env) -> DeliveryRef {
+        env.service.poll_assigned_reviews().await.expect("reviews");
+        env.service.poll_merge_requests().await.expect("poll");
+        let view = shown(env);
+        env.close_step(&view.agent_id).await;
+        DeliveryRef {
+            agent_id: view.agent_id,
+            url: view.url,
+            head_sha: view.head_sha,
+        }
+    }
+
+    async fn push(env: &Env, sha: &str) {
+        let pushed = ForgeReading {
+            head_sha: sha.to_owned(),
+            ..reading()
+        };
+        env.forge.set(MR, Ok(pushed));
+        env.clock.advance_minutes(6);
+        env.service.poll_merge_requests().await.expect("poll");
+    }
+
+    #[tokio::test]
+    async fn reviews_what_the_master_is_given_once_and_files_the_report() {
+        let env = factory().await;
+        env.service.poll_assigned_reviews().await.expect("reviews");
+        env.service.poll_merge_requests().await.expect("poll");
+        assert_eq!(progress(&env), ReviewProgress::UnderWay);
+        // The code and the words of others: each risky action of the session is judged.
+        assert_eq!(env.terminals.last().arg("--permission-mode"), Some("auto"));
+        // In full: the short name is the skill of ~/.claude, out of reach of a confined session.
+        let command = format!("/atlas:deep-review {MR}");
+        assert!(env.terminals.last().prompt().starts_with(&command));
+
+        let delivery = reviewed(&env).await;
+        assert_eq!(env.terminals.count(), 1);
+        let view = shown(&env);
+        assert_eq!(progress(&env), ReviewProgress::UpToDate);
+        assert_eq!((view.blocker, view.approval), (None, None));
+        let detail = env.service.delivery_detail(&delivery).await.expect("detail");
+        let texts: Vec<_> = detail.sections.iter().map(|section| section.text.as_str()).collect();
+        assert!(texts.contains(&"findings de review-assigned"), "{texts:?}");
+        // Its author changes it, never the reviewer.
+        assert!(refusal(env.service.change_delivery(&delivery, "Renomme")).contains("attribuée"));
+    }
+
+    #[tokio::test]
+    async fn reviews_again_once_the_pushes_settle() {
+        let env = factory().await;
+        reviewed(&env).await;
+        push(&env, "def456").await;
+        assert_eq!(progress(&env), ReviewProgress::Outdated);
+        assert!(shown(&env).blocker.is_some());
+        push(&env, "fed789").await;
+        env.clock.advance_minutes(6);
+        env.service.poll_merge_requests().await.expect("poll");
+        assert_eq!(env.terminals.count(), 1);
+
+        env.clock.advance_minutes(6);
+        env.service.poll_merge_requests().await.expect("poll");
+        settle().await;
+        assert_eq!(env.terminals.count(), 2);
+        let agent = shown(&env).agent_id;
+        assert_eq!(env.path(&agent), ["review-assigned:done", "review-assigned:current"]);
+        // The next review starts from what the previous one said.
+        let brief = env.service.next_step(&agent).expect("brief");
+        assert!(brief.contains("commit: commit de review-assigned"), "{brief}");
+        env.close_step(&agent).await;
+        env.clock.advance_minutes(30);
+        env.service.poll_merge_requests().await.expect("poll");
+        assert_eq!((env.terminals.count(), progress(&env)), (2, ReviewProgress::UpToDate));
+    }
+
+    #[tokio::test]
+    async fn reviews_again_at_the_request_of_the_master() {
+        let env = factory().await;
+        env.service.poll_assigned_reviews().await.expect("reviews");
+        env.service.poll_merge_requests().await.expect("poll");
+        let delivery = DeliveryRef {
+            agent_id: shown(&env).agent_id,
+            url: MR.to_owned(),
+            head_sha: None,
+        };
+        assert!(refusal(env.service.review_delivery(&delivery)).contains("en cours"));
+        env.close_step(&delivery.agent_id).await;
+        env.service.review_delivery(&delivery).expect("again");
+        assert_eq!(progress(&env), ReviewProgress::UnderWay);
+    }
+
+    #[tokio::test]
+    async fn leaves_alone_the_old_ones_and_everything_once_turned_off() {
+        let env = factory().await;
+        env.clock.advance_minutes(60 * 24 * 40);
+        env.service.poll_assigned_reviews().await.expect("reviews");
+        assert_eq!(env.terminals.count(), 0);
+
+        let env = factory().await;
+        let input = SettingInput {
+            key: REVIEWS.to_owned(),
+            value: Some("off".to_owned()),
+            scope: SettingScope::Everywhere,
+        };
+        env.service.set_setting(&input).expect("setting");
+        env.service.poll_assigned_reviews().await.expect("reviews");
+        assert_eq!(env.terminals.count(), 0);
+    }
+
+    #[tokio::test]
+    async fn keeps_the_channel_as_long_as_the_merge_request_is_open() {
+        let env = factory().await;
+        let delivery = reviewed(&env).await;
+        let channel_id = shown(&env).channel_id.expect("channel");
+        let is_archived = || {
+            let channel = env.store.get_channel(&channel_id).expect("read").expect("channel");
+            channel.archived_at.is_some()
+        };
+        env.clock.advance_minutes(60 * 24 * 20);
+        env.service.sweep_channels().expect("sweep");
+        assert!(!is_archived());
+        env.service.merge_deliveries(&[delivery]).await.expect("merge");
+        env.clock.advance_minutes(60 * 24 * 3);
+        env.service.sweep_channels().expect("sweep");
+        assert!(is_archived());
+    }
+}

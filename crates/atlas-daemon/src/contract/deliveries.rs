@@ -66,6 +66,26 @@ pub struct DeliveryView {
     /// What must end before it is merged without a look, none when nothing does.
     pub blocker: Option<String>,
     pub approval: Option<DeliveryApproval>,
+    /// Set for a merge request of someone else, given to the master: Atlas only reviews it.
+    pub assigned: Option<AssignedView>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AssignedView {
+    pub author: String,
+    pub review: ReviewProgress,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReviewProgress {
+    UnderWay,
+    /// The report is about the last commit.
+    UpToDate,
+    /// Something was pushed since the report.
+    Outdated,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]

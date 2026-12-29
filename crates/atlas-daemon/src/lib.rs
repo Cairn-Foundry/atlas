@@ -18,6 +18,7 @@ mod error;
 mod files;
 mod forge;
 pub mod hook;
+mod jira;
 mod keep_awake;
 mod language;
 mod mcp;

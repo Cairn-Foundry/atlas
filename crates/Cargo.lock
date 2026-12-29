@@ -650,6 +650,7 @@ dependencies = [
  "atlas-i18n",
  "atlas-link",
  "axum",
+ "base64 0.23.1",
  "chrono",
  "foundry-git",
  "foundry-pty",
@@ -657,6 +658,7 @@ dependencies = [
  "indexmap",
  "notify-rust",
  "rusqlite",
+ "rustls",
  "schemars",
  "serde",
  "serde_json",
@@ -671,6 +673,7 @@ dependencies = [
  "tracing-subscriber",
  "ts-rs",
  "unicode-normalization",
+ "ureq",
  "uuid",
 ]
 
