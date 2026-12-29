@@ -26,16 +26,17 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | `crates/atlas-daemon/src/service/issues.rs`, `forge.rs`, `jira.rs` | The issues assigned to the master and their digest; what Atlas asks `gh`, `glab` and the API of Jira |
 | `crates/atlas-daemon/src/service/quota.rs`, `permissions.rs`, `sensitive.rs` | How much of the subscription Atlas may use; the actions held until the master decides |
 | `crates/atlas-daemon/src/workflow.rs` | Rules of a workflow: order of the bricks, review passes, session sharing |
-| `crates/atlas-daemon/src/orchestrator.rs` | The runs of the orchestrator and their queue |
-| `crates/atlas-daemon/src/server.rs`, `mcp.rs` | HTTP and WebSocket routes, MCP servers of the agents and of the orchestrator |
+| `crates/atlas-daemon/src/orchestrator.rs`, `orchestrator/` | The runs of the orchestrator and their queue; how `claude -p` is run, the errands nobody waits for |
+| `crates/atlas-daemon/src/server.rs`, `server/` | HTTP routes and WebSockets, who may call them |
+| `crates/atlas-daemon/src/mcp.rs`, `mcp/` | MCP servers of the agents and of the orchestrator |
 | `crates/atlas-daemon/src/store/` | SQLite registry: schema, migrations, rows |
-| `crates/atlas-daemon/src/contract.rs` | The contract with the client, only description of what the daemon sends |
+| `crates/atlas-daemon/src/contract.rs`, `contract/` | The contract with the client, only description of what the daemon sends |
 | `crates/atlas-daemon/src/catalogue.rs`, `brick.rs` | The catalogue of bricks and the `Brick` type |
 | `crates/atlas-daemon/bricks/*.yml` | The shipped bricks, embedded in the binary by `build.rs` |
 | `crates/atlas-daemon/skills/`, `subagents/` | The shipped skills and subagents the bricks hand their sessions, embedded the same way |
 | `crates/atlas-daemon/assets/` | MCP tools (JSON) and texts of the orchestrator and the agents |
 | `crates/atlas-daemon/tests/fixtures/` | The expected prompts, compared word for word by the tests |
-| `crates/atlas-link` | Finding and reaching the daemon: folder, port, token, local HTTP |
+| `crates/atlas-link` | Finding and reaching the daemon: folder, port, token, local HTTP; the HTTPS client for the outside |
 | `crates/atlas-link/src/routes.rs`, `settings.rs` | The routes of the API and the settings (keys, values, bounds, labels), named once for the daemon and the client |
 | `crates/atlas-daemon/src/session_link.rs` | The variables, headers and routes that tie a session of Claude Code to the daemon |
 | `crates/atlas-i18n` | The language Atlas speaks (French or English) and `tr!`, shared by the daemon and the client |
