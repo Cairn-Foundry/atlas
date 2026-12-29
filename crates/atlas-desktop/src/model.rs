@@ -359,6 +359,22 @@ pub struct HabitView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct QuotaWindow {
+    pub used_percent: u32,
+    pub limit_percent: u32,
+    pub resets_at: String,
+}
+
+/// A window is none while its use is unknown.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaView {
+    pub five_hour: Option<QuotaWindow>,
+    pub week: Option<QuotaWindow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ThreadView {
     pub messages: Vec<ChatMessage>,
     pub cards: Vec<CardView>,
@@ -662,6 +678,7 @@ pub struct Snapshot {
     pub activities: Vec<ThreadActivity>,
     pub tasks: Vec<TaskView>,
     pub habits: Vec<HabitView>,
+    pub quota: QuotaView,
     pub onboarding: OnboardingStep,
     pub settings: Vec<SettingView>,
     pub is_keeping_awake: bool,
@@ -701,6 +718,9 @@ pub enum ServerEvent {
     },
     Habits {
         habits: Vec<HabitView>,
+    },
+    Quota {
+        quota: QuotaView,
     },
     Notes {
         channel_id: String,

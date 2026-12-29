@@ -236,6 +236,48 @@ pub fn icon(icon: Icon, size: f32) -> impl IntoElement {
     .size(px(size))
 }
 
+/// The side of the ring of the quota, in its own units.
+const RING_SIDE: f32 = 36.0;
+const RING_RADIUS: f32 = 15.5;
+const RING_STROKE: f32 = 3.0;
+
+/// A point of a circle around the middle of the ring, `share` of a turn after the top.
+fn on_ring(share: f32, radius: f32) -> (f32, f32) {
+    let angle = share * std::f32::consts::TAU;
+    let middle = RING_SIDE / 2.0;
+    (middle + radius * angle.sin(), middle - radius * angle.cos())
+}
+
+/// A ring filled from the top up to `share`, with a mark at `limit`. Both go from 0 to 1.
+pub fn ring(size: f32, share: Option<(f32, f32)>, fill: Hsla, track: Hsla, mark: Hsla) -> impl IntoElement {
+    // A whole turn would end where it starts, and draw nothing.
+    let arc = |share: f32| {
+        let share = share.clamp(0.0, 0.999);
+        let ((from_x, from_y), (x, y)) = (on_ring(0.0, RING_RADIUS), on_ring(share, RING_RADIUS));
+        let is_large = u8::from(share > 0.5);
+        format!("M{from_x} {from_y} A{RING_RADIUS} {RING_RADIUS} 0 {is_large} 1 {x} {y}")
+    };
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let scale = size / RING_SIDE;
+            let mut stroke =
+                |path: &str, width: f32, color| paint_stroke(path, bounds.origin, scale, width, color, window);
+            stroke(&arc(1.0), RING_STROKE, track);
+            let Some((share, limit)) = share else {
+                return;
+            };
+            if share > 0.0 {
+                stroke(&arc(share), RING_STROKE, fill);
+            }
+            let ((from_x, from_y), (x, y)) = (on_ring(limit, RING_RADIUS - 3.0), on_ring(limit, RING_RADIUS + 2.0));
+            stroke(&format!("M{from_x} {from_y} L{x} {y}"), 2.0, mark);
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// Letter outlines on a 16-unit cap height: where each starts, its path, and the dot that bars an A.
 /// The legs of an A run past the baseline and are clipped flat.
 const LETTERS: [(f32, &str, Option<f32>); 5] = [

@@ -110,7 +110,7 @@ impl Tab {
             Self::Memory => tr!("Ce qu'Atlas retient", "What Atlas remembers"),
             Self::Bricks => tr!("Les briques des agents", "The bricks of the agents"),
             Self::Tools => tr!("Ce dont Atlas se sert", "What Atlas relies on"),
-            Self::Usage => tr!("Tokens et temps de travail", "Tokens and working time"),
+            Self::Usage => tr!("Le quota gardé pour vous", "The quota kept for you"),
         }
     }
 
@@ -1209,7 +1209,14 @@ impl Render for SettingsView {
             Tab::Memory => self.memory(&palette, cx),
             Tab::Bricks => self.bricks(&palette, cx),
             Tab::Tools => self.tools(&palette, cx),
-            Tab::Usage => div().children(self.usage.clone()),
+            Tab::Usage => div()
+                .child(
+                    div()
+                        .px_6()
+                        .py_4()
+                        .child(behaviour::limits_card(&self.store, &palette, cx).max_w_full()),
+                )
+                .children(self.usage.clone()),
         };
         let bar = div()
             .flex()

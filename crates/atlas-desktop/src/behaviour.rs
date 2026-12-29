@@ -3,6 +3,8 @@
 
 //! How Atlas speaks and what it does without asking: the cards the welcome and the settings share.
 
+use std::ops::RangeInclusive;
+
 use adret::components::choice::{SegmentedControl, Switch};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
@@ -17,7 +19,9 @@ use crate::thread_card::{frame, option_row};
 use crate::ui::round_button;
 
 const SESSIONS: &str = "autonomy.sessions";
-const MAX_SESSIONS: u32 = 10;
+const SESSION_BOUNDS: RangeInclusive<u32> = 1..=10;
+const QUOTA_BOUNDS: RangeInclusive<u32> = 10..=100;
+const QUOTA_STEP: u32 = 5;
 const STYLES: [&str; 3] = ["direct", "detailed", "warm"];
 const ADDRESSES: [&str; 2] = ["formal", "informal"];
 /// What the master may let Atlas do without asking, the most used first.
@@ -180,41 +184,87 @@ pub fn permissions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> D
         }))
 }
 
-pub fn sessions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
-    let count: u32 = value(store, SESSIONS, cx).parse().unwrap_or(1);
-    let step = |id: &'static str, icon, label: String, next: u32| {
+/// Changes a number of the settings by `step`, within `bounds`.
+fn stepper(
+    store: &Entity<Store>,
+    key: &'static str,
+    bounds: RangeInclusive<u32>,
+    step: u32,
+    unit: &str,
+    palette: &Palette,
+    cx: &App,
+) -> AnyElement {
+    let count: u32 = value(store, key, cx).parse().unwrap_or(*bounds.start());
+    let button = |name: &str, icon, label: String, next: u32| {
         let store = store.clone();
-        let is_kept = (1..=MAX_SESSIONS).contains(&next);
+        let is_kept = bounds.contains(&next);
+        let id = SharedString::from(format!("{name}:{key}"));
         round_button(id, icon, label, 32.0, palette, move |_, _, cx| {
             if is_kept {
-                store.update(cx, |store, cx| store.set_setting(SESSIONS, next.to_string(), cx));
+                store.update(cx, |store, cx| store.set_setting(key, next.to_string(), cx));
             }
         })
         .when(!is_kept, |button| button.opacity(0.4))
     };
-    let control = div()
+    div()
         .flex()
         .items_center()
         .gap_2()
-        .child(step(
-            "fewer-sessions",
+        .child(button(
+            "less",
             IconName::Minus,
-            tr!("Moins de sessions", "Fewer sessions"),
-            count.saturating_sub(1),
+            tr!("Moins", "Less"),
+            count.saturating_sub(step),
         ))
         .child(
             div()
-                .w(px(24.0))
+                .min_w(px(24.0))
                 .text_center()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(count.to_string()),
+                .child(format!("{count}{unit}")),
         )
-        .child(step(
-            "more-sessions",
-            IconName::Plus,
-            tr!("Plus de sessions", "More sessions"),
-            count + 1,
-        ));
+        .child(button("more", IconName::Plus, tr!("Plus", "More"), count + step))
+        .into_any_element()
+}
+
+/// What of the quota Atlas may use by itself.
+pub fn limits_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
+    let rows = [
+        (
+            "quota.fiveHour",
+            tr!("Sur 5 heures", "Over 5 hours"),
+            tr!(
+                "Au-delà, seules vos demandes passent",
+                "Past it, only what you ask goes through"
+            ),
+        ),
+        (
+            "quota.weekStart",
+            tr!("Sur 7 jours, au début", "Over 7 days, at first"),
+            tr!(
+                "Pendant les 3 premiers jours de la semaine",
+                "During the first 3 days of the week"
+            ),
+        ),
+        (
+            "quota.weekMax",
+            tr!("Sur 7 jours, au maximum", "Over 7 days, at most"),
+            tr!(
+                "La limite monte de 10 points par jour jusque-là",
+                "The limit rises by 10 points a day up to it"
+            ),
+        ),
+    ];
+    frame(palette)
+        .child(card_title(tr!("Limites de l'autonomie", "Limits of the autonomy")))
+        .children(rows.map(|(key, title, detail)| {
+            let control = stepper(store, key, QUOTA_BOUNDS, QUOTA_STEP, " %", palette, cx);
+            card_row(title, Some(detail), Some(control), palette)
+        }))
+}
+
+pub fn sessions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
+    let control = stepper(store, SESSIONS, SESSION_BOUNDS, 1, "", palette, cx);
     frame(palette)
         .child(card_title(tr!("Travail en parallèle", "Parallel work")))
         .child(card_row(
@@ -226,7 +276,7 @@ pub fn sessions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
                 "Ce que vous demandez vous-même passe toujours",
                 "What you ask yourself always goes through"
             )),
-            Some(control.into_any_element()),
+            Some(control),
             palette,
         ))
 }

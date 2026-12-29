@@ -164,6 +164,10 @@ fn factory(onboarding: &str) -> Factory {
             habit("h4", "reading", "Le premier du mois, regarde les dépendances.", ""),
             habit("h5", "unclear", "Préviens-moi si ça chauffe.", ""),
         ],
+        "quota": {
+            "fiveHour": { "usedPercent": 42, "limitPercent": 80, "resetsAt": (Utc::now() + TimeDelta::hours(2)).to_rfc3339() },
+            "week": { "usedPercent": 31, "limitPercent": 50, "resetsAt": (Utc::now() + TimeDelta::days(4)).to_rfc3339() },
+        },
         "activities": [], "onboarding": onboarding, "settings": settings(), "isKeepingAwake": true
     }})));
     let threads = [
@@ -242,7 +246,8 @@ const fn scene(name: &'static str, onboarding: &'static str, section: Section, t
     }
 }
 
-const SCENES: [Scene; 12] = [
+const SCENES: [Scene; 13] = [
+    scene("usage", "done", Section::Settings(Tab::Usage), None),
     scene("habits", "done", Section::Settings(Tab::Habits), None),
     scene("tasks", "done", Section::Tasks, None),
     scene("main", "done", Section::Channels, None),

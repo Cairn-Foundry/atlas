@@ -33,6 +33,7 @@ mod navigation;
 mod plan_panel;
 mod points;
 mod preferences;
+mod quota;
 mod recap;
 mod resident;
 mod session_sidebar;

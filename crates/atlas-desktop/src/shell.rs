@@ -20,6 +20,7 @@ use crate::factory::ThreadKey;
 use crate::icons::{self, icon, logo};
 use crate::model::OnboardingStep;
 use crate::navigation::{COVERED, ChannelList};
+use crate::quota::QuotaMeter;
 use crate::resident::close_window;
 use crate::session_view::SessionView;
 use crate::settings::{SettingsView, Tab};
@@ -49,6 +50,7 @@ pub struct Shell {
     session: Option<Entity<SessionView>>,
     settings: Option<Entity<SettingsView>>,
     tasks: Entity<TasksView>,
+    quota: Entity<QuotaMeter>,
 }
 
 impl Shell {
@@ -64,6 +66,7 @@ impl Shell {
         cx.observe(&tasks, |_, _, cx| cx.notify()).detach();
         let mut shell = Self {
             list: cx.new(|cx| ChannelList::new(store.clone(), cx)),
+            quota: cx.new(|cx| QuotaMeter::new(store.clone(), cx)),
             tasks,
             store,
             updater,
@@ -253,7 +256,7 @@ impl Shell {
             .h_full()
             .pt(px(RAIL_TOP))
             .child(group().child(channels).child(tasks))
-            .child(group().children(awake).child(settings));
+            .child(group().children(awake).child(self.quota.clone()).child(settings));
         drag_area(column, "rail", window, cx)
     }
 
