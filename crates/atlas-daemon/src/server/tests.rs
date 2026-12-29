@@ -7,20 +7,28 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::Method;
+use axum::http::header::{
+    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_REQUEST_METHOD, AUTHORIZATION,
+    CONTENT_TYPE, HOST, ORIGIN,
+};
 use futures_util::{SinkExt, StreamExt};
+use serde_json::Value;
 use tokio::sync::Semaphore;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
+use super::access::{hostname, is_same_secret};
+use super::sockets::to_server_event;
 use super::*;
 use crate::clock::iso;
 use crate::contract::{
-    AgentStatus, CardAnswerInput, CreateAgentInput, RepoInput, StepState, StepUsage, ThreadActivity, ToolId, ToolState,
-    ToolView,
+    AgentStatus, CardAnswerInput, CreateAgentInput, MessageKind, RepoInput, StepState, StepUsage, ThreadActivity,
+    ToolId, ToolState, ToolView,
 };
 use crate::orchestrator::{ClaudeResult, ClaudeRun, ClaudeRunner};
+use crate::service::Event;
 use crate::store::{AgentRecord, ExtraWorkspace, OrchestratorRun, OrchestratorRunKind, StepPatch};
 use crate::testing::{Env, TOKEN, git, ids, init_repository, settle};
 
