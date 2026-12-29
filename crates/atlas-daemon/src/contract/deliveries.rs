@@ -66,6 +66,8 @@ pub struct DeliveryView {
     /// What must end before it is merged without a look, none when nothing does.
     pub blocker: Option<String>,
     pub approval: Option<DeliveryApproval>,
+    /// Whether Atlas runs the application of the agent, for the master to try it.
+    pub is_environment_open: bool,
     /// Set for a merge request of someone else, given to the master: Atlas only reviews it.
     pub assigned: Option<AssignedView>,
 }
@@ -115,7 +117,68 @@ pub struct DeliverySection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DeliveryDetail {
     pub sections: Vec<DeliverySection>,
+    pub captures: Vec<CaptureView>,
+    /// None when nothing says where to try it.
+    pub environment: Option<EnvironmentView>,
     pub files: Vec<FileChange>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CaptureMoment {
+    Before,
+    After,
+}
+
+impl CaptureMoment {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Before => "before",
+            Self::After => "after",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Before, Self::After]
+            .into_iter()
+            .find(|moment| moment.as_str() == value)
+    }
+}
+
+/// A screen the work changes, as the agent saw it.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CaptureView {
+    pub screen: String,
+    pub before: Option<PictureView>,
+    pub after: Option<PictureView>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PictureView {
+    pub caption: String,
+    /// Its file on this machine, which the client reads itself.
+    pub path: String,
+}
+
+/// Where a delivery can be tried.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum EnvironmentView {
+    /// The forge deployed it.
+    Online { url: String },
+    /// Atlas starts it from the folder of the agent when asked to.
+    Local,
+}
+
+/// Answer of `POST /api/deliveries/environment`.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EnvironmentAddress {
+    pub url: String,
 }
 
 /// How often the master decided as Atlas would have.

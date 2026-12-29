@@ -273,6 +273,12 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
                     tr!("statut des tickets : {error}", "status of the tickets: {error}")
                 );
             }
+            if let Err(error) = watcher.close_idle_environments() {
+                tracing::error!(
+                    "{}",
+                    tr!("environnements de test : {error}", "test environments: {error}")
+                );
+            }
             if let Err(error) = watcher.advance_launches().await {
                 tracing::error!("{}", tr!("lancements prévus : {error}", "planned launches: {error}"));
             }

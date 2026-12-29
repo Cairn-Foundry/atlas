@@ -171,6 +171,7 @@ pub(crate) fn sample_repos() -> Vec<RepoView> {
         base_branch: None,
         notes: vec![note.to_owned()],
         setup: None,
+        preview: None,
     };
     vec![repo("shop", "API sur api.test"), repo("other", "ignorée")]
 }

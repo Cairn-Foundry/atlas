@@ -22,6 +22,8 @@ To do:
 - Conventions of the repository, style of the neighbouring code, scope of the ticket and
   nothing else.
 - At least one test per acceptance criterion, written with the code.
+- The change shows on a screen you can open: picture it before you code, then once it works,
+  outside the repository, and hand both with add_capture. You cannot open it: go on without.
 - Atomic commits in the format of the repository, with the ticket reference of the case
   file. Do not push.
 - Before closing: build, typecheck, lint, and only the tests of the files touched.

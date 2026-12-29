@@ -34,7 +34,12 @@ You talk to Atlas in one main thread; each subject gets a channel of its own, wh
 - **Deliveries** list the merge requests of the agents by risk: read the changes, ask for a
   correction, approve, merge one or several. An approval stays in Atlas. The ones assigned to you,
   or that wait for your review, are there too: Atlas reviews them as they come, and again when they
-  change. The report stays in Atlas, nothing is posted on the forge.
+  change. The report stays in Atlas, nothing is posted on the forge. When the work shows on a screen,
+  the agent hands its pictures before and after; a button opens the environment your pipeline
+  deployed, or runs the project from the folder of the agent.
+- **Tickets** follow the work: in progress, in review, closed once merged, on GitHub, GitLab and
+  Jira. Atlas moves a ticket only to a status or a label that exists and that it recognizes without
+  a doubt, never backwards; it can be turned off in the settings.
 - **Quota**: Atlas stops starting work by itself past the share of your subscription you set.
 
 ## Requirements
@@ -48,8 +53,10 @@ You talk to Atlas in one main thread; each subject gets a channel of its own, wh
 - Claude Code installed and signed in to your subscription (`claude`); no API key is used
 - The MCP servers of your forges (GitLab, Jira...) configured in Claude Code: the agents use them
   to read tickets and open merge requests
-- `gh` or `glab`, signed in, for Atlas itself to follow, review and merge the merge requests and to
-  read your issues
+- For Atlas itself to follow, review and merge the merge requests and to read and move your issues,
+  either `gh` or `glab`, signed in, or an access token given in the settings (Tools). There is one
+  account by host: gitlab.com and an instance of your own work side by side, Atlas picks the one of
+  the remote of each project. The agents of a project get its token in their environment
 - For the issues of Jira, an API token given in the settings (Tools), kept in `jira.json` of the
   folder of Atlas, readable by you only
 
@@ -89,6 +96,7 @@ On first run, Atlas creates `~/.atlas/` (or `$ATLAS_HOME`):
 | `orchestrator/` | The system prompt and the MCP configuration of the orchestrator |
 | `token` | Secret shared between the daemon, the desktop application, the hooks and the agents' MCP clients |
 | `jira.json` | The site and the API token of Jira, once connected |
+| `forges.json` | The accounts of GitHub and GitLab connected with a token, one by host, readable by you only |
 | `daemon.log` | Output of the daemon started by the client |
 | `desktop.json` | Language, theme and panel width the client opens with |
 
@@ -154,7 +162,12 @@ repos:
   - name: atlas
     path: /path/to/the/repository
     setup: pnpm install --frozen-lockfile   # run in each new worktree
+    preview: pnpm dev --port {port}         # runs the application to try a delivery
 ```
+
+`preview` must stay in the foreground and listen on the port Atlas picks, given in `{port}` and in
+the variable `PORT`. It stops when you ask for it, after the merge, or with Atlas. Atlas never runs
+the code of a merge request assigned to you: only its deployed environment opens.
 
 The orchestrator can also add a repository at your request, from the chat. Each project has its
 memory: notes (the host of an API, an install command, an access) every agent of the project reads

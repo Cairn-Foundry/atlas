@@ -109,6 +109,15 @@ CREATE TABLE IF NOT EXISTS ticket_moves (
   url TEXT PRIMARY KEY,
   content TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS captures (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  screen TEXT NOT NULL,
+  moment TEXT NOT NULL,
+  caption TEXT NOT NULL,
+  file TEXT NOT NULL,
+  UNIQUE (agent_id, screen, moment)
+);
 CREATE TABLE IF NOT EXISTS habits (
   id TEXT PRIMARY KEY,
   content TEXT NOT NULL,
@@ -395,6 +404,7 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     add_column(db, "messages", "actions", "TEXT")?;
     add_column(db, "repos", "notes", "TEXT NOT NULL DEFAULT '[]'")?;
     add_column(db, "repos", "setup", "TEXT")?;
+    add_column(db, "repos", "preview", "TEXT")?;
     add_column(db, "agent_steps", "tool_calls", "INTEGER")?;
     add_column(db, "agent_steps", "effort", "TEXT")?;
     add_column(db, "sessions", "effort", "TEXT")?;

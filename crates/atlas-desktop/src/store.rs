@@ -18,7 +18,8 @@ use crate::client::{ApiError, DaemonClient};
 use crate::connection;
 use crate::factory::{Factory, ThreadKey};
 use crate::model::{
-    AgentView, ChannelView, DeliveryDetail, DeliveryView, OnboardingStep, ReviewProgress, ServerEvent, ThreadView,
+    AgentView, ChannelView, DeliveryDetail, DeliveryView, OnboardingStep, PipelineState, ReviewProgress, ServerEvent,
+    ThreadView,
 };
 use crate::preferences::Preferences;
 use crate::settings::Tab;
@@ -81,6 +82,8 @@ pub struct ReadDelivery {
     pub head_sha: Option<String>,
     /// Where its review stood: the report comes with its end, on the same commit.
     pub review: Option<ReviewProgress>,
+    /// Where its pipeline stood: an environment is deployed by its end.
+    pub pipeline: PipelineState,
     /// None while it is being read, else what was read or why it could not be.
     pub detail: Option<Result<Arc<DeliveryDetail>, String>>,
 }
@@ -425,15 +428,24 @@ impl Store {
     pub fn read_delivery(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
         let review = delivery.assigned.as_ref().map(|assigned| assigned.review);
         let (url, head_sha) = (delivery.url.clone(), delivery.head_sha.clone());
-        let is_same = move |read: &ReadDelivery| read.url == url && read.head_sha == head_sha && read.review == review;
+        let pipeline = delivery.pipeline;
+        let is_same_commit = move |read: &ReadDelivery| read.url == url && read.head_sha == head_sha;
+        let is_same =
+            move |read: &ReadDelivery| is_same_commit(read) && read.review == review && read.pipeline == pipeline;
         if self.delivery.as_ref().is_some_and(&is_same) {
             return;
         }
+        // The same changes stay on the sheet while what goes with them is read again.
+        let known = self
+            .delivery
+            .take()
+            .filter(|read| read.url == delivery.url && read.head_sha == delivery.head_sha);
         self.delivery = Some(ReadDelivery {
             url: delivery.url.clone(),
             head_sha: delivery.head_sha.clone(),
             review,
-            detail: None,
+            pipeline,
+            detail: known.and_then(|read| read.detail),
         });
         let path = format!(
             "{}?agentId={}&url={}",
@@ -468,6 +480,17 @@ impl Store {
         cx: &mut Context<Self>,
         call: impl FnOnce(&DaemonClient) -> Result<(), ApiError> + Send + 'static,
     ) {
+        self.act_then(key, cx, call, |(), _| ());
+    }
+
+    /// As `act`, for a call whose answer is to be used.
+    pub fn act_then<T: Send + 'static>(
+        &mut self,
+        key: impl Into<String>,
+        cx: &mut Context<Self>,
+        call: impl FnOnce(&DaemonClient) -> Result<T, ApiError> + Send + 'static,
+        then: impl FnOnce(T, &mut Context<Self>) + 'static,
+    ) {
         let key = key.into();
         if self.calls.get(&key) == Some(&Call::Pending) {
             return;
@@ -476,11 +499,15 @@ impl Store {
         cx.notify();
         let answer = self.request(cx, call);
         cx.spawn(async move |this, cx| {
-            let call = match answer.await {
-                Ok(()) => Call::Done,
-                Err(error) => Call::Failed(error),
-            };
+            let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
+                let call = match answer {
+                    Ok(answer) => {
+                        then(answer, cx);
+                        Call::Done
+                    }
+                    Err(error) => Call::Failed(error),
+                };
                 this.calls.insert(key, call);
                 cx.notify();
             });

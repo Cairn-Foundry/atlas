@@ -371,6 +371,7 @@ impl AgentService {
                 base_branch: Some(extra.base_branch.clone()),
                 notes: Vec::new(),
                 setup: None,
+                preview: None,
             }))
     }
 

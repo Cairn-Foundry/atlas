@@ -7,6 +7,7 @@ use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use gpui_kit::{AnyElement, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, Styled, Window, div, px};
 
+use super::evidence::captures;
 use super::labels::{by_author, is_approved, kind_label, risk_color, risk_label, subject};
 use super::{DeliveriesView, call_key, heading};
 use crate::markdown::{is_external_link, markdown};
@@ -305,6 +306,9 @@ impl DeliveriesView {
                     .text_color(palette.subtle),
             )
         };
+        let detail = read.and_then(|read| read.as_ref().ok());
+        let captures = detail.and_then(|detail| captures(&detail.captures, palette));
+        let environment = detail.and_then(|detail| self.environment(delivery, detail, palette, cx));
         let (sections, changes) = match read {
             Some(Ok(detail)) => (
                 detail
@@ -345,7 +349,9 @@ impl DeliveriesView {
             )
             .child(Self::notes(delivery, palette))
             .children(self.change_card(delivery, palette, cx))
+            .children(captures)
             .children(sections)
+            .children(environment)
             .child(changes)
     }
 

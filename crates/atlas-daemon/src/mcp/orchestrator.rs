@@ -34,7 +34,7 @@ struct RepoNotes {
 }
 
 #[derive(Deserialize)]
-struct RepoSetup {
+struct RepoCommand {
     repo: String,
     command: Option<String>,
 }
@@ -570,8 +570,12 @@ pub(super) async fn call_orchestrator_tool(hands: &Hands, tool: &str, input: Val
             }
         }
         "set_repo_setup" => {
-            let input: RepoSetup = arguments(tool, input)?;
+            let input: RepoCommand = arguments(tool, input)?;
             to_json(&projects.set_setup(&input.repo, input.command.as_deref())?)
+        }
+        "set_repo_preview" => {
+            let input: RepoCommand = arguments(tool, input)?;
+            to_json(&projects.set_preview(&input.repo, input.command.as_deref())?)
         }
         "list_repos" => {
             to_json(&json!({ "notesForAllProjects": projects.list_global_notes()?, "repos": projects.list()? }))
@@ -759,6 +763,10 @@ pub(super) fn describe_action(tool: &str, input: &Value, store: &Store) -> Resul
         "set_repo_setup" => tr!(
             "Commande d'installation du projet {repo} modifiée",
             "Setup command of the project {repo} changed"
+        ),
+        "set_repo_preview" => tr!(
+            "Commande qui lance le projet {repo} modifiée",
+            "Command that runs the project {repo} changed"
         ),
         "add_repo" => tr!("Projet {} déclaré", "Project {} declared", text("name")),
         "remove_repo" => tr!("Projet {} retiré", "Project {} removed", text("name")),

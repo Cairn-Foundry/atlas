@@ -35,6 +35,7 @@ use crate::error::{Error, Result, refuse};
 use crate::forge::ForgeClient;
 use crate::language::tr;
 use crate::notifier::Notifier;
+use crate::preview::Preview;
 use crate::projects::ProjectRegistry;
 use crate::setup::SetupResult;
 use crate::store::{AgentPatch, AgentRecord, MessageExtras, StepRecord, Store};
@@ -42,6 +43,7 @@ use crate::terminal::{TerminalLauncher, TerminalProcess, Utf8Chunks};
 use crate::workflow::require_brick;
 
 mod approvals;
+mod captures;
 mod cards;
 mod channels;
 mod connections;
@@ -56,6 +58,7 @@ mod launches;
 mod merge_requests;
 mod permissions;
 mod plan_reviews;
+mod previews;
 mod quota;
 mod reviews;
 mod sessions;
@@ -295,6 +298,8 @@ struct Inner {
     live: Mutex<HashMap<String, Arc<LiveSession>>>,
     approvals: Mutex<HashMap<String, PendingApproval>>,
     setups: Mutex<HashMap<String, Vec<SetupRun>>>,
+    /// The applications running for the master to try, by agent.
+    previews: Mutex<HashMap<String, Preview>>,
     events: broadcast::Sender<Event>,
     terminal: broadcast::Sender<TerminalEvent>,
     wakeups: Mutex<Option<mpsc::UnboundedSender<Wakeup>>>,
@@ -343,6 +348,7 @@ impl AgentService {
             live: Mutex::new(HashMap::new()),
             approvals: Mutex::new(HashMap::new()),
             setups: Mutex::new(HashMap::new()),
+            previews: Mutex::new(HashMap::new()),
             events,
             terminal,
             wakeups: Mutex::new(None),

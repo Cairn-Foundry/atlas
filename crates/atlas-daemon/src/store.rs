@@ -26,6 +26,7 @@ use crate::error::{Error, Result};
 use crate::forge::{FailedJob, ForgeReading, ForgeThread};
 use crate::language::tr;
 
+mod captures;
 mod cards;
 mod channels;
 mod conversion;
@@ -39,6 +40,7 @@ mod tasks;
 pub(crate) mod tests;
 mod tickets;
 
+pub use captures::CaptureRecord;
 pub use cards::NewCard;
 pub use channels::{ChannelPatch, ChannelRecord, NewChannel, NewDecision, PlannedLaunch};
 pub use conversion::CONVERTED_KEY;
@@ -1159,6 +1161,13 @@ impl Store {
             .db()
             .execute("UPDATE repos SET setup = ? WHERE name = ?", params![setup, name])?
             > 0)
+    }
+
+    /// Sets the command that runs a project's application.
+    pub fn set_repo_preview(&self, name: &str, preview: Option<&str>) -> Result<()> {
+        self.db()
+            .execute("UPDATE repos SET preview = ? WHERE name = ?", params![preview, name])?;
+        Ok(())
     }
 
     /// Replaces the memory of a project; false when the project is unknown.

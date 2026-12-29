@@ -10,8 +10,8 @@ use std::path::Path;
 use tokio::sync::broadcast;
 
 use crate::contract::{
-    CreateAgentInput, ProjectSummary, ProjectView, RepoInput, RepoView, inline_issues, parse_repo_note,
-    parse_repo_setup,
+    CreateAgentInput, ProjectSummary, ProjectView, RepoInput, RepoView, inline_issues, parse_repo_command,
+    parse_repo_note,
 };
 use crate::error::{Error, Result, refuse};
 use crate::service::Event;
@@ -63,6 +63,13 @@ fn comparable(reference: &str) -> String {
 
 fn parse_note(note: &str) -> Result<String> {
     parse_repo_note(note).map_err(|reason| Error::refusal(tr!("note refusée : {reason}", "note refused: {reason}")))
+}
+
+fn checked_command(command: Option<&str>) -> Result<Option<String>> {
+    let refused = |reason| Error::refusal(tr!("commande refusée : {reason}", "command refused: {reason}"));
+    command
+        .map(|command| parse_repo_command(command).map_err(refused))
+        .transpose()
 }
 
 /// Valid notes, each kept once.
@@ -222,6 +229,9 @@ impl ProjectRegistry {
         }
         if let Some(setup) = input.setup {
             self.set_setup(&repo.name, setup.as_deref())?;
+        }
+        if let Some(preview) = input.preview {
+            self.set_preview(&repo.name, preview.as_deref())?;
         }
         self.require(&repo.name)
     }
@@ -417,13 +427,15 @@ impl ProjectRegistry {
     /// Sets the command Atlas runs in each new worktree of the project to install its dependencies; none removes it.
     pub fn set_setup(&self, name: &str, setup: Option<&str>) -> Result<RepoView> {
         self.require(name)?;
-        let parsed = setup
-            .map(|command| {
-                parse_repo_setup(command)
-                    .map_err(|reason| Error::refusal(tr!("commande refusée : {reason}", "command refused: {reason}")))
-            })
-            .transpose()?;
-        self.store.set_repo_setup(name, parsed.as_deref())?;
+        self.store.set_repo_setup(name, checked_command(setup)?.as_deref())?;
+        self.require(name)
+    }
+
+    /// Sets the command that runs the application of the project from the folder of an agent; none removes it.
+    pub fn set_preview(&self, name: &str, preview: Option<&str>) -> Result<RepoView> {
+        self.require(name)?;
+        self.store
+            .set_repo_preview(name, checked_command(preview)?.as_deref())?;
         self.require(name)
     }
 

@@ -68,6 +68,8 @@ pub const DELIVERIES: &str = "/api/deliveries";
 pub const DELIVERY_APPROVE: &str = "/api/deliveries/approve";
 pub const DELIVERY_CHANGE: &str = "/api/deliveries/change";
 pub const DELIVERY_REVIEW: &str = "/api/deliveries/review";
+pub const DELIVERY_ENVIRONMENT: &str = "/api/deliveries/environment";
+pub const DELIVERY_ENVIRONMENT_STOP: &str = "/api/deliveries/environment/stop";
 pub const DELIVERIES_MERGE: &str = "/api/deliveries/merge";
 
 pub const HABITS: &str = "/api/habits";

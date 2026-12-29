@@ -178,6 +178,30 @@ fn keeps_the_fields_of_a_step_in_the_order_they_were_handed() {
 }
 
 #[test]
+fn opens_a_registry_from_before_the_captures_and_the_test_environments() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    let repo = RepoRecord {
+        name: "shop".into(),
+        path: "/repos/shop".into(),
+        ticket_prefixes: vec![],
+        base_branch: None,
+    };
+    let store = Store::open(&path, TestClock::new().clock()).expect("store");
+    store.save_repo(&repo).expect("project");
+    drop(store);
+    Connection::open(&path)
+        .expect("db")
+        .execute_batch("ALTER TABLE repos DROP COLUMN preview; DROP TABLE captures")
+        .expect("earlier schema");
+    let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
+    assert_eq!(store.captures("agent-1").expect("captures"), []);
+    store.set_repo_preview("shop", Some("pnpm dev")).expect("command");
+    let shop = store.get_repo("shop").expect("read").expect("project");
+    assert_eq!(shop.preview.as_deref(), Some("pnpm dev"));
+}
+
+#[test]
 fn opens_a_registry_whose_steps_never_counted_their_tool_calls() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("atlas.db");

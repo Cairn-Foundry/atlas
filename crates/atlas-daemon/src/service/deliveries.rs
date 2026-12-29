@@ -148,6 +148,7 @@ impl AgentService {
                 Some(ReviewProgress::UpToDate) | None => blocker(merge_request, risk),
             },
             approval: approval_of(merge_request, &content),
+            is_environment_open: self.is_environment_open(&agent.id),
             assigned,
         })
     }
@@ -237,7 +238,7 @@ impl AgentService {
 
     /// What the master reads before he decides: what the agent said of its work, and the changes.
     pub async fn delivery_detail(&self, delivery: &DeliveryRef) -> Result<DeliveryDetail> {
-        let (agent, _, reference) = self.require_delivery(delivery)?;
+        let (agent, merge_request, reference) = self.require_delivery(delivery)?;
         let sections = [
             ("done", tr!("Ce qui change", "What changes")),
             ("summary", tr!("Ce qui change", "What changes")),
@@ -258,9 +259,15 @@ impl AgentService {
                 Some(DeliverySection { title, text })
             })
             .collect();
-        match self.0.deps.forge.changes(reference).await {
+        let (changes, environment) = tokio::join!(
+            self.0.deps.forge.changes(reference),
+            self.environment_of(&agent, &merge_request, delivery)
+        );
+        match changes {
             Ok(changes) => Ok(DeliveryDetail {
                 sections,
+                captures: self.capture_views(&agent.id)?,
+                environment: environment?,
                 files: changes.files,
             }),
             Err(error) => refuse!("changements illisibles : {error}", "unreadable changes: {error}"),
@@ -402,7 +409,7 @@ fn decide(content: &mut DeliveryContent, is_accepted: bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::contract::{SettingInput, SettingScope};
     use crate::forge::{Changes, ForgeReading};
@@ -410,12 +417,12 @@ mod tests {
     use crate::testing::{Env, MR, reading, refusal};
     use atlas_link::settings::ON;
 
-    fn small() -> Changes {
+    pub(in crate::service) fn small() -> Changes {
         Changes::of(&[("src/export.rs", "@@ -1 +1 @@\n-a\n+b")])
     }
 
     /// An agent that delivered `MR`, which changes what `changes` says.
-    async fn delivered(env: &Env, changes: Changes) -> DeliveryRef {
+    pub(in crate::service) async fn delivered(env: &Env, changes: Changes) -> DeliveryRef {
         env.forge.set(MR, Ok(reading()));
         env.forge.set_changes(MR, changes);
         let agent = env.launch_with(&["review", "ship"]).await;

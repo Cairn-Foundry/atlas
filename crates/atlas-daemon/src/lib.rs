@@ -26,6 +26,7 @@ mod mcp;
 mod notifier;
 mod orchestrator;
 mod orchestrator_prompt;
+mod preview;
 mod process_tree;
 mod projects;
 mod prompts;

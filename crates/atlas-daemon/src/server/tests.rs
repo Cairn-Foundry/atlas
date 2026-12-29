@@ -1602,6 +1602,7 @@ mod mcp_servers {
                 "record_decision",
                 "propose_task",
                 "reply_to_thread",
+                "add_capture",
                 "block"
             ]
         );

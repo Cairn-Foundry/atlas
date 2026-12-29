@@ -4,6 +4,7 @@
 //! What the daemon sends and accepts, as the client reads it: the mirror of the daemon's `contract`.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use atlas_i18n::Language;
 use serde::{Deserialize, Serialize};
@@ -714,6 +715,8 @@ pub struct DeliveryView {
     /// What must end before it is merged without a look.
     pub blocker: Option<String>,
     pub approval: Option<DeliveryApproval>,
+    /// Whether Atlas runs the application of its agent.
+    pub is_environment_open: bool,
     /// Someone else's, given to the master: none for the work of an agent.
     pub assigned: Option<AssignedView>,
 }
@@ -753,7 +756,36 @@ pub struct DeliverySection {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct DeliveryDetail {
     pub sections: Vec<DeliverySection>,
+    pub captures: Vec<CaptureView>,
+    pub environment: Option<EnvironmentView>,
     pub files: Vec<FileChange>,
+}
+
+/// A screen the work changes, before and after.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CaptureView {
+    pub screen: String,
+    pub before: Option<PictureView>,
+    pub after: Option<PictureView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PictureView {
+    pub caption: String,
+    /// Its file on this machine.
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum EnvironmentView {
+    Online { url: String },
+    Local,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct EnvironmentAddress {
+    pub url: String,
 }
 
 /// How often the master decided as Atlas would have.
@@ -969,6 +1001,11 @@ mod tests {
         assert_eq!(read::<ThreadView>(&sample["thread"]), page);
         assert_eq!(read::<ChannelDeletionView>(&sample["channelDeletion"]), left_aside(&[]));
         assert_eq!(read::<DeliveryDetail>(&sample["deliveryDetail"]), left_aside(&[]));
+        assert_eq!(read::<EnvironmentView>(&sample["localEnvironment"]), left_aside(&[]));
+        assert_eq!(
+            read::<EnvironmentAddress>(&sample["environmentAddress"]),
+            left_aside(&[])
+        );
         assert_eq!(read::<DaemonHealth>(&sample["health"]), left_aside(&["name"]));
     }
 

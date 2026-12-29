@@ -52,11 +52,12 @@ use sessions::{
 };
 use sockets::{open_factory_socket, open_terminal_socket};
 use threads::{
-    answer_card, approve_delivery, archive_channel, cancel_launch, change_delivery, change_habit, comment_task,
-    correct_decision, decide_catalogue_change, decide_task, delete_channel, get_archived_channels,
+    answer_card, approve_delivery, archive_channel, cancel_launch, change_delivery, change_habit, close_environment,
+    comment_task, correct_decision, decide_catalogue_change, decide_task, delete_channel, get_archived_channels,
     get_channel_deletion, get_channel_thread, get_delivery, get_main_thread, merge_deliveries, open_channel,
-    post_message, remove_habit, rename_channel, reopen_channel, reset_orchestrator, review_delivery, set_onboarding,
-    set_setting, start_launch, stop_orchestrator_run, undo_message, withdraw_message, write_habit, write_task,
+    open_environment, post_message, remove_habit, rename_channel, reopen_channel, reset_orchestrator, review_delivery,
+    set_onboarding, set_setting, start_launch, stop_orchestrator_run, undo_message, withdraw_message, write_habit,
+    write_task,
 };
 
 pub struct ServerDeps {
@@ -410,6 +411,8 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route(routes::DELIVERY_APPROVE, post(approve_delivery))
         .route(routes::DELIVERY_CHANGE, post(change_delivery))
         .route(routes::DELIVERY_REVIEW, post(review_delivery))
+        .route(routes::DELIVERY_ENVIRONMENT, post(open_environment))
+        .route(routes::DELIVERY_ENVIRONMENT_STOP, post(close_environment))
         .route(routes::DELIVERIES_MERGE, post(merge_deliveries))
         .route(routes::HABITS, post(write_habit))
         .route(routes::HABIT, post(change_habit).delete(remove_habit))

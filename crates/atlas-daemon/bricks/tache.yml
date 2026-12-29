@@ -39,6 +39,8 @@ instructions: |
     typecheck, the lint and the tests of the project, keeping only the failures. A failure
     your work caused gets fixed; a failure that already existed on the base is reported in
     limits, with the command that shows it.
+  - The change shows on a screen you can open: picture it before and after, outside the
+    repository, and hand both with add_capture.
 
   Pushing: only if the master's note asks for it. Then push the branch to its remote, with
   --force-with-lease after a rebase, without asking the master again: the note already gives

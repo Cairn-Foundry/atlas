@@ -820,6 +820,7 @@ mod tests {
             removed: 1,
             blocker: Some("pipeline en cours".into()),
             approval: Some(DeliveryApproval::Suggested),
+            is_environment_open: true,
             assigned: Some(AssignedView {
                 author: "jane".into(),
                 review: ReviewProgress::UpToDate,
@@ -834,6 +835,20 @@ mod tests {
                 title: "Tests".into(),
                 text: "12 passent".into(),
             }],
+            captures: vec![CaptureView {
+                screen: "Factures".into(),
+                before: Some(PictureView {
+                    caption: "Aucun export".into(),
+                    path: "/home/.atlas/agents/agent-1/captures/before.png".into(),
+                }),
+                after: Some(PictureView {
+                    caption: "Un bouton".into(),
+                    path: "/home/.atlas/agents/agent-1/captures/after.png".into(),
+                }),
+            }],
+            environment: Some(EnvironmentView::Online {
+                url: "https://preview.example.com".into(),
+            }),
             files: vec![FileChange {
                 path: "src/export.rs".into(),
                 previous_path: Some("src/csv.rs".into()),
@@ -945,6 +960,8 @@ mod tests {
                 has_more: true,
             },
             "deliveryDetail": delivery_detail,
+            "localEnvironment": EnvironmentView::Local,
+            "environmentAddress": EnvironmentAddress { url: "http://localhost:4000".into() },
             "channelDeletion": ChannelDeletionView {
                 refusal: Some("Un agent travaille".into()),
                 dependents: vec!["Export".into()],

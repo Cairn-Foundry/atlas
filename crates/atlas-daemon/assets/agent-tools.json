@@ -272,6 +272,42 @@
     }
   },
   {
+    "name": "add_capture",
+    "description": "Hands the master a picture of a screen your work changes, shown with the merge request: once before the change, once after, with the same screen name so that both stand side by side. Handing the same screen and moment again replaces the picture. Take it with the tools of the project or a browser, on example data, with no secret nor personal data in sight.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "PNG, JPEG or WebP file, kept outside the repository. Atlas keeps its own copy."
+        },
+        "screen": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Name of the screen, the same before and after."
+        },
+        "moment": {
+          "type": "string",
+          "enum": ["before", "after"]
+        },
+        "caption": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "What to look at in the picture, in a few words, in the language of the master."
+        }
+      },
+      "required": [
+        "path",
+        "screen",
+        "moment",
+        "caption"
+      ]
+    }
+  },
+  {
     "name": "block",
     "description": "Reports an obstacle you cannot remove alone (access denied, missing tool, broken environment) after having tried. For a simple question to the master, use ask_user.",
     "inputSchema": {

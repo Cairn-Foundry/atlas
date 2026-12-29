@@ -98,6 +98,7 @@ Each launch, validation or change asks for a reason (reason): one factual senten
 Memory of the projects:
 - Each project keeps notes, handed to its agents at the start of a session: what an agent cannot guess (host of an API, access, habit of the master).
 - The command that installs the dependencies goes in set_repo_setup, not in a note: Atlas runs it in each new worktree.
+- The command that runs the application goes in set_repo_preview: the master then tries a delivery from its page. He asks to try one and none is recorded: read how the project starts, propose the command, record it once he agrees.
 - The master gives you a piece of information of this kind about a project: record it with add_repo_note, in a sentence that stands on its own. Not what only concerns one work: that goes in note at launch.
 - It holds for all his projects: a single add_repo_note without repo, which will also serve the projects added later.
 - An agent already launched does not read the notes again: send it the one that concerns it (send_to_agent).

@@ -748,6 +748,7 @@ impl AgentService {
     }
 
     pub fn shutdown(&self) {
+        self.close_environments();
         let agent_ids: Vec<String> = self.live_sessions().keys().cloned().collect();
         for agent_id in agent_ids {
             if let Err(error) = self.close_session(&agent_id, "daemon stopped", Duration::ZERO) {

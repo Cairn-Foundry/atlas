@@ -20,6 +20,7 @@ use crate::ticket::Stage;
 use crate::tools::{first_line, run_tool};
 
 mod accounts;
+mod environments;
 mod github;
 mod gitlab;
 mod issues;
@@ -166,6 +167,8 @@ pub trait ForgeClient: Send + Sync {
     /// Moves an issue to a stage, never backwards; returns the name of its new status, none when it
     /// stays where it is. `last` is the status Atlas gave it before.
     fn advance_issue(&self, issue: IssueRef, stage: Stage, last: Option<String>) -> ForgeFuture<Option<String>>;
+    /// The page of the environment deployed for a commit of a merge request, none without one.
+    fn environment(&self, merge_request: MergeRequestRef, head_sha: String) -> ForgeFuture<Option<String>>;
 }
 
 /// A merge request someone gave to the master.
@@ -496,6 +499,11 @@ impl ForgeClient for RealForge {
     fn advance_issue(&self, issue: IssueRef, stage: Stage, last: Option<String>) -> ForgeFuture<Option<String>> {
         let api = self.api(issue.project.forge, &issue.project.host);
         Box::pin(async move { issues::advance(&api?, &issue, stage, last.as_deref()).await })
+    }
+
+    fn environment(&self, merge_request: MergeRequestRef, head_sha: String) -> ForgeFuture<Option<String>> {
+        let api = self.api(merge_request.forge, &merge_request.host);
+        Box::pin(async move { environments::deployed(&api?, &merge_request, &head_sha).await })
     }
 }
 

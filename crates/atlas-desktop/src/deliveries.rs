@@ -3,6 +3,7 @@
 
 //! The deliveries: the merge requests of the agents, the safest first, and what to read before merging one.
 
+mod evidence;
 mod labels;
 mod patch;
 mod report;

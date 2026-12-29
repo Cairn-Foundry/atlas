@@ -45,6 +45,7 @@ impl AgentService {
     /// Takes the agent off the board. Its session closes; its branch and folder stay.
     pub fn archive(&self, agent_id: &str) -> Result<()> {
         self.close_session(agent_id, "archived", Duration::ZERO)?;
+        self.close_environment(agent_id);
         self.withdraw_plan(agent_id)?;
         // Approving would let the waiting step close on an agent off the board, and tell the
         // master it waits for his review.

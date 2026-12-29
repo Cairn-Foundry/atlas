@@ -25,6 +25,7 @@ repos: []
 #  - name: atlas
 #    path: /chemin/vers/le/depot
 #    setup: pnpm install --frozen-lockfile   # lancée dans chaque worktree neuf
+#    preview: pnpm dev --port $PORT          # lance l'application pour essayer une livraison
 supervisorIntervalSeconds: 30
 # Parcours d'un agent lancé sans parcours précis (briques de {home}/bricks)
 defaultSteps: [qualification, plan, implementation, tests, review, correction, ship]
@@ -45,6 +46,7 @@ repos: []
 #  - name: atlas
 #    path: /path/to/the/repository
 #    setup: pnpm install --frozen-lockfile   # run in each new worktree
+#    preview: pnpm dev --port $PORT          # runs the application to try a delivery
 supervisorIntervalSeconds: 30
 # Workflow of an agent launched without a precise one (bricks of {home}/bricks)
 defaultSteps: [qualification, plan, implementation, tests, review, correction, ship]

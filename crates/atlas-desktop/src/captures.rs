@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::factory::tests::{agent_json, event};
 use crate::factory::{Factory, ThreadKey};
-use crate::model::ReviewProgress;
+use crate::model::{PipelineState, ReviewProgress};
 use crate::preferences::Preferences;
 use crate::settings::Tab;
 use crate::shell::Shell;
@@ -49,7 +49,7 @@ fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, 
     json!({ "agentId": "a", "url": format!("{DELIVERY_URL}{title}"), "headSha": "abc", "title": title,
         "project": "example/shop", "channelId": channel, "state": "open", "pipeline": "success", "kind": kind,
         "risk": risk, "reasons": if risk == Some("high") { json!(["touche aux données"]) } else { json!([]) },
-        "added": 4, "removed": 1, "blocker": blocker,
+        "added": 4, "removed": 1, "blocker": blocker, "isEnvironmentOpen": true,
         "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested"), "assigned": null })
 }
 
@@ -61,6 +61,11 @@ fn assigned(title: &str, risk: Option<&str>, review: &str, blocker: Option<&str>
     given
 }
 
+/// Any picture of the repository stands for one of an agent.
+fn picture(name: &str) -> String {
+    format!("{}/../../docs/screenshots/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
 fn read_delivery() -> ReadDelivery {
     let detail = json!({
         "sections": [
@@ -70,6 +75,10 @@ fn read_delivery() -> ReadDelivery {
             { "title": "Depuis la review précédente", "text": "Le nom du fichier est corrigé." },
             { "title": "Risque selon la review", "text": "Faible : le changement est isolé et facile à annuler." },
         ],
+        "captures": [{ "screen": "Liste des factures",
+            "before": { "caption": "Aucun moyen d'exporter", "path": picture("atlas-23-chat-cards-light.png") },
+            "after": { "caption": "Un bouton exporte la liste", "path": picture("atlas-23-chat-cards-dark.png") } }],
+        "environment": { "type": "local" },
         "files": [
             { "path": "src/invoices/invoice-list.tsx", "previousPath": null, "added": 2, "removed": 1, "isTest": false,
               "patch": "@@ -12,3 +12,4 @@ export function InvoiceList() {\n   <Toolbar>\n-    <Filters value={filters} />\n+    <Filters value={filters} onChange={setFilters} />\n+    <ExportButton filters={filters} />\n   </Toolbar>" },
@@ -81,6 +90,7 @@ fn read_delivery() -> ReadDelivery {
         url: format!("{DELIVERY_URL}feat: exporter la liste des factures"),
         head_sha: Some("abc".to_owned()),
         review: Some(ReviewProgress::UpToDate),
+        pipeline: PipelineState::Success,
         detail: Some(Ok(Arc::new(serde_json::from_value(detail).expect("a delivery")))),
     }
 }

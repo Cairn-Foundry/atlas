@@ -151,6 +151,26 @@ pub(super) async fn review_delivery(State(state): State<AppState>, body: Bytes) 
     done(state.service.review_delivery(&delivery))
 }
 
+pub(super) async fn open_environment(State(state): State<AppState>, body: Bytes) -> Response {
+    let delivery: DeliveryRef = match parse_body(&body, Ok) {
+        Ok(delivery) => delivery,
+        Err(response) => return *response,
+    };
+    match state.service.open_environment(&delivery).await {
+        Ok(address) => axum::Json(address).into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+pub(super) async fn close_environment(State(state): State<AppState>, body: Bytes) -> Response {
+    let delivery: DeliveryRef = match parse_body(&body, Ok) {
+        Ok(delivery) => delivery,
+        Err(response) => return *response,
+    };
+    state.service.close_environment(&delivery.agent_id);
+    done(Ok(()))
+}
+
 pub(super) async fn merge_deliveries(State(state): State<AppState>, body: Bytes) -> Response {
     let input: MergeDeliveriesInput = match parse_body(&body, Ok) {
         Ok(input) => input,

@@ -221,6 +221,7 @@ pub(super) fn to_repo(row: &Row<'_>) -> rusqlite::Result<RepoView> {
         base_branch: row.get("base_branch")?,
         notes: json_column("notes", &notes)?,
         setup: row.get("setup")?,
+        preview: row.get("preview")?,
     })
 }
 

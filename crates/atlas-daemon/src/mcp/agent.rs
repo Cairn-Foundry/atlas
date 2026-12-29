@@ -118,6 +118,7 @@ pub(super) async fn call_agent_tool(
             let input: RecordDecision = arguments(tool, input)?;
             service.record_decision(agent_id, &input.subject, &input.choice, input.reason.as_deref())
         }
+        "add_capture" => service.add_capture(agent_id, arguments(tool, input)?).await,
         "block" => {
             let input: Reason = arguments(tool, input)?;
             required("reason", &input.reason)?;

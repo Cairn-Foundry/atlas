@@ -70,6 +70,29 @@
     }
   },
   {
+    "name": "set_repo_preview",
+    "description": "Records the command that runs the application of a project (for example \"npm run dev -- --port {port}\"). Atlas runs it in the folder of an agent when the master asks to try a delivery, and stops it after the merge. Without command: removes it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name of the project."
+        },
+        "command": {
+          "description": "Shell command run at the root of the worktree, on one line. It stays in the foreground and listens on the port Atlas gives in {port} and in the variable PORT.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "repo"
+      ]
+    }
+  },
+  {
     "name": "list_repos",
     "description": "Projects (git repositories) in which an agent can be launched, with their ticket prefixes and their memory (notes).",
     "inputSchema": {

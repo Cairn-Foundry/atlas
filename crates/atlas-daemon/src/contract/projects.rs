@@ -9,7 +9,7 @@ use super::{Issue, present, single_line};
 use crate::language::tr;
 
 const NOTE_MAX_CHARS: usize = 300;
-const SETUP_MAX_CHARS: usize = 500;
+const COMMAND_MAX_CHARS: usize = 500;
 
 /// A declared project, as the snapshot lists it.
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -34,6 +34,8 @@ pub struct RepoView {
     pub notes: Vec<String>,
     /// Shell command that installs the dependencies, run in each worktree Atlas creates.
     pub setup: Option<String>,
+    /// Shell command that runs the application, for the master to try the work of an agent.
+    pub preview: Option<String>,
 }
 
 /// A declared project, as the settings list it.
@@ -58,9 +60,9 @@ pub fn parse_repo_note(note: &str) -> Result<String, String> {
     single_line(note, NOTE_MAX_CHARS)
 }
 
-/// The command that installs a project's dependencies.
-pub fn parse_repo_setup(setup: &str) -> Result<String, String> {
-    single_line(setup, SETUP_MAX_CHARS)
+/// A command Atlas runs for a project.
+pub fn parse_repo_command(command: &str) -> Result<String, String> {
+    single_line(command, COMMAND_MAX_CHARS)
 }
 
 fn is_ticket_prefix(value: &str) -> bool {
@@ -91,6 +93,9 @@ pub struct RepoInput {
     /// Command that installs the dependencies in a new worktree; absent keeps the current one, null removes it.
     #[serde(default, deserialize_with = "present")]
     pub setup: Option<Option<String>>,
+    /// Command that runs the application, for the master to try the work of an agent; as `setup`.
+    #[serde(default, deserialize_with = "present")]
+    pub preview: Option<Option<String>>,
 }
 
 impl RepoInput {
@@ -142,10 +147,12 @@ impl RepoInput {
             }
         }
         self.notes = notes;
-        if let Some(Some(setup)) = &self.setup {
-            match parse_repo_setup(setup) {
-                Ok(parsed) => self.setup = Some(Some(parsed)),
-                Err(reason) => issues.push(Issue::new("setup", reason)),
+        for (name, command) in [("setup", &mut self.setup), ("preview", &mut self.preview)] {
+            if let Some(Some(command)) = command {
+                match parse_repo_command(command) {
+                    Ok(parsed) => *command = parsed,
+                    Err(reason) => issues.push(Issue::new(name, reason)),
+                }
             }
         }
         if issues.is_empty() { Ok(self) } else { Err(issues) }

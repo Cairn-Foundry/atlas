@@ -623,6 +623,23 @@
         "text": "12 passent"
       }
     ],
+    "captures": [
+      {
+        "screen": "Factures",
+        "before": {
+          "caption": "Aucun export",
+          "path": "/home/.atlas/agents/agent-1/captures/before.png"
+        },
+        "after": {
+          "caption": "Un bouton",
+          "path": "/home/.atlas/agents/agent-1/captures/after.png"
+        }
+      }
+    ],
+    "environment": {
+      "type": "online",
+      "url": "https://preview.example.com"
+    },
     "files": [
       {
         "path": "src/export.rs",
@@ -633,6 +650,12 @@
         "isTest": true
       }
     ]
+  },
+  "localEnvironment": {
+    "type": "local"
+  },
+  "environmentAddress": {
+    "url": "http://localhost:4000"
   },
   "channelDeletion": {
     "refusal": "Un agent travaille",
@@ -1243,6 +1266,7 @@
             "removed": 1,
             "blocker": "pipeline en cours",
             "approval": "suggested",
+            "isEnvironmentOpen": true,
             "assigned": {
               "author": "jane",
               "review": "up-to-date"
@@ -2074,6 +2098,7 @@
           "removed": 1,
           "blocker": "pipeline en cours",
           "approval": "suggested",
+          "isEnvironmentOpen": true,
           "assigned": {
             "author": "jane",
             "review": "up-to-date"

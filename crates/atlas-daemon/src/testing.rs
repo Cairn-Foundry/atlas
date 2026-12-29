@@ -290,6 +290,7 @@ pub(crate) struct FakeForge {
     issues: Mutex<Vec<ForgeIssue>>,
     assigned: Mutex<Vec<AssignedMergeRequest>>,
     advanced: Mutex<Vec<(String, Stage)>>,
+    environment: Mutex<Option<String>>,
     /// When set, what the forge says to every question about a project.
     failure: Mutex<Option<String>>,
 }
@@ -310,6 +311,10 @@ impl FakeForge {
     /// The issues Atlas asked to move, those the forge refused included.
     pub(crate) fn advanced(&self) -> Vec<(String, Stage)> {
         self.advanced.lock().expect("advanced").clone()
+    }
+
+    pub(crate) fn set_environment(&self, url: Option<String>) {
+        *self.environment.lock().expect("environment") = url;
     }
 
     pub(crate) fn set_assigned(&self, assigned: Vec<AssignedMergeRequest>) {
@@ -404,6 +409,9 @@ impl ForgeClient for FakeForge {
         let ticket = format!("{}#{}", issue.project.path, issue.number);
         self.advanced.lock().expect("advanced").push((ticket, stage));
         self.answer(&Mutex::new(Some(format!("{stage:?}"))))
+    }
+    fn environment(&self, _merge_request: MergeRequestRef, _head_sha: String) -> ForgeFuture<Option<String>> {
+        self.answer(&self.environment)
     }
 }
 
