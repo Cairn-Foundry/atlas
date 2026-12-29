@@ -50,6 +50,7 @@ pub enum DeliveryApproval {
 pub struct DeliveryView {
     pub agent_id: String,
     pub url: String,
+    pub head_sha: Option<String>,
     pub title: String,
     pub project: String,
     pub channel_id: Option<String>,
@@ -111,6 +112,8 @@ pub struct ApprovalRecord {
 pub struct DeliveryRef {
     pub agent_id: String,
     pub url: String,
+    /// The commit the master has in front of him: what he decides holds for that one only.
+    pub head_sha: Option<String>,
 }
 
 /// Body of `POST /api/deliveries/approve`.

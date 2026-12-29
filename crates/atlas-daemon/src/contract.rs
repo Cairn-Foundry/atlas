@@ -1923,6 +1923,7 @@ mod tests {
         let deliveries = vec![DeliveryView {
             agent_id: "agent-1".into(),
             url: "https://github.com/cairn/shop/pull/12".into(),
+            head_sha: Some("abc123".into()),
             title: "feat: export".into(),
             project: "cairn/shop".into(),
             channel_id: Some("channel-1".into()),

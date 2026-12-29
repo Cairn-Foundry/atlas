@@ -1204,6 +1204,7 @@
           {
             "agentId": "agent-1",
             "url": "https://github.com/cairn/shop/pull/12",
+            "headSha": "abc123",
             "title": "feat: export",
             "project": "cairn/shop",
             "channelId": "channel-1",
@@ -2027,6 +2028,7 @@
         {
           "agentId": "agent-1",
           "url": "https://github.com/cairn/shop/pull/12",
+          "headSha": "abc123",
           "title": "feat: export",
           "project": "cairn/shop",
           "channelId": "channel-1",

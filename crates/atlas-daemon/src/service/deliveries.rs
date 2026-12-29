@@ -118,6 +118,7 @@ impl AgentService {
         Ok(DeliveryView {
             agent_id: agent.id.clone(),
             url: merge_request.url.clone(),
+            head_sha: merge_request.head_sha.clone(),
             title: merge_request.title.clone().unwrap_or_else(|| agent.title.clone()),
             project: reference.project,
             channel_id: agent.channel.as_ref().map(|channel| channel.id.clone()),
@@ -260,8 +261,8 @@ impl AgentService {
     pub fn approve_delivery(&self, delivery: &DeliveryRef, is_approved: bool) -> Result<()> {
         let (_, merge_request, _) = self.require_delivery(delivery)?;
         let mut content = self.store().delivery(&delivery.agent_id, &delivery.url)?;
-        // The changes he read are those of the commit that was assessed.
-        if is_approved && (merge_request.head_sha.is_none() || content.assessed_sha != merge_request.head_sha) {
+        let head = &merge_request.head_sha;
+        if is_approved && (head.is_none() || *head != content.assessed_sha || *head != delivery.head_sha) {
             refuse!(
                 "cette MR vient de changer : relisez-la d'abord",
                 "this MR has just changed: read it again first"
@@ -336,6 +337,12 @@ impl AgentService {
         let Some(head) = merge_request.head_sha.clone() else {
             refuse!("{title} : pas encore lue", "{title}: not read yet");
         };
+        if delivery.head_sha.as_ref() != Some(&head) {
+            refuse!(
+                "{title} vient de changer : relisez-la d'abord",
+                "{title} has just changed: read it again first"
+            );
+        }
         let is_draft = merge_request.state == Some(MergeRequestState::Draft);
         if let Err(error) = self.0.deps.forge.merge(reference.clone(), head, is_draft).await {
             refuse!("{title} : {error}", "{title}: {error}");
@@ -402,6 +409,7 @@ mod tests {
         DeliveryRef {
             agent_id: agent.id,
             url: MR.to_owned(),
+            head_sha: Some("abc123".to_owned()),
         }
     }
 
@@ -457,6 +465,10 @@ mod tests {
         env.clock.advance_minutes(6);
         env.service.poll_merge_requests().await.expect("poll");
         assert_eq!(view(&env).approval, Some(DeliveryApproval::Atlas));
+        // The master still has the first commit in front of him.
+        assert!(refusal(env.service.approve_delivery(&delivery, true)).contains("changer"));
+        assert!(refusal(env.service.merge_deliveries(&[delivery]).await).contains("changer"));
+        assert!(env.forge.merged().is_empty());
     }
 
     #[tokio::test]
