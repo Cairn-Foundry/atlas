@@ -25,6 +25,7 @@ warns you when an agent needs you.
 </picture>
 
 You talk to Atlas in one main thread; each subject gets a channel of its own, where its agents work.
+What a channel answers or finishes is told in the main thread too.
 
 - **Cards** ask for your decisions: a plan, a choice, a sensitive action to confirm.
 - **Tasks** hold what waits: what you write down, what the agents find, and, once you turn it on,
@@ -36,7 +37,9 @@ You talk to Atlas in one main thread; each subject gets a channel of its own, wh
   or that wait for your review, are there too: Atlas reviews them as they come, and again when they
   change. The report stays in Atlas, nothing is posted on the forge: a card for the risk and why, one
   for each finding, the jobs of the pipeline as they run, then the changes beside the tree of their
-  files, where the lines around a hunk open and the code can be coloured (Settings, General). When
+  files, each finding under the line it is about, where the lines around a hunk open and the code can
+  be coloured (Settings, General). Its assignees, its reviewers and its labels are picked under its
+  title and set on the forge. When
   the work shows on a screen, the agent hands its pictures before and after; a button opens the
   environment your pipeline deployed, or runs the project from the folder of the agent.
 - **Tickets** follow the work: in progress, in review, closed once merged, on GitHub, GitLab and
