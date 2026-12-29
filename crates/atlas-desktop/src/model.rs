@@ -750,14 +750,80 @@ pub struct FileChange {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DeliverySection {
+    pub title: String,
+    pub text: String,
+    /// To read first; the others are details.
+    pub is_main: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FindingSeverity {
+    Critical,
+    High,
+    Medium,
+    Low,
+    Nitpick,
+}
+
+/// One thing a review found.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FindingView {
+    pub severity: Option<FindingSeverity>,
+    pub category: Option<String>,
+    pub path: Option<String>,
+    pub line: Option<u32>,
     pub title: String,
     pub text: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum JobState {
+    Pending,
+    Running,
+    Success,
+    Failed,
+    Canceled,
+    Skipped,
+}
+
+impl JobState {
+    /// Whether it still has to end.
+    pub fn is_going(self) -> bool {
+        matches!(self, Self::Pending | Self::Running)
+    }
+}
+
+/// A job of the pipeline of a delivery.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobView {
+    pub name: String,
+    pub stage: Option<String>,
+    pub state: JobState,
+    pub is_optional: bool,
+    pub url: Option<String>,
+    pub started_at: Option<String>,
+    pub ended_at: Option<String>,
+}
+
+/// A whole file, as the merge request leaves it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FileText {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DeliveryDetail {
     pub sections: Vec<DeliverySection>,
+    /// None when the review wrote no list that can be read.
+    pub findings: Option<Vec<FindingView>>,
+    /// Why the review gives that risk.
+    pub risk_note: Option<String>,
     pub captures: Vec<CaptureView>,
     pub environment: Option<EnvironmentView>,
     pub files: Vec<FileChange>,
@@ -1003,6 +1069,8 @@ mod tests {
         assert_eq!(read::<ThreadView>(&sample["thread"]), page);
         assert_eq!(read::<ChannelDeletionView>(&sample["channelDeletion"]), left_aside(&[]));
         assert_eq!(read::<DeliveryDetail>(&sample["deliveryDetail"]), left_aside(&[]));
+        assert_eq!(read::<Vec<JobView>>(&sample["deliveryJobs"]), left_aside(&[]));
+        assert_eq!(read::<FileText>(&sample["deliveryFile"]), left_aside(&[]));
         assert_eq!(read::<EnvironmentView>(&sample["localEnvironment"]), left_aside(&[]));
         assert_eq!(
             read::<EnvironmentAddress>(&sample["environmentAddress"]),
@@ -1043,6 +1111,8 @@ mod tests {
         read::<Vec<TaskPriority>>(&names["taskPriority"]);
         read::<Vec<HabitState>>(&names["habitState"]);
         read::<Vec<RiskLevel>>(&names["riskLevel"]);
+        read::<Vec<FindingSeverity>>(&names["findingSeverity"]);
+        read::<Vec<JobState>>(&names["jobState"]);
         read::<Vec<DeliveryKind>>(&names["deliveryKind"]);
         read::<Vec<DeliveryApproval>>(&names["deliveryApproval"]);
         read::<Vec<ReviewProgress>>(&names["reviewProgress"]);

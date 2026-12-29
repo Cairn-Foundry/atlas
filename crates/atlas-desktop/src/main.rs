@@ -47,6 +47,7 @@ mod shell;
 mod single_instance;
 mod sticky;
 mod store;
+mod syntax;
 mod tasks;
 mod terminal;
 mod terminal_keys;

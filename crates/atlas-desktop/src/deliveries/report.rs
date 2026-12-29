@@ -9,13 +9,17 @@ use gpui_kit::{AnyElement, Context, Div, FontWeight, Hsla, IntoElement, ParentEl
 
 use super::evidence::captures;
 use super::labels::{by_author, is_approved, kind_label, risk_color, risk_label, subject};
+use super::pipeline::pipeline_card;
+use super::review::risk_card;
 use super::{DeliveriesView, call_key, heading};
-use crate::markdown::{is_external_link, markdown};
+use crate::markdown::is_external_link;
 use crate::model::{DeliveryApproval, DeliveryView, ReviewProgress};
 use crate::theme::{Palette, text};
 use crate::ui::{Pill, call_pill, disc, drag_area, menu, menu_row, pill, round_button};
 
 const COLUMN_WIDTH: f32 = 760.0;
+/// Code is wider than prose, and its tree is beside it.
+const CHANGES_WIDTH: f32 = 1240.0;
 
 impl DeliveriesView {
     fn menu(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> AnyElement {
@@ -200,7 +204,6 @@ impl DeliveriesView {
                 .child(Icon::new(icon).color(color))
                 .child(text)
         };
-        let waiting = |icon, text| chip(icon, text, palette.waiting_wash, palette.waiting_text);
         let approval = delivery.approval.map(|approval| match approval {
             DeliveryApproval::Master => chip(
                 IconName::Check,
@@ -239,12 +242,11 @@ impl DeliveriesView {
                     palette.subtle,
                 )
             }))
-            .children(delivery.blocker.clone().map(|text| waiting(IconName::Clock, text)))
             .children(
                 delivery
-                    .reasons
-                    .iter()
-                    .map(|reason| waiting(IconName::Warning, reason.clone())),
+                    .blocker
+                    .clone()
+                    .map(|text| chip(IconName::Clock, text, palette.waiting_wash, palette.waiting_text)),
             )
             .children(approval)
     }
@@ -297,42 +299,22 @@ impl DeliveriesView {
             .filter(|read| read.url == delivery.url)
             .and_then(|read| read.detail.as_ref());
         let said = |text: String, color| div().text_size(text::BODY).text_color(color).child(text);
-        let block = |index: usize, title: &str, text: &str| {
-            let id = format!("delivery-section:{}:{index}", delivery.url);
-            div().flex().flex_col().gap_1().child(heading(title.to_owned())).child(
-                markdown(id, text, &store.factory.agents, &[], &self.store)
-                    .text_size(text::BODY)
-                    .line_height(px(22.0))
-                    .text_color(palette.subtle),
-            )
-        };
-        let detail = read.and_then(|read| read.as_ref().ok());
-        let captures = detail.and_then(|detail| captures(&detail.captures, palette));
-        let environment = detail.and_then(|detail| self.environment(delivery, detail, palette, cx));
-        let (sections, changes) = match read {
-            Some(Ok(detail)) => (
-                detail
-                    .sections
-                    .iter()
-                    .enumerate()
-                    .map(|(index, section)| block(index, &section.title, &section.text))
-                    .collect(),
-                self.changes(detail, palette, cx),
-            ),
-            Some(Err(reason)) => (Vec::new(), said(reason.clone(), palette.blocked_text)),
-            None => (
-                Vec::new(),
-                said(
-                    tr!("Lecture des changements...", "Reading the changes..."),
-                    palette.subtle,
-                ),
+        let detail = read.and_then(|read| read.as_ref().ok()).map(AsRef::as_ref);
+        let jobs = store.jobs.as_ref().filter(|read| read.url == delivery.url);
+        let jobs = jobs.and_then(|read| read.jobs.as_ref());
+        let changes = match read {
+            Some(Ok(detail)) => self.changes(detail, palette, cx),
+            Some(Err(reason)) => said(reason.clone(), palette.blocked_text),
+            None => said(
+                tr!("Lecture des changements...", "Reading the changes..."),
+                palette.subtle,
             ),
         };
         let failure = store.failure(
             &call_key(delivery),
             tr!("L'action n'a pas abouti.", "The action did not go through."),
         );
-        div()
+        let report = div()
             .mx_auto()
             .w_full()
             .max_w(px(COLUMN_WIDTH))
@@ -349,10 +331,19 @@ impl DeliveriesView {
             )
             .child(Self::notes(delivery, palette))
             .children(self.change_card(delivery, palette, cx))
-            .children(captures)
-            .children(sections)
-            .children(environment)
-            .child(changes)
+            .children(risk_card(delivery, detail, palette))
+            .children(detail.map_or_else(Vec::new, |detail| self.main_sections(detail, palette, cx)))
+            .children(detail.and_then(|detail| captures(&detail.captures, palette)))
+            .children(detail.and_then(|detail| self.findings(detail, palette, cx)))
+            .children(jobs.and_then(|jobs| pipeline_card(jobs, store.now, palette)))
+            .children(detail.and_then(|detail| self.environment(delivery, detail, palette, cx)))
+            .children(detail.and_then(|detail| self.details(detail, palette, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .gap_8()
+            .child(report)
+            .child(div().mx_auto().w_full().max_w(px(CHANGES_WIDTH)).child(changes))
     }
 
     pub(super) fn nothing(palette: &Palette) -> Div {

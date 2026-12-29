@@ -20,7 +20,7 @@ use crate::model::{PipelineState, ReviewProgress};
 use crate::preferences::Preferences;
 use crate::settings::Tab;
 use crate::shell::Shell;
-use crate::store::{ReadDelivery, Section, Store};
+use crate::store::{ReadDelivery, ReadJobs, Section, Store};
 use crate::{terminal, theme};
 
 const WIDTH: f32 = 1440.0;
@@ -69,12 +69,19 @@ fn picture(name: &str) -> String {
 fn read_delivery() -> ReadDelivery {
     let detail = json!({
         "sections": [
-            { "title": "Ce qui change",
+            { "title": "Ce qui change", "isMain": true,
               "text": "La liste des factures s'exporte en CSV, avec les filtres affichés à l'écran." },
-            { "title": "Review de l'agent", "text": "- **Moyen**, `src/invoices/invoice-list.tsx:14` : un filtre vide exporte tout le catalogue." },
-            { "title": "Depuis la review précédente", "text": "Le nom du fichier est corrigé." },
-            { "title": "Risque selon la review", "text": "Faible : le changement est isolé et facile à annuler." },
+            { "title": "Critères vérifiés", "isMain": false, "text": "- Le fichier suit les filtres." },
+            { "title": "Depuis la review précédente", "isMain": false, "text": "Le nom du fichier est corrigé." },
         ],
+        "findings": [
+            { "severity": "high", "category": "Data Integrity", "path": "src/invoices/invoice-list.tsx", "line": 14,
+              "title": "Un filtre vide exporte tout le catalogue",
+              "text": "Sans filtre, `exportRows` reçoit `undefined` et lit les factures de tous les clients." },
+            { "severity": "nitpick", "category": "Maintainability", "path": "src/invoices/export.ts", "line": null,
+              "title": "Le séparateur est écrit deux fois", "text": "" },
+        ],
+        "riskNote": "Le changement est isolé et facile à annuler.",
         "captures": [{ "screen": "Liste des factures",
             "before": { "caption": "Aucun moyen d'exporter", "path": picture("atlas-23-chat-cards-light.png") },
             "after": { "caption": "Un bouton exporte la liste", "path": picture("atlas-23-chat-cards-dark.png") } }],
@@ -82,6 +89,8 @@ fn read_delivery() -> ReadDelivery {
         "files": [
             { "path": "src/invoices/invoice-list.tsx", "previousPath": null, "added": 2, "removed": 1, "isTest": false,
               "patch": "@@ -12,3 +12,4 @@ export function InvoiceList() {\n   <Toolbar>\n-    <Filters value={filters} />\n+    <Filters value={filters} onChange={setFilters} />\n+    <ExportButton filters={filters} />\n   </Toolbar>" },
+            { "path": "src/invoices/export.ts", "previousPath": null, "added": 5, "removed": 0, "isTest": false,
+              "patch": "@@ -0,0 +1,5 @@\n+// One line per invoice.\n+export async function exportRows(filters: Filters): Promise<string> {\n+  const rows = await fetchInvoices(filters, { limit: 5000 });\n+  return rows.map((row) => row.join(';')).join('\\n');\n+}" },
             { "path": "tests/export.test.ts", "previousPath": null, "added": 2, "removed": 0, "isTest": true,
               "patch": "@@ -0,0 +1,2 @@\n+it('exports the filtered list', () => {\n+});" },
         ],
@@ -93,6 +102,22 @@ fn read_delivery() -> ReadDelivery {
         pipeline: PipelineState::Success,
         detail: Some(Ok(Arc::new(serde_json::from_value(detail).expect("a delivery")))),
     }
+}
+
+fn read_jobs(delivery: &ReadDelivery) -> ReadJobs {
+    let job = |stage: &str, name: &str, state: &str, is_optional: bool| {
+        json!({ "name": name, "stage": stage, "state": state, "isOptional": is_optional,
+            "url": "https://example.com/jobs/1", "startedAt": (state != "pending").then(|| ago(6)),
+            "endedAt": matches!(state, "success" | "failed").then(|| ago(2)) })
+    };
+    let jobs = json!([
+        job("lint", "eslint", "success", false),
+        job("lint", "audit", "failed", true),
+        job("test", "unit", "success", false),
+        job("test", "e2e", "running", false),
+        job("deploy", "review-app", "pending", false),
+    ]);
+    ReadJobs::showing(delivery, serde_json::from_value(jobs).expect("jobs"))
 }
 
 fn card(id: &str, channel: Option<&str>, kind: &str, content: Value) -> Value {
@@ -345,6 +370,9 @@ const SCENES: [Scene; 18] = [
 ];
 
 fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
+    // Taller, a sheet that scrolls is seen whole.
+    let height = std::env::var("ATLAS_CAPTURES_HEIGHT").ok();
+    let height = height.and_then(|height| height.parse().ok()).unwrap_or(HEIGHT);
     // The platform itself only starts on the main thread, which a test never runs on.
     let text_system = Arc::new(gpui_platform_apple::AppleTextSystem::new());
     let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
@@ -355,15 +383,20 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
         gpui_kit::init(cx);
         terminal::init(cx);
         theme::init(cx);
-        cx.set_global(Preferences::default());
+        cx.set_global(Preferences {
+            is_code_highlighted: true,
+            ..Preferences::default()
+        });
         theme::show(is_dark, cx);
     });
     let window = cx
-        .open_window(size(px(WIDTH), px(HEIGHT)), |window, cx| {
+        .open_window(size(px(WIDTH), px(height)), |window, cx| {
             let thread: ThreadKey = scene.thread.map(str::to_owned);
             let store = cx.new(|_| {
                 let mut store = Store::showing(factory(scene.onboarding), scene.section, thread);
-                store.delivery = Some(read_delivery());
+                let delivery = read_delivery();
+                store.jobs = Some(read_jobs(&delivery));
+                store.delivery = Some(delivery);
                 store
             });
             cx.new(|cx| Shell::new(store, window, cx))

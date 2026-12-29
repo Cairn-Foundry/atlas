@@ -4,26 +4,33 @@
 //! The deliveries: the merge requests of the agents, the safest first, and what to read before merging one.
 
 mod evidence;
+mod hunks;
 mod labels;
 mod patch;
+mod pipeline;
 mod report;
+mod review;
+mod tree;
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use adret::components::text_input::{InputEvent, TextInput};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::routes;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
 
 use self::labels::{LEVELS, by_author, is_approved, kind_label, risk_bars, risk_label, subject};
+use self::patch::Files;
 use crate::channel_text;
-use crate::model::{DeliveryView, RiskLevel};
+use crate::model::{DeliveryDetail, DeliveryView, RiskLevel};
 use crate::navigation::search_field;
 use crate::store::{LanguageChanged, Section, Store};
 use crate::theme::{Palette, text};
@@ -60,6 +67,16 @@ pub struct DeliveriesView {
     picked: Option<HashSet<String>>,
     /// The files folded or opened by hand, against what they do on their own.
     toggled: HashSet<String>,
+    /// The folders folded in the tree.
+    folded: HashSet<String>,
+    /// The file last picked in the tree or from a finding.
+    picked_file: Option<String>,
+    /// The details of the report that are open.
+    open_sections: HashSet<String>,
+    files: Files,
+    /// The merge request and the commit `files` was read for.
+    read_commit: (String, Option<String>),
+    scroll: ScrollHandle,
     is_hiding_tests: bool,
     is_merge_menu_open: bool,
     is_menu_open: bool,
@@ -93,6 +110,12 @@ impl DeliveriesView {
             change: None,
             picked: None,
             toggled: HashSet::new(),
+            folded: HashSet::new(),
+            picked_file: None,
+            open_sections: HashSet::new(),
+            files: Files::default(),
+            read_commit: (String::new(), None),
+            scroll: ScrollHandle::new(),
             is_hiding_tests: false,
             is_merge_menu_open: false,
             is_menu_open: false,
@@ -157,14 +180,41 @@ impl DeliveriesView {
         if let Some(delivery) = self.shown(cx) {
             // It stays on the sheet when another one comes before it in the list.
             self.shown_url = Some(delivery.url.clone());
-            self.store.update(cx, |store, cx| store.read_delivery(&delivery, cx));
+            self.store.update(cx, |store, cx| {
+                store.read_delivery(&delivery, cx);
+                store.follow_jobs(&delivery, cx);
+            });
         }
+    }
+
+    /// The report and the changes of the delivery on the sheet, once they are read.
+    fn detail(&self, cx: &App) -> Option<Arc<DeliveryDetail>> {
+        let url = self.shown(cx)?.url;
+        let read = self.store.read(cx).delivery.as_ref()?;
+        let detail = read.detail.as_ref().filter(|_| read.url == url)?;
+        detail.as_ref().ok().cloned()
+    }
+
+    /// Forgets the lines of another commit, then reads those of the open files.
+    fn prepare(&mut self, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail(cx) else { return };
+        let read = self.store.read(cx).delivery.as_ref();
+        let commit = read.map(|read| (read.url.clone(), read.head_sha.clone()));
+        if let Some(commit) = commit.filter(|commit| *commit != self.read_commit) {
+            self.read_commit = commit;
+            self.files = Files::default();
+        }
+        self.prepare_files(&detail, cx);
     }
 
     fn show(&mut self, url: String, cx: &mut Context<Self>) {
         if self.shown_url.as_ref() != Some(&url) {
             self.change = None;
             self.toggled.clear();
+            self.folded.clear();
+            self.picked_file = None;
+            self.open_sections.clear();
+            self.scroll = ScrollHandle::new();
             self.file_search.update(cx, |field, cx| field.set_text("", cx));
         }
         self.shown_url = Some(url);
@@ -550,6 +600,7 @@ impl Render for DeliveriesView {
         let Some(delivery) = self.shown(cx) else {
             return Self::nothing(&palette).into_any_element();
         };
+        self.prepare(cx);
         let header = self.header(&delivery, &palette, window, cx);
         div()
             .flex()
@@ -557,8 +608,19 @@ impl Render for DeliveriesView {
             .size_full()
             .child(header)
             .child(
-                scrolling(format!("delivery-sheet:{}", delivery.url), div().flex_1().min_h_0())
-                    .child(div().px_8().py_8().child(self.sheet(&delivery, &palette, cx))),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("delivery-sheet:{}", delivery.url)))
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(div().px_8().py_8().child(self.sheet(&delivery, &palette, cx))),
+                    )
+                    .vertical_scrollbar(&self.scroll),
             )
             .into_any_element()
     }
@@ -566,7 +628,6 @@ impl Render for DeliveriesView {
 
 #[cfg(test)]
 mod tests {
-    use super::patch::{LineKind, patch_lines};
     use super::*;
 
     #[test]
@@ -575,20 +636,5 @@ mod tests {
         assert_eq!(subject("Un titre : avec deux points"), "Un titre : avec deux points");
         assert_eq!(subject("Not a prefix: kept"), "Not a prefix: kept");
         assert_eq!(subject(""), "");
-    }
-
-    #[test]
-    fn reads_the_lines_of_a_patch() {
-        let patch = "@@ -1,2 +1,2 @@ fn main() {\n same\n-old\n+\tnew\n\\ No newline at end of file";
-        let lines: Vec<_> = patch_lines(patch).collect();
-        assert_eq!(
-            lines,
-            [
-                (LineKind::Place, "fn main() {".to_owned()),
-                (LineKind::Same, "same".to_owned()),
-                (LineKind::Removed, "old".to_owned()),
-                (LineKind::Added, "    new".to_owned()),
-            ]
-        );
     }
 }

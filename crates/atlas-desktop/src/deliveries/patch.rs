@@ -1,53 +1,84 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The changes of a delivery: its patches read line by line and drawn file by file.
+//! The changes of a delivery: its files drawn one by one, beside their tree.
+
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use adret::components::choice::Switch;
 use adret::icon::{Icon, IconName};
+use adret::theme::ActiveTheme as _;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder, px,
+    AnyElement, App, AppContext as _, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    ScrollAnchor, SharedString, StatefulInteractiveElement, Styled, StyledText, Window, div, prelude::FluentBuilder,
+    px,
 };
 
+use super::hunks::{Gap, Line, LineKind, Revealed, Row, STEP, rows};
 use super::{DeliveriesView, heading};
-use crate::model::{DeliveryDetail, FileChange};
+use crate::model::{DeliveryDetail, FileChange, FileText};
 use crate::navigation::search_field;
+use crate::preferences::Preferences;
+use crate::syntax::{Reader, Spans};
 use crate::theme::{MONO_FONT, Palette, text};
-use crate::ui::KeyboardStop as _;
+use crate::ui::{KeyboardStop as _, tip};
 
 /// Lines the files show on their own before the next ones wait for a click.
 const OPEN_LINES: u32 = 800;
 /// Past that many lines a file is read on its forge.
 const MAX_FILE_LINES: usize = 600;
+/// Narrower beside their tree, the files go under it.
+const FILES_MIN_WIDTH: f32 = 460.0;
+const FILE_RADIUS: f32 = 18.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum LineKind {
-    Added,
-    Removed,
-    Same,
-    /// Where the next lines are in the file.
-    Place,
+/// What the sheet keeps of the files it shows, for one commit.
+#[derive(Default)]
+pub(super) struct Files {
+    /// What the master opened between the hunks, by file.
+    revealed: HashMap<String, HashMap<usize, Revealed>>,
+    /// The whole files, read to fill what the patches leave out.
+    texts: HashMap<String, Whole>,
+    /// The rows of the open files, drawn again and again.
+    rows: HashMap<String, Arc<Vec<Row>>>,
+    /// The colours of these rows, none while they are read or for a language nobody knows.
+    colors: HashMap<String, Option<Arc<Vec<Spans>>>>,
+    anchors: HashMap<String, ScrollAnchor>,
 }
 
-/// The lines of a patch, without the signs that open them.
-pub(super) fn patch_lines(patch: &str) -> impl Iterator<Item = (LineKind, String)> + '_ {
-    patch.lines().filter_map(|line| {
-        let kind = match line.chars().next() {
-            Some('+') => LineKind::Added,
-            Some('-') => LineKind::Removed,
-            Some('@') => LineKind::Place,
-            // "\ No newline at end of file"
-            Some('\\') => return None,
-            _ => LineKind::Same,
-        };
-        let text = match kind {
-            LineKind::Place => line.rsplit("@@").next().unwrap_or_default().trim(),
-            _ => line.get(1..).unwrap_or_default(),
-        };
-        Some((kind, text.replace('\t', "    ")))
-    })
+enum Whole {
+    Reading,
+    Read(Vec<String>),
+    Failed(String),
+}
+
+impl Files {
+    fn redraw(&mut self, path: &str) {
+        self.rows.remove(path);
+        self.colors.remove(path);
+    }
+}
+
+fn colored(path: &str, rows: &[Row]) -> Option<Vec<Spans>> {
+    let (mut old, mut new) = (Reader::new(path)?, Reader::new(path)?);
+    let spans = rows.iter().take(MAX_FILE_LINES).map(|row| match row {
+        Row::Gap(_) => {
+            old.skip();
+            new.skip();
+            Spans::new()
+        }
+        Row::Line(line) => match line.kind {
+            LineKind::Removed => old.read(&line.text),
+            LineKind::Added => new.read(&line.text),
+            LineKind::Same => {
+                old.read(&line.text);
+                new.read(&line.text)
+            }
+        },
+    });
+    Some(spans.collect())
 }
 
 fn counts(added: u32, removed: u32, palette: &Palette) -> Div {
@@ -65,10 +96,231 @@ fn counts(added: u32, removed: u32, palette: &Palette) -> Div {
         })
 }
 
+fn code_line(line: &Line, spans: Option<&Spans>, palette: &Palette, cx: &App) -> Div {
+    let (sign, fill) = match line.kind {
+        LineKind::Added => ("+", Some(palette.success.opacity(0.16))),
+        LineKind::Removed => ("-", Some(palette.blocked.opacity(0.14))),
+        LineKind::Same => ("", None),
+    };
+    let number = line.new.or(line.old).map(|number| number.to_string());
+    let code = StyledText::new(line.text.clone());
+    let code = match spans {
+        Some(spans) => {
+            let colors = &cx.theme().syntax;
+            code.with_highlights(spans.iter().map(|(range, kind)| (range.clone(), kind.style(colors))))
+        }
+        None => code,
+    };
+    div()
+        .flex()
+        .px_4()
+        .gap_3()
+        .when_some(fill, gpui_kit::Styled::bg)
+        .child(
+            div()
+                .flex_none()
+                .w(px(36.0))
+                .text_right()
+                .text_color(palette.subtle)
+                .children(number),
+        )
+        .child(div().flex_none().w(px(10.0)).child(sign))
+        .child(div().flex_1().min_w_0().child(code))
+}
+
 impl DeliveriesView {
-    fn file(&self, file: &FileChange, is_open: bool, palette: &Palette, cx: &Context<Self>) -> Div {
+    /// The files left by the search and the switch, each with whether its lines are shown.
+    fn shown_files<'a>(&self, detail: &'a DeliveryDetail, cx: &App) -> Vec<(&'a FileChange, bool)> {
+        let query = self.file_search.read(cx).text().trim().to_lowercase();
+        let mut open_lines = 0;
+        detail
+            .files
+            .iter()
+            .filter(|file| !(self.is_hiding_tests && file.is_test) && file.path.to_lowercase().contains(&query))
+            .map(|file| {
+                open_lines += file.added + file.removed;
+                (file, (open_lines <= OPEN_LINES) != self.toggled.contains(&file.path))
+            })
+            .collect()
+    }
+
+    /// Reads the rows of the open files, and their colours away from the interface.
+    pub(super) fn prepare_files(&mut self, detail: &DeliveryDetail, cx: &mut Context<Self>) {
+        let is_colored = Preferences::of(cx).is_code_highlighted;
+        for (file, is_open) in self.shown_files(detail, cx) {
+            let path = &file.path;
+            if !self.files.anchors.contains_key(path) {
+                let anchor = ScrollAnchor::for_handle(self.scroll.clone());
+                self.files.anchors.insert(path.clone(), anchor);
+            }
+            let Some(patch) = file.patch.as_ref().filter(|_| is_open) else {
+                continue;
+            };
+            let known = self.files.rows.get(path).cloned();
+            let file_rows = known.unwrap_or_else(|| {
+                let whole = match self.files.texts.get(path) {
+                    Some(Whole::Read(lines)) => Some(lines.as_slice()),
+                    _ => None,
+                };
+                let revealed = self.files.revealed.get(path).cloned().unwrap_or_default();
+                let read = Arc::new(rows(patch, &revealed, whole));
+                self.files.rows.insert(path.clone(), read.clone());
+                read
+            });
+            if !is_colored || self.files.colors.contains_key(path) {
+                continue;
+            }
+            self.files.colors.insert(path.clone(), None);
+            let (path, read_rows) = (path.clone(), file_rows.clone());
+            let reading = cx.background_spawn(async move { colored(&path, &read_rows) });
+            let path = file.path.clone();
+            cx.spawn(async move |this, cx| {
+                let Some(spans) = reading.await else { return };
+                let _ = this.update(cx, |this, cx| {
+                    let is_same = this.files.rows.get(&path);
+                    if is_same.is_some_and(|rows| Arc::ptr_eq(rows, &file_rows)) {
+                        this.files.colors.insert(path, Some(Arc::new(spans)));
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Opens a file and brings it to the top of the sheet.
+    pub(super) fn go_to_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.picked_file = Some(path.to_owned());
+        let Some(detail) = self.detail(cx) else { return };
+        let is_open = self
+            .shown_files(&detail, cx)
+            .iter()
+            .find_map(|(file, is_open)| (file.path == path).then_some(*is_open));
+        if is_open == Some(false) {
+            self.toggle_file(path);
+        }
+        if let Some(anchor) = self.files.anchors.get(path) {
+            anchor.scroll_to(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn toggle_file(&mut self, path: &str) {
+        if !self.toggled.remove(path) {
+            self.toggled.insert(path.to_owned());
+        }
+    }
+
+    /// Shows more lines of a gap, from the hunk above it or from the one below.
+    fn reveal(&mut self, path: &str, gap: usize, is_from_top: bool, cx: &mut Context<Self>) {
+        let opened = self.files.revealed.entry(path.to_owned()).or_default();
+        let opened = opened.entry(gap).or_default();
+        if is_from_top {
+            opened.from_top += STEP;
+        } else {
+            opened.from_bottom += STEP;
+        }
+        self.files.redraw(path);
+        cx.notify();
+        if matches!(self.files.texts.get(path), Some(Whole::Reading | Whole::Read(_))) {
+            return;
+        }
+        let Some(delivery) = self.shown(cx) else { return };
+        self.files.texts.insert(path.to_owned(), Whole::Reading);
+        let route = format!(
+            "{}?agentId={}&url={}&path={}",
+            routes::DELIVERY_FILE,
+            routes::encoded(&delivery.agent_id),
+            routes::encoded(&delivery.url),
+            routes::encoded(path)
+        );
+        let answer = self
+            .store
+            .read(cx)
+            .request(cx, move |client| client.get::<FileText>(&route));
+        let (path, commit) = (path.to_owned(), self.read_commit.clone());
+        cx.spawn(async move |this, cx| {
+            let whole = match answer.await {
+                Ok(file) => Whole::Read(file.text.lines().map(str::to_owned).collect()),
+                Err(error) => Whole::Failed(
+                    error.message_or(tr!("Le fichier n'a pas pu être lu.", "The file could not be read.")),
+                ),
+            };
+            let _ = this.update(cx, |this, cx| {
+                // Another commit may be on the sheet by now.
+                if this.read_commit == commit {
+                    this.files.redraw(&path);
+                    this.files.texts.insert(path, whole);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn gap(&self, path: &str, gap: &Gap, palette: &Palette, cx: &Context<Self>) -> Div {
+        let index = gap.index;
+        let more = |is_from_top: bool| {
+            let (icon, label) = if is_from_top {
+                (
+                    IconName::ArrowDown,
+                    tr!("Voir les lignes du dessous", "Show the lines below"),
+                )
+            } else {
+                (
+                    IconName::ArrowUp,
+                    tr!("Voir les lignes du dessus", "Show the lines above"),
+                )
+            };
+            let (path, hover) = (path.to_owned(), palette.selected);
+            div()
+                .id(SharedString::from(format!("gap:{path}:{index}:{is_from_top}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(26.0))
+                .h(px(22.0))
+                .rounded(px(8.0))
+                .cursor_pointer()
+                .keyboard_stop(palette)
+                .aria_label(label.clone())
+                .tooltip(tip(label))
+                .hover(move |style| style.bg(hover))
+                .on_click(cx.listener(move |this, _, _, cx| this.reveal(&path, index, is_from_top, cx)))
+                .child(Icon::new(icon).color(palette.subtle))
+        };
+        let note = match (self.files.texts.get(path), gap.hidden) {
+            (Some(Whole::Reading), _) => tr!("Lecture du fichier...", "Reading the file..."),
+            (Some(Whole::Failed(reason)), _) => reason.clone(),
+            (_, Some(1)) => tr!("1 ligne inchangée", "1 unchanged line"),
+            (_, Some(hidden)) => tr!("{hidden} lignes inchangées", "{hidden} unchanged lines"),
+            (_, None) => tr!("Suite du fichier", "Rest of the file"),
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .py_1()
+            .bg(palette.bubble)
+            .text_color(palette.subtle)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_1()
+                    .when(gap.has_lines_above, |row| row.child(more(true)))
+                    .when(gap.has_lines_below, |row| row.child(more(false))),
+            )
+            .child(div().flex_none().child(note))
+            .child(div().flex_1().min_w_0().truncate().child(gap.place.clone()))
+    }
+
+    fn file(&self, file: &FileChange, is_open: bool, palette: &Palette, cx: &Context<Self>) -> AnyElement {
         let path = file.path.clone();
         let hover = palette.bubble;
+        // The hover of a control goes over the corners of what holds it unless it is as round.
+        let radius = px(FILE_RADIUS - 1.0);
         let head = div()
             .id(SharedString::from(format!("file:{path}")))
             .flex()
@@ -76,15 +328,20 @@ impl DeliveriesView {
             .gap_3()
             .h(px(44.0))
             .px_4()
+            .map(|head| {
+                if is_open {
+                    head.rounded_t(radius)
+                } else {
+                    head.rounded(radius)
+                }
+            })
             .cursor_pointer()
             .keyboard_stop(palette)
             .aria_label(path.clone())
             .aria_expanded(is_open)
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.toggled.remove(&path) {
-                    this.toggled.insert(path.clone());
-                }
+                this.toggle_file(&path);
                 cx.notify();
             }))
             .child(
@@ -117,33 +374,25 @@ impl DeliveriesView {
                     .child(text)
             };
             let body = div().border_t_1().border_color(palette.line).py_2();
-            let Some(patch) = &file.patch else {
+            let Some(rows) = self.files.rows.get(&file.path) else {
                 return body.child(note(tr!(
                     "Fichier binaire, déplacé ou trop gros pour être montré ici",
                     "Binary file, moved or too large to be shown here"
                 )));
             };
-            let mut lines = patch_lines(patch);
-            let shown: Vec<_> = lines.by_ref().take(MAX_FILE_LINES).collect();
-            let rest = lines.count();
-            let shown = shown.into_iter().map(|(kind, text)| {
-                let (sign, fill) = match kind {
-                    LineKind::Added => ("+", Some(palette.success.opacity(0.16))),
-                    LineKind::Removed => ("-", Some(palette.blocked.opacity(0.14))),
-                    LineKind::Same | LineKind::Place => ("", None),
-                };
-                div()
-                    .flex()
-                    .px_4()
-                    .gap_3()
-                    .when_some(fill, gpui_kit::Styled::bg)
-                    .when(kind == LineKind::Place, |line| line.text_color(palette.subtle).py_1())
-                    .child(div().flex_none().w(px(10.0)).child(sign))
-                    .child(div().flex_1().min_w_0().child(match kind {
-                        LineKind::Place => format!("... {text}"),
-                        _ => text,
-                    }))
-            });
+            let colors = Preferences::of(cx)
+                .is_code_highlighted
+                .then(|| self.files.colors.get(&file.path)?.as_ref())
+                .flatten();
+            let shown = rows
+                .iter()
+                .take(MAX_FILE_LINES)
+                .enumerate()
+                .map(|(index, row)| match row {
+                    Row::Line(line) => code_line(line, colors.and_then(|colors| colors.get(index)), palette, cx),
+                    Row::Gap(gap) => self.gap(&file.path, gap, palette, cx),
+                });
+            let rest = rows.len().saturating_sub(MAX_FILE_LINES);
             body.child(
                 div()
                     .font_family(MONO_FONT)
@@ -159,33 +408,33 @@ impl DeliveriesView {
             })
         });
         div()
+            .id(SharedString::from(format!("changes:{}", file.path)))
+            .anchor_scroll(self.files.anchors.get(&file.path).cloned())
             .overflow_hidden()
-            .rounded(px(18.0))
+            .rounded(px(FILE_RADIUS))
             .border_1()
             .border_color(palette.line)
             .child(head)
             .children(body)
+            .into_any_element()
     }
 
     pub(super) fn changes(&self, detail: &DeliveryDetail, palette: &Palette, cx: &Context<Self>) -> Div {
-        let query = self.file_search.read(cx).text().trim().to_lowercase();
-        let mut open_lines = 0;
-        let files: Vec<_> = detail
-            .files
-            .iter()
-            .filter(|file| !(self.is_hiding_tests && file.is_test) && file.path.to_lowercase().contains(&query))
-            .map(|file| {
-                open_lines += file.added + file.removed;
-                let is_open = (open_lines <= OPEN_LINES) != self.toggled.contains(&file.path);
-                self.file(file, is_open, palette, cx)
-            })
-            .collect();
-        let count = files.len();
-        let added = detail.files.iter().map(|file| file.added).sum();
-        let removed = detail.files.iter().map(|file| file.removed).sum();
+        let shown = self.shown_files(detail, cx);
+        let count = shown.len();
+        let added = shown.iter().map(|(file, _)| file.added).sum();
+        let removed = shown.iter().map(|(file, _)| file.removed).sum();
         let view = cx.entity();
         let tests = tr!("Cacher les tests", "Hide the tests");
         let has_tests = detail.files.iter().any(|file| file.is_test);
+        let is_several = detail.files.len() > 1;
+        let tree = is_several.then(|| {
+            let files: Vec<_> = shown.iter().map(|(file, _)| *file).collect();
+            self.tree(&files, palette, cx)
+        });
+        let files = shown
+            .iter()
+            .map(|(file, is_open)| self.file(file, *is_open, palette, cx));
         div()
             .flex()
             .flex_col()
@@ -227,9 +476,19 @@ impl DeliveriesView {
                             }),
                     ),
             )
-            .when(detail.files.len() > 1, |column| {
+            .when(is_several, |column| {
                 column.child(search_field(&self.file_search, palette).bg(palette.bubble))
             })
-            .children(files)
+            .child(
+                div().flex().flex_wrap().items_start().gap_4().children(tree).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(FILES_MIN_WIDTH))
+                        .gap_3()
+                        .children(files),
+                ),
+            )
     }
 }

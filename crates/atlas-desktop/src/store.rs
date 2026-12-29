@@ -18,8 +18,8 @@ use crate::client::{ApiError, DaemonClient};
 use crate::connection;
 use crate::factory::{Factory, ThreadKey};
 use crate::model::{
-    AgentView, ChannelView, DeliveryDetail, DeliveryView, OnboardingStep, PipelineState, ReviewProgress, ServerEvent,
-    ThreadView,
+    AgentView, ChannelView, DeliveryDetail, DeliveryView, JobView, OnboardingStep, PipelineState, ReviewProgress,
+    ServerEvent, ThreadView,
 };
 use crate::preferences::Preferences;
 use crate::settings::Tab;
@@ -32,6 +32,9 @@ const ATTEMPTS_BEFORE_RESTART: u32 = 3;
 const OFFLINE_NOTICE_DELAY: Duration = Duration::from_millis(1500);
 /// Elapsed times are shown in minutes.
 const CLOCK_INTERVAL: Duration = Duration::from_secs(15);
+/// Between two looks at a pipeline on the sheet, while its jobs run and once they are over.
+const RUNNING_JOBS_INTERVAL: Duration = Duration::from_secs(10);
+const ENDED_JOBS_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Gate {
@@ -88,6 +91,29 @@ pub struct ReadDelivery {
     pub detail: Option<Result<Arc<DeliveryDetail>, String>>,
 }
 
+/// The jobs of the merge request on the sheet, read again for as long as it stays there.
+pub struct ReadJobs {
+    pub url: String,
+    head_sha: Option<String>,
+    pipeline: PipelineState,
+    /// None while they are read for the first time.
+    pub jobs: Option<Result<Vec<JobView>, String>>,
+    _reading: Task<()>,
+}
+
+#[cfg(test)]
+impl ReadJobs {
+    pub fn showing(delivery: &ReadDelivery, jobs: Vec<JobView>) -> Self {
+        Self {
+            url: delivery.url.clone(),
+            head_sha: delivery.head_sha.clone(),
+            pipeline: delivery.pipeline,
+            jobs: Some(Ok(jobs)),
+            _reading: Task::ready(()),
+        }
+    }
+}
+
 pub struct Store {
     pub factory: Factory,
     pub gate: Gate,
@@ -102,6 +128,7 @@ pub struct Store {
     pub thread_failure: Option<String>,
     /// What was read of the delivery that is shown, none until it is.
     pub delivery: Option<ReadDelivery>,
+    pub jobs: Option<ReadJobs>,
     /// The merge request to show, until the view of the deliveries takes it.
     pub wanted_delivery: Option<String>,
     client: Option<DaemonClient>,
@@ -186,6 +213,7 @@ impl Store {
             opened_agent_id: None,
             thread_failure: None,
             delivery: None,
+            jobs: None,
             wanted_delivery: None,
             client: None,
             calls: HashMap::new(),
@@ -208,6 +236,7 @@ impl Store {
             opened_agent_id: None,
             thread_failure: None,
             delivery: None,
+            jobs: None,
             wanted_delivery: None,
             client: None,
             calls: HashMap::new(),
@@ -480,6 +509,71 @@ impl Store {
             });
         })
         .detach();
+    }
+
+    /// Follows the jobs of the delivery on the sheet, until it leaves it.
+    pub fn follow_jobs(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
+        let is_same_commit = |read: &ReadJobs| read.url == delivery.url && read.head_sha == delivery.head_sha;
+        let known = self.jobs.take().filter(is_same_commit);
+        if known.as_ref().is_some_and(|read| read.pipeline == delivery.pipeline) {
+            self.jobs = known;
+            return;
+        }
+        let path = format!(
+            "{}?agentId={}&url={}",
+            routes::DELIVERY_PIPELINE,
+            routes::encoded(&delivery.agent_id),
+            routes::encoded(&delivery.url)
+        );
+        // Dropped with what it reads, as soon as another delivery is shown.
+        let reading = cx.spawn(async move |this, cx| {
+            loop {
+                let path = path.clone();
+                let asked = this.update(cx, |this, cx| {
+                    this.request(cx, move |client| client.get::<Vec<JobView>>(&path))
+                });
+                let Ok(asked) = asked else { return };
+                let answer = asked.await;
+                let wait = match &answer {
+                    Ok(jobs) if jobs.iter().any(|job| job.state.is_going()) => RUNNING_JOBS_INTERVAL,
+                    _ => ENDED_JOBS_INTERVAL,
+                };
+                let jobs = answer.map_err(|error| {
+                    error.message_or(tr!(
+                        "La pipeline n'a pas pu être lue.",
+                        "The pipeline could not be read."
+                    ))
+                });
+                let shown = this.update(cx, |this, cx| {
+                    if let Some(read) = &mut this.jobs {
+                        read.jobs = Some(jobs);
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(wait).await;
+                let is_shown = this.update(cx, |this, _| {
+                    let is_shown = this.section == Section::Deliveries;
+                    if !is_shown {
+                        // Read afresh when the master comes back.
+                        this.jobs = None;
+                    }
+                    is_shown
+                });
+                if !is_shown.unwrap_or(false) {
+                    return;
+                }
+            }
+        });
+        self.jobs = Some(ReadJobs {
+            url: delivery.url.clone(),
+            head_sha: delivery.head_sha.clone(),
+            pipeline: delivery.pipeline,
+            jobs: known.and_then(|read| read.jobs),
+            _reading: reading,
+        });
     }
 
     /// Runs the call behind a button and remembers, under `key`, where it stands. A second click
