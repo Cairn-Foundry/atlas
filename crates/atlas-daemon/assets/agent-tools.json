@@ -125,18 +125,79 @@
   },
   {
     "name": "ask_user",
-    "description": "Tells the master you need him for a decision that is his (a question, a choice). He does not see this text in full: then write your complete question in the terminal, end your turn and wait for his answer.",
+    "description": "Asks the master for a decision that is his (a question, a choice). He reads it on a card and answers there, without opening your session: it must stand on its own. Then end your turn and wait for his answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "question": {
           "type": "string",
           "minLength": 1,
-          "description": "The subject of the request, in one sentence."
+          "description": "The question, in one sentence."
+        },
+        "context": {
+          "type": "string",
+          "description": "What he needs to decide without reading the code, in Markdown, short."
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 5,
+          "description": "The possible answers, when there are a few.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The answer, in a few words."
+              },
+              "detail": {
+                "type": "string",
+                "description": "What it implies, in one sentence."
+              },
+              "isAdvised": {
+                "type": "boolean",
+                "description": "True on the one you advise."
+              }
+            },
+            "required": [
+              "label"
+            ]
+          }
+        },
+        "advice": {
+          "type": "string",
+          "description": "What you advise and why, in one sentence."
         }
       },
       "required": [
         "question"
+      ]
+    }
+  },
+  {
+    "name": "record_decision",
+    "description": "Records a routine choice you made for the master, so he can correct it later: a choice that is his in principle but easy to go back on, for which you follow the option you would advise. Does not block your work. A choice that is hard to undo, or that changes what the user of the product sees, goes through ask_user.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What there was to choose, in a few words."
+        },
+        "choice": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What you chose, in one sentence."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why, in one sentence."
+        }
+      },
+      "required": [
+        "subject",
+        "choice"
       ]
     }
   },

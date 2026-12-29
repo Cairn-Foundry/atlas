@@ -16,7 +16,10 @@ use tower::ServiceExt;
 
 use super::*;
 use crate::clock::iso;
-use crate::contract::{AgentStatus, CreateAgentInput, RepoInput, StepState, StepUsage, ToolId, ToolState, ToolView};
+use crate::contract::{
+    AgentStatus, CardAnswerInput, CreateAgentInput, RepoInput, StepState, StepUsage, ThreadActivity, ToolId, ToolState,
+    ToolView,
+};
 use crate::orchestrator::{ClaudeResult, ClaudeRun, ClaudeRunner};
 use crate::store::{AgentRecord, ExtraWorkspace, OrchestratorRun, OrchestratorRunKind, StepPatch};
 use crate::testing::{Env, TOKEN, git, ids, init_repository, settle};
@@ -302,8 +305,16 @@ mod rest_api {
         // The public view holds none of the daemon's bookkeeping.
         assert!(agent["steps"][0].get("output").is_none() && agent.get("stopBlocks").is_none());
         assert_eq!(agent["report"], Value::Null);
-        assert_eq!(body["messages"][0]["kind"], "launch");
-        assert_eq!(body["orchestratorBusy"], false);
+        // The launch is told in the channel it opened, not in the main thread.
+        assert_eq!(body["messages"], json!([]));
+        let channel = &body["channels"][0];
+        assert_eq!(
+            (&channel["id"], &channel["state"]),
+            (&agent["channel"]["id"], &json!("working"))
+        );
+        let path = format!("/api/channels/{}/thread", channel["id"].as_str().expect("channel"));
+        assert_eq!(factory.get(&path).await.json()["messages"][0]["kind"], "launch");
+        assert_eq!(body["activities"], json!([]));
         assert_eq!(body["language"], "fr");
     }
 
@@ -1016,12 +1027,12 @@ mod rest_api {
         let second = factory.env.last_message();
         assert_eq!(second.text, "deux");
         assert_eq!(
-            factory.get("/api/state").await.json()["queuedMessageIds"],
+            factory.get("/api/state").await.json()["activities"][0]["queuedMessageIds"],
             json!([second.id])
         );
         gate.add_permits(2);
         settle().await;
-        assert_eq!(factory.get("/api/state").await.json()["queuedMessageIds"], json!([]));
+        assert_eq!(factory.get("/api/state").await.json()["activities"], json!([]));
     }
 
     #[tokio::test]
@@ -1034,7 +1045,10 @@ mod rest_api {
         factory.post("/api/messages", Some(broadcast)).await;
         settle().await;
         assert_eq!(factory.env.last_message().text, "Message diffusé à 1 agent.");
-        assert_eq!(factory.get("/api/state").await.json()["queuedMessageIds"], json!([]));
+        assert_eq!(
+            factory.get("/api/state").await.json()["activities"][0]["queuedMessageIds"],
+            json!([])
+        );
     }
 
     #[tokio::test]
@@ -1095,8 +1109,10 @@ mod rest_api {
             settle().await;
         }
         let state = factory.get("/api/state").await.json();
-        let run_id = state["stoppableRunId"].as_str().expect("run").to_owned();
-        let waiting = state["queuedMessageIds"][0].as_str().expect("waiting").to_owned();
+        let activity = &state["activities"][0];
+        assert_eq!(activity["channelId"], Value::Null);
+        let run_id = activity["stoppableRunId"].as_str().expect("run").to_owned();
+        let waiting = activity["queuedMessageIds"][0].as_str().expect("waiting").to_owned();
         let withdraw = format!("/api/messages/{waiting}/withdraw");
         assert_eq!(factory.post(&withdraw, None).await.status, StatusCode::NO_CONTENT);
         assert_eq!(factory.post(&withdraw, None).await.status, StatusCode::CONFLICT);
@@ -1106,8 +1122,8 @@ mod rest_api {
         factory
             .call_tool("/mcp/orchestrator/queue", "notify_master", warning)
             .await;
-        let feature = json!({ "title": "Panier" });
-        factory.call_tool("/mcp/orchestrator", "create_feature", feature).await;
+        let channel = json!({ "title": "Panier" });
+        factory.call_tool("/mcp/orchestrator", "create_channel", channel).await;
         let stop = format!("/api/orchestrator/runs/{run_id}/stop");
         assert_eq!(factory.post(&stop, None).await.status, StatusCode::NO_CONTENT);
         settle().await;
@@ -1121,10 +1137,7 @@ mod rest_api {
             "Requête arrêtée. Déjà fait :\n\n- Avertissement posté dans le fil"
         );
         let state = factory.get("/api/state").await.json();
-        assert_eq!(
-            (&state["stoppableRunId"], &state["orchestratorBusy"]),
-            (&Value::Null, &json!(false))
-        );
+        assert_eq!(state["activities"], json!([]));
         assert_eq!(factory.prompts(), ["un"]);
     }
 
@@ -1165,14 +1178,23 @@ mod rest_api {
     #[tokio::test]
     async fn tells_the_clients_the_stoppable_run_and_the_withdrawn_messages() {
         let env = Env::new();
-        let catalogue = env.catalogue();
-        let told =
-            |event: Event| serde_json::to_value(to_server_event(event, &catalogue).expect("told")).expect("json");
-        assert_eq!(
-            told(Event::Running(Some("r1".to_owned()))),
-            json!({ "type": "running", "runId": "r1" })
-        );
-        assert_eq!(told(Event::Running(None)), json!({ "type": "running", "runId": null }));
+        let told = |event: Event| {
+            let event = to_server_event(event, &env.service).expect("event").expect("told");
+            serde_json::to_value(event).expect("json")
+        };
+        let activity = |stoppable_run_id: Option<&str>| ThreadActivity {
+            is_busy: true,
+            stoppable_run_id: stoppable_run_id.map(str::to_owned),
+            ..ThreadActivity::default()
+        };
+        for run_id in [Some("r1"), None] {
+            assert_eq!(
+                told(Event::Activity(activity(run_id))),
+                json!({ "type": "activity", "activity": {
+                    "channelId": null, "isBusy": true, "queuedMessageIds": [], "stoppableRunId": run_id,
+                } })
+            );
+        }
         assert_eq!(
             told(Event::Withdrawn(vec!["m1".to_owned()])),
             json!({ "type": "messagesRemoved", "messageIds": ["m1"] })
@@ -1341,6 +1363,125 @@ mod daemon_lifecycle {
     }
 }
 
+mod the_limited_secret_of_the_orchestrator {
+    use super::*;
+
+    async fn send(factory: &Factory, path: &str, headers: &[(&str, &str)], body: Value) -> (StatusCode, Value) {
+        let secret = orchestrator_token(TOKEN);
+        let mut request = axum::http::Request::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header(HOST, HOST_HEADER)
+            .header(CONTENT_TYPE, "application/json")
+            .header(AUTHORIZATION, format!("Bearer {secret}"));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = factory
+            .router
+            .clone()
+            .oneshot(request.body(Body::from(body.to_string())).expect("request"))
+            .await
+            .expect("response");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn opens_its_tools_and_none_of_the_routes_of_the_master() {
+        let factory = factory();
+        let agent = factory.launched().await;
+        let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+        assert_eq!(
+            send(&factory, "/mcp/orchestrator", &[], ping.clone()).await.0,
+            StatusCode::OK
+        );
+        let agent_route = format!("/mcp/agent/{}", agent.id);
+        for path in [
+            "/api/settings",
+            "/api/cards/x/answer",
+            "/api/messages",
+            "/api/channels",
+            &agent_route,
+        ] {
+            assert_eq!(
+                send(&factory, path, &[], ping.clone()).await.0,
+                StatusCode::UNAUTHORIZED,
+                "{path}"
+            );
+        }
+        // Nor does it speak for an agent.
+        let headers = [("x-atlas-thread", "main"), ("x-atlas-agent", agent.id.as_str())];
+        assert_eq!(
+            send(&factory, "/hooks/pre-tool-use", &headers, json!({})).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn holds_a_sensitive_action_until_the_master_decides() {
+        let factory = factory();
+        let main = [("x-atlas-thread", "main")];
+        let call = |command: &str| json!({ "tool_name": "Bash", "tool_input": { "command": command }, "cwd": "/work" });
+        let (status, answer) = send(&factory, "/hooks/pre-tool-use", &main, call("ls")).await;
+        assert_eq!((status, answer), (StatusCode::OK, json!({ "output": null })));
+
+        for (input, is_allowed) in [(CardAnswerInput::Approve, true), (CardAnswerInput::Refuse, false)] {
+            let service = factory.env.service.clone();
+            let store = factory.env.store.clone();
+            let decide = async move {
+                settle().await;
+                let card = store.open_cards().expect("cards").remove(0);
+                assert_eq!(card.content.command.as_deref(), Some("gh pr merge 4"));
+                service.answer_card(&card.id, input).await.expect("answer");
+            };
+            let held = send(&factory, "/hooks/pre-tool-use", &main, call("gh pr merge 4"));
+            let ((_, answer), ()) = tokio::join!(held, decide);
+            let decision = &answer["output"]["hookSpecificOutput"]["permissionDecision"];
+            assert_eq!(answer["output"].is_null(), is_allowed, "{answer}");
+            assert_eq!(decision == "deny", !is_allowed, "{answer}");
+        }
+    }
+}
+
+mod channels_over_http {
+    use super::*;
+
+    #[tokio::test]
+    async fn opens_reads_archives_and_deletes_a_channel() {
+        let factory = factory();
+        let body = json!({ "title": "Panier" });
+        let opened = factory.post("/api/channels", Some(body)).await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
+        let id = opened.json()["id"].as_str().expect("id").to_owned();
+        let message = json!({ "text": "Bonjour", "channelId": id });
+        assert_eq!(
+            factory.post("/api/messages", Some(message)).await.status,
+            StatusCode::ACCEPTED
+        );
+        settle().await;
+        let thread = factory.get(&format!("/api/channels/{id}/thread")).await.json();
+        assert_eq!(thread["messages"][0]["text"], "Bonjour");
+        assert_eq!(thread["messages"][1]["text"], "Agent lancé.");
+        assert_eq!(factory.get("/api/threads/main").await.json()["messages"], json!([]));
+
+        let archived = factory.post(&format!("/api/channels/{id}/archive"), None).await;
+        assert_eq!(archived.status, StatusCode::NO_CONTENT, "{}", archived.body);
+        assert_eq!(factory.get("/api/archived-channels").await.json()[0]["id"], id.as_str());
+        assert_eq!(factory.get("/api/state").await.json()["archivedChannelCount"], 1);
+
+        let deleted = factory
+            .request(Method::DELETE, &format!("/api/channels/{id}"), HOST_HEADER, true, None)
+            .await;
+        assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+        let gone = factory.get(&format!("/api/channels/{id}/thread")).await;
+        assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    }
+}
+
 mod hooks_endpoint {
     use super::*;
 
@@ -1450,6 +1591,7 @@ mod mcp_servers {
                 "request_repo",
                 "propose_note",
                 "ask_user",
+                "record_decision",
                 "reply_to_thread",
                 "block"
             ]
@@ -1482,7 +1624,7 @@ mod mcp_servers {
         let (asked, _) = factory
             .call_tool(&path, "ask_user", json!({ "question": "Quel délai ?" }))
             .await;
-        assert!(asked.starts_with("The master is told"));
+        assert!(asked.starts_with("The master sees your question on a card"));
         assert_eq!(factory.env.agent(&agent.id).status, AgentStatus::Waiting);
     }
 
@@ -1599,7 +1741,8 @@ mod mcp_servers {
         assert_eq!(
             launched,
             format!(
-                "Launched. PROJ-7 | Corriger l'export | project shop | working | session open | [qualification] > implementation > tests | agentId {}",
+                "Launched. PROJ-7 | Corriger l'export | project shop | channel Corriger l'export (channelId {}) | working | session open | [qualification] > implementation > tests | agentId {}",
+                agent.channel.as_ref().expect("channel").id,
                 agent.id
             )
         );
@@ -1738,6 +1881,16 @@ mod websockets {
         }
     }
 
+    /// The next event but the updates of the channels, which follow every other one.
+    async fn next_besides_channels(socket: &mut Socket) -> Value {
+        loop {
+            let event = next_event(socket).await;
+            if event["type"] != "channel" {
+                return event;
+            }
+        }
+    }
+
     async fn send(socket: &mut Socket, event: Value) {
         socket
             .send(WsMessage::Text(event.to_string().into()))
@@ -1765,22 +1918,32 @@ mod websockets {
             (&updated["type"], &updated["agent"]["status"]),
             (&json!("agent"), &json!("waiting"))
         );
+        let channel = next_event(&mut socket).await;
         assert_eq!(
-            next_event(&mut socket).await["message"]["text"],
+            (&channel["type"], &channel["channel"]["state"]),
+            (&json!("channel"), &json!("question"))
+        );
+        let card = next_besides_channels(&mut socket).await;
+        assert_eq!(
+            (&card["card"]["kind"], &card["card"]["content"]["title"]),
+            (&json!("question"), &json!("Question"))
+        );
+        assert_eq!(
+            next_besides_channels(&mut socket).await["message"]["text"],
             "L'agent qui travaille sur PROJ-224 a besoin de votre aide."
         );
 
         factory.env.service.archive(&agent.id).expect("archive");
-        let closed = next_event(&mut socket).await;
+        let closed = next_besides_channels(&mut socket).await;
         assert_eq!(
             (&closed["type"], &closed["agent"]["liveSessionId"]),
             (&json!("agent"), &Value::Null)
         );
+        let card = next_besides_channels(&mut socket).await;
+        assert_eq!(card["card"]["state"], "closed", "nobody is left to read the answer");
         // The last update of an archived agent must not bring it back on the board: only its leaving is told.
-        assert_eq!(
-            next_event(&mut socket).await,
-            json!({ "type": "archived", "agentId": agent.id })
-        );
+        let left = next_besides_channels(&mut socket).await;
+        assert_eq!(left, json!({ "type": "archived", "agentId": agent.id }));
 
         // A change of language is told with the whole state, which carries it.
         factory
@@ -1788,7 +1951,7 @@ mod websockets {
             .service
             .set_language(crate::contract::Language::En)
             .expect("language");
-        let spoken = next_event(&mut socket).await;
+        let spoken = next_besides_channels(&mut socket).await;
         assert_eq!(
             (&spoken["type"], &spoken["snapshot"]["language"]),
             (&json!("snapshot"), &json!("en"))
@@ -1812,6 +1975,8 @@ mod websockets {
             next_event(&mut socket).await["snapshot"]["projects"],
             json!([{ "name": "shop", "path": declared.path }])
         );
+        // Each project has its channel for the small fixes.
+        assert_eq!(next_event(&mut socket).await["channel"]["kind"], "upkeep");
 
         factory
             .call_tool("/mcp/orchestrator", "remove_repo", json!({ "name": "shop" }))

@@ -14,6 +14,14 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub use atlas_i18n::Language;
 pub use atlas_link::DAEMON_NAME;
 
+mod channels;
+mod settings;
+
+pub use channels::*;
+pub use settings::*;
+
+use crate::text::to_camel_case;
+
 pub const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Lines of history the daemon keeps for a session's terminal.
@@ -207,7 +215,7 @@ pub struct AgentStepView {
 
 /// One field a step handed over as it closed.
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepField {
     pub name: String,
@@ -225,15 +233,15 @@ pub struct AgentReport {
     pub written_at: String,
 }
 
-/// A piece of work several agents deliver together, such as an epic: the board draws it as a frame.
+/// The channel of an agent, as its view names it.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FeatureView {
+pub struct ChannelRef {
     pub id: String,
     pub title: String,
-    /// Reference of the epic in the tracker, when there is one.
-    pub epic_ref: Option<String>,
+    /// Reference of its ticket or epic in the tracker, when there is one.
+    pub ticket_ref: Option<String>,
 }
 
 /// A forge Atlas reads merge requests from.
@@ -429,8 +437,8 @@ pub struct AgentView {
     pub live_session_id: Option<String>,
     /// Latest rendering written for the master, shown without reopening the session.
     pub report: Option<AgentReport>,
-    /// The feature the orchestrator put the agent in, none for a work on its own.
-    pub feature: Option<FeatureView>,
+    /// The channel the agent works for, none once it was deleted.
+    pub channel: Option<ChannelRef>,
     /// The plan waiting for the master's decision, none when no decision is awaited.
     pub pending_plan: Option<PendingPlanView>,
     pub created_at: String,
@@ -488,10 +496,14 @@ pub enum MessageKind {
     CatalogueRejected,
     /// What became of a message the master broadcast.
     Broadcast,
+    /// The message shows the card `card_id` names.
+    Card,
+    /// One line on what was just done, such as a message handed to a channel, that can be undone.
+    Notice,
 }
 
 impl MessageKind {
-    pub(crate) const ALL: [Self; 18] = [
+    pub(crate) const ALL: [Self; 20] = [
         Self::Text,
         Self::Launch,
         Self::Decision,
@@ -510,6 +522,8 @@ impl MessageKind {
         Self::OrchestratorError,
         Self::CatalogueRejected,
         Self::Broadcast,
+        Self::Card,
+        Self::Notice,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -532,6 +546,8 @@ impl MessageKind {
             Self::OrchestratorError => "orchestrator-error",
             Self::CatalogueRejected => "catalogue-rejected",
             Self::Broadcast => "broadcast",
+            Self::Card => "card",
+            Self::Notice => "notice",
         }
     }
 
@@ -645,6 +661,25 @@ pub enum MessageAction {
         #[serde(default)]
         decision: Option<CatalogueDecision>,
     },
+    /// Open a channel.
+    #[serde(rename_all = "camelCase")]
+    Channel { channel_id: String },
+    /// Take back what the message tells; the message keeps it once it is.
+    #[serde(rename_all = "camelCase")]
+    Undo { target: UndoTarget, is_undone: bool },
+}
+
+/// What an undo takes back.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+pub enum UndoTarget {
+    /// A message handed to a channel: `message_id` is the one posted there.
+    Route { message_id: String },
+    /// A channel archived.
+    Archive { channel_id: String },
+    /// A setting changed.
+    Setting { change_id: String },
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -677,6 +712,12 @@ pub struct ChatMessage {
     /// Buttons to offer under the message, in order; they act on `agent_id`.
     pub actions: Vec<MessageAction>,
     pub agent_id: Option<String>,
+    /// The channel it was posted in, none for the main thread.
+    pub channel_id: Option<String>,
+    /// The card it shows.
+    pub card_id: Option<String>,
+    /// Replies to offer the master, three at most.
+    pub suggestions: Vec<String>,
     pub created_at: String,
 }
 
@@ -721,14 +762,18 @@ pub struct Snapshot {
     pub projects: Vec<ProjectSummary>,
     /// Agents on the board: archived ones are left out.
     pub agents: Vec<AgentView>,
-    /// Messages of the current conversation, since the last reset.
+    /// The channels that are open.
+    pub channels: Vec<ChannelView>,
+    pub archived_channel_count: u32,
+    /// The latest messages of the main thread.
     pub messages: Vec<ChatMessage>,
-    /// True while the orchestrator is thinking, so a client that connects mid-run shows it.
-    pub orchestrator_busy: bool,
-    /// Ids of the master's messages whose run has not started, in the order they will run.
-    pub queued_message_ids: Vec<String>,
-    /// The run the master may stop; null when the orchestrator is idle or only validates steps.
-    pub stoppable_run_id: Option<String>,
+    /// The cards that are open in any thread, and those the main thread shows.
+    pub cards: Vec<CardView>,
+    /// The threads where a session is thinking.
+    pub activities: Vec<ThreadActivity>,
+    pub onboarding: OnboardingStep,
+    /// The value of every setting, for the scopes that set one and for everywhere.
+    pub settings: Vec<SettingView>,
     /// True while `caffeinate` keeps the machine awake for the agents still in their workflow.
     pub is_keeping_awake: bool,
 }
@@ -775,18 +820,39 @@ pub enum ServerEvent {
     Message {
         message: Box<ChatMessage>,
     },
-    Orchestrator {
-        busy: bool,
+    /// What the session of a thread is doing changed.
+    Activity {
+        activity: ThreadActivity,
     },
-    /// The master's messages that wait their turn changed: the whole list.
-    Queued {
-        #[serde(rename = "messageIds")]
-        message_ids: Vec<String>,
+    /// A channel was opened, archived, or changed.
+    Channel {
+        channel: Box<ChannelView>,
+        #[serde(rename = "archivedCount")]
+        archived_count: u32,
     },
-    /// The run the master may stop changed.
-    Running {
-        #[serde(rename = "runId")]
-        run_id: Option<String>,
+    #[serde(rename = "channelRemoved")]
+    ChannelRemoved {
+        #[serde(rename = "channelId")]
+        channel_id: String,
+        #[serde(rename = "archivedCount")]
+        archived_count: u32,
+    },
+    Card {
+        card: Box<CardView>,
+    },
+    /// What was decided or what waits in a channel changed: the whole of it.
+    Notes {
+        #[serde(rename = "channelId")]
+        channel_id: String,
+        decisions: Vec<DecisionView>,
+        launches: Vec<PlannedLaunchView>,
+    },
+    /// A setting changed: all of them.
+    Settings {
+        settings: Vec<SettingView>,
+    },
+    Onboarding {
+        step: OnboardingStep,
     },
     /// Messages left the thread, withdrawn by the master.
     #[serde(rename = "messagesRemoved")]
@@ -1140,6 +1206,8 @@ fn parse_effort(value: &str) -> Result<Effort, String> {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateAgentInput {
+    /// Without a ticket, `validated` draws a short name from the title.
+    #[serde(default)]
     pub ticket_ref: String,
     #[serde(default)]
     pub title: Option<String>,
@@ -1181,9 +1249,9 @@ pub struct CreateAgentInput {
     /// Merge request the work is about, for a review of an existing MR.
     #[serde(default)]
     pub mr_url: Option<String>,
-    /// Feature the agent joins, created beforehand.
+    /// Channel the agent works for; absent opens one in its name.
     #[serde(default)]
-    pub feature_id: Option<String>,
+    pub channel_id: Option<String>,
 }
 
 fn is_url(value: &str) -> bool {
@@ -1213,11 +1281,16 @@ impl CreateAgentInput {
         self.worktree_path = trimmed(self.worktree_path);
         self.branch_type = trimmed(self.branch_type);
         self.branch_name = trimmed(self.branch_name);
-        self.feature_id = trimmed(self.feature_id);
+        self.channel_id = trimmed(self.channel_id);
         self.repos = self
             .repos
             .map(|names| names.iter().map(|name| name.trim().to_owned()).collect());
         self.ticket_ref = self.ticket_ref.trim().to_owned();
+        if self.ticket_ref.is_empty()
+            && let Some(title) = self.title.as_deref().filter(|title| !title.trim().is_empty())
+        {
+            self.ticket_ref = to_camel_case(title);
+        }
         non_empty("ticketRef", &Some(self.ticket_ref.clone()));
         non_empty("title", &self.title);
         non_empty("repoPath", &self.repo_path);
@@ -1226,7 +1299,7 @@ impl CreateAgentInput {
         non_empty("baseBranch", &self.base_branch);
         non_empty("worktreePath", &self.worktree_path);
         non_empty("branchName", &self.branch_name);
-        non_empty("featureId", &self.feature_id);
+        non_empty("channelId", &self.channel_id);
         if let Some(names) = &self.repos {
             if names.is_empty() || names.iter().any(String::is_empty) {
                 issues.push(Issue::new(
@@ -1301,6 +1374,9 @@ pub struct PostMessageInput {
     /// Names of the projects mentioned with @ in the message.
     #[serde(default)]
     pub projects: Vec<String>,
+    /// The channel it is written in, none for the main thread.
+    #[serde(default, rename = "channelId")]
+    pub channel_id: Option<String>,
 }
 
 const MAX_MENTIONS: usize = 20;
@@ -1615,8 +1691,32 @@ mod tests {
                 }),
                 change(CatalogueChange::Disable { id: "review".into() }),
                 change(CatalogueChange::Enable { id: "review".into() }),
+                MessageAction::Channel {
+                    channel_id: "channel-1".into(),
+                },
+                MessageAction::Undo {
+                    target: UndoTarget::Route {
+                        message_id: "message-3".into(),
+                    },
+                    is_undone: false,
+                },
+                MessageAction::Undo {
+                    target: UndoTarget::Archive {
+                        channel_id: "channel-1".into(),
+                    },
+                    is_undone: true,
+                },
+                MessageAction::Undo {
+                    target: UndoTarget::Setting {
+                        change_id: "change-1".into(),
+                    },
+                    is_undone: false,
+                },
             ],
             agent_id: Some(agent.id.clone()),
+            channel_id: Some("channel-1".into()),
+            card_id: Some("card-1".into()),
+            suggestions: vec!["Vas-y".into()],
             created_at: "2026-01-01T10:00:00.000Z".into(),
         };
         let plain = ChatMessage {
@@ -1627,8 +1727,111 @@ mod tests {
             card: None,
             actions: Vec::new(),
             agent_id: None,
+            channel_id: None,
+            card_id: None,
+            suggestions: Vec::new(),
             created_at: "2026-01-01T10:01:00.000Z".into(),
         };
+        let channel = ChannelView {
+            id: "channel-1".into(),
+            kind: ChannelKind::Topic,
+            title: "Paiement".into(),
+            project: Some("shop".into()),
+            ticket_ref: Some("SHOP-1".into()),
+            summary: Some("Payer en deux fois.".into()),
+            origin: Some("github".into()),
+            state: ChannelState::Question,
+            state_detail: Some("Attend une réponse".into()),
+            waiting_count: 1,
+            agent_count: 2,
+            active_at: "2026-01-01T10:00:00.000Z".into(),
+            archived_at: Some("2026-01-03T10:00:00.000Z".into()),
+        };
+        let setting = SettingInput {
+            key: "tone.style".into(),
+            value: Some("direct".into()),
+            scope: SettingScope::Project { name: "shop".into() },
+        };
+        let card = CardView {
+            id: "card-1".into(),
+            channel_id: Some("channel-1".into()),
+            agent_id: Some(agent.id.clone()),
+            kind: CardKind::Question,
+            state: CardState::Answered,
+            content: CardContent {
+                title: "Quel prestataire ?".into(),
+                body: Some("Deux conviennent.".into()),
+                options: vec![CardOption {
+                    label: "Le premier".into(),
+                    detail: Some("Déjà en place".into()),
+                    is_advised: true,
+                }],
+                advice: Some("Le premier, déjà en place.".into()),
+                sections: vec![StepField {
+                    name: "Pourquoi le faire".into(),
+                    text: "Demandé souvent.".into(),
+                }],
+                suggestions: vec!["Pourquoi pas le second ?".into()],
+                command: Some("git push".into()),
+                step_id: Some("plan".into()),
+                version: Some(2),
+                merge_requests: vec!["https://github.test/team/shop/pull/4".into()],
+                setting: Some(setting.clone()),
+                launch_id: Some("launch-1".into()),
+            },
+            answer: Some("Le premier".into()),
+            created_at: "2026-01-01T10:00:00.000Z".into(),
+            updated_at: "2026-01-01T10:05:00.000Z".into(),
+        };
+        let decision = DecisionView {
+            id: "decision-1".into(),
+            channel_id: "channel-1".into(),
+            agent_id: Some(agent.id.clone()),
+            author: DecisionAuthor::Agent,
+            subject: "Nom de la table".into(),
+            choice: "payments".into(),
+            reason: Some("Comme les autres.".into()),
+            correction: Some("payment_plans".into()),
+            created_at: "2026-01-01T10:00:00.000Z".into(),
+        };
+        let launch = PlannedLaunchView {
+            id: "launch-1".into(),
+            channel_id: "channel-1".into(),
+            title: "Export".into(),
+            conditions: vec![
+                LaunchCondition::AgentMerged {
+                    agent_id: agent.id.clone(),
+                    label: "SHOP-1".into(),
+                    merge_requests: vec!["https://github.test/team/shop/pull/4".into()],
+                },
+                LaunchCondition::MergeRequestMerged {
+                    url: "https://github.test/team/shop/pull/4".into(),
+                },
+                LaunchCondition::Date {
+                    at: "2026-01-05T09:00:00.000Z".into(),
+                },
+            ],
+            problem: Some("Fermée sans être mergée".into()),
+            created_at: "2026-01-01T10:00:00.000Z".into(),
+        };
+        let activity = ThreadActivity {
+            channel_id: Some("channel-1".into()),
+            is_busy: true,
+            queued_message_ids: vec!["message-2".into()],
+            stoppable_run_id: Some("run-1".into()),
+        };
+        let settings: Vec<SettingView> = [
+            SettingScope::Everywhere,
+            SettingScope::Project { name: "shop".into() },
+            SettingScope::Channel { id: "channel-1".into() },
+        ]
+        .into_iter()
+        .map(|scope| SettingView {
+            key: "tone.style".into(),
+            value: "direct".into(),
+            scope,
+        })
+        .collect();
         let snapshot = Snapshot {
             language: Language::Fr,
             bricks: vec![BrickSummary {
@@ -1647,10 +1850,13 @@ mod tests {
                 path: "/repos/shop".into(),
             }],
             agents: vec![agent.clone()],
+            channels: vec![channel.clone()],
+            archived_channel_count: 12,
             messages: vec![message.clone(), plain],
-            orchestrator_busy: true,
-            queued_message_ids: vec!["message-2".into()],
-            stoppable_run_id: Some("run-1".into()),
+            cards: vec![card.clone()],
+            activities: vec![activity.clone()],
+            onboarding: OnboardingStep::Tone,
+            settings: settings.clone(),
             is_keeping_awake: true,
         };
         let mut planning_record = review_agent();
@@ -1689,6 +1895,25 @@ mod tests {
                 "catalogueDecision": names_of::<CatalogueDecision>(),
                 "toolId": names_of::<ToolId>(),
                 "toolState": names_of::<ToolState>(),
+                "channelKind": names_of::<ChannelKind>(),
+                "channelState": names_of::<ChannelState>(),
+                "cardKind": names_of::<CardKind>(),
+                "cardState": names_of::<CardState>(),
+                "decisionAuthor": names_of::<DecisionAuthor>(),
+                "onboardingStep": names_of::<OnboardingStep>(),
+            },
+            "thread": ThreadView {
+                channel_id: Some("channel-1".into()),
+                messages: vec![message.clone()],
+                cards: vec![card.clone()],
+                agents: vec![agent.clone()],
+                decisions: vec![decision.clone()],
+                launches: vec![launch.clone()],
+                has_more: true,
+            },
+            "channelDeletion": ChannelDeletionView {
+                refusal: Some("Un agent travaille".into()),
+                dependents: vec!["Export".into()],
             },
             "tools": [ToolView { id: ToolId::Claude, state: ToolState::Ready, detail: Some("2.1.0".into()) }],
             "archivedWorkflows": [ArchivedWorkflowView {
@@ -1723,9 +1948,17 @@ mod tests {
                 ServerEvent::Agent { agent: Box::new(planning) },
                 ServerEvent::Archived { agent_id: agent.id.clone() },
                 ServerEvent::Message { message: Box::new(message) },
-                ServerEvent::Orchestrator { busy: false },
-                ServerEvent::Queued { message_ids: vec!["message-2".into()] },
-                ServerEvent::Running { run_id: Some("run-1".into()) },
+                ServerEvent::Activity { activity },
+                ServerEvent::Channel { channel: Box::new(channel), archived_count: 12 },
+                ServerEvent::ChannelRemoved { channel_id: "channel-1".into(), archived_count: 11 },
+                ServerEvent::Card { card: Box::new(card) },
+                ServerEvent::Notes {
+                    channel_id: "channel-1".into(),
+                    decisions: vec![decision],
+                    launches: vec![launch],
+                },
+                ServerEvent::Settings { settings },
+                ServerEvent::Onboarding { step: OnboardingStep::Done },
                 ServerEvent::MessagesRemoved { message_ids: vec!["message-2".into()] },
                 ServerEvent::KeepingAwake { is_keeping_awake: true },
                 ServerEvent::Reset,

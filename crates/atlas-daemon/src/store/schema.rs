@@ -33,9 +33,76 @@ CREATE TABLE IF NOT EXISTS agents (
   stop_blocks INTEGER NOT NULL DEFAULT 0,
   owns_worktree INTEGER NOT NULL DEFAULT 1,
   archived_at TEXT,
+  -- Read only to turn the feature of an earlier version into a channel.
   feature_id TEXT REFERENCES features(id),
+  channel_id TEXT REFERENCES channels(id),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channels (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  is_title_chosen INTEGER NOT NULL DEFAULT 0,
+  repo_path TEXT,
+  ticket_ref TEXT,
+  summary TEXT,
+  origin TEXT,
+  session_id TEXT,
+  context_tokens INTEGER NOT NULL DEFAULT 0,
+  active_at TEXT NOT NULL,
+  archived_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS channels_upkeep ON channels(repo_path) WHERE kind = 'upkeep';
+CREATE TABLE IF NOT EXISTS cards (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT,
+  agent_id TEXT,
+  kind TEXT NOT NULL,
+  state TEXT NOT NULL,
+  content TEXT NOT NULL,
+  answer TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cards_agent ON cards(agent_id, kind, state);
+CREATE TABLE IF NOT EXISTS decisions (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  agent_id TEXT,
+  author TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  choice TEXT NOT NULL,
+  reason TEXT,
+  correction TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS decisions_channel ON decisions(channel_id);
+CREATE TABLE IF NOT EXISTS planned_launches (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  input TEXT NOT NULL,
+  conditions TEXT NOT NULL,
+  problem TEXT,
+  created_at TEXT NOT NULL
+);
+-- The scope is '' for everywhere, 'project:<repo path>' or 'channel:<id>'.
+CREATE TABLE IF NOT EXISTS settings (
+  scope TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (scope, key)
+);
+CREATE TABLE IF NOT EXISTS setting_changes (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  key TEXT NOT NULL,
+  before TEXT,
+  after TEXT,
+  is_undone INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS features (
   id TEXT PRIMARY KEY,
@@ -128,6 +195,10 @@ CREATE TABLE IF NOT EXISTS messages (
   kind TEXT NOT NULL DEFAULT 'text',
   card TEXT,
   actions TEXT,
+  -- None is the main thread.
+  channel_id TEXT,
+  card_id TEXT,
+  suggestions TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS broadcasts (
@@ -238,8 +309,6 @@ fn migrate_legacy_agents(db: &Connection) -> rusqlite::Result<()> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     for agent in agents {
-        // All of an agent's steps or none: a half-migrated agent would never be picked up again.
-        let transaction = db.unchecked_transaction()?;
         let is_done = agent.status == "done";
         let legacy_index = LEGACY_STEPS.iter().position(|step| step.legacy_id == agent.step_id);
         let current_index = if is_done {
@@ -277,16 +346,14 @@ fn migrate_legacy_agents(db: &Connection) -> rusqlite::Result<()> {
                 params![output, agent.id, current_index - 1],
             )?;
         }
-        transaction.commit()?;
     }
     Ok(())
 }
 
-/// Columns and rows added after the first release, for databases created before them.
+/// Columns and rows added after the first release, for databases created before them. In the
+/// transaction of the caller: a crash between a column and the rows it fills would leave them
+/// unfilled for good, since the column is then found and the fill skipped.
 pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
-    // All the columns or none: a crash between a column and the rows it fills would leave them
-    // unfilled for good, since the column is then found and the fill skipped.
-    let transaction = db.unchecked_transaction()?;
     add_column(db, "agents", "base_branch", "TEXT NOT NULL DEFAULT 'main'")?;
     add_column(db, "agents", "owns_worktree", "INTEGER NOT NULL DEFAULT 1")?;
     add_column(db, "agents", "archived_at", "TEXT")?;
@@ -311,6 +378,10 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
            SELECT id, mr_url, updated_at FROM agents WHERE mr_url IS NOT NULL AND mr_url != '';
          UPDATE agents SET mr_url = NULL WHERE mr_url IS NOT NULL;",
     )?;
-    transaction.commit()?;
+    add_column(db, "agents", "channel_id", "TEXT REFERENCES channels(id)")?;
+    add_column(db, "messages", "channel_id", "TEXT")?;
+    add_column(db, "messages", "card_id", "TEXT")?;
+    add_column(db, "messages", "suggestions", "TEXT")?;
+    db.execute_batch("CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id)")?;
     migrate_legacy_agents(db)
 }

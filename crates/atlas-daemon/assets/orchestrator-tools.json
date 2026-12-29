@@ -159,7 +159,7 @@
         "ticketRef": {
           "type": "string",
           "minLength": 1,
-          "description": "Reference of the ticket, for example CAIRN-123: it names the branch and the commits. A short name only for a work without code."
+          "description": "Reference of the ticket, for example CAIRN-123: it names the branch and the commits. Absent without a ticket: the title names them, and the project comes from repos or from the channel."
         },
         "steps": {
           "minItems": 1,
@@ -255,13 +255,40 @@
           "description": "Link of the merge request to review.",
           "type": "string"
         },
-        "featureId": {
-          "description": "Feature the agent joins: taken from list_agents, or returned by create_feature.",
+        "channelId": {
+          "description": "Channel the agent works in: taken from list_channels, or returned by create_channel. Absent: the channel of this session, or a new one in the name of the work from the main thread.",
           "type": "string"
+        },
+        "size": {
+          "description": "Size of the work. large (several days for a person, several repositories, or a change that is hard to go back on) waits for the master to accept it.",
+          "type": "string",
+          "enum": [
+            "small",
+            "medium",
+            "large"
+          ]
+        },
+        "after": {
+          "description": "What must be true before it starts: Atlas keeps it and starts it by itself. Each condition holds exactly one of agentId (its work is merged), mrUrl (this merge request is merged) or at (from an ISO date with its offset on).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "agentId": {
+                "type": "string"
+              },
+              "mrUrl": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "required": [
-        "ticketRef",
         "steps",
         "reason",
         "title"
@@ -269,19 +296,80 @@
     }
   },
   {
-    "name": "create_feature",
-    "description": "Creates a feature: the frame that groups on the board the agents delivering one piece of work together, such as an epic. Returns its featureId, to pass to launch_agent or set_agent_feature.",
+    "name": "start_launch",
+    "description": "Starts a planned launch now, without waiting for its conditions. Only when the master asks for it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "launchId": {
+          "type": "string",
+          "description": "Taken from read_channel, or returned by launch_agent."
+        }
+      },
+      "required": [
+        "launchId"
+      ]
+    }
+  },
+  {
+    "name": "cancel_launch",
+    "description": "Gives up a planned launch.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "launchId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "launchId"
+      ]
+    }
+  },
+  {
+    "name": "list_channels",
+    "description": "The channels, one per subject, one line each: title, project, ticket, state, what it is about.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "archived": {
+          "type": "boolean",
+          "description": "True for the archived ones: a message handed to one opens it again."
+        }
+      }
+    }
+  },
+  {
+    "name": "read_channel",
+    "description": "The latest messages of a channel, its cards with their answers, what was decided in it and its planned launches. Without channelId: the channel of this session.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "channelId": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "create_channel",
+    "description": "Opens a channel for a new subject, from the first idea on. Returns its channelId, to pass to launch_agent or route_message.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "title": {
           "type": "string",
           "minLength": 1,
-          "description": "Name of the piece of work, two to six words in the language of the master: the title of the epic when there is one."
+          "maxLength": 60,
+          "description": "Name of the subject, two to six words in the language of the master."
         },
-        "epicRef": {
+        "project": {
           "type": "string",
-          "description": "Reference of the epic in the tracker, for example SHOP-10."
+          "description": "Name of its project, when it has one already."
+        },
+        "ticketRef": {
+          "type": "string",
+          "description": "Reference of its ticket or epic, when there is one."
         }
       },
       "required": [
@@ -290,21 +378,202 @@
     }
   },
   {
-    "name": "set_agent_feature",
-    "description": "Puts an agent of the board in a feature, or takes it out of its feature without featureId.",
+    "name": "route_message",
+    "description": "Hands words of the master to the channel they are about: its session answers them there. The master sees where they went and can take them back.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "agentId": {
+        "channelId": {
           "type": "string"
         },
-        "featureId": {
+        "text": {
           "type": "string",
-          "description": "Feature to join; absent to leave the current one."
+          "minLength": 1,
+          "description": "What the master said, in his words, with what is needed to understand it alone."
         }
       },
       "required": [
-        "agentId"
+        "channelId",
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "describe_channel",
+    "description": "Names a channel, sums it up, or gives it its ticket. A name the master chose stays. Without channelId: the channel of this session.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "channelId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "What it is about and where it stands, in one or two sentences in the language of the master."
+        },
+        "ticketRef": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "archive_channel",
+    "description": "Puts a channel away with its agents; the master is told and can undo it. Refused while one of its agents works. Without channelId: the channel of this session.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "channelId": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "list_settings",
+    "description": "Every setting of Atlas with its value, and the ones a project or a channel sets for itself.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "change_setting",
+    "description": "Changes a setting the master asked to change, everywhere or for one project or channel. One that lets Atlas do more without asking only applies once he accepts a card. A lasting instruction of his about how you work or speak goes in the setting instructions, which you rewrite whole.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Name of the setting, taken from list_settings."
+        },
+        "value": {
+          "type": "string",
+          "description": "The new value. Absent: back to the wider scope, or to the default."
+        },
+        "project": {
+          "type": "string",
+          "description": "Name of the project it holds for."
+        },
+        "channelId": {
+          "type": "string",
+          "description": "The channel it holds for."
+        }
+      },
+      "required": [
+        "key"
+      ]
+    }
+  },
+  {
+    "name": "show_card",
+    "description": "Shows the master a card in this thread. question: a choice that is his, with its options. plan: what you propose to do, with why do it, why not do it and what you are not sure of in sections. result: what was found or delivered. exploration: the conclusion of a reading of the code. Use one when it reads better than a paragraph, and do not repeat it in your answer.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "question",
+            "plan",
+            "result",
+            "exploration"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The question, or what the card is about, in one sentence."
+        },
+        "body": {
+          "type": "string",
+          "description": "What the master needs to decide or to understand, in Markdown, short."
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "detail": {
+                "type": "string",
+                "description": "What it implies, in one sentence."
+              },
+              "isAdvised": {
+                "type": "boolean",
+                "description": "True on the one you advise."
+              }
+            },
+            "required": [
+              "label"
+            ]
+          }
+        },
+        "advice": {
+          "type": "string",
+          "description": "What you advise and why, in one sentence."
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "text"
+            ]
+          }
+        },
+        "suggestions": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "string"
+          },
+          "description": "Short replies to offer, one of them calling the proposal into question."
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ]
+    }
+  },
+  {
+    "name": "suggest_replies",
+    "description": "Offers the master replies under your answer, which he can send with one click: three at most, a few words each, in his voice, one of them calling what you say into question. Only when an answer of his is likely.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "replies": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "replies"
       ]
     }
   },

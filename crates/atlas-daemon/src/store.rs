@@ -19,17 +19,26 @@ use uuid::Uuid;
 use crate::brick::Effort;
 use crate::clock::{Clock, iso};
 use crate::contract::{
-    AgentStatus, ChatMessage, FeatureView, MergeRequestState, MessageAction, MessageCard, MessageKind, MessageRole,
+    AgentStatus, ChannelRef, ChatMessage, MergeRequestState, MessageAction, MessageCard, MessageKind, MessageRole,
     PipelineState, RepoView, SessionView, StepOutput, StepState, StepUsage,
 };
 use crate::error::{Error, Result};
 use crate::forge::{FailedJob, ForgeReading, ForgeThread};
 use crate::language::tr;
 
+mod cards;
+mod channels;
+mod conversion;
 mod rows;
 mod schema;
+mod settings;
 #[cfg(test)]
 pub(crate) mod tests;
+
+pub use cards::NewCard;
+pub use channels::{ChannelPatch, ChannelRecord, NewChannel, NewDecision, PlannedLaunch};
+pub use conversion::CONVERTED_KEY;
+pub use settings::SettingChange;
 
 use rows::{to_agent, to_merge_request, to_message, to_repo, to_session, to_step, to_usage_run, to_usage_step};
 pub use rows::{to_agent_view, to_archived_workflow_view};
@@ -140,6 +149,11 @@ pub struct MessageExtras {
     pub kind: Option<MessageKind>,
     pub card: Option<MessageCard>,
     pub actions: Vec<MessageAction>,
+    /// The channel it goes to; the one of its agent when none is given, else the main thread.
+    pub channel_id: Option<String>,
+    /// The card it shows.
+    pub card_id: Option<String>,
+    pub suggestions: Vec<String>,
 }
 
 /// Internal agent state: the public view plus the bookkeeping the daemon needs.
@@ -173,7 +187,7 @@ pub struct AgentRecord {
     pub owns_worktree: bool,
     /// ISO date the agent left the board, none while it is on it.
     pub archived_at: Option<String>,
-    pub feature: Option<FeatureView>,
+    pub channel: Option<ChannelRef>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -217,7 +231,7 @@ pub struct AgentPatch {
     pub stop_blocks: Option<u32>,
     pub owns_worktree: Option<bool>,
     pub archived_at: Option<Option<String>>,
-    pub feature_id: Option<Option<String>>,
+    pub channel_id: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -312,7 +326,7 @@ pub struct NewAgent {
     pub note: Option<String>,
     pub owns_worktree: bool,
     pub mr_url: Option<String>,
-    pub feature_id: Option<String>,
+    pub channel_id: Option<String>,
     /// The whole workflow; exactly one step is `current`.
     pub steps: Vec<NewStep>,
 }
@@ -336,10 +350,11 @@ pub struct RepoRecord {
     pub base_branch: Option<String>,
 }
 
-/// Agents with the name of their project, null when the repository is not a declared project, and their feature.
-const SELECT_AGENTS: &str = "SELECT agents.*, repos.name AS repo_name, features.title AS feature_title, features.epic_ref AS feature_epic_ref
-     FROM agents LEFT JOIN repos ON repos.path = agents.repo_path LEFT JOIN features ON features.id = agents.feature_id";
+/// Agents with the name of their project, null when the repository is not a declared project, and their channel.
+const SELECT_AGENTS: &str = "SELECT agents.*, repos.name AS repo_name, channels.title AS channel_title, channels.ticket_ref AS channel_ticket_ref
+     FROM agents LEFT JOIN repos ON repos.path = agents.repo_path LEFT JOIN channels ON channels.id = agents.channel_id";
 
+#[cfg(test)]
 const DEFAULT_MESSAGE_LIMIT: usize = 200;
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -450,8 +465,19 @@ struct StoreInner {
 pub struct Store(Arc<StoreInner>);
 
 impl Store {
+    /// Opens the registry, brought up to date first. A failure leaves it as it was, with its copy.
     pub fn open(path: &Path, now: Clock) -> Result<Self> {
-        Self::with_connection(Connection::open(path)?, now)
+        let db = Connection::open(path)?;
+        db.busy_timeout(BUSY_TIMEOUT)?;
+        let copy = conversion::copy_before(&db, path)?;
+        Self::with_connection(db, now).map_err(|error| match copy {
+            None => error,
+            Some(copy) => Error::internal(tr!(
+                "{error}\nLe registre n'a pas été modifié. Une copie est dans {}.",
+                "{error}\nThe registry was not changed. A copy is in {}.",
+                copy.display()
+            )),
+        })
     }
 
     #[cfg(test)]
@@ -463,8 +489,11 @@ impl Store {
         // A daemon replaced by a newer one may still be closing the registry when the next opens it.
         db.busy_timeout(BUSY_TIMEOUT)?;
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        let transaction = db.unchecked_transaction()?;
         db.execute_batch(SCHEMA)?;
         migrate(&db)?;
+        conversion::convert(&db, &iso(now()))?;
+        transaction.commit()?;
         Ok(Self(Arc::new(StoreInner {
             db: Mutex::new(db),
             now,
@@ -498,7 +527,7 @@ impl Store {
             // The agent and its steps go together: an agent without steps is one nobody can move.
             let transaction = db.unchecked_transaction()?;
             db.execute(
-                "INSERT INTO agents (id, ticket_ref, title, repo_path, worktree_path, branch, base_branch, step_id, status, step_started_at, note, owns_worktree, feature_id, created_at, updated_at)
+                "INSERT INTO agents (id, ticket_ref, title, repo_path, worktree_path, branch, base_branch, step_id, status, step_started_at, note, owns_worktree, channel_id, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'working', ?, ?, ?, ?, ?, ?)",
                 params![
                     id,
@@ -512,7 +541,7 @@ impl Store {
                     stamp,
                     input.note,
                     input.owns_worktree,
-                    input.feature_id,
+                    input.channel_id,
                     stamp,
                     stamp
                 ],
@@ -527,32 +556,6 @@ impl Store {
             transaction.commit()?;
         }
         self.require_agent(&id)
-    }
-
-    pub fn create_feature(&self, title: &str, epic_ref: Option<&str>) -> Result<FeatureView> {
-        let feature = FeatureView {
-            id: new_id(),
-            title: title.to_owned(),
-            epic_ref: epic_ref.map(str::to_owned),
-        };
-        self.db().execute(
-            "INSERT INTO features (id, title, epic_ref, created_at) VALUES (?, ?, ?, ?)",
-            params![feature.id, feature.title, feature.epic_ref, self.stamp()],
-        )?;
-        Ok(feature)
-    }
-
-    pub fn get_feature(&self, id: &str) -> Result<Option<FeatureView>> {
-        Ok(self
-            .db()
-            .query_row("SELECT id, title, epic_ref FROM features WHERE id = ?", [id], |row| {
-                Ok(FeatureView {
-                    id: row.get("id")?,
-                    title: row.get("title")?,
-                    epic_ref: row.get("epic_ref")?,
-                })
-            })
-            .optional()?)
     }
 
     pub fn add_workspace(&self, agent_id: &str, workspace: &ExtraWorkspace) -> Result<()> {
@@ -767,8 +770,8 @@ impl Store {
         if let Some(value) = patch.archived_at {
             set("archived_at = ?", text(value));
         }
-        if let Some(value) = patch.feature_id {
-            set("feature_id = ?", text(value));
+        if let Some(value) = patch.channel_id {
+            set("channel_id = ?", text(value));
         }
         set("updated_at = ?", Value::Text(self.stamp()));
         values.push(Value::Text(id.to_owned()));
@@ -990,7 +993,8 @@ impl Store {
         let id = new_id();
         let db = self.db();
         db.execute(
-            "INSERT INTO messages (id, role, text, agent_id, kind, card, actions, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO messages (id, role, text, agent_id, kind, card, actions, channel_id, card_id, suggestions, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, (SELECT channel_id FROM agents WHERE id = ?4)), ?9, ?10, ?11)",
             params![
                 id,
                 role.as_str(),
@@ -999,6 +1003,9 @@ impl Store {
                 extras.kind.unwrap_or(MessageKind::Text).as_str(),
                 extras.card.map(|card| serde_json::to_string(&card)).transpose()?,
                 serde_json::to_string(&extras.actions)?,
+                extras.channel_id,
+                extras.card_id,
+                serde_json::to_string(&extras.suggestions)?,
                 self.stamp()
             ],
         )?;
@@ -1077,7 +1084,8 @@ impl Store {
         Ok(runs)
     }
 
-    /// The latest messages, oldest first; `after` keeps only those created after that ISO date.
+    /// The latest messages of every thread, oldest first; `after` keeps only those created after that ISO date.
+    #[cfg(test)]
     pub fn list_messages(&self, after: Option<&str>) -> Result<Vec<ChatMessage>> {
         let db = self.db();
         let messages = db

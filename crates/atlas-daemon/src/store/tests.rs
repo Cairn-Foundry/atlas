@@ -6,7 +6,7 @@
 use super::*;
 use crate::catalogue::Catalogue;
 use crate::clock::tests::TestClock;
-use crate::contract::REPORT_FIELD;
+use crate::contract::{ChannelKind, REPORT_FIELD};
 use crate::testing::ids;
 
 pub(crate) fn step(brick_id: &str, state: StepState) -> NewStep {
@@ -31,7 +31,7 @@ pub(crate) fn new_agent(ticket_ref: &str, steps: Vec<NewStep>) -> NewAgent {
         note: None,
         owns_worktree: true,
         mr_url: None,
-        feature_id: None,
+        channel_id: None,
         steps,
     }
 }
@@ -119,27 +119,30 @@ fn patches_only_the_given_fields_and_can_clear_one() {
 }
 
 #[test]
-fn reads_each_agent_with_its_feature() {
+fn reads_each_agent_with_its_channel() {
     let (store, _) = store();
-    let feature = store
-        .create_feature("Compte boutique", Some("SHOP-10"))
-        .expect("feature");
+    let channel = store
+        .create_channel(&NewChannel {
+            kind: ChannelKind::Topic,
+            title: "Compte boutique".to_owned(),
+            is_title_chosen: false,
+            repo_path: None,
+            ticket_ref: Some("SHOP-10".to_owned()),
+            origin: None,
+        })
+        .expect("channel");
     let grouped = store
         .create_agent(&NewAgent {
-            feature_id: Some(feature.id.clone()),
+            channel_id: Some(channel.id.clone()),
             ..new_agent("SHOP-1", workflow())
         })
         .expect("agent");
     let alone = store.create_agent(&new_agent("SHOP-2", workflow())).expect("agent");
-    assert_eq!(grouped.feature.as_ref(), Some(&feature));
-    assert_eq!(alone.feature, None);
-    assert_eq!(store.get_feature(&feature.id).expect("read"), Some(feature.clone()));
-    assert_eq!(store.get_feature("feature-x").expect("read"), None);
-    let patch = AgentPatch {
-        feature_id: Some(None),
-        ..AgentPatch::default()
-    };
-    assert_eq!(store.update_agent(&grouped.id, patch).expect("patch").feature, None);
+    let joined = grouped.channel.expect("channel");
+    assert_eq!((joined.id, joined.title), (channel.id.clone(), channel.title.clone()));
+    assert_eq!(alone.channel, None);
+    assert_eq!(store.get_channel(&channel.id).expect("read"), Some(channel));
+    assert_eq!(store.get_channel("channel-x").expect("read"), None);
 }
 
 #[test]
@@ -423,6 +426,7 @@ fn lists_the_messages_after_a_date_with_their_card_and_actions() {
         kind: Some(MessageKind::Launch),
         card: Some(card.clone()),
         actions: vec![MessageAction::Session],
+        ..MessageExtras::default()
     };
     store
         .add_message(MessageRole::Assistant, "après", None, extras)
@@ -566,7 +570,7 @@ fn gives_the_agents_of_the_single_workflow_their_own_steps() {
         Some("done so far")
     );
     assert_eq!((agent.base_branch.as_str(), agent.owns_worktree), ("main", true));
-    assert_eq!(agent.feature, None);
+    assert_eq!(agent.channel.expect("channel").title, "Old");
     let done = store.require_agent("a2").expect("done");
     assert_eq!((done.step_id.as_str(), done.steps[5].state), ("ship", StepState::Done));
     // The single merge request of an earlier version moves to the table of all of them.
@@ -627,6 +631,106 @@ fn adds_what_a_pending_plan_needs_to_a_database_created_before_it() {
         (step.submitted_at.as_deref(), step.submissions),
         (Some("2026-01-01T10:00:00.000Z"), 1)
     );
+}
+
+/// A registry as it was before the channels: a feature with a live and an archived agent, one with
+/// only an archived agent, and an agent on its own.
+fn registry_before_channels(path: &Path) -> Vec<String> {
+    let store = Store::open(path, TestClock::new().clock()).expect("store");
+    let ids: Vec<String> = ["SHOP-1", "SHOP-2", "SHOP-3", "SHOP-4"]
+        .map(|ticket| store.create_agent(&new_agent(ticket, workflow())).expect("agent").id)
+        .into();
+    let proposal = MessageExtras {
+        kind: Some(MessageKind::Catalogue),
+        actions: vec![MessageAction::ApplyCatalogueChange {
+            change: crate::contract::CatalogueChange::Disable { id: "plan".into() },
+            decision: None,
+        }],
+        ..MessageExtras::default()
+    };
+    store
+        .add_message(MessageRole::User, "ancien fil", None, MessageExtras::default())
+        .expect("message");
+    store
+        .add_message(MessageRole::Assistant, "proposition", None, proposal)
+        .expect("proposal");
+    store
+        .db()
+        .execute_batch(&format!(
+            "INSERT INTO features (id, title, epic_ref, created_at) VALUES
+               ('f1', 'Panier', 'SHOP-10', '2026-01-01T10:00:00.000Z'), ('f2', 'Ancien', NULL, '2026-01-01T10:00:00.000Z');
+             UPDATE agents SET feature_id = 'f1' WHERE id IN ('{0}', '{1}');
+             UPDATE agents SET feature_id = 'f2' WHERE id = '{2}';
+             UPDATE agents SET archived_at = '2026-01-01T10:00:00.000Z' WHERE id IN ('{1}', '{2}');
+             PRAGMA user_version = 0;",
+            ids[0], ids[1], ids[2]
+        ))
+        .expect("earlier registry");
+    ids
+}
+
+#[test]
+fn turns_the_board_of_an_earlier_version_into_channels_and_keeps_a_copy() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    let ids = registry_before_channels(&path);
+    let store = Store::open(&path, TestClock::new().clock()).expect("converted");
+    let channel_of = |id: &str| {
+        let agent = store.require_agent(id).expect("agent");
+        store
+            .require_channel(&agent.channel.expect("channel").id)
+            .expect("channel")
+    };
+    let feature = channel_of(&ids[0]);
+    assert_eq!(
+        (feature.title.as_str(), feature.ticket_ref.as_deref()),
+        ("Panier", Some("SHOP-10"))
+    );
+    assert_eq!(
+        channel_of(&ids[1]).id,
+        feature.id,
+        "an archived agent follows its feature"
+    );
+    assert!(feature.archived_at.is_none());
+    assert!(channel_of(&ids[2]).archived_at.is_some());
+    assert_eq!(channel_of(&ids[3]).title, "Travail SHOP-4");
+    let texts: Vec<String> = store
+        .list_messages(None)
+        .expect("messages")
+        .into_iter()
+        .map(|message| message.text)
+        .collect();
+    assert_eq!(texts, ["proposition"], "only what the master has not decided is kept");
+    assert!(store.get_value(CONVERTED_KEY).expect("value").is_some());
+
+    let copy = Connection::open(dir.path().join("atlas-before-channels.db")).expect("copy");
+    let messages: i64 = copy
+        .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))
+        .expect("count");
+    assert_eq!(messages, 2);
+}
+
+#[test]
+fn leaves_the_registry_as_it_was_when_the_conversion_fails() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    registry_before_channels(&path);
+    Connection::open(&path)
+        .expect("db")
+        .execute_batch(
+            "CREATE TRIGGER broken BEFORE UPDATE OF channel_id ON agents WHEN NEW.ticket_ref = 'SHOP-4'
+             BEGIN SELECT RAISE(ABORT, 'broken'); END;",
+        )
+        .expect("trigger");
+    let Err(error) = Store::open(&path, TestClock::new().clock()) else {
+        panic!("the conversion passed");
+    };
+    assert!(error.to_string().contains("atlas-before-channels.db"), "{error}");
+    let db = Connection::open(&path).expect("db");
+    let count = |sql: &str| -> i64 { db.query_row(sql, [], |row| row.get(0)).expect("count") };
+    assert_eq!(count("SELECT COUNT(*) FROM channels"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM agents WHERE channel_id IS NOT NULL"), 0);
+    assert_eq!(count("SELECT COUNT(*) FROM messages"), 2);
 }
 
 #[test]

@@ -102,6 +102,9 @@ impl AgentService {
                 self.emit(Event::Agent(Box::new(fresh)));
             }
         }
+        if is_changed && let Some(channel) = &agent.channel {
+            self.touch_channel(&channel.id)?;
+        }
         Ok(())
     }
 

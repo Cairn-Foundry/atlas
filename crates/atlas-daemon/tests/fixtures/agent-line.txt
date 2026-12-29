@@ -1,1 +1,1 @@
-SHOP-12 | Renommer le "compte" boutique | project shop | feature Compte boutique (featureId feature-1) | blocked (arrêté : test) | session closed | qualification > review > correction > [review] > ship | agentId agent-1
+SHOP-12 | Renommer le "compte" boutique | project shop | channel Compte boutique (channelId feature-1) | blocked (arrêté : test) | session closed | qualification > review > correction > [review] > ship | agentId agent-1

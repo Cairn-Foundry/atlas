@@ -106,7 +106,7 @@ impl AgentService {
                     merge_requests: Vec::new(),
                     detail: Some(tr!("{}, voir {}", "{}, see {}", started.command, started.log_path)),
                 }),
-                actions: Vec::new(),
+                ..MessageExtras::default()
             };
             if let Err(error) = service.post_message(&text, Some(&agent_id), extras) {
                 tracing::error!(

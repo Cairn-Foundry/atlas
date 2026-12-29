@@ -5,12 +5,16 @@
 //! prompt cannot drift from the yml files; it stays small on purpose, this text is paid on every run.
 
 use crate::brick::{Brick, BrickApproval};
+use crate::contract::ChannelKind;
 use crate::language;
+use crate::store::ChannelRecord;
 use crate::text::collapse_whitespace;
 
 const ROLE: &str = include_str!("../assets/orchestrator-role.txt");
 /// Composing, launching, deciding, the memory of projects and following up.
 const RULES: &str = include_str!("../assets/orchestrator-rules.txt");
+const MAIN_ROLE: &str = include_str!("../assets/main-thread-role.txt");
+const CHANNEL_ROLE: &str = include_str!("../assets/channel-role.txt");
 
 /// One line per brick: what the orchestrator needs to choose it, never its instructions.
 pub fn describe_brick(brick: &Brick) -> String {
@@ -46,7 +50,29 @@ fn language_rule() -> String {
     )
 }
 
-pub fn build_orchestrator_prompt<'a>(bricks: impl IntoIterator<Item = &'a Brick>) -> String {
+/// What the session of a thread is there for: the main one orients, the one of a channel follows
+/// its subject.
+pub fn thread_role(channel: Option<&ChannelRecord>) -> String {
+    let Some(channel) = channel else {
+        return MAIN_ROLE.trim_end().to_owned();
+    };
+    let mut facts = vec![format!("title \"{}\"", channel.title)];
+    facts.extend(channel.project.iter().map(|project| format!("project {project}")));
+    facts.extend(channel.ticket_ref.iter().map(|ticket| format!("ticket {ticket}")));
+    facts.extend(channel.summary.iter().map(|summary| format!("summary: {summary}")));
+    if channel.kind == ChannelKind::Upkeep {
+        facts.push("permanent, for the small fixes of its project".to_owned());
+    }
+    format!(
+        "{}\nThis channel: channelId {}, {}.",
+        CHANNEL_ROLE.trim_end(),
+        channel.id,
+        facts.join(", ")
+    )
+}
+
+/// `role` is what the session is there for and how the master wants it to speak.
+pub fn build_orchestrator_prompt<'a>(bricks: impl IntoIterator<Item = &'a Brick>, role: &str) -> String {
     let mut catalogue = vec!["The catalogue of bricks:".to_owned()];
     catalogue.extend(
         bricks
@@ -58,6 +84,7 @@ pub fn build_orchestrator_prompt<'a>(bricks: impl IntoIterator<Item = &'a Brick>
         ROLE.trim_end(),
         &catalogue.join("\n"),
         RULES.trim_end(),
+        role,
         &language_rule(),
     ]
     .join("\n\n")
@@ -73,7 +100,7 @@ mod tests {
     #[test]
     fn lists_the_shipped_catalogue_between_the_role_and_the_rules() {
         assert_fixture(
-            &build_orchestrator_prompt(shipped_catalogue().values()),
+            &build_orchestrator_prompt(shipped_catalogue().values(), &thread_role(None)),
             "orchestrator-prompt.txt",
         );
     }
@@ -81,7 +108,7 @@ mod tests {
     #[test]
     fn tells_the_orchestrator_to_speak_the_language_of_the_master_whatever_the_prompt_is_written_in() {
         let catalogue = shipped_catalogue();
-        assert!(build_orchestrator_prompt(catalogue.values()).ends_with(&language_rule()));
+        assert!(build_orchestrator_prompt(catalogue.values(), "").ends_with(&language_rule()));
         assert!(language_rule().starts_with("The master reads French."));
         let _english = atlas_i18n::scoped(Language::En);
         assert!(language_rule().starts_with("The master reads English."));
@@ -91,7 +118,7 @@ mod tests {
     fn leaves_a_disabled_brick_out_of_the_catalogue() {
         let mut catalogue = shipped_catalogue();
         catalogue["rapport"].is_disabled = true;
-        let prompt = build_orchestrator_prompt(catalogue.values());
+        let prompt = build_orchestrator_prompt(catalogue.values(), "");
         assert!(!prompt.contains("- rapport (") && prompt.contains("- tache ("));
     }
 }

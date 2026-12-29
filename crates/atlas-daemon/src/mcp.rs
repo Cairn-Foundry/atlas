@@ -13,13 +13,14 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::contract::{
-    CatalogueChange, CreateAgentInput, DAEMON_VERSION, PlannedStep, RepoInput, StepState, inline_issues,
+    CardContent, CardKind, CardOption, CatalogueChange, ChannelView, CreateAgentInput, DAEMON_VERSION, MessageRole,
+    PlannedStep, RepoInput, SettingInput, SettingScope, StepState, ThreadView, inline_issues,
 };
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
-use crate::orchestrator::RunActions;
-use crate::service::{AgentService, CompleteStepInput};
-use crate::store::{AgentRecord, Store, to_agent_view};
+use crate::orchestrator::{Orchestrator, RunActions, ThreadId};
+use crate::service::{AgentService, CompleteStepInput, ConditionInput, SUGGESTION_LIMIT};
+use crate::store::{AgentRecord, NewCard, Store, to_agent_view};
 use atlas_link::Channel;
 
 const SERVER_NAME: &str = "atlas";
@@ -63,12 +64,19 @@ pub enum McpServer {
         session_id: Option<String>,
     },
     /// Everything the orchestrator may do to the factory.
-    Orchestrator {
-        service: AgentService,
-        store: Store,
-        /// Where what the tools do is noted, for the queued run the master may stop.
-        actions: Option<RunActions>,
-    },
+    Orchestrator(Hands),
+}
+
+/// What the tools of a session of the orchestrator act on.
+#[derive(Clone)]
+pub struct Hands {
+    pub service: AgentService,
+    pub store: Store,
+    pub orchestrator: Orchestrator,
+    /// The thread the session holds: a channel, or the main one.
+    pub thread: ThreadId,
+    /// Where what the tools do is noted, for the queued run the master may stop.
+    pub actions: Option<RunActions>,
 }
 
 /// The arguments of a tool call, read as the tool expects them; a mismatch is a refusal the model can read.
@@ -116,13 +124,13 @@ pub fn describe_agent_line(agent: &AgentRecord, is_session_open: bool) -> String
         .filter(|reason| !reason.is_empty())
         .map(|reason| format!(" ({reason})"))
         .unwrap_or_default();
-    let feature = agent
-        .feature
+    let channel = agent
+        .channel
         .as_ref()
-        .map(|feature| format!(" | feature {} (featureId {})", feature.title, feature.id))
+        .map(|channel| format!(" | channel {} (channelId {})", channel.title, channel.id))
         .unwrap_or_default();
     format!(
-        "{} | {} | project {}{feature} | {}{reason} | session {} | {} | agentId {}",
+        "{} | {} | project {}{channel} | {}{reason} | session {} | {} | agentId {}",
         agent.ticket_ref,
         agent.title,
         agent.repo_name,
@@ -157,6 +165,17 @@ struct ProposeNote {
 #[derive(Deserialize)]
 struct AskUser {
     question: String,
+    context: Option<String>,
+    #[serde(default)]
+    options: Vec<CardOption>,
+    advice: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RecordDecision {
+    subject: String,
+    choice: String,
+    reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -207,7 +226,20 @@ async fn call_agent_tool(service: &AgentService, agent_id: &str, tool: &str, inp
         "ask_user" => {
             let input: AskUser = arguments(tool, input)?;
             required("question", &input.question)?;
-            service.ask_user(agent_id, &input.question)
+            service.ask_user(
+                agent_id,
+                CardContent {
+                    title: input.question,
+                    body: input.context,
+                    options: input.options,
+                    advice: input.advice,
+                    ..CardContent::default()
+                },
+            )
+        }
+        "record_decision" => {
+            let input: RecordDecision = arguments(tool, input)?;
+            service.record_decision(agent_id, &input.subject, &input.choice, input.reason.as_deref())
         }
         "block" => {
             let input: Reason = arguments(tool, input)?;
@@ -321,25 +353,330 @@ struct ProposeCatalogueChange {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateFeature {
-    title: String,
-    epic_ref: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SetAgentFeature {
-    agent_id: String,
-    feature_id: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct Broadcast {
     text: String,
 }
 
-async fn call_orchestrator_tool(service: &AgentService, store: &Store, tool: &str, input: Value) -> Result<String> {
+/// What `launch_agent` takes besides the launch itself.
+#[derive(Deserialize)]
+struct LaunchTiming {
+    #[serde(default)]
+    after: Vec<ConditionInput>,
+    size: Option<WorkSize>,
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum WorkSize {
+    Small,
+    Medium,
+    Large,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LaunchOnly {
+    launch_id: String,
+}
+
+#[derive(Deserialize)]
+struct ListChannels {
+    #[serde(default)]
+    archived: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewChannelInput {
+    title: String,
+    project: Option<String>,
+    ticket_ref: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RouteMessage {
+    channel_id: String,
+    text: String,
+}
+
+/// The channel a tool is about: the one of the session when it names none.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChannelOnly {
+    channel_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DescribeChannel {
+    channel_id: Option<String>,
+    title: Option<String>,
+    summary: Option<String>,
+    ticket_ref: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChangeSetting {
+    key: String,
+    value: Option<String>,
+    project: Option<String>,
+    channel_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ShowCard {
+    kind: CardKind,
+    #[serde(flatten)]
+    content: CardContent,
+}
+
+#[derive(Deserialize)]
+struct SuggestReplies {
+    replies: Vec<String>,
+}
+
+/// One channel on one line, as short as the line of an agent.
+fn describe_channel_line(channel: &ChannelView) -> String {
+    let optional = |name: &str, value: &Option<String>| {
+        value
+            .as_ref()
+            .map(|value| format!(" | {name} {value}"))
+            .unwrap_or_default()
+    };
+    let state = serde_json::to_value(channel.state).unwrap_or_default();
+    format!(
+        "{}{}{} | {}{} | {} agent(s), {} card(s) waiting for the master | last activity {}{} | channelId {}",
+        channel.title,
+        optional("project", &channel.project),
+        optional("ticket", &channel.ticket_ref),
+        state.as_str().unwrap_or_default(),
+        optional("detail", &channel.state_detail),
+        channel.agent_count,
+        channel.waiting_count,
+        channel.active_at,
+        optional("summary:", &channel.summary),
+        channel.id
+    )
+}
+
+/// The latest exchanges of a channel, its cards, what was decided and what waits.
+fn describe_thread(thread: &ThreadView) -> String {
+    let mut lines = Vec::new();
+    for message in &thread.messages {
+        let author = if message.role == MessageRole::User {
+            "Master"
+        } else {
+            "Atlas"
+        };
+        let card = message
+            .card_id
+            .as_ref()
+            .and_then(|id| thread.cards.iter().find(|card| &card.id == id));
+        let mut line = format!("{author}: {}", message.text);
+        if let Some(card) = card {
+            line.push_str(&format!(
+                "[{} card, {}] {}",
+                card.kind.as_str(),
+                card.state.as_str(),
+                card.content.title
+            ));
+            if let Some(answer) = &card.answer {
+                line.push_str(&format!(" -> answered: {answer}"));
+            }
+        }
+        lines.push(line);
+    }
+    lines.extend(thread.decisions.iter().map(|decision| {
+        let choice = decision.correction.as_ref().unwrap_or(&decision.choice);
+        format!("Decided: {}: {choice}", decision.subject)
+    }));
+    lines.extend(thread.launches.iter().map(|launch| {
+        let problem = launch.problem.as_deref().unwrap_or("waits for its conditions");
+        format!("Planned launch: {} ({problem}) | launchId {}", launch.title, launch.id)
+    }));
+    if lines.is_empty() {
+        return "Nothing in this channel yet.".to_owned();
+    }
+    lines.join("\n")
+}
+
+/// The channel a tool names, else the one of the session.
+fn channel_of(hands: &Hands, named: Option<String>) -> Result<String> {
+    match named.filter(|id| !id.is_empty()).or_else(|| hands.thread.clone()) {
+        Some(id) => Ok(id),
+        None => refuse!(
+            "channelId : requis depuis le fil principal",
+            "channelId: required from the main thread"
+        ),
+    }
+}
+
+async fn launch_agent(hands: &Hands, mut input: Value) -> Result<String> {
+    let tool = "launch_agent";
+    // The work of a channel stays in it.
+    if let (Some(thread), Some(fields)) = (&hands.thread, input.as_object_mut())
+        && fields.get("channelId").is_none_or(Value::is_null)
+    {
+        fields.insert("channelId".to_owned(), json!(thread));
+    }
+    let timing: LaunchTiming = arguments(tool, input.clone())?;
+    let launch = arguments::<CreateAgentInput>(tool, input.clone())?
+        .validated()
+        .map_err(|issues| Error::refusal(inline_issues(&issues, true)))?;
+    if launch.steps.is_none() {
+        refuse!("steps : le parcours est requis", "steps: the workflow is required");
+    }
+    if launch.reason.is_none() {
+        refuse!(
+            "reason : la raison du parcours est requise",
+            "reason: the reason for the workflow is required"
+        );
+    }
+    if !timing.after.is_empty() {
+        return hands.service.plan_launch(&input, timing.after);
+    }
+    if timing.size == Some(WorkSize::Large)
+        && let Some(held) = hands.service.hold_launch(&input)?
+    {
+        return Ok(held);
+    }
+    let agent = hands.service.launch(launch).await?;
+    Ok(format!("Launched. {}", describe_agent_line(&agent, true)))
+}
+
+/// The tools of the channels, the settings and the cards; none for a tool that is not one of them.
+fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<String>> {
+    let service = &hands.service;
+    let thread = hands.thread.as_deref();
+    Ok(Some(match tool {
+        "list_channels" => {
+            let input: ListChannels = arguments(tool, input)?;
+            let channels = service.channel_views(input.archived)?;
+            let lines: Vec<String> = channels.iter().map(describe_channel_line).collect();
+            if lines.is_empty() {
+                "No channel.".to_owned()
+            } else {
+                lines.join("\n")
+            }
+        }
+        "read_channel" => {
+            let input: ChannelOnly = arguments(tool, input)?;
+            let id = channel_of(hands, input.channel_id)?;
+            describe_thread(&service.thread(Some(&id), None, None)?)
+        }
+        "create_channel" => {
+            let input: NewChannelInput = arguments(tool, input)?;
+            let channel = service.create_channel(
+                &input.title,
+                false,
+                input.project.as_deref(),
+                input.ticket_ref.as_deref(),
+            )?;
+            format!("Channel opened. channelId {}", channel.id)
+        }
+        "route_message" => {
+            let input: RouteMessage = arguments(tool, input)?;
+            required("text", &input.text)?;
+            if thread == Some(input.channel_id.as_str()) {
+                refuse!(
+                    "ce message est déjà dans ce channel",
+                    "this message is already in this channel"
+                );
+            }
+            hands.orchestrator.route(&input.channel_id, &input.text)?
+        }
+        "describe_channel" => {
+            let input: DescribeChannel = arguments(tool, input)?;
+            service.describe_channel(
+                &channel_of(hands, input.channel_id)?,
+                input.title.as_deref(),
+                input.summary.as_deref(),
+                input.ticket_ref.as_deref(),
+            )?
+        }
+        "archive_channel" => {
+            let input: ChannelOnly = arguments(tool, input)?;
+            service.archive_channel_aloud(&channel_of(hands, input.channel_id)?, thread)?;
+            "Channel archived, and shown to the master with an undo.".to_owned()
+        }
+        "list_settings" => to_json(&service.setting_views()?)?,
+        "change_setting" => {
+            let input: ChangeSetting = arguments(tool, input)?;
+            let scope = match (input.project, input.channel_id) {
+                (_, Some(id)) => SettingScope::Channel { id },
+                (Some(name), None) => SettingScope::Project { name },
+                (None, None) => SettingScope::Everywhere,
+            };
+            service.ask_setting(
+                SettingInput {
+                    key: input.key,
+                    value: input.value,
+                    scope,
+                },
+                thread,
+            )?
+        }
+        "show_card" => {
+            let input: ShowCard = arguments(tool, input)?;
+            required("title", &input.content.title)?;
+            // The others stand for something Atlas holds itself: an agent, an action, a setting.
+            if !matches!(
+                input.kind,
+                CardKind::Question | CardKind::Plan | CardKind::Result | CardKind::Exploration
+            ) {
+                refuse!(
+                    "kind : question, plan, result ou exploration",
+                    "kind: question, plan, result or exploration"
+                );
+            }
+            let content = CardContent {
+                command: None,
+                step_id: None,
+                version: None,
+                setting: None,
+                launch_id: None,
+                ..input.content
+            };
+            service.post_card_message(
+                NewCard {
+                    channel_id: hands.thread.clone(),
+                    agent_id: None,
+                    kind: input.kind,
+                    content,
+                },
+                "",
+            )?;
+            "The master sees the card: do not repeat it. His answer comes back as his next message.".to_owned()
+        }
+        "suggest_replies" => {
+            let input: SuggestReplies = arguments(tool, input)?;
+            if input.replies.len() > SUGGESTION_LIMIT || input.replies.iter().any(|reply| reply.trim().is_empty()) {
+                refuse!(
+                    "replies : {SUGGESTION_LIMIT} au plus, aucune vide",
+                    "replies: {SUGGESTION_LIMIT} at most, none empty"
+                );
+            }
+            if let Some(notes) = &hands.actions {
+                notes.lock().unwrap_or_else(PoisonError::into_inner).suggestions = input.replies;
+            }
+            "Offered under your answer.".to_owned()
+        }
+        "cancel_launch" => {
+            let input: LaunchOnly = arguments(tool, input)?;
+            service.cancel_launch(&input.launch_id)?;
+            "Planned launch cancelled.".to_owned()
+        }
+        _ => return Ok(None),
+    }))
+}
+
+async fn call_orchestrator_tool(hands: &Hands, tool: &str, input: Value) -> Result<String> {
+    if let Some(answer) = call_thread_tool(hands, tool, input.clone())? {
+        return Ok(answer);
+    }
+    let (service, store) = (&hands.service, &hands.store);
     let projects = service.projects();
     let line = |agent: &AgentRecord| describe_agent_line(agent, service.has_live_session(&agent.id));
     match tool {
@@ -364,10 +701,15 @@ async fn call_orchestrator_tool(service: &AgentService, store: &Store, tool: &st
         "list_repos" => {
             to_json(&json!({ "notesForAllProjects": projects.list_global_notes()?, "repos": projects.list()? }))
         }
-        "add_repo" => to_json(&projects.add(arguments::<RepoInput>(tool, input)?).await?),
+        "add_repo" => {
+            let repo = projects.add(arguments::<RepoInput>(tool, input)?).await?;
+            service.ensure_upkeep_channels()?;
+            to_json(&repo)
+        }
         "remove_repo" => {
             let input: Named = arguments(tool, input)?;
             projects.remove(&input.name)?;
+            service.ensure_upkeep_channels()?;
             Ok(format!("Project {} removed.", input.name))
         }
         "list_agents" => {
@@ -395,35 +737,11 @@ async fn call_orchestrator_tool(service: &AgentService, store: &Store, tool: &st
             }
             to_json(&detail)
         }
-        "launch_agent" => {
-            let input = arguments::<CreateAgentInput>(tool, input)?
-                .validated()
-                .map_err(|issues| Error::refusal(inline_issues(&issues, true)))?;
-            if input.steps.is_none() {
-                refuse!("steps : le parcours est requis", "steps: the workflow is required");
-            }
-            if input.reason.is_none() {
-                refuse!(
-                    "reason : la raison du parcours est requise",
-                    "reason: the reason for the workflow is required"
-                );
-            }
-            let agent = service.launch(input).await?;
-            Ok(format!("Launched. {}", describe_agent_line(&agent, true)))
-        }
-        "create_feature" => {
-            let input: CreateFeature = arguments(tool, input)?;
-            let feature = service.create_feature(&input.title, input.epic_ref.as_deref())?;
-            Ok(format!("Feature created. featureId {}", feature.id))
-        }
-        "set_agent_feature" => {
-            let input: SetAgentFeature = arguments(tool, input)?;
-            require_agent(store, &input.agent_id)?;
-            let feature_id = input.feature_id.as_deref().filter(|feature_id| !feature_id.is_empty());
-            Ok(format!(
-                "Feature changed. {}",
-                line(&service.set_feature(&input.agent_id, feature_id)?)
-            ))
+        "launch_agent" => launch_agent(hands, input).await,
+        "start_launch" => {
+            let input: LaunchOnly = arguments(tool, input)?;
+            service.start_launch(&input.launch_id).await?;
+            Ok("Launched, without waiting for its conditions.".to_owned())
         }
         "approve_step" => {
             let input: ApproveStep = arguments(tool, input)?;
@@ -569,9 +887,34 @@ fn describe_action(tool: &str, input: &Value, store: &Store) -> Result<Option<St
         ),
         "add_repo" => tr!("Projet {} déclaré", "Project {} declared", text("name")),
         "remove_repo" => tr!("Projet {} retiré", "Project {} removed", text("name")),
-        "launch_agent" => tr!("Agent lancé sur {}", "Agent launched on {}", text("ticketRef")),
-        "create_feature" => tr!("Feature {} créée", "Feature {} created", text("title")),
-        "set_agent_feature" => tr!("Feature de {} modifiée", "Feature of {} changed", ticket()?),
+        "launch_agent" => {
+            let what = if text("ticketRef").is_empty() {
+                text("title")
+            } else {
+                text("ticketRef")
+            };
+            let is_kept = input
+                .get("after")
+                .and_then(Value::as_array)
+                .is_some_and(|after| !after.is_empty())
+                || text("size") == "large";
+            if is_kept {
+                tr!("Lancement de {what} demandé", "Launch of {what} asked for")
+            } else {
+                tr!("Agent lancé sur {what}", "Agent launched on {what}")
+            }
+        }
+        "start_launch" => tr!("Lancement prévu démarré", "Planned launch started"),
+        "cancel_launch" => tr!("Lancement prévu annulé", "Planned launch cancelled"),
+        "create_channel" => tr!("Channel {} ouvert", "Channel {} opened", text("title")),
+        "route_message" => tr!("Message transmis à un channel", "Message handed to a channel"),
+        "describe_channel" => tr!(
+            "Description d'un channel mise à jour",
+            "Description of a channel updated"
+        ),
+        "archive_channel" => tr!("Channel archivé", "Channel archived"),
+        "change_setting" => tr!("Réglage {} demandé", "Setting {} asked for", text("key")),
+        "show_card" => tr!("Carte affichée", "Card shown"),
         "approve_step" if input.get("approved").and_then(Value::as_bool) == Some(false) => {
             tr!(
                 "Étape de {} renvoyée à l'agent",
@@ -605,7 +948,7 @@ impl McpServer {
     fn tools(&self) -> &'static Value {
         match self {
             Self::Agent { .. } => &AGENT_TOOLS,
-            Self::Orchestrator { .. } => &ORCHESTRATOR_TOOLS,
+            Self::Orchestrator(_) => &ORCHESTRATOR_TOOLS,
         }
     }
 
@@ -626,19 +969,16 @@ impl McpServer {
                 }
                 call_agent_tool(service, agent_id, tool, input).await
             }
-            Self::Orchestrator {
-                service,
-                store,
-                actions: None,
-            } => call_orchestrator_tool(service, store, tool, input).await,
-            Self::Orchestrator {
-                service,
-                store,
-                actions: Some(actions),
-            } => {
-                let answer = call_orchestrator_tool(service, store, tool, input.clone()).await?;
-                if let Some(action) = describe_action(tool, &input, store)? {
-                    actions.lock().unwrap_or_else(PoisonError::into_inner).push(action);
+            Self::Orchestrator(hands) => {
+                let answer = call_orchestrator_tool(hands, tool, input.clone()).await?;
+                if let Some(notes) = &hands.actions
+                    && let Some(action) = describe_action(tool, &input, &hands.store)?
+                {
+                    notes
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .actions
+                        .push(action);
                 }
                 Ok(answer)
             }
@@ -770,7 +1110,7 @@ mod tests {
 
     #[test]
     fn ships_every_tool_with_a_description_and_an_object_schema() {
-        for (tools, count) in [(&*AGENT_TOOLS, 8), (&*ORCHESTRATOR_TOOLS, 23)] {
+        for (tools, count) in [(&*AGENT_TOOLS, 9), (&*ORCHESTRATOR_TOOLS, 33)] {
             let tools = tools.as_array().expect("array");
             assert_eq!(tools.len(), count);
             for tool in tools {
@@ -802,7 +1142,17 @@ mod tests {
 
     #[tokio::test]
     async fn words_what_every_tool_that_acts_has_done_and_nothing_for_one_that_reads() {
-        const READ_ONLY: [&str; 4] = ["list_repos", "list_agents", "get_agent", "read_agent_terminal"];
+        // The replies offered under an answer go with it: a run that is stopped offers none.
+        const READ_ONLY: [&str; 8] = [
+            "list_repos",
+            "list_agents",
+            "get_agent",
+            "read_agent_terminal",
+            "list_channels",
+            "read_channel",
+            "list_settings",
+            "suggest_replies",
+        ];
         let env = crate::testing::Env::new();
         let agent = env.launch_default().await;
         let input =
@@ -840,12 +1190,7 @@ mod tests {
             agent_id: agent.id,
             session_id: None,
         };
-        let for_orchestrator = McpServer::Orchestrator {
-            service: env.service.clone(),
-            store: env.store.clone(),
-            actions: None,
-        };
         assert_eq!(unknown_tools(for_agent).await, Vec::<String>::new());
-        assert_eq!(unknown_tools(for_orchestrator).await, Vec::<String>::new());
+        assert_eq!(unknown_tools(env.tools(None)).await, Vec::<String>::new());
     }
 }

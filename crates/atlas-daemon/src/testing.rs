@@ -21,7 +21,9 @@ use crate::contract::{
 };
 use crate::contract::{MessageCard, MessageKind};
 use crate::forge::{ForgeClient, ForgeFuture, ForgeReading, ForgeThread, MergeRequestRef, parse_merge_request_url};
+use crate::mcp::{Hands, McpServer};
 use crate::notifier::Notifier;
+use crate::orchestrator::{ClaudeResult, ClaudeRunner, Orchestrator, ThreadId};
 use crate::service::{AgentService, CompleteStepInput, FieldValue, ServiceDeps, Wakeup};
 use crate::store::{AgentRecord, Store, to_agent_view};
 use crate::terminal::{SpawnRequest, TerminalLauncher, TerminalProcess, TerminalSink};
@@ -392,6 +394,24 @@ impl Env {
 
     pub(crate) fn last_message(&self) -> ChatMessage {
         self.messages().pop().expect("a message")
+    }
+
+    /// The tools of the session of a thread, whose messages run a model that says nothing.
+    pub(crate) fn tools(&self, thread: ThreadId) -> McpServer {
+        let runner: ClaudeRunner = Arc::new(|_| Box::pin(async { Ok(ClaudeResult::default()) }));
+        McpServer::Orchestrator(Hands {
+            service: self.service.clone(),
+            store: self.store.clone(),
+            orchestrator: Orchestrator::new(
+                self.store.clone(),
+                self.service.clone(),
+                runner,
+                &self.config,
+                self.clock.clock(),
+            ),
+            thread,
+            actions: None,
+        })
     }
 
     /// Has the service wake this test in place of the orchestrator.

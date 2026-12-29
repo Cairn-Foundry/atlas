@@ -19,8 +19,8 @@ use crate::config::load_config;
 use crate::forge::CliForge;
 use crate::language::{self, tr};
 use crate::notifier::OsNotifier;
-use crate::orchestrator::{Orchestrator, create_claude_runner};
-use crate::server::{ServerDeps, build_router};
+use crate::orchestrator::{Orchestrator, RunnerLink, create_claude_runner};
+use crate::server::{ServerDeps, build_router, orchestrator_token};
 use crate::service::{AgentService, DEFAULT_CLOSE_DELAY, ServiceDeps};
 use crate::store::Store;
 use crate::terminal::PtyLauncher;
@@ -162,7 +162,7 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
         home: home.clone(),
         daemon_url: daemon_url.clone(),
         token: token.clone(),
-        hook_executable,
+        hook_executable: hook_executable.clone(),
         launcher: Box::new(PtyLauncher),
         notifier: Box::new(OsNotifier),
         forge: Arc::new(CliForge {
@@ -190,12 +190,21 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             );
         }
     }
-    let runner = create_claude_runner(&config, &home, &daemon_url, &token, &catalogue)
+    service
+        .ensure_upkeep_channels()
+        .and_then(|()| service.introduce_converted_channels())
+        .context(tr!("préparation des channels", "preparing the channels"))?;
+    let link = RunnerLink {
+        daemon_url: daemon_url.clone(),
+        token: orchestrator_token(&token),
+        hook_executable,
+    };
+    let runner = create_claude_runner(&config, &home, link, &catalogue)
         .context(tr!("préparation de l'orchestrateur", "preparing the orchestrator"))?;
     let orchestrator = Orchestrator::new(store.clone(), service.clone(), runner, &config, now);
-    orchestrator.rotate_chat_session().context(tr!(
-        "rotation de la session de l'orchestrateur",
-        "rotating the session of the orchestrator"
+    orchestrator.rotate_sessions().context(tr!(
+        "rotation des sessions de l'orchestrateur",
+        "rotating the sessions of the orchestrator"
     ))?;
     orchestrator.listen();
 
@@ -221,6 +230,12 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             if let Err(error) = supervisor.supervise() {
                 tracing::error!("{}", tr!("supervision : {error}", "supervision: {error}"));
             }
+            if let Err(error) = supervisor.sweep_channels() {
+                tracing::error!("{}", tr!("archivage : {error}", "archiving: {error}"));
+            }
+            if let Err(error) = supervisor.resume_interrupted() {
+                tracing::error!("{}", tr!("reprise des agents : {error}", "resuming agents: {error}"));
+            }
         }
     });
     let watcher = service.clone();
@@ -230,6 +245,9 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             ticks.tick().await;
             if let Err(error) = watcher.poll_merge_requests().await {
                 tracing::error!("{}", tr!("merge requests : {error}", "merge requests: {error}"));
+            }
+            if let Err(error) = watcher.advance_launches().await {
+                tracing::error!("{}", tr!("lancements prévus : {error}", "planned launches: {error}"));
             }
         }
     });

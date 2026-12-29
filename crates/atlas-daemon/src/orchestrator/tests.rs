@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use super::*;
 use crate::contract::{CreateAgentInput, MessageAction, MessageKind};
 use crate::language::Language;
-use crate::mcp::McpServer;
+use crate::mcp::{Hands, McpServer};
 use crate::store::RepoRecord;
 use crate::testing::{Env, planned, settle};
 
@@ -124,13 +124,51 @@ fn orchestrator(env: &Env, script: &Script) -> Orchestrator {
     )
 }
 
+/// What most tests look at: the main thread.
+impl Orchestrator {
+    fn is_busy(&self) -> bool {
+        self.activity(&None).is_busy
+    }
+
+    fn queued_message_ids(&self) -> Vec<String> {
+        self.activity(&None).queued_message_ids
+    }
+
+    fn stoppable_run_id(&self) -> Option<String> {
+        self.activity(&None).stoppable_run_id
+    }
+
+    fn main_run_actions(&self) -> Option<RunActions> {
+        self.run_actions(&None)
+    }
+}
+
+fn runner_link() -> RunnerLink {
+    RunnerLink {
+        daemon_url: "http://127.0.0.1:1".to_owned(),
+        token: "token".to_owned(),
+        hook_executable: "atlas-daemon".to_owned(),
+    }
+}
+
+/// A run of the main thread, as the runner receives it.
+fn main_run(prompt: &str) -> ClaudeRun {
+    ClaudeRun {
+        prompt: prompt.to_owned(),
+        resume_id: None,
+        scope: RunScope::Thread(None),
+        model: "sonnet".to_owned(),
+        role: String::new(),
+    }
+}
+
 /// A message of the master as the daemon takes it: stored, then its run sent without waiting for it.
 fn post(env: &Env, orchestrator: &Orchestrator, text: &str) -> tokio::task::JoinHandle<()> {
     env.clock.advance_ms(10);
     env.store
         .add_message(MessageRole::User, text, None, MessageExtras::default())
         .expect("message");
-    tokio::spawn(orchestrator.chat(text.to_owned(), Vec::new(), Vec::new()))
+    tokio::spawn(orchestrator.chat(None, text.to_owned(), Vec::new(), Vec::new()))
 }
 
 fn prompts(script: &Script) -> Vec<String> {
@@ -146,10 +184,10 @@ async fn keeps_one_chat_session_across_messages_and_posts_its_replies() {
     let (env, script) = (Env::new(), Script::default());
     let orchestrator = orchestrator(&env, &script);
     orchestrator
-        .chat("Lance PROJ-1".to_owned(), Vec::new(), Vec::new())
+        .chat(None, "Lance PROJ-1".to_owned(), Vec::new(), Vec::new())
         .await;
     orchestrator
-        .chat("Et PROJ-2 ?".to_owned(), Vec::new(), Vec::new())
+        .chat(None, "Et PROJ-2 ?".to_owned(), Vec::new(), Vec::new())
         .await;
     let runs = script.runs();
     assert_eq!(
@@ -173,8 +211,8 @@ async fn answers_in_its_own_words_when_the_run_says_nothing() {
         ..said("", "orch-1")
     });
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("a".to_owned(), Vec::new(), Vec::new()).await;
-    orchestrator.chat("b".to_owned(), Vec::new(), Vec::new()).await;
+    orchestrator.chat(None, "a".to_owned(), Vec::new(), Vec::new()).await;
+    orchestrator.chat(None, "b".to_owned(), Vec::new(), Vec::new()).await;
     assert_eq!(texts(&env), ["C'est fait.", "Je n'ai pas pu traiter ce message."]);
 }
 
@@ -185,7 +223,7 @@ async fn gives_the_orchestrator_the_context_of_the_agents_mentioned_with_at() {
     let orchestrator = orchestrator(&env, &script);
     let mentions = vec![agent.id.clone(), "ghost".to_owned(), agent.id.clone()];
     orchestrator
-        .chat("Où en est-il ?".to_owned(), mentions, Vec::new())
+        .chat(None, "Où en est-il ?".to_owned(), mentions, Vec::new())
         .await;
     assert_eq!(
         script.runs()[0].prompt,
@@ -230,7 +268,7 @@ async fn gives_the_orchestrator_the_projects_mentioned_with_at_after_the_agents(
             .expect("unknown"),
         "Go"
     );
-    orchestrator.chat("Go".to_owned(), Vec::new(), projects).await;
+    orchestrator.chat(None, "Go".to_owned(), Vec::new(), projects).await;
     assert_eq!(script.runs()[0].prompt, format!("Go\n\n{blocks}"));
 }
 
@@ -239,21 +277,22 @@ async fn starts_a_fresh_session_after_a_reset_and_hides_the_old_thread() {
     let (env, script) = (Env::new(), Script::default());
     let orchestrator = orchestrator(&env, &script);
     let mut events = env.service.subscribe();
-    orchestrator.chat("Avant".to_owned(), Vec::new(), Vec::new()).await;
+    orchestrator
+        .chat(None, "Avant".to_owned(), Vec::new(), Vec::new())
+        .await;
     env.clock.advance_minutes(1);
     orchestrator.reset().expect("reset");
     env.clock.advance_minutes(1);
-    assert!(orchestrator.conversation().expect("conversation").is_empty());
-    orchestrator.chat("Après".to_owned(), Vec::new(), Vec::new()).await;
+    assert!(orchestrator.conversation(&None).expect("conversation").is_empty());
+    orchestrator
+        .chat(None, "Après".to_owned(), Vec::new(), Vec::new())
+        .await;
+    let run = script.runs().remove(1);
     assert_eq!(
-        script.runs()[1],
-        ClaudeRun {
-            prompt: "Après".to_owned(),
-            resume_id: None,
-            is_queued: true
-        }
+        (run.prompt.as_str(), run.resume_id, run.scope),
+        ("Après", None, RunScope::Thread(None))
     );
-    assert_eq!(orchestrator.conversation().expect("conversation").len(), 1);
+    assert_eq!(orchestrator.conversation(&None).expect("conversation").len(), 1);
     // The older messages stay in the registry.
     assert_eq!(env.messages().len(), 2);
     let mut has_reset = false;
@@ -267,8 +306,8 @@ async fn starts_a_fresh_session_after_a_reset_and_hides_the_old_thread() {
 async fn refuses_to_reset_while_it_is_thinking_and_tells_the_clients_when_it_starts_and_stops() {
     let (env, script) = (Env::new(), Script::gated());
     let orchestrator = orchestrator(&env, &script);
-    let mut events = env.service.subscribe();
-    let thinking = tokio::spawn(orchestrator.chat("Longue demande".to_owned(), Vec::new(), Vec::new()));
+    let mut told_busy = told(&env, |activity| activity.is_busy);
+    let thinking = tokio::spawn(orchestrator.chat(None, "Longue demande".to_owned(), Vec::new(), Vec::new()));
     assert!(orchestrator.is_busy());
     let Err(Error::Refusal(message)) = orchestrator.reset() else {
         panic!("reset accepted while busy");
@@ -277,21 +316,15 @@ async fn refuses_to_reset_while_it_is_thinking_and_tells_the_clients_when_it_sta
     script.release(1);
     thinking.await.expect("join");
     assert!(!orchestrator.is_busy());
-    let mut busy = Vec::new();
-    while let Ok(event) = events.try_recv() {
-        if let Event::Busy(is_busy) = event {
-            busy.push(is_busy);
-        }
-    }
-    assert_eq!(busy, [true, false]);
+    assert_eq!(told_busy(), [true, false]);
 }
 
 #[tokio::test]
 async fn runs_one_task_at_a_time() {
     let (env, script) = (Env::new(), Script::gated());
     let orchestrator = orchestrator(&env, &script);
-    let first = tokio::spawn(orchestrator.chat("un".to_owned(), Vec::new(), Vec::new()));
-    let second = tokio::spawn(orchestrator.chat("deux".to_owned(), Vec::new(), Vec::new()));
+    let first = tokio::spawn(orchestrator.chat(None, "un".to_owned(), Vec::new(), Vec::new()));
+    let second = tokio::spawn(orchestrator.chat(None, "deux".to_owned(), Vec::new(), Vec::new()));
     settle().await;
     assert_eq!(script.runs().len(), 1);
     script.release(2);
@@ -304,8 +337,8 @@ async fn runs_one_task_at_a_time() {
 async fn keeps_the_order_messages_were_sent_in_whatever_order_their_tasks_start_in() {
     let (env, script) = (Env::new(), Script::default());
     let orchestrator = orchestrator(&env, &script);
-    let first = orchestrator.chat("un".to_owned(), Vec::new(), Vec::new());
-    let second = orchestrator.chat("deux".to_owned(), Vec::new(), Vec::new());
+    let first = orchestrator.chat(None, "un".to_owned(), Vec::new(), Vec::new());
+    let second = orchestrator.chat(None, "deux".to_owned(), Vec::new(), Vec::new());
     let second = tokio::spawn(second);
     settle().await;
     assert!(script.runs().is_empty());
@@ -378,7 +411,7 @@ async fn interleaves_anomalies_in_arrival_order_and_runs_validations_apart() {
         validation.prompt
     );
     assert_eq!(validation.resume_id, None);
-    assert!(!validation.is_queued);
+    assert_eq!(validation.scope, RunScope::Approval);
 
     env.service.warn_master("Un avertissement.", None).expect("warning");
     env.launch(CreateAgentInput {
@@ -434,7 +467,7 @@ async fn recaps_earlier_replies_for_a_queued_message_in_a_fresh_session() {
     let first = post(&env, &orchestrator, "zéro");
     script.release(1);
     first.await.expect("first");
-    orchestrator.rotate_chat_session().expect("rotate");
+    orchestrator.rotate_sessions().expect("rotate");
     let sent: Vec<_> = ["un", "deux", "trois"]
         .into_iter()
         .map(|text| post(&env, &orchestrator, text))
@@ -456,14 +489,19 @@ async fn recaps_earlier_replies_for_a_queued_message_in_a_fresh_session() {
     );
 }
 
-/// The lists of queued messages the clients were told, in order.
-fn told_queued(events: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<Vec<String>> {
-    std::iter::from_fn(|| events.try_recv().ok())
-        .filter_map(|event| match event {
-            Event::Queued(ids) => Some(ids),
-            _ => None,
-        })
-        .collect()
+/// Gives, each time it is called, the values the clients saw `read` take since, in order.
+fn told<T: Clone + Default + PartialEq>(env: &Env, read: impl Fn(ThreadActivity) -> T) -> impl FnMut() -> Vec<T> {
+    let mut events = env.service.subscribe();
+    let mut last = T::default();
+    move || {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|event| match event {
+                Event::Activity(activity) if activity.channel_id.is_none() => Some(read(activity)),
+                _ => None,
+            })
+            .filter(|value| std::mem::replace(&mut last, value.clone()) != *value)
+            .collect()
+    }
 }
 
 #[tokio::test]
@@ -471,7 +509,7 @@ async fn marks_a_message_queued_until_its_run_starts() {
     let (env, script) = (Env::new(), Script::gated());
     script.fail("claude -p a échoué (code 1) : not logged in");
     let orchestrator = orchestrator(&env, &script);
-    let mut events = env.service.subscribe();
+    let mut told_queued = told(&env, |activity| activity.queued_message_ids);
     let anomaly = env.launch_default().await;
     let first = tokio::spawn(orchestrator.handle_anomaly(Anomaly::Threshold { agent_id: anomaly.id }));
     let second = post(&env, &orchestrator, "deux");
@@ -481,7 +519,7 @@ async fn marks_a_message_queued_until_its_run_starts() {
     settle().await;
     assert_eq!(orchestrator.queued_message_ids(), [second_id.clone(), third_id.clone()]);
     assert_eq!(
-        told_queued(&mut events),
+        told_queued(),
         [vec![second_id.clone()], vec![second_id, third_id.clone()]]
     );
 
@@ -491,24 +529,24 @@ async fn marks_a_message_queued_until_its_run_starts() {
     settle().await;
     assert_eq!(script.runs().len(), 2);
     assert_eq!(orchestrator.queued_message_ids(), std::slice::from_ref(&third_id));
-    assert_eq!(told_queued(&mut events), [vec![third_id]]);
+    assert_eq!(told_queued(), [vec![third_id]]);
 
     script.release(2);
     second.await.expect("second");
     third.await.expect("third");
     assert!(orchestrator.queued_message_ids().is_empty());
-    assert_eq!(told_queued(&mut events), [Vec::<String>::new()]);
+    assert_eq!(told_queued(), [Vec::<String>::new()]);
 }
 
 #[tokio::test]
 async fn never_marks_a_message_that_runs_at_once_as_queued() {
     let (env, script) = (Env::new(), Script::default());
     let orchestrator = orchestrator(&env, &script);
-    let mut events = env.service.subscribe();
+    let mut told_queued = told(&env, |activity| activity.queued_message_ids);
     post(&env, &orchestrator, "un").await.expect("first");
     // The queue held a run before: it has ended, nothing is ahead.
     post(&env, &orchestrator, "deux").await.expect("second");
-    assert!(told_queued(&mut events).is_empty());
+    assert!(told_queued().is_empty());
 }
 
 #[tokio::test]
@@ -516,7 +554,9 @@ async fn warns_the_master_when_a_run_fails_instead_of_crashing() {
     let (env, script) = (Env::new(), Script::default());
     script.fail("claude -p a échoué (code 1) : not logged in");
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("Bonjour".to_owned(), Vec::new(), Vec::new()).await;
+    orchestrator
+        .chat(None, "Bonjour".to_owned(), Vec::new(), Vec::new())
+        .await;
     assert_eq!(
         texts(&env),
         ["L'orchestrateur a rencontré une erreur : claude -p a échoué (code 1) : not logged in"]
@@ -530,7 +570,9 @@ async fn describes_a_threshold_anomaly_with_what_it_may_do_in_a_one_shot_run() {
     let (env, script) = (Env::new(), Script::default());
     let agent = env.launch_default().await;
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("Bonjour".to_owned(), Vec::new(), Vec::new()).await;
+    orchestrator
+        .chat(None, "Bonjour".to_owned(), Vec::new(), Vec::new())
+        .await;
     env.clock.advance_minutes(31);
     orchestrator
         .handle_anomaly(Anomaly::Threshold {
@@ -591,7 +633,7 @@ async fn moves_the_chat_to_a_fresh_session_once_its_context_has_grown_too_large_
         env.store
             .add_message(MessageRole::User, text, None, MessageExtras::default())
             .expect("message");
-        orchestrator.chat(text.to_owned(), Vec::new(), Vec::new())
+        orchestrator.chat(None, text.to_owned(), Vec::new(), Vec::new())
     };
     say("Lance PROJ-1").await;
     say("Et maintenant ?").await;
@@ -619,14 +661,18 @@ async fn opens_a_fresh_chat_session_after_a_daemon_restart_the_thread_kept() {
     let (env, script) = (Env::new(), Script::default());
     let orchestrator = orchestrator(&env, &script);
     orchestrator
-        .chat("Avant le redémarrage".to_owned(), Vec::new(), Vec::new())
+        .chat(None, "Avant le redémarrage".to_owned(), Vec::new(), Vec::new())
         .await;
-    orchestrator.rotate_chat_session().expect("rotate");
-    orchestrator.chat("Après".to_owned(), Vec::new(), Vec::new()).await;
+    orchestrator.rotate_sessions().expect("rotate");
+    orchestrator
+        .chat(None, "Après".to_owned(), Vec::new(), Vec::new())
+        .await;
     assert_eq!(script.runs()[1].resume_id, None);
-    assert_eq!(orchestrator.conversation().expect("conversation").len(), 2);
+    assert_eq!(orchestrator.conversation(&None).expect("conversation").len(), 2);
     // The session that answered is the one resumed from then on.
-    orchestrator.chat("Encore".to_owned(), Vec::new(), Vec::new()).await;
+    orchestrator
+        .chat(None, "Encore".to_owned(), Vec::new(), Vec::new())
+        .await;
     assert_eq!(script.runs()[2].resume_id.as_deref(), Some("orch-1"));
 }
 
@@ -737,17 +783,11 @@ async fn gives_up_a_run_that_never_answers() {
     let runner = create_claude_runner(
         &config,
         home.path(),
-        "http://127.0.0.1:1",
-        "token",
+        runner_link(),
         &LiveCatalogue::load(home.path()).expect("catalogue"),
     )
     .expect("runner");
-    let outcome = runner(ClaudeRun {
-        prompt: "bonjour".to_owned(),
-        resume_id: None,
-        is_queued: true,
-    })
-    .await;
+    let outcome = runner(main_run("bonjour")).await;
     assert_eq!(
         outcome.expect_err("timeout"),
         "claude -p n'a pas répondu en 1 s (orchestratorTimeoutSeconds)"
@@ -768,8 +808,9 @@ async fn describes_to_the_orchestrator_the_bricks_as_the_master_last_edited_them
         ..AtlasConfig::default()
     };
     let catalogue = LiveCatalogue::load(home.path()).expect("catalogue");
-    let runner = create_claude_runner(&config, home.path(), "http://127.0.0.1:1", "token", &catalogue).expect("runner");
-    let prompt = || std::fs::read_to_string(home.path().join("orchestrator/system-prompt.md")).expect("prompt");
+    let runner = create_claude_runner(&config, home.path(), runner_link(), &catalogue).expect("runner");
+    let prompt = || std::fs::read_to_string(home.path().join("orchestrator/main/system-prompt.md")).expect("prompt");
+    let _ = runner(main_run("bonjour")).await;
     assert!(prompt().contains("Reads the ticket and the code"));
 
     let brick = home.path().join("bricks/qualification.yml");
@@ -780,22 +821,12 @@ async fn describes_to_the_orchestrator_the_bricks_as_the_master_last_edited_them
     )
     .expect("edit");
     catalogue.refresh();
-    let _ = runner(ClaudeRun {
-        prompt: "bonjour".to_owned(),
-        resume_id: None,
-        is_queued: true,
-    })
-    .await;
+    let _ = runner(main_run("bonjour")).await;
     assert!(prompt().contains("Cadrage du ticket et du code"));
     // The same file tells the orchestrator which language to speak: it follows the one the master picks.
     assert!(prompt().contains("The master reads French."));
     crate::language::speak(crate::language::Language::En);
-    let _ = runner(ClaudeRun {
-        prompt: "hello".to_owned(),
-        resume_id: None,
-        is_queued: true,
-    })
-    .await;
+    let _ = runner(main_run("hello")).await;
     assert!(prompt().contains("The master reads English."));
 }
 
@@ -803,11 +834,15 @@ async fn describes_to_the_orchestrator_the_bricks_as_the_master_last_edited_them
 async fn opens_a_fresh_chat_session_when_the_one_it_resumes_fails() {
     let (env, script) = (Env::new(), Script::default());
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("Bonjour".to_owned(), Vec::new(), Vec::new()).await;
-    script.fail("No conversation found with session ID: orch-1");
-    orchestrator.chat("Tu es là ?".to_owned(), Vec::new(), Vec::new()).await;
     orchestrator
-        .chat("Et maintenant ?".to_owned(), Vec::new(), Vec::new())
+        .chat(None, "Bonjour".to_owned(), Vec::new(), Vec::new())
+        .await;
+    script.fail("No conversation found with session ID: orch-1");
+    orchestrator
+        .chat(None, "Tu es là ?".to_owned(), Vec::new(), Vec::new())
+        .await;
+    orchestrator
+        .chat(None, "Et maintenant ?".to_owned(), Vec::new(), Vec::new())
         .await;
     let runs = script.runs();
     assert_eq!(runs[1].resume_id.as_deref(), Some("orch-1"));
@@ -823,8 +858,12 @@ async fn keeps_the_context_size_of_a_resumed_session_that_does_not_tell_it() {
         ..said("", "orch-1")
     });
     let orchestrator = orchestrator(&env, &script);
-    orchestrator.chat("Bonjour".to_owned(), Vec::new(), Vec::new()).await;
-    orchestrator.chat("Encore".to_owned(), Vec::new(), Vec::new()).await;
+    orchestrator
+        .chat(None, "Bonjour".to_owned(), Vec::new(), Vec::new())
+        .await;
+    orchestrator
+        .chat(None, "Encore".to_owned(), Vec::new(), Vec::new())
+        .await;
     assert_eq!(
         env.store.get_value(CONTEXT_TOKENS_KEY).expect("value").as_deref(),
         Some("1000")
@@ -844,12 +883,12 @@ async fn recaps_only_what_came_before_the_message_it_answers() {
     };
     store(MessageRole::User, "Lance PROJ-1");
     orchestrator
-        .chat("Lance PROJ-1".to_owned(), Vec::new(), Vec::new())
+        .chat(None, "Lance PROJ-1".to_owned(), Vec::new(), Vec::new())
         .await;
     store(MessageRole::User, "Diffuse ceci");
     store(MessageRole::Assistant, "Aucun agent actif à qui diffuser.");
     orchestrator
-        .chat("Diffuse ceci".to_owned(), Vec::new(), Vec::new())
+        .chat(None, "Diffuse ceci".to_owned(), Vec::new(), Vec::new())
         .await;
     let rotated = script.runs().remove(1);
     assert!(
@@ -933,15 +972,7 @@ async fn refuses_to_stop_a_run_that_has_ended_and_leaves_the_current_one_alone()
 async fn tells_the_clients_which_run_may_be_stopped() {
     let (env, script) = (Env::new(), Script::gated());
     let orchestrator = orchestrator(&env, &script);
-    let mut events = env.service.subscribe();
-    let mut told = move || -> Vec<Option<String>> {
-        std::iter::from_fn(|| events.try_recv().ok())
-            .filter_map(|event| match event {
-                Event::Running(run_id) => Some(run_id),
-                _ => None,
-            })
-            .collect()
-    };
+    let mut told = told(&env, |activity| activity.stoppable_run_id);
     let first = post(&env, &orchestrator, "un");
     settle().await;
     let run_id = orchestrator.stoppable_run_id();
@@ -1033,7 +1064,7 @@ async fn kills_the_whole_process_tree_of_a_stopped_run() {
         ..AtlasConfig::default()
     };
     let catalogue = LiveCatalogue::load(home.path()).expect("catalogue");
-    let runner = create_claude_runner(&config, home.path(), "http://127.0.0.1:1", "token", &catalogue).expect("runner");
+    let runner = create_claude_runner(&config, home.path(), runner_link(), &catalogue).expect("runner");
     let orchestrator = Orchestrator::new(
         env.store.clone(),
         env.service.clone(),
@@ -1073,7 +1104,7 @@ async fn wait_until(what: &str, is_done: impl Fn() -> bool) {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn hands_the_queued_runs_their_own_way_to_the_tools() {
+async fn hands_each_thread_its_own_way_to_the_tools() {
     use std::os::unix::fs::PermissionsExt;
 
     let home = tempfile::tempdir().expect("home");
@@ -1090,24 +1121,38 @@ async fn hands_the_queued_runs_their_own_way_to_the_tools() {
         ..AtlasConfig::default()
     };
     let catalogue = LiveCatalogue::load(home.path()).expect("catalogue");
-    let runner = create_claude_runner(&config, home.path(), "http://127.0.0.1:1", "token", &catalogue).expect("runner");
-    for (is_queued, path) in [(true, "mcp/orchestrator/queue"), (false, "mcp/orchestrator")] {
+    let runner = create_claude_runner(&config, home.path(), runner_link(), &catalogue).expect("runner");
+    for (scope, path) in [
+        (RunScope::Thread(None), "mcp/orchestrator/queue"),
+        (
+            RunScope::Thread(Some("panier".to_owned())),
+            "mcp/orchestrator/channel/panier",
+        ),
+        (RunScope::Approval, "mcp/orchestrator"),
+    ] {
         let run = ClaudeRun {
-            prompt: "bonjour".to_owned(),
-            resume_id: None,
-            is_queued,
+            scope,
+            ..main_run("bonjour")
         };
         assert_eq!(runner(run).await.expect("result").text, path);
     }
 }
 
 /// Calls a tool of the orchestrator, as the run whose actions are `actions` does.
-async fn use_tool(env: &Env, actions: Option<RunActions>, tool: &str, arguments: serde_json::Value) {
-    let server = McpServer::Orchestrator {
+async fn use_tool(
+    env: &Env,
+    orchestrator: &Orchestrator,
+    actions: Option<RunActions>,
+    tool: &str,
+    arguments: serde_json::Value,
+) {
+    let server = McpServer::Orchestrator(Hands {
         service: env.service.clone(),
         store: env.store.clone(),
+        orchestrator: orchestrator.clone(),
+        thread: None,
         actions,
-    };
+    });
     let call = serde_json::json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": { "name": tool, "arguments": arguments },
@@ -1133,24 +1178,39 @@ async fn says_what_a_stopped_run_had_already_done_and_keeps_it() {
         let agent = env.launch_default().await;
         let run = post(&env, &orchestrator, "un");
         settle().await;
-        let actions = orchestrator.run_actions();
+        let actions = orchestrator.main_run_actions();
         let warning = serde_json::json!({ "text": "Attention." });
-        use_tool(&env, actions.clone(), "notify_master", warning.clone()).await;
+        use_tool(&env, &orchestrator, actions.clone(), "notify_master", warning.clone()).await;
         // Neither a tool that only reads, nor one that fails, nor a validation's is its doing.
-        use_tool(&env, actions.clone(), "list_agents", serde_json::json!({})).await;
         use_tool(
             &env,
+            &orchestrator,
+            actions.clone(),
+            "list_agents",
+            serde_json::json!({}),
+        )
+        .await;
+        use_tool(
+            &env,
+            &orchestrator,
             actions.clone(),
             "archive_agent",
             serde_json::json!({ "agentId": "ghost" }),
         )
         .await;
-        use_tool(&env, None, "create_feature", serde_json::json!({ "title": "Panier" })).await;
+        use_tool(
+            &env,
+            &orchestrator,
+            None,
+            "create_channel",
+            serde_json::json!({ "title": "Panier" }),
+        )
+        .await;
         let stop = serde_json::json!({ "agentId": agent.id, "reason": "Demandé." });
-        use_tool(&env, actions.clone(), "stop_agent", stop).await;
+        use_tool(&env, &orchestrator, actions.clone(), "stop_agent", stop).await;
 
         stop_current(&orchestrator);
-        assert!(orchestrator.run_actions().is_none());
+        assert!(orchestrator.main_run_actions().is_none());
         run.await.expect("run");
         assert_eq!(env.last_message().text, expected);
         assert!(texts(&env).contains(&"Attention.".to_owned()));
@@ -1181,7 +1241,7 @@ async fn withdraws_a_queued_message_whose_run_never_starts_the_others_keeping_th
             MessageExtras::default(),
         )
         .expect("notice");
-    let second = tokio::spawn(orchestrator.chat("deux".to_owned(), Vec::new(), Vec::new()));
+    let second = tokio::spawn(orchestrator.chat(None, "deux".to_owned(), Vec::new(), Vec::new()));
     let third = post(&env, &orchestrator, "trois");
     let third_id = env.last_message().id;
     let fourth = post(&env, &orchestrator, "quatre");
@@ -1210,7 +1270,7 @@ async fn withdraws_a_queued_message_whose_run_never_starts_the_others_keeping_th
     assert_eq!(prompts(&script), ["un", "trois", "quatre"]);
     assert!(!orchestrator.is_busy());
     // Nor does a session that reads the thread again hear of it.
-    orchestrator.rotate_chat_session().expect("rotate");
+    orchestrator.rotate_sessions().expect("rotate");
     script.release(1);
     post(&env, &orchestrator, "cinq").await.expect("fifth");
     let recap = prompts(&script).remove(3);
@@ -1264,6 +1324,78 @@ async fn refuses_to_withdraw_a_message_that_is_not_waiting() {
     assert_eq!(prompts(&script), ["un", "deux"]);
     assert_eq!(texts(&env).len(), 4);
     assert!(script.dropped().is_empty());
+}
+
+fn open_channel(env: &Env, title: &str) -> String {
+    env.service
+        .create_channel(title, false, None, None)
+        .expect("channel")
+        .id
+}
+
+#[tokio::test]
+async fn runs_the_threads_side_by_side_each_in_its_own_session() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let channel_id = open_channel(&env, "Panier");
+    let main = post(&env, &orchestrator, "un");
+    let there = tokio::spawn(orchestrator.chat(
+        Some(channel_id.clone()),
+        "Où en est-on ?".to_owned(),
+        Vec::new(),
+        Vec::new(),
+    ));
+    settle().await;
+    let runs = script.runs();
+    assert_eq!(runs.len(), 2, "one thread must not wait for the other");
+    assert_eq!(runs[1].scope, RunScope::Thread(Some(channel_id.clone())));
+    assert!(runs[1].role.contains("Panier"), "{}", runs[1].role);
+    assert_ne!(runs[0].model, runs[1].model);
+    script.release(2);
+    main.await.expect("main");
+    there.await.expect("channel");
+    let page = env.service.thread(Some(&channel_id), None, None).expect("thread");
+    assert_eq!(page.messages.len(), 1);
+    assert_eq!(orchestrator.conversation(&None).expect("main").len(), 2);
+}
+
+#[tokio::test]
+async fn hands_a_message_to_a_channel_and_takes_it_back_while_it_waits() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let channel_id = open_channel(&env, "Panier");
+    env.service.archive_channel(&channel_id).expect("archive");
+    orchestrator.route(&channel_id, "Premier").expect("route");
+    orchestrator.route(&channel_id, "Second").expect("route");
+    settle().await;
+    assert!(
+        env.store
+            .require_channel(&channel_id)
+            .expect("channel")
+            .archived_at
+            .is_none(),
+        "a message opens an archived channel again"
+    );
+    let notice = orchestrator
+        .conversation(&None)
+        .expect("main")
+        .pop()
+        .expect("a notice in the main thread");
+    assert_eq!(notice.text, "Transmis à Panier");
+    orchestrator.undo(&notice.id).expect("undo");
+    script.release(1);
+    settle().await;
+    assert_eq!(prompts(&script), ["Premier"]);
+    assert!(matches!(orchestrator.undo(&notice.id), Err(Error::Refusal(_))));
+}
+
+#[tokio::test]
+async fn posts_nothing_when_atlas_already_showed_everything() {
+    let (env, script) = (Env::new(), Script::default());
+    script.answer(said("-", "orch-1"));
+    let orchestrator = orchestrator(&env, &script);
+    post(&env, &orchestrator, "Lance-le").await.expect("run");
+    assert_eq!(texts(&env), ["Lance-le"]);
 }
 
 #[tokio::test]

@@ -321,9 +321,12 @@ mod launching_an_agent {
                 "Notification",
                 "PostToolUse",
                 "SessionStart",
-                "UserPromptSubmit"
+                "UserPromptSubmit",
+                "PreToolUse"
             ]
         );
+        // A sensitive action Atlas cannot judge does not go through.
+        assert_eq!(hooks["PreToolUse"][0]["hooks"][0]["onFailure"], "block");
         assert_eq!(
             hooks["SessionStart"][0]["hooks"][0]["command"],
             "\"/opt/atlas/atlas-daemon\" hook session-start"
@@ -1502,7 +1505,6 @@ mod stopping_an_agent_and_moving_it_on {
 mod planned_model_and_effort {
     use super::*;
     use crate::contract::PlannedStep;
-    use crate::mcp::McpServer;
     use crate::workflow::pass_model;
 
     fn step(brick: &str, model: Option<&str>, effort: Option<Effort>) -> PlannedStep {
@@ -1515,11 +1517,7 @@ mod planned_model_and_effort {
 
     /// What the orchestrator reads back from one of its tools.
     async fn answer_of(env: &Env, tool: &str, input: Value) -> Value {
-        let orchestrator = McpServer::Orchestrator {
-            service: env.service.clone(),
-            store: env.store.clone(),
-            actions: None,
-        };
+        let orchestrator = env.tools(None);
         let call = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": { "name": tool, "arguments": input },
@@ -2491,7 +2489,7 @@ mod waiting_for_the_master {
         let env = Env::new();
         let agent = env.launch_default().await;
         let reply = env.service.ask_user(&agent.id, "Quel délai de relance ?").expect("ask");
-        assert!(reply.starts_with("The master is told, but he does not see the text passed to ask_user"));
+        assert!(reply.starts_with("The master sees your question on a card"));
         let waiting = env.agent(&agent.id);
         assert_eq!(
             (waiting.status, waiting.status_reason.as_deref()),
@@ -3903,28 +3901,32 @@ fn reads_a_field_as_text_whatever_the_agent_handed() {
     assert_eq!(field_text(None), "");
 }
 
-mod grouping_agents_into_features {
+mod grouping_agents_into_channels {
     use super::*;
 
     #[tokio::test]
-    async fn launches_an_agent_into_a_feature_and_shows_it_on_the_board() {
+    async fn launches_an_agent_into_a_channel_and_shows_it_there() {
         let env = Env::new();
-        let feature = env
+        let channel = env
             .service
-            .create_feature("  Relances clients ", Some(" PROJ-200 "))
-            .expect("feature");
+            .create_channel("  Relances clients ", false, None, Some(" PROJ-200 "))
+            .expect("channel");
         assert_eq!(
-            (feature.title.as_str(), feature.epic_ref.as_deref()),
+            (channel.title.as_str(), channel.ticket_ref.as_deref()),
             ("Relances clients", Some("PROJ-200"))
         );
         let agent = env
             .launch(CreateAgentInput {
-                feature_id: Some(feature.id.clone()),
+                channel_id: Some(channel.id.clone()),
                 ..env.launch_input()
             })
             .await;
-        assert_eq!(agent.feature, Some(feature.clone()));
-        assert_eq!(env.service.views().expect("views")[0].feature, Some(feature));
+        let joined = |agent_channel: Option<crate::contract::ChannelRef>| agent_channel.map(|channel| channel.id);
+        assert_eq!(joined(agent.channel), Some(channel.id.clone()));
+        assert_eq!(
+            joined(env.service.views().expect("views").remove(0).channel),
+            Some(channel.id)
+        );
     }
 
     #[tokio::test]
@@ -3951,38 +3953,29 @@ mod grouping_agents_into_features {
     }
 
     #[tokio::test]
-    async fn refuses_a_launch_into_an_unknown_feature_before_making_its_folder() {
+    async fn refuses_a_launch_into_an_unknown_channel_before_making_its_folder() {
         let env = Env::new();
         let refused = refusal(
             env.service
                 .launch(CreateAgentInput {
-                    feature_id: Some("feature-x".to_owned()),
+                    channel_id: Some("channel-x".to_owned()),
                     ..env.launch_input()
                 })
                 .await,
         );
-        assert!(refused.contains("feature-x"), "{refused}");
+        assert!(refused.contains("channel-x"), "{refused}");
         assert!(env.store.list_agents(true).expect("agents").is_empty());
         assert_eq!(env.terminals.count(), 0);
     }
 
     #[tokio::test]
-    async fn moves_an_agent_between_features_and_out_of_them() {
+    async fn opens_a_channel_in_the_name_of_a_work_launched_on_its_own() {
         let env = Env::new();
         let agent = env.launch_default().await;
-        let mut events = env.service.subscribe();
-        let feature = env.service.create_feature("Relances", None).expect("feature");
-        let moved = env.service.set_feature(&agent.id, Some(&feature.id)).expect("join");
-        assert_eq!(
-            moved.feature.as_ref().map(|feature| feature.id.as_str()),
-            Some(feature.id.as_str())
-        );
-        assert!(matches!(events.try_recv(), Ok(Event::Agent(sent)) if sent.feature == moved.feature));
-        assert_eq!(env.service.set_feature(&agent.id, None).expect("leave").feature, None);
-        assert!(refusal(env.service.set_feature(&agent.id, Some("feature-x"))).contains("feature-x"));
-        assert!(refusal(env.service.create_feature(" ", None)).contains("title"));
-        env.service.archive(&agent.id).expect("archive");
-        assert!(refusal(env.service.set_feature(&agent.id, Some(&feature.id))).contains(&agent.ticket_ref));
+        let channel = env.service.channel_views(false).expect("channels").remove(0);
+        assert_eq!(agent.channel.expect("channel").id, channel.id);
+        assert_eq!(channel.title, "Relances par e-mail");
+        assert!(refusal(env.service.create_channel(" ", false, None, None)).contains("nom du channel"));
     }
 }
 
@@ -4023,6 +4016,7 @@ mod following_merge_requests {
         );
         assert_eq!(merge_request.pending_threads().count(), 1);
         assert!(matches!(events.try_recv(), Ok(Event::Agent(_))));
+        assert!(matches!(events.try_recv(), Ok(Event::Channel(_))));
 
         // Read again before its time: nothing new is asked of the forge.
         env.service.poll_merge_requests().await.expect("poll");

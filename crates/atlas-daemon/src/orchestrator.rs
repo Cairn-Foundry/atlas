@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The LLM half of the orchestrator: woken by the master's chat messages, by anomalies and by
-//! steps waiting for its validation. Chat and anomaly runs go one at a time, in the order they were
-//! sent, so the chat session is never resumed twice concurrently; a validation is a run of its own,
-//! since an agent waits on it.
+//! steps waiting for its validation. Each thread, the main one and those of the channels, holds a
+//! session of its own. The runs of a thread go one at a time, in the order they were sent, so its
+//! session is never resumed twice concurrently, and an anomaly runs in the main one; a validation
+//! is a run of its own, since an agent waits on it.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -20,18 +21,21 @@ use tokio::process::Command;
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::catalogue::{Catalogue, LiveCatalogue};
-use crate::claude::{claude_env, process_env, write_atlas_mcp_config};
+use crate::catalogue::LiveCatalogue;
+use crate::claude::{claude_env, process_env, write_atlas_mcp_config, write_orchestrator_settings};
 use crate::clock::{Clock, iso};
 use crate::config::AtlasConfig;
-use crate::contract::{ChatMessage, MessageAction, MessageKind, MessageRole, StepUsage};
+use crate::contract::{
+    ChatMessage, MessageAction, MessageKind, MessageRole, StepUsage, ThreadActivity, ThreadView, UndoTarget,
+};
 use crate::error::{Error, Result, refuse};
 use crate::files::write_whole;
-use crate::language::{self, Language, tr};
-use crate::orchestrator_prompt::build_orchestrator_prompt;
+use crate::language::tr;
+use crate::orchestrator_prompt::{build_orchestrator_prompt, thread_role};
 use crate::process_tree::{TreeKiller, in_own_group};
-use crate::service::{AgentService, Anomaly, ApprovalRequest, Event, Wakeup};
-use crate::store::{AgentRecord, MessageExtras, OrchestratorRun, OrchestratorRunKind, Store};
+use crate::service::settings::{CHANNEL_MODEL, MAIN_MODEL};
+use crate::service::{AgentService, Anomaly, ApprovalRequest, Event, ThreadMessage, Wakeup};
+use crate::store::{AgentRecord, ChannelPatch, MessageExtras, OrchestratorRun, OrchestratorRunKind, Store};
 use crate::workflow::{active_step_ms, require_brick};
 
 const ORCHESTRATOR_SESSION_KEY: &str = "orchestrator.chatSessionId";
@@ -40,17 +44,42 @@ const CLEARED_AT_KEY: &str = "orchestrator.clearedAt";
 /// Messages replayed to a fresh chat session after a rotation, so the thread keeps its footing.
 const ROTATION_RECAP_MESSAGES: usize = 6;
 const MS_PER_MINUTE: f64 = 60_000.0;
+/// What a session answers when Atlas already showed the master everything there was to say.
+const NOTHING_TO_ADD: &str = "-";
+/// Name of the main thread for the hook of its session, where a channel gives its id.
+pub const MAIN_THREAD: &str = "main";
+
+/// The thread a run belongs to: a channel by its id, or the main one.
+pub type ThreadId = Option<String>;
+
+/// Whose tools a run calls.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunScope {
+    /// The validation of a step, apart from the threads.
+    Approval,
+    Thread(ThreadId),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClaudeRun {
     pub prompt: String,
     pub resume_id: Option<String>,
-    /// True for a chat or anomaly run, whose tool calls come in apart from those of a validation.
-    pub is_queued: bool,
+    pub scope: RunScope,
+    pub model: String,
+    /// What the session is there for and how the master wants it to speak, part of its system prompt.
+    pub role: String,
 }
 
-/// What the tools of one queued run have done so far, as the master reads it.
-pub type RunActions = Arc<Mutex<Vec<String>>>;
+/// What the tools of one queued run have done so far.
+#[derive(Debug, Default)]
+pub struct RunNotes {
+    /// As the master reads it if he stops the run.
+    pub actions: Vec<String>,
+    /// The replies to offer under its answer.
+    pub suggestions: Vec<String>,
+}
+
+pub type RunActions = Arc<Mutex<RunNotes>>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClaudeResult {
@@ -104,20 +133,89 @@ fn parse_claude_output(stdout: &str, has_succeeded: bool) -> Option<ClaudeResult
     })
 }
 
-struct RunnerFiles {
-    dir: PathBuf,
-    mcp_config: String,
-    queue_mcp_config: String,
-    system_prompt: String,
+/// How the sessions of the orchestrator reach the daemon.
+#[derive(Clone)]
+pub struct RunnerLink {
+    pub daemon_url: String,
+    /// The limited secret of these sessions, never the one of the master.
+    pub token: String,
+    /// Executable whose `hook` command holds their sensitive actions.
+    pub hook_executable: String,
 }
 
-async fn run_claude(
-    command: &str,
-    model: &str,
-    files: &RunnerFiles,
-    run: ClaudeRun,
-) -> std::result::Result<ClaudeResult, String> {
-    let environment = claude_env(&process_env(), &[]);
+struct Runner {
+    command: String,
+    home: PathBuf,
+    dir: PathBuf,
+    link: RunnerLink,
+    catalogue: LiveCatalogue,
+}
+
+/// The files one run is started with.
+struct RunFiles {
+    mcp_config: String,
+    system_prompt: String,
+    settings: String,
+}
+
+impl Runner {
+    /// Writes what the session of a run reads as it starts. Each thread has files of its own: two
+    /// of them may start at once.
+    fn write_files(&self, run: &ClaudeRun) -> Result<RunFiles> {
+        let url = &self.link.daemon_url;
+        let (dir, endpoint) = match &run.scope {
+            RunScope::Approval => (self.dir.join("approval"), format!("{url}/mcp/orchestrator")),
+            RunScope::Thread(None) => (self.dir.join(MAIN_THREAD), format!("{url}/mcp/orchestrator/queue")),
+            RunScope::Thread(Some(id)) => (
+                self.dir.join("channels").join(id),
+                format!("{url}/mcp/orchestrator/channel/{id}"),
+            ),
+        };
+        std::fs::create_dir_all(&dir)?;
+        let (mcp_config, system_prompt, settings) = (
+            dir.join("mcp.json"),
+            dir.join("system-prompt.md"),
+            dir.join("settings.json"),
+        );
+        write_atlas_mcp_config(&mcp_config, &endpoint, &self.link.token)?;
+        // Two validations may start at once: the file changes in one step.
+        write_whole(
+            &system_prompt,
+            build_orchestrator_prompt(self.catalogue.current().values(), &run.role),
+        )?;
+        write_orchestrator_settings(&settings, &self.link.hook_executable, &self.home)?;
+        let text = |path: PathBuf| path.to_string_lossy().into_owned();
+        Ok(RunFiles {
+            mcp_config: text(mcp_config),
+            system_prompt: text(system_prompt),
+            settings: text(settings),
+        })
+    }
+}
+
+async fn run_claude(runner: &Runner, run: ClaudeRun) -> std::result::Result<ClaudeResult, String> {
+    let command = runner.command.as_str();
+    let files = runner.write_files(&run).map_err(|error| {
+        tr!(
+            "préparation de l'orchestrateur : {error}",
+            "preparing the orchestrator: {error}"
+        )
+    })?;
+    let thread = match &run.scope {
+        RunScope::Thread(Some(id)) => id.as_str(),
+        _ => MAIN_THREAD,
+    };
+    let environment = claude_env(
+        &process_env(),
+        &[
+            ("ATLAS_URL", &runner.link.daemon_url),
+            ("ATLAS_TOKEN", &runner.link.token),
+            ("ATLAS_THREAD", thread),
+            // Those of an agent, when the daemon was started from its session.
+            ("ATLAS_AGENT_ID", ""),
+            ("ATLAS_SESSION_ID", ""),
+        ],
+    );
     let resolved = foundry_pty::resolve_command(
         command,
         environment.iter().map(|(key, value)| (key.as_str(), value.as_str())),
@@ -125,11 +223,6 @@ async fn run_claude(
     // The prompt goes through stdin and the system prompt through a file: no free text in the
     // command line for cmd.exe to reinterpret when Windows runs `claude` through its shim.
     let mut claude = Command::new(&resolved.file);
-    let mcp_config = if run.is_queued {
-        &files.queue_mcp_config
-    } else {
-        &files.mcp_config
-    };
     let mut child = in_own_group(&mut claude)
         .args(&resolved.prefix)
         .args([
@@ -137,9 +230,11 @@ async fn run_claude(
             "--output-format",
             "json",
             "--model",
-            model,
+            &run.model,
             "--mcp-config",
-            mcp_config,
+            &files.mcp_config,
+            "--settings",
+            &files.settings,
         ])
         .args(["--system-prompt-file", &files.system_prompt, "--disable-slash-commands"])
         // Built-in tools to explore the machine for context, and the search that loads the MCP tools,
@@ -156,7 +251,7 @@ async fn run_claude(
                 .iter()
                 .flat_map(|resume_id| ["--resume", resume_id.as_str()]),
         )
-        .current_dir(&files.dir)
+        .current_dir(&runner.dir)
         .env_clear()
         .envs(environment)
         .stdin(Stdio::piped())
@@ -207,45 +302,24 @@ async fn run_claude(
 pub fn create_claude_runner(
     config: &AtlasConfig,
     home: &Path,
-    daemon_url: &str,
-    token: &str,
+    link: RunnerLink,
     catalogue: &LiveCatalogue,
 ) -> Result<ClaudeRunner> {
     let dir = home.join("orchestrator");
     std::fs::create_dir_all(&dir)?;
-    let mcp_config = dir.join("mcp.json");
-    let queue_mcp_config = dir.join("mcp-queue.json");
-    let system_prompt = dir.join("system-prompt.md");
-    let described = catalogue.current();
-    std::fs::write(&system_prompt, build_orchestrator_prompt(described.values()))?;
-    // The catalogue the prompt file describes and the language it tells the orchestrator to
-    // speak: the file follows the bricks the master edits and the language he picks.
-    let described = Arc::new(Mutex::new((described, language::current())));
-    let catalogue = catalogue.clone();
-    write_atlas_mcp_config(&mcp_config, &format!("{daemon_url}/mcp/orchestrator"), token)?;
-    let queue_url = format!("{daemon_url}/mcp/orchestrator/queue");
-    write_atlas_mcp_config(&queue_mcp_config, &queue_url, token)?;
-    let files = Arc::new(RunnerFiles {
+    let runner = Arc::new(Runner {
+        command: config.claude_command.clone(),
+        home: home.to_path_buf(),
         dir,
-        mcp_config: mcp_config.to_string_lossy().into_owned(),
-        queue_mcp_config: queue_mcp_config.to_string_lossy().into_owned(),
-        system_prompt: system_prompt.to_string_lossy().into_owned(),
+        link,
+        catalogue: catalogue.clone(),
     });
-    let command = config.claude_command.clone();
-    let model = config.orchestrator_model.clone();
     let timeout = Duration::from_secs(config.orchestrator_timeout_seconds);
     Ok(Arc::new(move |run| {
-        let (command, model, files) = (command.clone(), model.clone(), Arc::clone(&files));
-        let rewritten = describe_catalogue(&catalogue.current(), &described, &files.system_prompt);
+        let runner = Arc::clone(&runner);
         Box::pin(async move {
-            rewritten.map_err(|error| {
-                tr!(
-                    "prompt de l'orchestrateur : {error}",
-                    "prompt of the orchestrator: {error}"
-                )
-            })?;
             // Giving the run up drops its process, which is killed with all it started.
-            match tokio::time::timeout(timeout, run_claude(&command, &model, &files, run)).await {
+            match tokio::time::timeout(timeout, run_claude(&runner, run)).await {
                 Ok(result) => result,
                 Err(_) => Err(tr!(
                     "claude -p n'a pas répondu en {} s (orchestratorTimeoutSeconds)",
@@ -257,23 +331,6 @@ pub fn create_claude_runner(
     }))
 }
 
-/// Rewrites the orchestrator's prompt file when the catalogue or the language in service is no
-/// longer the one it was written for.
-fn describe_catalogue(
-    current: &Arc<Catalogue>,
-    described: &Mutex<(Arc<Catalogue>, Language)>,
-    system_prompt: &str,
-) -> std::io::Result<()> {
-    let mut described = described.lock().unwrap_or_else(PoisonError::into_inner);
-    let language = language::current();
-    if !Arc::ptr_eq(current, &described.0) || described.1 != language {
-        // A run just started may be reading it: the file changes in one step.
-        write_whole(Path::new(system_prompt), build_orchestrator_prompt(current.values()))?;
-        *described = (Arc::clone(current), language);
-    }
-    Ok(())
-}
-
 fn current_step_name(agent: &AgentRecord) -> &str {
     agent.current_step().map_or("none", |step| step.name.as_str())
 }
@@ -282,17 +339,17 @@ struct Inner {
     store: Store,
     service: AgentService,
     run: ClaudeRunner,
-    model: String,
     max_context_tokens: u64,
     now: Clock,
-    queue: Mutex<Queue>,
-    pending: AtomicUsize,
+    queues: Mutex<HashMap<ThreadId, Queue>>,
 }
 
-/// Where chat and anomaly runs wait for one another. A run takes its place when it is sent, not
+/// Where the runs of a thread wait for one another. A run takes its place when it is sent, not
 /// when its task is first polled.
 #[derive(Default)]
 struct Queue {
+    /// The runs sent that have not ended, the validations included for the main thread.
+    pending: usize,
     /// Closes once the last run sent has ended, its sender dropped with it.
     tail: Option<oneshot::Receiver<()>>,
     /// The runs of the master's messages that have not started, in the order they were sent.
@@ -323,21 +380,37 @@ enum QueuedRun {
 
 struct CurrentRun {
     id: String,
+    /// The master's message it answers and what came with it, empty for an anomaly.
+    posted: Vec<String>,
     cancel: oneshot::Sender<()>,
     actions: RunActions,
+}
+
+/// The session of a thread, as it was left.
+struct ThreadSession {
+    /// The session to resume, none when the next message opens a fresh one.
+    resume_id: Option<String>,
+    /// Whether the thread was discussed before: a fresh session then reads its last exchanges.
+    has_earlier_session: bool,
 }
 
 fn queued_ids(waiting: &[Waiting]) -> Vec<String> {
     waiting.iter().filter_map(Waiting::message_id).cloned().collect()
 }
 
-/// Lowers the busy flag when the run it stands for ends, whichever way.
-struct BusyGuard(Orchestrator);
+/// Lowers the busy flag of its thread when the run it stands for ends, whichever way.
+struct BusyGuard(Orchestrator, ThreadId);
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
-        if self.0.0.pending.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.0.0.service.emit(Event::Busy(false));
+        let is_idle = {
+            let mut queues = self.0.queues();
+            let queue = queues.entry(self.1.clone()).or_default();
+            queue.pending -= 1;
+            queue.pending == 0
+        };
+        if is_idle {
+            self.0.tell_activity(&self.1);
         }
     }
 }
@@ -351,11 +424,9 @@ impl Orchestrator {
             store,
             service,
             run,
-            model: config.orchestrator_model.clone(),
             max_context_tokens: config.orchestrator_max_context_tokens,
             now,
-            queue: Mutex::default(),
-            pending: AtomicUsize::new(0),
+            queues: Mutex::default(),
         }))
     }
 
@@ -374,15 +445,52 @@ impl Orchestrator {
         });
     }
 
-    fn raise_busy(&self) -> BusyGuard {
-        if self.0.pending.fetch_add(1, Ordering::SeqCst) == 0 {
-            self.0.service.emit(Event::Busy(true));
-        }
-        BusyGuard(self.clone())
+    fn queues(&self) -> MutexGuard<'_, HashMap<ThreadId, Queue>> {
+        self.0.queues.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Tells the master about a failed run instead of losing it.
-    fn report(&self, outcome: Result<()>) {
+    /// What the session of a thread is doing.
+    pub fn activity(&self, thread: &ThreadId) -> ThreadActivity {
+        let queues = self.queues();
+        let queue = queues.get(thread);
+        ThreadActivity {
+            channel_id: thread.clone(),
+            is_busy: queue.is_some_and(|queue| queue.pending > 0),
+            queued_message_ids: queue.map_or_else(Vec::new, |queue| queued_ids(&queue.waiting)),
+            stoppable_run_id: queue.and_then(|queue| queue.current.as_ref()).map(|run| run.id.clone()),
+        }
+    }
+
+    /// The threads whose session is at work.
+    pub fn activities(&self) -> Vec<ThreadActivity> {
+        let busy: Vec<ThreadId> = self
+            .queues()
+            .iter()
+            .filter(|(_, queue)| queue.pending > 0)
+            .map(|(thread, _)| thread.clone())
+            .collect();
+        busy.iter().map(|thread| self.activity(thread)).collect()
+    }
+
+    fn tell_activity(&self, thread: &ThreadId) {
+        self.0.service.emit(Event::Activity(self.activity(thread)));
+    }
+
+    fn raise_busy(&self, thread: &ThreadId) -> BusyGuard {
+        let was_idle = {
+            let mut queues = self.queues();
+            let queue = queues.entry(thread.clone()).or_default();
+            queue.pending += 1;
+            queue.pending == 1
+        };
+        if was_idle {
+            self.tell_activity(thread);
+        }
+        BusyGuard(self.clone(), thread.clone())
+    }
+
+    /// Tells the master about a failed run instead of losing it, in the thread that asked for it.
+    fn report(&self, thread: &ThreadId, outcome: Result<()>) {
         let Err(error) = outcome else {
             return;
         };
@@ -390,7 +498,11 @@ impl Orchestrator {
             "L'orchestrateur a rencontré une erreur : {error}",
             "The orchestrator ran into an error: {error}"
         );
-        if let Err(error) = self.0.service.report_to_master(&text, MessageKind::OrchestratorError) {
+        let reported = self
+            .0
+            .service
+            .report_in_thread(&text, MessageKind::OrchestratorError, thread.as_deref());
+        if let Err(error) = reported {
             tracing::error!(
                 "{}",
                 tr!(
@@ -405,28 +517,38 @@ impl Orchestrator {
     /// starts: a queued message already shows the orchestrator busy. `posted` is the master's
     /// message and what came with it, empty for another run: the message is told as queued while
     /// its run is behind another one.
-    fn enqueue<F>(&self, queued: QueuedRun, posted: Vec<String>, task: F) -> impl Future<Output = ()> + Send + 'static
+    fn enqueue<F>(
+        &self,
+        thread: ThreadId,
+        queued: QueuedRun,
+        posted: Vec<String>,
+        task: F,
+    ) -> impl Future<Output = ()> + Send + 'static
     where
         F: Future<Output = Result<()>> + Send + 'static,
     {
-        let busy = self.raise_busy();
+        let busy = self.raise_busy(&thread);
         let (turn, ended) = oneshot::channel();
-        let previous = {
-            let mut queue = self.queue();
+        let (previous, is_waiting) = {
+            let mut queues = self.queues();
+            let queue = queues.entry(thread.clone()).or_default();
             let mut previous = queue.tail.replace(ended);
             // An ended receiver must not be awaited again once it said it is closed.
             let is_behind = previous
                 .as_mut()
                 .is_some_and(|run| run.try_recv() == Err(TryRecvError::Empty));
-            if is_behind && !posted.is_empty() {
+            let is_waiting = is_behind && !posted.is_empty();
+            if is_waiting {
                 queue.waiting.push(Waiting {
                     posted: posted.clone(),
                     is_withdrawn: false,
                 });
-                self.0.service.emit(Event::Queued(queued_ids(&queue.waiting)));
             }
-            previous.filter(|_| is_behind)
+            (previous.filter(|_| is_behind), is_waiting)
         };
+        if is_waiting {
+            self.tell_activity(&thread);
+        }
         let orchestrator = self.clone();
         async move {
             let _busy = busy;
@@ -436,10 +558,10 @@ impl Orchestrator {
                 // Nothing is ever sent: the channel closes when the run ends, fails or is given up.
                 let _ = previous.await;
             }
-            if orchestrator.stop_waiting(&posted) {
+            if orchestrator.stop_waiting(&thread, &posted) {
                 return;
             }
-            let (run_id, actions, mut stopped) = orchestrator.start_run();
+            let (run_id, actions, mut stopped) = orchestrator.start_run(&thread, posted);
             let outcome = tokio::select! {
                 // First: a stop that was accepted wins over a run that ends at the same moment.
                 biased;
@@ -449,65 +571,70 @@ impl Orchestrator {
             };
             orchestrator.end_run(&run_id);
             match outcome {
-                Some(outcome) => orchestrator.report(outcome),
-                None => orchestrator.report(orchestrator.close_stopped_run(&queued, &actions)),
+                Some(outcome) => orchestrator.report(&thread, outcome),
+                None => {
+                    let closed = orchestrator.close_stopped_run(&thread, &queued, &actions);
+                    orchestrator.report(&thread, closed);
+                }
             }
         }
     }
 
-    fn start_run(&self) -> (String, RunActions, oneshot::Receiver<()>) {
+    fn start_run(&self, thread: &ThreadId, posted: Vec<String>) -> (String, RunActions, oneshot::Receiver<()>) {
         let id = uuid::Uuid::new_v4().to_string();
         let (cancel, stopped) = oneshot::channel();
         let actions = RunActions::default();
-        self.queue().current = Some(CurrentRun {
+        self.queues().entry(thread.clone()).or_default().current = Some(CurrentRun {
             id: id.clone(),
+            posted,
             cancel,
             actions: Arc::clone(&actions),
         });
-        self.0.service.emit(Event::Running(Some(id.clone())));
+        self.tell_activity(thread);
         (id, actions, stopped)
     }
 
-    /// Where the tool calls of the queued run are noted; none once it has ended or been stopped,
-    /// when it may call no tool any more.
-    pub fn run_actions(&self) -> Option<RunActions> {
-        self.queue().current.as_ref().map(|run| Arc::clone(&run.actions))
+    /// Where the tool calls of the queued run of a thread are noted; none once it has ended or been
+    /// stopped, when it may call no tool any more.
+    pub fn run_actions(&self, thread: &ThreadId) -> Option<RunActions> {
+        let queues = self.queues();
+        let run = queues.get(thread)?.current.as_ref()?;
+        Some(Arc::clone(&run.actions))
     }
 
     /// Nothing to do for a run the master stopped: it left its place when he did.
     fn end_run(&self, run_id: &str) {
-        if self.take_run(run_id).is_some() {
-            self.0.service.emit(Event::Running(None));
+        if let Some((thread, _)) = self.take_run(run_id) {
+            self.tell_activity(&thread);
         }
     }
 
-    /// The current run, taken out of its place if it is `run_id`.
-    fn take_run(&self, run_id: &str) -> Option<CurrentRun> {
-        self.queue().current.take_if(|run| run.id == run_id)
+    /// The current run `run_id`, taken out of its place, with its thread.
+    fn take_run(&self, run_id: &str) -> Option<(ThreadId, CurrentRun)> {
+        self.queues().iter_mut().find_map(|(thread, queue)| {
+            let run = queue.current.take_if(|run| run.id == run_id)?;
+            Some((thread.clone(), run))
+        })
     }
 
     /// Gives up the run the master asked to stop. Refused when it has ended: the run that may have
     /// started since is not the one he meant. A validation has no id and is never stopped.
     pub fn stop_run(&self, run_id: &str) -> Result<()> {
-        let Some(run) = self.take_run(run_id) else {
+        let Some((thread, run)) = self.take_run(run_id) else {
             refuse!("cette requête est déjà terminée", "this request has already ended");
         };
         // Its receiver lives as long as the run holds its place.
         let _ = run.cancel.send(());
-        self.0.service.emit(Event::Running(None));
+        self.tell_activity(&thread);
         Ok(())
     }
 
-    /// The id of the run the master may stop, none when only validations run, or nothing.
-    pub fn stoppable_run_id(&self) -> Option<String> {
-        self.queue().current.as_ref().map(|run| run.id.clone())
-    }
-
     /// Tells the master his stop took effect, and what the run had done by then, which is kept.
-    fn close_stopped_run(&self, queued: &QueuedRun, actions: &RunActions) -> Result<()> {
+    fn close_stopped_run(&self, thread: &ThreadId, queued: &QueuedRun, actions: &RunActions) -> Result<()> {
         let done: Vec<String> = actions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .actions
             .iter()
             .map(|action| format!("- {action}"))
             .collect();
@@ -517,7 +644,7 @@ impl Orchestrator {
                 // The killed session told neither its size nor whether it can be resumed: the next
                 // message opens a fresh one, which reads the thread again. The size is kept even
                 // without a session, so a first message stopped is recapped too.
-                self.0.store.set_value(CONTEXT_TOKENS_KEY, &u64::MAX.to_string())?;
+                self.keep_context_tokens(thread, u64::MAX)?;
                 let text = match done {
                     None => tr!(
                         "Requête arrêtée avant toute action.",
@@ -528,7 +655,7 @@ impl Orchestrator {
                         "Request stopped. Already done:\n\n{done}"
                     ),
                 };
-                self.reply(&text)
+                self.reply(thread, &text, Vec::new())
             }
             // The master may have meant to stop a message of his that waits behind: the agent left
             // as it was is named, since its anomaly may not be raised again.
@@ -544,98 +671,108 @@ impl Orchestrator {
                         "Analysis of the anomaly of {ticket} stopped. Already done:\n\n{done}"
                     ),
                 };
-                self.post(&text, Some(agent_id), vec![MessageAction::Session])
+                let extras = MessageExtras {
+                    actions: vec![MessageAction::Session],
+                    ..MessageExtras::default()
+                };
+                self.0
+                    .service
+                    .post_message_as(MessageRole::Assistant, &text, Some(agent_id), extras)?;
+                Ok(())
             }
         }
     }
 
-    /// Posts what the orchestrator answers in the thread.
-    fn reply(&self, text: &str) -> Result<()> {
-        self.post(text, None, Vec::new())
-    }
-
-    fn post(&self, text: &str, agent_id: Option<&str>, actions: Vec<MessageAction>) -> Result<()> {
+    /// Posts what the orchestrator answers in a thread, with the replies it offers.
+    fn reply(&self, thread: &ThreadId, text: &str, suggestions: Vec<String>) -> Result<()> {
         let extras = MessageExtras {
-            actions,
+            channel_id: thread.clone(),
+            suggestions,
             ..MessageExtras::default()
         };
-        let message = self
-            .0
-            .store
-            .add_message(MessageRole::Assistant, text, agent_id, extras)?;
-        self.0.service.emit(Event::Message(Box::new(message)));
+        self.0
+            .service
+            .post_message_as(MessageRole::Assistant, text, None, extras)?;
         Ok(())
     }
 
     /// Takes the run of `posted` out of the waiting ones as its turn comes; true when the master
     /// withdrew it, and it must not start.
-    fn stop_waiting(&self, posted: &[String]) -> bool {
-        let mut queue = self.queue();
-        let Some(position) = queue.waiting.iter().position(|run| run.posted == posted) else {
-            return false;
+    fn stop_waiting(&self, thread: &ThreadId, posted: &[String]) -> bool {
+        let is_withdrawn = {
+            let mut queues = self.queues();
+            let waiting = &mut queues.entry(thread.clone()).or_default().waiting;
+            let Some(position) = waiting.iter().position(|run| run.posted == posted) else {
+                return false;
+            };
+            waiting.remove(position).is_withdrawn
         };
-        let run = queue.waiting.remove(position);
-        if !run.is_withdrawn {
-            self.0.service.emit(Event::Queued(queued_ids(&queue.waiting)));
+        if !is_withdrawn {
+            self.tell_activity(thread);
         }
-        run.is_withdrawn
-    }
-
-    /// The master's messages whose run has not started yet.
-    pub fn queued_message_ids(&self) -> Vec<String> {
-        queued_ids(&self.queue().waiting)
+        is_withdrawn
     }
 
     /// Takes back a message that waits its turn: it leaves the thread and the registry, and its run
     /// never starts. Refused once the run has started: stopping it is another request.
     pub fn withdraw(&self, message_id: &str) -> Result<()> {
-        let mut queue = self.queue();
-        let Some(run) = queue
-            .waiting
-            .iter_mut()
-            .find(|run| run.message_id().is_some_and(|id| id == message_id))
-        else {
+        let found = self.queues().iter_mut().find_map(|(thread, queue)| {
+            let run = queue
+                .waiting
+                .iter_mut()
+                .find(|run| run.message_id().is_some_and(|id| id == message_id))?;
+            run.is_withdrawn = true;
+            Some((thread.clone(), run.posted.clone()))
+        });
+        let Some((thread, posted)) = found else {
             refuse!(
                 "ce message n'attend plus : il ne peut plus être retiré",
                 "this message is not waiting any more: it cannot be withdrawn"
             );
         };
-        self.0.store.delete_messages(&run.posted)?;
-        run.is_withdrawn = true;
-        let removed = run.posted.clone();
-        self.0.service.emit(Event::Queued(queued_ids(&queue.waiting)));
-        self.0.service.emit(Event::Withdrawn(removed));
+        self.0.store.delete_messages(&posted)?;
+        self.tell_activity(&thread);
+        self.0.service.emit(Event::Withdrawn(posted));
         Ok(())
     }
 
-    fn queue(&self) -> MutexGuard<'_, Queue> {
-        self.0.queue.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub fn is_busy(&self) -> bool {
-        self.0.pending.load(Ordering::SeqCst) > 0
-    }
-
-    async fn run(&self, prompt: String, resume_id: Option<String>, is_queued: bool) -> Result<ClaudeResult> {
+    async fn run(&self, prompt: String, resume_id: Option<String>, scope: RunScope) -> Result<ClaudeResult> {
+        let (model, role) = self.model_and_role(&scope)?;
         (self.0.run)(ClaudeRun {
             prompt,
             resume_id,
-            is_queued,
+            scope,
+            model,
+            role,
         })
         .await
         .map_err(Error::Internal)
     }
 
+    fn model_and_role(&self, scope: &RunScope) -> Result<(String, String)> {
+        let channel = match scope {
+            RunScope::Thread(Some(id)) => Some(self.0.store.require_channel(id)?),
+            _ => None,
+        };
+        let key = if channel.is_some() { CHANNEL_MODEL } else { MAIN_MODEL };
+        let role = format!(
+            "{}\n\n{}",
+            thread_role(channel.as_ref()),
+            self.0.service.preferences(channel.as_ref())?
+        );
+        Ok((self.0.service.setting(key, channel.as_ref())?, role))
+    }
+
     /// Keeps what a run cost, and returns the context size it ended with (tokens of one turn);
     /// none when the run did not tell.
-    fn record(&self, kind: OrchestratorRunKind, result: &ClaudeResult) -> Result<Option<u64>> {
+    fn record(&self, kind: OrchestratorRunKind, scope: &RunScope, result: &ClaudeResult) -> Result<Option<u64>> {
         let Some(usage) = result.usage else {
             return Ok(None);
         };
         let turns = result.turns.unwrap_or(1).max(1);
         self.0.store.add_orchestrator_run(&OrchestratorRun {
             kind,
-            model: self.0.model.clone(),
+            model: self.model_and_role(scope)?.0,
             usage,
             turns,
             duration_ms: result.duration_ms.unwrap_or(0),
@@ -644,17 +781,25 @@ impl Orchestrator {
         Ok(Some((context as f64 / f64::from(turns)).round() as u64))
     }
 
-    /// Messages of the current conversation; the older ones stay in the database.
-    pub fn conversation(&self) -> Result<Vec<ChatMessage>> {
-        self.0
-            .store
-            .list_messages(self.0.store.get_value(CLEARED_AT_KEY)?.as_deref())
+    /// A page of a thread; the main one starts at its current conversation, the older messages
+    /// staying in the database.
+    pub fn thread(&self, thread: &ThreadId, before: Option<&str>) -> Result<ThreadView> {
+        let cleared_at = match thread {
+            None => self.0.store.get_value(CLEARED_AT_KEY)?,
+            Some(_) => None,
+        };
+        self.0.service.thread(thread.as_deref(), before, cleared_at.as_deref())
     }
 
-    /// Starts a new conversation: the next message opens a fresh Claude Code session instead of
-    /// resuming the old one. Past messages stay in the database but leave the thread.
+    /// The latest messages of the current conversation of a thread.
+    fn conversation(&self, thread: &ThreadId) -> Result<Vec<ChatMessage>> {
+        Ok(self.thread(thread, None)?.messages)
+    }
+
+    /// Starts a new conversation in the main thread: the next message opens a fresh Claude Code
+    /// session instead of resuming the old one. Past messages stay in the database but leave the thread.
     pub fn reset(&self) -> Result<()> {
-        if self.is_busy() {
+        if self.activity(&None).is_busy {
             refuse!(
                 "l'orchestrateur réfléchit encore : réessaie après sa réponse",
                 "the orchestrator is still thinking: try again after its answer"
@@ -667,34 +812,78 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// The chat session to resume, none when the conversation is new or has grown past the limit.
-    /// A session that only grows makes every later message pay for all the earlier ones, while the
-    /// state it would remember lives in Atlas anyway.
-    fn chat_session(&self) -> Result<Option<String>> {
-        let session_id = self.0.store.get_value(ORCHESTRATOR_SESSION_KEY)?;
-        let context_tokens: u64 = self
-            .0
-            .store
-            .get_value(CONTEXT_TOKENS_KEY)?
-            .and_then(|tokens| tokens.parse().ok())
-            .unwrap_or(0);
-        Ok(session_id.filter(|_| context_tokens <= self.0.max_context_tokens))
+    /// The session of a thread. It is resumed unless it has grown past the limit: a session that
+    /// only grows makes every later message pay for all the earlier ones, while the state it would
+    /// remember lives in Atlas anyway.
+    fn session(&self, thread: &ThreadId) -> Result<ThreadSession> {
+        let store = &self.0.store;
+        let (session_id, context_tokens) = match thread {
+            Some(id) => {
+                let channel = store.require_channel(id)?;
+                (channel.session_id, Some(channel.context_tokens))
+            }
+            None => (
+                store.get_value(ORCHESTRATOR_SESSION_KEY)?,
+                store
+                    .get_value(CONTEXT_TOKENS_KEY)?
+                    .map(|tokens| tokens.parse().unwrap_or(0)),
+            ),
+        };
+        Ok(ThreadSession {
+            // A channel lives before its session is first spoken to: its agents post there.
+            has_earlier_session: session_id.is_some() || context_tokens.is_some(),
+            resume_id: session_id.filter(|_| context_tokens.unwrap_or(0) <= self.0.max_context_tokens),
+        })
     }
 
-    /// Makes the next chat message open a fresh session, the thread kept. Called when the daemon
-    /// starts: a resumed session still holds the tools as they were when it loaded them, and would
-    /// go on denying what Atlas has learnt to do since.
-    pub fn rotate_chat_session(&self) -> Result<()> {
-        if self.0.store.get_value(ORCHESTRATOR_SESSION_KEY)?.is_some() {
-            self.0.store.set_value(CONTEXT_TOKENS_KEY, &u64::MAX.to_string())?;
+    fn keep_session(&self, thread: &ThreadId, session_id: &str) -> Result<()> {
+        match thread {
+            Some(id) => {
+                let patch = ChannelPatch {
+                    session_id: Some(Some(session_id.to_owned())),
+                    ..ChannelPatch::default()
+                };
+                self.0.store.update_channel(id, patch).map(drop)
+            }
+            None => self.0.store.set_value(ORCHESTRATOR_SESSION_KEY, session_id),
+        }
+    }
+
+    fn keep_context_tokens(&self, thread: &ThreadId, tokens: u64) -> Result<()> {
+        match thread {
+            Some(id) => {
+                let patch = ChannelPatch {
+                    context_tokens: Some(tokens),
+                    ..ChannelPatch::default()
+                };
+                self.0.store.update_channel(id, patch).map(drop)
+            }
+            None => self.0.store.set_value(CONTEXT_TOKENS_KEY, &tokens.to_string()),
+        }
+    }
+
+    /// Makes the next message of every thread open a fresh session, the thread kept. Called when
+    /// the daemon starts: a resumed session still holds the tools as they were when it loaded them,
+    /// and would go on denying what Atlas has learnt to do since.
+    pub fn rotate_sessions(&self) -> Result<()> {
+        self.rotate(&None)?;
+        for channel in self.0.store.list_channels(false)? {
+            self.rotate(&Some(channel.id))?;
         }
         Ok(())
     }
 
-    /// The ids of the last message of the master and of what was posted after it, such as the
-    /// notice that no agent could receive its broadcast.
-    fn last_posted_by_master(&self) -> Result<Vec<String>> {
-        let conversation = self.conversation()?;
+    fn rotate(&self, thread: &ThreadId) -> Result<()> {
+        if self.session(thread)?.resume_id.is_some() {
+            self.keep_context_tokens(thread, u64::MAX)?;
+        }
+        Ok(())
+    }
+
+    /// The ids of the last message of the master in a thread and of what was posted after it, such
+    /// as the notice that no agent could receive its broadcast.
+    fn last_posted_by_master(&self, thread: &ThreadId) -> Result<Vec<String>> {
+        let conversation = self.conversation(thread)?;
         let start = conversation
             .iter()
             .rposition(|message| message.role == MessageRole::User);
@@ -706,8 +895,8 @@ impl Orchestrator {
     /// The last exchanges before a run of the master's message, for a session that replaces an
     /// older one. `posted` is that message and what came with it, as it was sent. The replies
     /// stored while it waited are its past; the messages the master queued behind it are not.
-    fn recap(&self, posted: &[String]) -> Result<String> {
-        let conversation = self.conversation()?;
+    fn recap(&self, thread: &ThreadId, posted: &[String]) -> Result<String> {
+        let conversation = self.conversation(thread)?;
         let current = posted
             .first()
             .and_then(|id| conversation.iter().position(|message| &message.id == id))
@@ -716,7 +905,9 @@ impl Orchestrator {
             .iter()
             .enumerate()
             .filter(|(index, message)| {
-                !posted.contains(&message.id) && (*index < current || message.role != MessageRole::User)
+                !posted.contains(&message.id)
+                    && !message.text.is_empty()
+                    && (*index < current || message.role != MessageRole::User)
             })
             .map(|(_, message)| message)
             .collect();
@@ -743,9 +934,82 @@ impl Orchestrator {
         ))
     }
 
-    /// A chat message from the master: one resumed conversation, so the orchestrator keeps context.
+    /// Words of the master for the session of a thread, which did not come from its composer: his
+    /// answer to a card, the correction of a choice.
+    pub fn say(&self, message: ThreadMessage) -> Result<ChatMessage> {
+        if let Some(id) = &message.channel_id {
+            self.0.service.reopen_channel(id)?;
+        }
+        let extras = MessageExtras {
+            channel_id: message.channel_id.clone(),
+            ..MessageExtras::default()
+        };
+        let posted = self
+            .0
+            .service
+            .post_message_as(MessageRole::User, &message.text, None, extras)?;
+        tokio::spawn(self.chat(message.channel_id, message.text, Vec::new(), Vec::new()));
+        Ok(posted)
+    }
+
+    /// Hands words of the master to the channel they are about, and says so in the main thread,
+    /// where he can take it back.
+    pub fn route(&self, channel_id: &str, text: &str) -> Result<String> {
+        let title = self.0.store.require_channel(channel_id)?.title;
+        let routed = self.say(ThreadMessage {
+            channel_id: Some(channel_id.to_owned()),
+            text: text.to_owned(),
+        })?;
+        let extras = MessageExtras {
+            kind: Some(MessageKind::Notice),
+            actions: vec![
+                MessageAction::Channel {
+                    channel_id: channel_id.to_owned(),
+                },
+                MessageAction::Undo {
+                    target: UndoTarget::Route { message_id: routed.id },
+                    is_undone: false,
+                },
+            ],
+            ..MessageExtras::default()
+        };
+        self.0.service.post_message_as(
+            MessageRole::Assistant,
+            &tr!("Transmis à {title}", "Handed to {title}"),
+            None,
+            extras,
+        )?;
+        Ok(format!(
+            "Handed to the channel {title}, whose session answers there. The master sees it: say nothing more about it."
+        ))
+    }
+
+    /// Takes back what a message tells. A message handed to a channel only while its session has
+    /// not answered it.
+    pub fn undo(&self, message_id: &str) -> Result<()> {
+        let target = self.0.service.undo_target(message_id)?;
+        if let UndoTarget::Route { message_id: routed } = &target {
+            let running = self.queues().values().find_map(|queue| {
+                let run = queue.current.as_ref()?;
+                run.posted.contains(routed).then(|| run.id.clone())
+            });
+            match running {
+                Some(run_id) => self.stop_run(&run_id)?,
+                None if self.withdraw(routed).is_ok() => {}
+                None => refuse!(
+                    "le channel a déjà répondu : écrivez-lui directement",
+                    "the channel has already answered: write to it directly"
+                ),
+            }
+        }
+        self.0.service.undo(message_id, &target)
+    }
+
+    /// A chat message from the master, in the one conversation of its thread, so its session keeps
+    /// the context.
     pub fn chat(
         &self,
+        thread: ThreadId,
         text: String,
         mentions: Vec<String>,
         projects: Vec<String>,
@@ -753,47 +1017,58 @@ impl Orchestrator {
         let orchestrator = self.clone();
         // Taken now, before the run waits its turn: the message of the master is the last one he
         // posted when he sent it, not when it runs.
-        let posted = self.last_posted_by_master().unwrap_or_default();
-        self.enqueue(QueuedRun::Chat, posted.clone(), async move {
-            let store = &orchestrator.0.store;
-            let resume_id = orchestrator.chat_session()?;
-            let has_earlier_session =
-                store.get_value(ORCHESTRATOR_SESSION_KEY)?.is_some() || store.get_value(CONTEXT_TOKENS_KEY)?.is_some();
-            let is_rotated = resume_id.is_none() && has_earlier_session;
-            let recap = if is_rotated {
-                orchestrator.recap(&posted)?
+        let posted = self.last_posted_by_master(&thread).unwrap_or_default();
+        self.enqueue(thread.clone(), QueuedRun::Chat, posted.clone(), async move {
+            let ThreadSession {
+                resume_id,
+                has_earlier_session,
+            } = orchestrator.session(&thread)?;
+            let recap = if resume_id.is_none() && has_earlier_session {
+                orchestrator.recap(&thread, &posted)?
             } else {
                 String::new()
             };
             let prompt = format!("{recap}{}", orchestrator.with_mentions(&text, &mentions, &projects)?);
             let is_resumed = resume_id.is_some();
-            let result = match orchestrator.run(prompt, resume_id, true).await {
+            let scope = RunScope::Thread(thread.clone());
+            let result = match orchestrator.run(prompt, resume_id, scope.clone()).await {
                 Ok(result) => result,
                 Err(error) => {
                     // A session that cannot be resumed would fail every later message the same way:
                     // the next one opens a fresh session, the thread kept.
                     if is_resumed {
-                        orchestrator.rotate_chat_session()?;
+                        orchestrator.rotate(&thread)?;
                     }
                     return Err(error);
                 }
             };
+            // The master may have deleted the channel while its session was answering.
+            if let Some(id) = &thread
+                && orchestrator.0.store.get_channel(id)?.is_none()
+            {
+                return Ok(());
+            }
             if let Some(session_id) = &result.session_id {
-                store.set_value(ORCHESTRATOR_SESSION_KEY, session_id)?;
+                orchestrator.keep_session(&thread, session_id)?;
             }
             // A resumed session that did not tell its size keeps the one known so far: zero would
             // keep a session past its limit.
-            match orchestrator.record(OrchestratorRunKind::Chat, &result)? {
-                Some(context) => store.set_value(CONTEXT_TOKENS_KEY, &context.to_string())?,
-                None if !is_resumed => store.set_value(CONTEXT_TOKENS_KEY, "0")?,
+            match orchestrator.record(OrchestratorRunKind::Chat, &scope, &result)? {
+                Some(context) => orchestrator.keep_context_tokens(&thread, context)?,
+                None if !is_resumed => orchestrator.keep_context_tokens(&thread, 0)?,
                 None => {}
             }
+            let suggestions = orchestrator
+                .run_actions(&thread)
+                .map(|notes| std::mem::take(&mut notes.lock().unwrap_or_else(PoisonError::into_inner).suggestions))
+                .unwrap_or_default();
             let reply = match result.text.trim() {
                 "" if result.is_error => tr!("Je n'ai pas pu traiter ce message.", "I could not handle this message."),
                 "" => tr!("C'est fait.", "Done."),
+                NOTHING_TO_ADD => return Ok(()),
                 reply => reply.to_owned(),
             };
-            orchestrator.reply(&reply)
+            orchestrator.reply(&thread, &reply, suggestions)
         })
     }
 
@@ -855,10 +1130,11 @@ impl Orchestrator {
         let queued = QueuedRun::Anomaly {
             agent_id: anomaly.agent_id().to_owned(),
         };
-        self.enqueue(queued, Vec::new(), async move {
+        self.enqueue(None, queued, Vec::new(), async move {
             let prompt = orchestrator.describe_anomaly(&anomaly)?;
-            let result = orchestrator.run(prompt, None, true).await?;
-            orchestrator.record(OrchestratorRunKind::Anomaly, &result)?;
+            let scope = RunScope::Thread(None);
+            let result = orchestrator.run(prompt, None, scope.clone()).await?;
+            orchestrator.record(OrchestratorRunKind::Anomaly, &scope, &result)?;
             if result.is_error {
                 let reason = if result.text.is_empty() {
                     tr!("échec de l'analyse de l'anomalie", "the analysis of the anomaly failed")
@@ -935,15 +1211,15 @@ impl Orchestrator {
     /// A step waiting for the orchestrator's validation: a one-shot run that holds everything needed
     /// to decide. If the run ends without a decision, the step is approved and the workflow kept.
     pub fn handle_approval(&self, request: ApprovalRequest) -> impl Future<Output = ()> + Send + 'static {
-        let busy = self.raise_busy();
+        let busy = self.raise_busy(&None);
         let orchestrator = self.clone();
         async move {
             let _busy = busy;
             let decide = async {
                 let result = orchestrator
-                    .run(orchestrator.describe_approval(&request)?, None, false)
+                    .run(orchestrator.describe_approval(&request)?, None, RunScope::Approval)
                     .await?;
-                orchestrator.record(OrchestratorRunKind::Approval, &result)?;
+                orchestrator.record(OrchestratorRunKind::Approval, &RunScope::Approval, &result)?;
                 if result.is_error {
                     let reason = if result.text.is_empty() {
                         tr!("échec de la validation", "the validation failed")
@@ -956,7 +1232,7 @@ impl Orchestrator {
             };
             let outcome = decide.await;
             let settled = orchestrator.0.service.settle_approval(&request.agent_id, request.id);
-            orchestrator.report(outcome.and(settled));
+            orchestrator.report(&None, outcome.and(settled));
         }
     }
 

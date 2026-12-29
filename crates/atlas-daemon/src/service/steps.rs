@@ -12,7 +12,9 @@ use serde::Deserialize;
 use crate::brick::{Brick, BrickApproval, NOTE_SECTION};
 use crate::claude::read_activity;
 use crate::clock::{elapsed_ms, iso};
-use crate::contract::{AgentStatus, MessageAction, MessageKind, PlannedStep, StepOutput, StepState};
+use crate::contract::{
+    AgentStatus, CardContent, CardKind, MessageAction, MessageKind, PlannedStep, StepOutput, StepState,
+};
 use crate::error::{Error, Result, refuse};
 use crate::forge::{merge_request_urls, parse_merge_request_url};
 use crate::language::tr;
@@ -23,6 +25,7 @@ use crate::workflow::{
     workflow_issues,
 };
 
+use super::channels::block_card;
 use super::plan_reviews::require_no_pending_plan;
 use super::{AgentService, Alert, ApprovalDecision, SetupRun, blocking};
 
@@ -701,7 +704,11 @@ impl AgentService {
                 agent.ticket_ref
             );
             let alert = Alert::new(MessageKind::Hold, vec![MessageAction::Session])
-                .with_detail(detail.as_deref().unwrap_or(&reason));
+                .with_detail(detail.as_deref().unwrap_or(&reason))
+                .with_card(
+                    CardKind::Block,
+                    block_card(&agent, detail.as_deref().unwrap_or(&reason)),
+                );
             self.alert_master(&text, Some(&agent), alert)?;
             return Ok(
                 "Step closed. The master is told and will decide what comes next: this session is about to close, end without any other action.".to_owned()
@@ -854,34 +861,34 @@ impl AgentService {
         self.update(agent_id, AgentPatch::default())
     }
 
-    pub fn ask_user(&self, agent_id: &str, question: &str) -> Result<String> {
+    /// An agent asks the master something: the card holds the question with its options.
+    pub fn ask_user(&self, agent_id: &str, question: impl Into<CardContent>) -> Result<String> {
+        let question = question.into();
         let agent = self.store().require_agent(agent_id)?;
         self.require_current(&agent)?;
         self.update(
             agent_id,
             AgentPatch {
                 status: Some(AgentStatus::Waiting),
-                status_reason: Some(Some(question.to_owned())),
+                status_reason: Some(Some(question.title.clone())),
                 waiting_since: Some(Some(agent.waiting_since.clone().unwrap_or_else(|| iso(self.now())))),
                 stop_blocks: Some(0),
                 ..AgentPatch::default()
             },
         )?;
-        if agent.status != AgentStatus::Waiting {
-            let text = tr!(
-                "L'agent qui travaille sur {} a besoin de votre aide.",
-                "The agent working on {} needs your help.",
-                agent.ticket_ref
-            );
-            self.alert_master(
-                &text,
-                Some(&agent),
-                Alert::new(MessageKind::Question, vec![MessageAction::Session]),
-            )?;
-        }
+        let text = tr!(
+            "L'agent qui travaille sur {} a besoin de votre aide.",
+            "The agent working on {} needs your help.",
+            agent.ticket_ref
+        );
+        self.alert_master(
+            &text,
+            Some(&agent),
+            Alert::new(MessageKind::Question, vec![MessageAction::Session]).with_card(CardKind::Question, question),
+        )?;
         Ok([
-            "The master is told, but he does not see the text passed to ask_user: now write your complete question in this terminal",
-            "(the useful context, the options, your recommendation), then end your turn and wait for his answer here.",
+            "The master sees your question on a card, exactly as you passed it: do not write it again.",
+            "End your turn and wait, his answer arrives here.",
             "Do nothing that depends on his answer and do not call complete_step before he has answered.",
         ]
         .join(" "))
@@ -909,9 +916,10 @@ impl AgentService {
         self.alert_master(
             &text,
             Some(&agent),
-            Alert::new(MessageKind::Blocked, vec![MessageAction::Session]),
+            Alert::new(MessageKind::Blocked, vec![MessageAction::Session])
+                .with_card(CardKind::Block, block_card(&agent, reason)),
         )?;
-        Ok("The master is told. Write in this terminal what blocks you, what you tried and what you need, then end your turn and wait for his answer here.".to_owned())
+        Ok("The master sees your reason on a card, exactly as you passed it. End your turn and wait, his answer arrives here.".to_owned())
     }
 
     /// Gives up the current step and sends the agent on with `planned`, in a fresh session: the

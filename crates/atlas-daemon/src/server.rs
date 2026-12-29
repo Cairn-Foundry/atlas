@@ -28,17 +28,18 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::catalogue::Catalogue;
 use crate::contract::{
-    BrickCacheTtlInput, BrickEnabledInput, BrickSummary, CatalogueDecisionInput, CreateAgentInput, DAEMON_NAME,
-    DAEMON_VERSION, DaemonHealth, Issue, LanguageInput, MessageKind, MessageRole, PlanDecisionInput, PostMessageInput,
-    ProjectSummary, ServerEvent, Snapshot, TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport,
+    BrickCacheTtlInput, BrickEnabledInput, BrickSummary, CardAnswerInput, CardState, CatalogueDecisionInput,
+    ChannelTitleInput, CreateAgentInput, CreateChannelInput, DAEMON_NAME, DAEMON_VERSION, DaemonHealth, Issue,
+    LanguageInput, MessageKind, MessageRole, OnboardingInput, PlanDecisionInput, PostMessageInput, ProjectSummary,
+    ServerEvent, SettingInput, Snapshot, TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport,
     parse_repo_note,
 };
 use crate::error::{Error, Result};
-use crate::mcp::McpServer;
-use crate::orchestrator::{Orchestrator, RunActions};
-use crate::service::{AgentService, Event, TerminalEvent};
+use crate::mcp::{Hands, McpServer};
+use crate::orchestrator::{MAIN_THREAD, Orchestrator, RunActions, ThreadId};
+use crate::sensitive::classify;
+use crate::service::{AgentService, Event, Permission, Requester, TerminalEvent, ThreadMessage};
 use crate::store::{MessageExtras, Store, to_agent_view, to_archived_workflow_view};
 use crate::tools::ToolsProbe;
 use crate::usage;
@@ -65,7 +66,12 @@ const PAGE_HOSTS: [&str; 4] = ["127.0.0.1", "localhost", "[::1]", "tauri.localho
 const SOCKET_PREFIX: &str = "/ws";
 const TOKEN_PARAMETER: &str = "token";
 const ALLOWED_HEADERS: HeaderValue = HeaderValue::from_static("authorization, content-type");
-const ALLOWED_METHODS: HeaderValue = HeaderValue::from_static("GET, POST");
+const ALLOWED_METHODS: HeaderValue = HeaderValue::from_static("GET, POST, DELETE");
+const AGENT_HEADER: &str = "x-atlas-agent";
+const SESSION_HEADER: &str = "x-atlas-session";
+/// The thread of the orchestrator that calls: `main`, or the id of a channel.
+const THREAD_HEADER: &str = "x-atlas-thread";
+const PERMISSION_ROUTE: &str = "/hooks/pre-tool-use";
 /// Resets the terminal of the page before its screen is drawn again from scratch.
 const TERMINAL_RESET: &str = "\u{1b}c";
 
@@ -105,6 +111,17 @@ pub(crate) fn agent_token(token: &str, agent_id: &str) -> String {
         .collect()
 }
 
+/// The secret of the sessions of the orchestrator. It opens their tools and the hook that holds
+/// their sensitive actions, and nothing else: a session that reads something hostile can neither
+/// answer a card nor change a setting as the master.
+pub(crate) fn orchestrator_token(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(format!("atlas-orchestrator\n{token}"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// Compares two secrets in a time that does not tell how much of a guess was right.
 fn is_same_secret(given: &str, expected: &str) -> bool {
     given.len() == expected.len()
@@ -131,7 +148,7 @@ fn holds_agent_token(request: &Request, token: &str) -> bool {
     } else if path.starts_with("/hooks/") {
         request
             .headers()
-            .get("x-atlas-agent")
+            .get(AGENT_HEADER)
             .and_then(|value| value.to_str().ok())
     } else {
         None
@@ -141,6 +158,17 @@ fn holds_agent_token(request: &Request, token: &str) -> bool {
             && !agent_id.contains('/')
             && bearer(request) == Some(agent_token(token, agent_id).as_str())
     })
+}
+
+/// Whether the request carries the secret of the orchestrator, on a route its sessions call.
+fn holds_orchestrator_token(request: &Request, token: &str) -> bool {
+    let path = request.uri().path();
+    let is_allowed = path == "/mcp/orchestrator"
+        || path.starts_with("/mcp/orchestrator/")
+        || (path == PERMISSION_ROUTE
+            && request.headers().contains_key(THREAD_HEADER)
+            && !request.headers().contains_key(AGENT_HEADER));
+    is_allowed && bearer(request).is_some_and(|given| is_same_secret(given, &orchestrator_token(token)))
 }
 
 fn holds_token(request: &Request, token: &str) -> bool {
@@ -230,7 +258,10 @@ async fn local_only(request: Request, next: Next) -> Response {
 
 /// Refuses a client that does not hold the shared secret of this machine.
 async fn token_only(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    if !holds_token(&request, &state.token) && !holds_agent_token(&request, &state.token) {
+    let is_allowed = holds_token(&request, &state.token)
+        || holds_agent_token(&request, &state.token)
+        || holds_orchestrator_token(&request, &state.token);
+    if !is_allowed {
         return missing_token();
     }
     next.run(request).await
@@ -238,6 +269,9 @@ async fn token_only(State(state): State<AppState>, request: Request, next: Next)
 
 fn snapshot(state: &ServerDeps) -> Result<Snapshot> {
     let language = crate::language::current();
+    let main = state.orchestrator.thread(&None, None)?;
+    let mut cards = state.store.open_cards()?;
+    cards.extend(main.cards.into_iter().filter(|card| card.state != CardState::Open));
     Ok(Snapshot {
         language,
         bricks: state
@@ -267,10 +301,13 @@ fn snapshot(state: &ServerDeps) -> Result<Snapshot> {
             })
             .collect(),
         agents: state.service.views()?,
-        messages: state.orchestrator.conversation()?,
-        orchestrator_busy: state.orchestrator.is_busy(),
-        queued_message_ids: state.orchestrator.queued_message_ids(),
-        stoppable_run_id: state.orchestrator.stoppable_run_id(),
+        channels: state.service.channel_views(false)?,
+        archived_channel_count: state.service.archived_channel_count()?,
+        messages: main.messages,
+        cards,
+        activities: state.orchestrator.activities(),
+        onboarding: state.service.onboarding_step()?,
+        settings: state.service.setting_views()?,
         is_keeping_awake: state.service.is_keeping_awake(),
     })
 }
@@ -533,23 +570,172 @@ async fn withdraw_message(State(state): State<AppState>, Path(id): Path<String>)
     }
 }
 
-/// Stores a chat message and tells the clients.
-fn say(state: &ServerDeps, role: MessageRole, kind: MessageKind, text: &str) -> Result<()> {
+#[derive(Deserialize)]
+struct ThreadQuery {
+    /// The oldest message the client holds, to read the page before it.
+    before: Option<String>,
+}
+
+fn thread_page(state: &ServerDeps, thread: ThreadId, query: &ThreadQuery) -> Response {
+    match state.orchestrator.thread(&thread, query.before.as_deref()) {
+        Ok(page) => axum::Json(page).into_response(),
+        Err(error) => failure(error, StatusCode::NOT_FOUND),
+    }
+}
+
+async fn get_main_thread(State(state): State<AppState>, Query(query): Query<ThreadQuery>) -> Response {
+    thread_page(&state, None, &query)
+}
+
+async fn get_channel_thread(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<ThreadQuery>,
+) -> Response {
+    thread_page(&state, Some(id), &query)
+}
+
+async fn get_archived_channels(State(state): State<AppState>) -> Response {
+    state
+        .service
+        .channel_views(true)
+        .map_or_else(internal, |channels| axum::Json(channels).into_response())
+}
+
+/// 204 when an action of the master is done, 422 with the reason when Atlas refuses it.
+fn done(outcome: Result<()>) -> Response {
+    match outcome {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+async fn open_channel(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: CreateChannelInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    match state.service.open_channel(&input) {
+        Ok(channel) => (StatusCode::CREATED, axum::Json(channel)).into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+async fn rename_channel(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
+    let input: ChannelTitleInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.rename_channel(&id, &input.title))
+}
+
+async fn archive_channel(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    done(state.service.archive_channel_aloud(&id, None))
+}
+
+async fn reopen_channel(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    done(state.service.reopen_channel(&id))
+}
+
+/// What deleting the channel would lose, which the client shows before it asks.
+async fn get_channel_deletion(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.service.channel_deletion(&id) {
+        Ok(deletion) => axum::Json(deletion).into_response(),
+        Err(error) => failure(error, StatusCode::NOT_FOUND),
+    }
+}
+
+async fn delete_channel(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    done(state.service.delete_channel(&id))
+}
+
+/// Hands on words of the master meant for the session of a thread, when there are any.
+fn pass_on(state: &ServerDeps, outcome: Result<Option<ThreadMessage>>) -> Response {
+    done(outcome.and_then(|message| match message {
+        Some(message) => state.orchestrator.say(message).map(drop),
+        None => Ok(()),
+    }))
+}
+
+async fn answer_card(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
+    let input: CardAnswerInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    // Apart from the request: a client that hangs up must not leave a launch halfway.
+    let service = state.service.clone();
+    let answered = tokio::spawn(async move { service.answer_card(&id, input).await }).await;
+    pass_on(
+        &state,
+        answered.unwrap_or_else(|error| Err(Error::internal(error.to_string()))),
+    )
+}
+
+#[derive(Deserialize)]
+struct CorrectionInput {
+    text: String,
+}
+
+async fn correct_decision(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
+    let input: CorrectionInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    pass_on(&state, state.service.correct_decision(&id, &input.text))
+}
+
+/// The master takes back what a message tells: a hand-over, an archiving, a setting.
+async fn undo_message(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    done(state.orchestrator.undo(&id))
+}
+
+async fn start_launch(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let service = state.service.clone();
+    let started = tokio::spawn(async move { service.start_launch(&id).await }).await;
+    done(started.unwrap_or_else(|error| Err(Error::internal(error.to_string()))))
+}
+
+async fn cancel_launch(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    done(state.service.cancel_launch(&id))
+}
+
+async fn set_setting(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: SettingInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.set_setting(&input).map(drop))
+}
+
+async fn set_onboarding(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: OnboardingInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.set_onboarding_step(input.step))
+}
+
+/// Posts a message in a thread and tells the clients.
+fn say(state: &ServerDeps, thread: &ThreadId, role: MessageRole, kind: MessageKind, text: &str) -> Result<()> {
     let extras = MessageExtras {
         kind: Some(kind),
+        channel_id: thread.clone(),
         ..MessageExtras::default()
     };
-    let message = state.store.add_message(role, text, None, extras)?;
-    state.service.emit(Event::Message(Box::new(message)));
-    Ok(())
+    state.service.post_message_as(role, text, None, extras).map(drop)
 }
 
 fn post_message_to_factory(state: &ServerDeps, input: PostMessageInput) -> Result<()> {
-    say(state, MessageRole::User, MessageKind::Text, &input.text)?;
+    let thread = input.channel_id;
+    if let Some(id) = &thread {
+        state.service.reopen_channel(id)?;
+    }
+    say(state, &thread, MessageRole::User, MessageKind::Text, &input.text)?;
     if input.broadcast && state.service.active_agent_count()? > 0 {
         let count = state.service.broadcast(&input.text)?;
         return say(
             state,
+            &thread,
             MessageRole::Assistant,
             MessageKind::Broadcast,
             &tr!(
@@ -563,6 +749,7 @@ fn post_message_to_factory(state: &ServerDeps, input: PostMessageInput) -> Resul
     if input.broadcast {
         say(
             state,
+            &thread,
             MessageRole::Assistant,
             MessageKind::Broadcast,
             &tr!(
@@ -571,7 +758,11 @@ fn post_message_to_factory(state: &ServerDeps, input: PostMessageInput) -> Resul
             ),
         )?;
     }
-    tokio::spawn(state.orchestrator.chat(input.text, input.mentions, input.projects));
+    tokio::spawn(
+        state
+            .orchestrator
+            .chat(thread, input.text, input.mentions, input.projects),
+    );
     Ok(())
 }
 
@@ -580,7 +771,63 @@ async fn post_message(State(state): State<AppState>, body: Bytes) -> Response {
         Ok(input) => input,
         Err(response) => return *response,
     };
-    post_message_to_factory(&state, input).map_or_else(internal, |()| StatusCode::ACCEPTED.into_response())
+    match post_message_to_factory(&state, input) {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(error) => failure(error, StatusCode::NOT_FOUND),
+    }
+}
+
+/// Holds a sensitive action of a session until the master decides. The hook classified it already,
+/// and only what is worked out here is trusted.
+async fn hold_action(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.is_empty())
+    };
+    let deny = |reason: &str| {
+        axum::Json(json!({ "output": { "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        } } }))
+        .into_response()
+    };
+    let requester = match (header(AGENT_HEADER), header(THREAD_HEADER)) {
+        (Some(agent_id), _) => {
+            if !matches!(state.store.get_agent(agent_id), Ok(Some(_))) {
+                return unknown_agent();
+            }
+            let is_live = header(SESSION_HEADER)
+                .is_some_and(|session_id| matches!(state.service.is_live_session(agent_id, session_id), Ok(true)));
+            if !is_live {
+                return deny("Atlas closed this session and the work goes on in another one: do nothing more.");
+            }
+            Requester::Agent(agent_id.to_owned())
+        }
+        (None, Some(MAIN_THREAD)) => Requester::Thread(None),
+        (None, Some(channel_id)) => Requester::Thread(Some(channel_id.to_owned())),
+        (None, None) => return error_response(StatusCode::BAD_REQUEST, &tr!("hook invalide", "invalid hook")),
+    };
+    let call: Value = match serde_json::from_slice(&body) {
+        Ok(call) => call,
+        Err(error) => return error_response(StatusCode::BAD_REQUEST, error.to_string()),
+    };
+    let text = |key: &str| call.get(key).and_then(Value::as_str).unwrap_or_default();
+    let input = call.get("tool_input").cloned().unwrap_or(Value::Null);
+    let Some(kind) = classify(text("tool_name"), &input, std::path::Path::new(text("cwd"))) else {
+        return axum::Json(json!({ "output": null })).into_response();
+    };
+    let command = match input.get("command").and_then(Value::as_str) {
+        Some(command) => command.to_owned(),
+        None => format!("{} {input}", text("tool_name")),
+    };
+    match state.service.ask_permission(requester, kind, &command).await {
+        Ok(Permission::Allowed) => axum::Json(json!({ "output": null })).into_response(),
+        Ok(Permission::Denied(reason)) => deny(&reason),
+        Err(error) => internal(error),
+    }
 }
 
 /// Output of a hook, printed verbatim on stdout by the hook command.
@@ -613,7 +860,7 @@ async fn run_hook(
     body: Bytes,
 ) -> Response {
     let agent_id = headers
-        .get("x-atlas-agent")
+        .get(AGENT_HEADER)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     let is_known = matches!(state.store.get_agent(agent_id), Ok(Some(_)));
@@ -622,7 +869,7 @@ async fn run_hook(
     }
     // A session Atlas closed, still ending its turn while the next one starts, speaks for nobody.
     let session_id = headers
-        .get("x-atlas-session")
+        .get(SESSION_HEADER)
         .and_then(|value| value.to_str().ok())
         .filter(|session_id| !session_id.is_empty());
     if let Some(session_id) = session_id
@@ -681,31 +928,43 @@ async fn agent_mcp(
     }
 }
 
-async fn serve_orchestrator_mcp(state: &ServerDeps, actions: Option<RunActions>, body: &Bytes) -> Response {
-    serve_mcp(
-        McpServer::Orchestrator {
-            service: state.service.clone(),
-            store: state.store.clone(),
-            actions,
-        },
-        body,
-    )
-    .await
+async fn serve_orchestrator_mcp(
+    state: &ServerDeps,
+    thread: ThreadId,
+    actions: Option<RunActions>,
+    body: &Bytes,
+) -> Response {
+    let hands = Hands {
+        service: state.service.clone(),
+        store: state.store.clone(),
+        orchestrator: state.orchestrator.clone(),
+        thread,
+        actions,
+    };
+    serve_mcp(McpServer::Orchestrator(hands), body).await
 }
 
 async fn orchestrator_mcp(State(state): State<AppState>, body: Bytes) -> Response {
-    serve_orchestrator_mcp(&state, None, &body).await
+    serve_orchestrator_mcp(&state, None, None, &body).await
 }
 
-/// The tools as the chat and anomaly runs call them: what they do is noted for the current one.
+async fn main_thread_mcp(State(state): State<AppState>, body: Bytes) -> Response {
+    queued_orchestrator_mcp(state, None, body).await
+}
+
+async fn channel_mcp(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
+    queued_orchestrator_mcp(state, Some(id), body).await
+}
+
+/// The tools as the runs of a thread call them: what they do is noted for the current one.
 /// Refused once no run holds its place: what still calls then is being killed.
-async fn queued_orchestrator_mcp(State(state): State<AppState>, body: Bytes) -> Response {
-    let Some(actions) = state.orchestrator.run_actions() else {
+async fn queued_orchestrator_mcp(state: AppState, thread: ThreadId, body: Bytes) -> Response {
+    let Some(actions) = state.orchestrator.run_actions(&thread) else {
         return StatusCode::CONFLICT.into_response();
     };
     // Stopping the run kills its client, and the handler is dropped with the connection: a call
     // under way, such as a launch, is finished apart instead of being left halfway.
-    let call = tokio::spawn(async move { serve_orchestrator_mcp(&state, Some(actions), &body).await });
+    let call = tokio::spawn(async move { serve_orchestrator_mcp(&state, thread, Some(actions), &body).await });
     call.await
         .unwrap_or_else(|error| internal(Error::internal(error.to_string())))
 }
@@ -723,24 +982,44 @@ async fn send_json(socket: &mut WebSocket, event: &impl serde::Serialize) -> boo
 }
 
 /// What a client is sent for an event; none for one it does not hear of as such.
-fn to_server_event(event: Event, catalogue: &Catalogue) -> Option<ServerEvent> {
-    Some(match event {
+fn to_server_event(event: Event, service: &AgentService) -> Result<Option<ServerEvent>> {
+    Ok(Some(match event {
         // Told with a whole snapshot, which carries the language, the catalogue and the projects.
-        Event::Language | Event::Catalogue | Event::Projects => return None,
+        Event::Language | Event::Catalogue | Event::Projects => return Ok(None),
         // An archived agent left the board: its last update must not bring it back.
-        Event::Agent(agent) if agent.archived_at.is_some() => return None,
+        Event::Agent(agent) if agent.archived_at.is_some() => return Ok(None),
         Event::Agent(agent) => ServerEvent::Agent {
-            agent: Box::new(to_agent_view(&agent, catalogue)),
+            agent: Box::new(to_agent_view(&agent, &service.catalogue())),
         },
         Event::Archived(agent_id) => ServerEvent::Archived { agent_id },
         Event::Message(message) => ServerEvent::Message { message },
-        Event::Busy(busy) => ServerEvent::Orchestrator { busy },
-        Event::Queued(message_ids) => ServerEvent::Queued { message_ids },
-        Event::Running(run_id) => ServerEvent::Running { run_id },
+        Event::Activity(activity) => ServerEvent::Activity { activity },
+        Event::Channel(channel) => ServerEvent::Channel {
+            channel,
+            archived_count: service.archived_channel_count()?,
+        },
+        Event::ChannelRemoved(channel_id) => ServerEvent::ChannelRemoved {
+            channel_id,
+            archived_count: service.archived_channel_count()?,
+        },
+        Event::Card(card) => ServerEvent::Card { card },
+        Event::Notes {
+            channel_id,
+            decisions,
+            launches,
+        } => ServerEvent::Notes {
+            channel_id,
+            decisions,
+            launches,
+        },
+        Event::Settings => ServerEvent::Settings {
+            settings: service.setting_views()?,
+        },
+        Event::Onboarding(step) => ServerEvent::Onboarding { step },
         Event::Withdrawn(message_ids) => ServerEvent::MessagesRemoved { message_ids },
         Event::KeepingAwake(is_keeping_awake) => ServerEvent::KeepingAwake { is_keeping_awake },
         Event::Reset => ServerEvent::Reset,
-    })
+    }))
 }
 
 async fn send_snapshot(socket: &mut WebSocket, state: &ServerDeps) -> bool {
@@ -777,9 +1056,13 @@ async fn factory_socket(mut socket: WebSocket, state: AppState) {
             event = events.recv() => {
                 let is_sent = match event {
                     Ok(Event::Language | Event::Catalogue | Event::Projects) => send_snapshot(&mut socket, &state).await,
-                    Ok(event) => match to_server_event(event, &state.service.catalogue()) {
-                        Some(event) => send_json(&mut socket, &event).await,
-                        None => true,
+                    Ok(event) => match to_server_event(event, &state.service) {
+                        Ok(Some(event)) => send_json(&mut socket, &event).await,
+                        Ok(None) => true,
+                        Err(error) => {
+                            tracing::error!("{error}");
+                            true
+                        }
                     },
                     // Too slow to follow: the whole state replaces what was missed.
                     Err(RecvError::Lagged(_)) => send_snapshot(&mut socket, &state).await,
@@ -905,6 +1188,23 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/bricks/{id}/enabled", post(set_brick_enabled))
         .route("/api/bricks/{id}/cache-ttl", post(set_brick_cache_ttl))
         .route("/api/messages", post(post_message))
+        .route("/api/messages/{id}/undo", post(undo_message))
+        .route("/api/threads/main", get(get_main_thread))
+        .route("/api/channels", post(open_channel))
+        .route("/api/archived-channels", get(get_archived_channels))
+        .route("/api/channels/{id}", axum::routing::delete(delete_channel))
+        .route("/api/channels/{id}/thread", get(get_channel_thread))
+        .route("/api/channels/{id}/title", post(rename_channel))
+        .route("/api/channels/{id}/archive", post(archive_channel))
+        .route("/api/channels/{id}/reopen", post(reopen_channel))
+        .route("/api/channels/{id}/deletion", get(get_channel_deletion))
+        .route("/api/cards/{id}/answer", post(answer_card))
+        .route("/api/decisions/{id}/correct", post(correct_decision))
+        .route("/api/launches/{id}/start", post(start_launch))
+        .route("/api/launches/{id}/cancel", post(cancel_launch))
+        .route("/api/settings", post(set_setting))
+        .route("/api/onboarding", post(set_onboarding))
+        .route(PERMISSION_ROUTE, post(hold_action))
         .route("/hooks/{event}", post(run_hook))
         .route(
             "/mcp/agent/{agent_id}",
@@ -920,7 +1220,13 @@ pub fn build_router(deps: ServerDeps) -> Router {
         )
         .route(
             "/mcp/orchestrator/queue",
-            post(queued_orchestrator_mcp)
+            post(main_thread_mcp)
+                .get(mcp_method_not_allowed)
+                .delete(mcp_method_not_allowed),
+        )
+        .route(
+            "/mcp/orchestrator/channel/{id}",
+            post(channel_mcp)
                 .get(mcp_method_not_allowed)
                 .delete(mcp_method_not_allowed),
         )

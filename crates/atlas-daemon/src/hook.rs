@@ -3,14 +3,67 @@
 
 //! The `hook` command: what Claude Code runs for the hooks of an agent session. It reads the hook
 //! payload on stdin, asks the daemon what to do and prints its answer for Claude Code. It never
-//! fails the agent: if the daemon is unreachable the hook stays silent.
+//! fails the agent: if the daemon is unreachable the hook stays silent. Only the one that holds a
+//! sensitive action fails then, so the action does not run.
 
+use std::path::Path;
 use std::time::Duration;
 
 use atlas_link::{Request, send};
 use serde_json::Value;
 
+use crate::claude::{PERMISSION_HOOK, PERMISSION_WAIT};
+use crate::sensitive::classify;
+
 const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Whether `event` is the one that asks before an action, answered by `ask_permission`.
+pub fn is_permission(event: &str) -> bool {
+    event == PERMISSION_HOOK
+}
+
+/// Asks the daemon about the tool call of `payload` when it is a sensitive one, and waits for the
+/// master. What Claude Code must read to refuse it, none to let it run; the error is why nobody
+/// could be asked, and the action must not run.
+pub fn ask_permission(environment: impl Fn(&str) -> Option<String>, payload: &str) -> Result<Option<String>, String> {
+    let call: Value = serde_json::from_str(payload).map_err(|error| error.to_string())?;
+    let text = |key: &str| call.get(key).and_then(Value::as_str).unwrap_or_default();
+    let input = call.get("tool_input").unwrap_or(&Value::Null);
+    // Told here, so the ordinary work of a session never waits for the daemon.
+    if classify(text("tool_name"), input, Path::new(text("cwd"))).is_none() {
+        return Ok(None);
+    }
+    let variable = |name: &str| environment(name).filter(|value| !value.is_empty());
+    let (Some(url), Some(token)) = (variable("ATLAS_URL"), variable("ATLAS_TOKEN")) else {
+        return Err("this session is not one of Atlas".to_owned());
+    };
+    let session_id = variable("ATLAS_SESSION_ID").unwrap_or_default();
+    let (agent_id, thread) = (variable("ATLAS_AGENT_ID"), variable("ATLAS_THREAD"));
+    let headers: Vec<(&str, &str)> = match (&agent_id, &thread) {
+        (Some(agent_id), _) => vec![("X-Atlas-Agent", agent_id), ("X-Atlas-Session", &session_id)],
+        (None, Some(thread)) => vec![("X-Atlas-Thread", thread)],
+        (None, None) => return Err("this session is not one of Atlas".to_owned()),
+    };
+    let request = Request {
+        method: "POST",
+        path: &format!("/hooks/{PERMISSION_HOOK}"),
+        token: Some(&token),
+        headers: &headers,
+        body: Some(payload),
+    };
+    let port = atlas_link::port_of(&url).map_err(|error| error.to_string())?;
+    let response = send(port, &request, PERMISSION_WAIT).map_err(|error| error.to_string())?;
+    if response.status != 200 {
+        return Err(format!("Atlas answered {}", response.status));
+    }
+    let body: Value = serde_json::from_str(&response.body).map_err(|error| error.to_string())?;
+    match body.get("output") {
+        // Only an explicit answer lets the action run.
+        Some(Value::Null) => Ok(None),
+        Some(output) => Ok(Some(output.to_string())),
+        None => Err("unreadable answer of Atlas".to_owned()),
+    }
+}
 
 /// What the daemon wants Claude Code to read for `event`; none when it has nothing to say or cannot be asked.
 pub fn run_hook(event: &str, environment: impl Fn(&str) -> Option<String>, payload: &str) -> Option<String> {
@@ -98,6 +151,39 @@ mod tests {
         assert_eq!(run_hook("notification", environment(quiet), "{}"), None);
         let (refusing, _) = daemon_answering("HTTP/1.1 401 Unauthorized", r#"{"error":"jeton manquant"}"#);
         assert_eq!(run_hook("stop", environment(refusing), "{}"), None);
+    }
+
+    fn call(command: &str) -> String {
+        serde_json::json!({ "tool_name": "Bash", "tool_input": { "command": command }, "cwd": "/work" }).to_string()
+    }
+
+    #[test]
+    fn lets_an_ordinary_action_run_without_asking_and_a_sensitive_one_only_once_allowed() {
+        assert_eq!(ask_permission(|_| None, &call("cargo test")), Ok(None));
+        let (allowing, daemon) = daemon_answering("HTTP/1.1 200 OK", r#"{"output":null}"#);
+        assert_eq!(ask_permission(environment(allowing), &call("gh pr merge 1")), Ok(None));
+        assert!(
+            daemon
+                .join()
+                .expect("daemon")
+                .starts_with("POST /hooks/pre-tool-use HTTP/1.1\r\n")
+        );
+        let (refusing, _) = daemon_answering("HTTP/1.1 200 OK", r#"{"output":{"denied":true}}"#);
+        assert_eq!(
+            ask_permission(environment(refusing), &call("gh pr merge 1")),
+            Ok(Some(r#"{"denied":true}"#.to_owned()))
+        );
+    }
+
+    #[test]
+    fn fails_a_sensitive_action_nobody_could_allow() {
+        let sensitive = call("gh pr merge 1");
+        assert!(ask_permission(|_| None, &sensitive).is_err());
+        let (failing, _) = daemon_answering("HTTP/1.1 500 Internal Server Error", r#"{"error":"x"}"#);
+        assert!(ask_permission(environment(failing), &sensitive).is_err());
+        let (unreadable, _) = daemon_answering("HTTP/1.1 200 OK", "{}");
+        assert!(ask_permission(environment(unreadable), &sensitive).is_err());
+        assert!(ask_permission(environment(1), "not json").is_err());
     }
 
     #[test]

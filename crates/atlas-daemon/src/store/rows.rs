@@ -10,7 +10,7 @@ use rusqlite::Row;
 
 use crate::catalogue::Catalogue;
 use crate::contract::{
-    AgentReport, AgentStatus, AgentStepView, AgentView, ArchivedWorkflowView, ChatMessage, FeatureView,
+    AgentReport, AgentStatus, AgentStepView, AgentView, ArchivedWorkflowView, ChannelRef, ChatMessage,
     MergeRequestState, MergeRequestView, MessageAction, MessageKind, MessageRole, PendingPlanView, PipelineState,
     REPORT_FIELD, RepoView, SessionView, StepField, StepState, StepUsage,
 };
@@ -21,14 +21,14 @@ use crate::brick::Effort;
 
 use super::{AgentRecord, ExtraWorkspace, MergeRequestRecord, StepRecord, UsageRun, UsageStep};
 
-fn invalid(column: &str, value: &str) -> rusqlite::Error {
+pub(super) fn invalid(column: &str, value: &str) -> rusqlite::Error {
     rusqlite::Error::InvalidColumnName(tr!(
         "{column} : valeur inconnue ({value})",
         "{column}: unknown value ({value})"
     ))
 }
 
-fn json_column<T: serde::de::DeserializeOwned>(column: &str, source: &str) -> rusqlite::Result<T> {
+pub(super) fn json_column<T: serde::de::DeserializeOwned>(column: &str, source: &str) -> rusqlite::Result<T> {
     serde_json::from_str(source).map_err(|_| invalid(column, source))
 }
 
@@ -111,12 +111,12 @@ pub(super) fn to_agent(
         stop_blocks: row.get("stop_blocks")?,
         owns_worktree: row.get("owns_worktree")?,
         archived_at: row.get("archived_at")?,
-        feature: match row.get::<_, Option<String>>("feature_id")? {
+        channel: match row.get::<_, Option<String>>("channel_id")? {
             None => None,
-            Some(id) => Some(FeatureView {
+            Some(id) => Some(ChannelRef {
                 id,
-                title: row.get("feature_title")?,
-                epic_ref: row.get("feature_epic_ref")?,
+                title: row.get("channel_title")?,
+                ticket_ref: row.get("channel_ticket_ref")?,
             }),
         },
         created_at: row.get("created_at")?,
@@ -197,6 +197,13 @@ pub(super) fn to_message(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
         card: card.map(|source| json_column("card", &source)).transpose()?,
         actions,
         agent_id,
+        channel_id: row.get("channel_id")?,
+        card_id: row.get("card_id")?,
+        suggestions: row
+            .get::<_, Option<String>>("suggestions")?
+            .map(|source| json_column("suggestions", &source))
+            .transpose()?
+            .unwrap_or_default(),
         created_at: row.get("created_at")?,
     })
 }
@@ -360,7 +367,7 @@ pub fn to_agent_view(agent: &AgentRecord, catalogue: &Catalogue) -> AgentView {
         merge_requests: agent.merge_requests.iter().map(to_merge_request_view).collect(),
         live_session_id: agent.live_session_id.clone(),
         report: latest_report(&agent.steps),
-        feature: agent.feature.clone(),
+        channel: agent.channel.clone(),
         pending_plan: pending_plan(agent),
         created_at: agent.created_at.clone(),
         updated_at: agent.updated_at.clone(),

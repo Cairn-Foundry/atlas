@@ -11,7 +11,7 @@
 //! This file holds the shared state and what every part of the lifecycle needs; each submodule
 //! adds the methods of one part to `AgentService`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -26,8 +26,9 @@ use crate::catalogue::{Catalogue, LiveCatalogue, Refresh, apply_change, check_ch
 use crate::clock::Clock;
 use crate::config::AtlasConfig;
 use crate::contract::{
-    AgentStatus, CardStep, CatalogueChange, CatalogueDecision, ChatMessage, MessageAction, MessageCard, MessageKind,
-    MessageRole, parse_repo_note,
+    AgentStatus, CardContent, CardKind, CardStep, CardView, CatalogueChange, CatalogueDecision, ChannelView,
+    ChatMessage, DecisionView, MessageAction, MessageCard, MessageKind, MessageRole, OnboardingStep, PlannedLaunchView,
+    ThreadActivity, parse_repo_note,
 };
 use crate::error::{Error, Result, refuse};
 use crate::forge::ForgeClient;
@@ -40,20 +41,29 @@ use crate::terminal::{TerminalLauncher, TerminalProcess, Utf8Chunks};
 use crate::workflow::require_brick;
 
 mod approvals;
-mod features;
+mod cards;
+mod channels;
 mod hooks;
 mod installs;
 mod language;
 mod launch;
+mod launches;
 mod merge_requests;
+mod permissions;
 mod plan_reviews;
 mod sessions;
+pub mod settings;
 mod steps;
 mod supervision;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_tests;
 mod workspaces;
 
+pub use cards::{SUGGESTION_LIMIT, ThreadMessage};
+pub use launches::ConditionInput;
+pub use permissions::{Permission, Requester};
 pub use steps::CompleteStepInput;
 #[cfg(test)]
 pub use steps::FieldValue;
@@ -87,6 +97,8 @@ struct Alert {
     actions: Vec<MessageAction>,
     merge_requests: Vec<String>,
     detail: Option<String>,
+    /// The card of the agent it shows, which the master answers.
+    card: Option<(CardKind, CardContent)>,
 }
 
 impl Alert {
@@ -96,7 +108,13 @@ impl Alert {
             actions,
             merge_requests: Vec::new(),
             detail: None,
+            card: None,
         }
+    }
+
+    fn with_card(mut self, kind: CardKind, content: CardContent) -> Self {
+        self.card = Some((kind, content));
+        self
     }
 
     fn with_detail(mut self, detail: &str) -> Self {
@@ -128,12 +146,22 @@ pub enum Event {
     /// The agent left the board.
     Archived(String),
     Message(Box<ChatMessage>),
-    /// The orchestrator started or stopped thinking.
-    Busy(bool),
-    /// The master's messages that wait their turn with the orchestrator changed: all of them.
-    Queued(Vec<String>),
-    /// The run the master may stop changed: its id, none when there is none.
-    Running(Option<String>),
+    /// What the session of a thread is doing changed.
+    Activity(ThreadActivity),
+    /// A channel was opened, or anything the list shows of it changed.
+    Channel(Box<ChannelView>),
+    /// The master deleted a channel.
+    ChannelRemoved(String),
+    Card(Box<CardView>),
+    /// The decisions or the planned launches of a channel changed: all of them.
+    Notes {
+        channel_id: String,
+        decisions: Vec<DecisionView>,
+        launches: Vec<PlannedLaunchView>,
+    },
+    /// A setting changed.
+    Settings,
+    Onboarding(OnboardingStep),
     /// The master withdrew a message: the ids that left the thread.
     Withdrawn(Vec<String>),
     /// The master started a new conversation with the orchestrator.
@@ -253,6 +281,12 @@ struct Inner {
     is_keeping_awake: AtomicBool,
     /// For each agent whose watch sees every pipeline green: the commits it saw them on, and since when.
     quiet_since: Mutex<HashMap<String, (String, DateTime<Utc>)>>,
+    /// The sessions that wait for the master to allow an action, by the card that asks him.
+    confirmations: Mutex<HashMap<String, oneshot::Sender<Permission>>>,
+    /// For each awaited merge request, its readings that failed in a row.
+    failed_readings: Mutex<HashMap<String, u32>>,
+    /// The agents a restart stopped at work, to resume as room allows.
+    interrupted: Mutex<VecDeque<String>>,
 }
 
 pub const DEFAULT_CLOSE_DELAY: Duration = Duration::from_millis(1500);
@@ -290,6 +324,9 @@ impl AgentService {
             next_token: AtomicU64::new(1),
             is_keeping_awake: AtomicBool::new(false),
             quiet_since: Mutex::new(HashMap::new()),
+            confirmations: Mutex::new(HashMap::new()),
+            failed_readings: Mutex::new(HashMap::new()),
+            interrupted: Mutex::new(VecDeque::new()),
         }));
         let weak: Weak<Inner> = Arc::downgrade(&service.0);
         tokio::spawn(async move {
@@ -396,6 +433,18 @@ impl AgentService {
         self.0.quiet_since.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn confirmations(&self) -> MutexGuard<'_, HashMap<String, oneshot::Sender<Permission>>> {
+        self.0.confirmations.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn failed_readings(&self) -> MutexGuard<'_, HashMap<String, u32>> {
+        self.0.failed_readings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn interrupted(&self) -> MutexGuard<'_, VecDeque<String>> {
+        self.0.interrupted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn live(&self, agent_id: &str) -> Option<Arc<LiveSession>> {
         self.live_sessions().get(agent_id).cloned()
     }
@@ -456,14 +505,28 @@ impl AgentService {
     fn update(&self, agent_id: &str, patch: AgentPatch) -> Result<AgentRecord> {
         let agent = self.store().update_agent(agent_id, patch)?;
         self.emit(Event::Agent(Box::new(agent.clone())));
+        self.close_stale_cards(&agent)?;
+        self.emit_channel(agent.channel.as_ref().map(|channel| channel.id.as_str()))?;
         Ok(agent)
     }
 
     fn post_message(&self, text: &str, agent_id: Option<&str>, extras: MessageExtras) -> Result<ChatMessage> {
-        let message = self
-            .store()
-            .add_message(MessageRole::Assistant, text, agent_id, extras)?;
+        self.post_message_as(MessageRole::Assistant, text, agent_id, extras)
+    }
+
+    /// Adds a message to its thread, and tells the clients of it and of the channel it moves up.
+    pub fn post_message_as(
+        &self,
+        role: MessageRole,
+        text: &str,
+        agent_id: Option<&str>,
+        extras: MessageExtras,
+    ) -> Result<ChatMessage> {
+        let message = self.store().add_message(role, text, agent_id, extras)?;
         self.emit(Event::Message(Box::new(message.clone())));
+        if let Some(channel_id) = &message.channel_id {
+            self.touch_channel(channel_id)?;
+        }
         Ok(message)
     }
 
@@ -544,6 +607,7 @@ impl AgentService {
             kind: Some(kind),
             card: Some(card),
             actions: vec![MessageAction::Session],
+            ..MessageExtras::default()
         };
         self.post_message(reason, Some(&agent.id), extras)?;
         Ok(())
@@ -560,13 +624,24 @@ impl AgentService {
                 detail: None,
             }),
             actions: vec![MessageAction::Session],
+            ..MessageExtras::default()
         };
         self.post_message(text, Some(&agent.id), extras)?;
         Ok(())
     }
 
     /// A card that calls for the master: shown in the thread and notified by the system.
-    fn alert_master(&self, text: &str, agent: Option<&AgentRecord>, alert: Alert) -> Result<ChatMessage> {
+    /// An agent that calls again about what it already waits for only brings its card up to date.
+    fn alert_master(&self, text: &str, agent: Option<&AgentRecord>, alert: Alert) -> Result<()> {
+        let mut card_id = None;
+        if let (Some(agent), Some((kind, content))) = (agent, alert.card) {
+            let is_shown = self.store().open_card_of(&agent.id, kind)?.is_some();
+            let shown = self.agent_card(agent, kind, content)?;
+            if is_shown {
+                return Ok(());
+            }
+            card_id = Some(shown.id);
+        }
         let card = MessageCard {
             ticket_ref: agent.map(|agent| agent.ticket_ref.clone()),
             steps: Vec::new(),
@@ -577,8 +652,11 @@ impl AgentService {
             kind: Some(alert.kind),
             card: Some(card),
             actions: alert.actions,
+            card_id,
+            ..MessageExtras::default()
         };
-        self.notify_master_of(text, agent.map(|agent| agent.id.as_str()), extras)
+        self.notify_master_of(text, agent.map(|agent| agent.id.as_str()), extras)?;
+        Ok(())
     }
 
     /// The orchestrator warns the master, it never relays the agent's words.
@@ -690,8 +768,14 @@ impl AgentService {
 
     /// A failure of Atlas itself, about no agent.
     pub fn report_to_master(&self, text: &str, kind: MessageKind) -> Result<ChatMessage> {
+        self.report_in_thread(text, kind, None)
+    }
+
+    /// The same in the thread of a channel, or in the main one without.
+    pub fn report_in_thread(&self, text: &str, kind: MessageKind, channel_id: Option<&str>) -> Result<ChatMessage> {
         let extras = MessageExtras {
             kind: Some(kind),
+            channel_id: channel_id.map(str::to_owned),
             ..MessageExtras::default()
         };
         self.notify_master_of(text, None, extras)
@@ -699,7 +783,15 @@ impl AgentService {
 
     fn notify_master_of(&self, text: &str, agent_id: Option<&str>, extras: MessageExtras) -> Result<ChatMessage> {
         let message = self.post_message(text, agent_id, extras)?;
-        self.0.deps.notifier.notify(atlas_link::CHANNEL.app_name(), text);
+        self.notify(text)?;
         Ok(message)
+    }
+
+    /// A notification of the system, unless the master turned them off.
+    fn notify(&self, text: &str) -> Result<()> {
+        if self.setting(settings::NOTIFICATIONS, None)? != "none" {
+            self.0.deps.notifier.notify(atlas_link::CHANNEL.app_name(), text);
+        }
+        Ok(())
     }
 }

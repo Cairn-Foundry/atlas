@@ -4,11 +4,12 @@
 //! Steps the master validates: what the agent submits waits in the registry until he decides in the interface.
 
 use crate::clock::iso;
-use crate::contract::{AgentStatus, MessageAction, MessageKind, PlanDecision, PlanDecisionInput, StepOutput};
+use crate::contract::{AgentStatus, CardKind, MessageAction, MessageKind, PlanDecision, PlanDecisionInput, StepOutput};
 use crate::error::{Result, refuse};
 use crate::language::tr;
 use crate::store::{AgentPatch, AgentRecord, StepPatch, StepRecord};
 
+use super::channels::plan_card;
 use super::{AgentService, Alert};
 
 /// Refuses an agent that hands its step over again while the master has not decided.
@@ -53,7 +54,7 @@ impl AgentService {
                 ..StepPatch::default()
             },
         )?;
-        self.update(
+        let agent = self.update(
             agent_id,
             AgentPatch {
                 status: Some(AgentStatus::Waiting),
@@ -68,10 +69,11 @@ impl AgentService {
             "The plan of {} waits for your validation.",
             agent.ticket_ref
         );
+        let content = plan_card(&agent, self.require_current(&agent)?);
         self.alert_master(
             &text,
             Some(&agent),
-            Alert::new(MessageKind::Plan, vec![MessageAction::Session]),
+            Alert::new(MessageKind::Plan, vec![MessageAction::Session]).with_card(CardKind::Plan, content),
         )?;
         Ok(
             "Plan submitted to the master in the interface. End your turn now without any other action; \

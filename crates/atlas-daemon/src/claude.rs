@@ -145,6 +145,42 @@ pub const HOOK_EVENTS: [&str; 5] = [
     "user-prompt-submit",
 ];
 
+/// The hook that holds a sensitive action until the master decides, by its argument.
+pub const PERMISSION_HOOK: &str = "pre-tool-use";
+/// How long it may wait for him.
+pub const PERMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Its entry in the settings of a session. An action it cannot ask about is blocked, not let go.
+fn permission_hook(executable: &str) -> Value {
+    json!([{
+        "matcher": "Bash|PowerShell|mcp__.*",
+        "hooks": [{
+            "type": "command",
+            "command": format!("\"{executable}\" hook {PERMISSION_HOOK}"),
+            "timeout": PERMISSION_WAIT.as_secs(),
+            "onFailure": "block",
+        }],
+    }])
+}
+
+/// Settings of a session of the orchestrator: its sensitive actions wait for the master, and the
+/// secret of the master in `home` stays out of what it reads.
+pub fn write_orchestrator_settings(path: &Path, daemon_executable: &str, home: &Path) -> Result<()> {
+    let secret = atlas_link::token_path(home).to_string_lossy().replace('\\', "/");
+    // Claude Code writes an absolute path with a second slash, and a Windows drive as a folder.
+    let secret = match secret.split_once(":/") {
+        Some((drive, rest)) => format!("/{}/{rest}", drive.to_lowercase()),
+        None => secret,
+    };
+    write_json(
+        path,
+        &json!({
+            "hooks": { "PreToolUse": permission_hook(&daemon_executable.replace('\\', "/")) },
+            "permissions": { "deny": [format!("Read(/{secret})")] },
+        }),
+    )
+}
+
 fn write_json(path: &Path, value: &Value) -> Result<()> {
     Ok(std::fs::write(path, serde_json::to_string_pretty(value)?)?)
 }
@@ -173,6 +209,7 @@ pub fn write_agent_settings(path: &Path, daemon_executable: &str) -> Result<()> 
         );
         hooks.insert(event.to_owned(), json!([entry]));
     }
+    hooks.insert("PreToolUse".to_owned(), permission_hook(&executable));
     write_json(
         path,
         &json!({ "hooks": hooks, "skipDangerousModePermissionPrompt": true }),
@@ -434,6 +471,17 @@ mod tests {
             json!([{ "hooks": [{ "type": "command", "command": "\"C:/Atlas/atlas-daemon.exe\" hook stop" }] }])
         );
         assert_eq!(settings["hooks"]["Notification"][0]["matcher"], "idle_prompt");
+        let hold = &settings["hooks"]["PreToolUse"][0]["hooks"][0];
+        assert_eq!(hold["command"], "\"C:/Atlas/atlas-daemon.exe\" hook pre-tool-use");
+        assert_eq!(hold["onFailure"], "block", "an action nobody could allow never runs");
+        let home = Path::new("/home/jane/.atlas");
+        write_orchestrator_settings(&dir.path().join("orchestrator.json"), "atlas-daemon", home).expect("orchestrator");
+        let settings = read("orchestrator.json");
+        assert_eq!(
+            settings["permissions"]["deny"],
+            json!(["Read(//home/jane/.atlas/token)"])
+        );
+        assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"], "block");
         let arguments: Vec<&str> = AGENT_HOOKS.iter().map(|(_, argument, _)| *argument).collect();
         assert_eq!(arguments, HOOK_EVENTS);
     }

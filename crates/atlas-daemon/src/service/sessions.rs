@@ -693,10 +693,14 @@ impl AgentService {
                 continue;
             }
             let mut patch = stopped.unwrap_or_default();
+            if patch.status == Some(AgentStatus::Blocked) {
+                self.interrupted().push_back(agent.id.clone());
+            }
             patch.live_session_id = Some(None);
             self.update(&agent.id, patch)?;
         }
-        Ok(())
+        // The calls that waited for the master ended with the daemon that held them.
+        self.close_lost_confirmations()
     }
 
     /// What an agent shown at work or reopened becomes when no session backs it any more: a
