@@ -21,6 +21,9 @@ impl Orchestrator {
             let _turn = orchestrator.0.errand.lock().await;
             let outcome = orchestrator.run_errand(&errand).await;
             orchestrator.report(&None, outcome);
+            if let Errand::Comment { task_id } = &errand {
+                orchestrator.report(&None, orchestrator.0.service.end_answer(task_id));
+            }
         }
     }
 

@@ -318,6 +318,8 @@ struct Inner {
     paused: Mutex<HashMap<String, DateTime<Utc>>>,
     /// Why a server connected with a token could not be read the last time, by its address or host.
     connection_problems: Mutex<HashMap<String, String>>,
+    /// The comments of the master Atlas has yet to answer, counted by task.
+    unanswered: Mutex<HashMap<String, usize>>,
 }
 
 pub const DEFAULT_CLOSE_DELAY: Duration = Duration::from_millis(1500);
@@ -361,6 +363,7 @@ impl AgentService {
             interrupted: Mutex::new(VecDeque::new()),
             paused: Mutex::new(HashMap::new()),
             connection_problems: Mutex::new(HashMap::new()),
+            unanswered: Mutex::new(HashMap::new()),
         }));
         let weak: Weak<Inner> = Arc::downgrade(&service.0);
         tokio::spawn(async move {

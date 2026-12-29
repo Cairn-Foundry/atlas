@@ -216,6 +216,8 @@ impl Store {
             priority: content.priority,
             priority_reason: content.priority_reason,
             comments,
+            // Only the service knows what is under way.
+            is_answering: false,
             created_at: task.created_at,
             updated_at: task.updated_at,
         })

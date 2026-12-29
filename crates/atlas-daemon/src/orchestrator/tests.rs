@@ -1465,12 +1465,15 @@ async fn answers_under_the_task_and_leaves_the_thread_and_its_session_alone() {
     let orchestrator = orchestrator(&env, &script);
     let task = env.service.write_task("Recherche lente").expect("task");
     env.service.comment_task(&task.id, "C'est urgent.").expect("comment");
+    assert!(env.service.task_views().expect("tasks")[0].is_answering);
     orchestrator
         .handle_errand(Errand::Comment {
             task_id: task.id.clone(),
         })
         .await;
-    let comments = env.service.task_views().expect("tasks").remove(0).comments;
+    let answered = env.service.task_views().expect("tasks").remove(0);
+    assert!(!answered.is_answering);
+    let comments = answered.comments;
     assert_eq!(comments.last().expect("answer").text, "Depuis quel jour ?");
     assert!(texts(&env).is_empty());
     assert_eq!(script.runs()[0].scope, RunScope::Errand { is_deep: false });

@@ -330,6 +330,8 @@ pub struct TaskView {
     pub priority: TaskPriority,
     pub priority_reason: Option<String>,
     pub comments: Vec<TaskComment>,
+    /// Whether Atlas has yet to answer the last comments of the master.
+    pub is_answering: bool,
     pub created_at: String,
     pub updated_at: String,
 }

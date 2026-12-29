@@ -120,7 +120,7 @@ fn task(id: &str, state: &str, author: &str, title: &str, channel: Option<&str>)
         "reason": null, "conditions": [], "priority": "normal",
         "priorityReason": "Le support reçoit la même question chaque jour.",
         "comments": [{ "id": "c1", "role": "assistant", "text": "Faut-il aussi un e-mail ?", "createdAt": ago(30) }],
-        "createdAt": ago(300), "updatedAt": ago(30) })
+        "isAnswering": state == "due", "createdAt": ago(300), "updatedAt": ago(30) })
 }
 
 fn habit(id: &str, state: &str, text: &str, when: &str) -> Value {

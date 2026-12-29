@@ -15,11 +15,15 @@ use crate::contract::{
 use crate::error::{Result, refuse};
 use crate::forge::{AssignedMergeRequest, parse_merge_request_url};
 use crate::language::tr;
-use crate::store::{AgentRecord, Assignment, ChannelPatch, DeliveryContent, MergeRequestRecord, MessageExtras};
+use crate::store::{
+    AgentRecord, Assignment, ChannelPatch, DeliveryContent, MergeRequestRecord, MessageExtras, StepRecord,
+};
 
 use super::{AgentService, Event};
 
 const REVIEW_BRICK: &str = "review-assigned";
+/// The review whose findings are posted on the forge.
+const POSTED_REVIEW_BRICK: &str = "review-mr";
 /// The field of its report that names the commit it read.
 const COMMIT_FIELD: &str = "commit";
 /// A merge request nobody touched for longer is not news: the first look at a project would start a
@@ -259,6 +263,18 @@ impl AgentService {
         Ok(false)
     }
 
+    /// Whether the agent only reviews merge requests it did not write, given to the master or named by him.
+    pub(super) fn is_reviewing(&self, agent: &AgentRecord) -> Result<bool> {
+        let is_reviewer = |step: &StepRecord| [REVIEW_BRICK, POSTED_REVIEW_BRICK].contains(&step.brick_id.as_str());
+        // Those of a forge Atlas does not read are not among the deliveries.
+        let has_readable = agent
+            .merge_requests
+            .iter()
+            .any(|reviewed| parse_merge_request_url(&reviewed.url).is_some());
+        let has_reviewed = has_readable && agent.steps.iter().any(is_reviewer);
+        Ok(has_reviewed || self.is_reviewing_assigned(agent)?)
+    }
+
     /// Whether the agent reviews a merge request given to the master.
     pub(super) fn is_reviewing_assigned(&self, agent: &AgentRecord) -> Result<bool> {
         for merge_request in &agent.merge_requests {
@@ -369,6 +385,27 @@ mod tests {
         assert!(texts.contains(&"findings de review-assigned"), "{texts:?}");
         // Its author changes it, never the reviewer.
         assert!(refusal(env.service.change_delivery(&delivery, "Renomme")).contains("attribuée"));
+    }
+
+    #[tokio::test]
+    async fn tells_a_review_is_ready_and_not_that_an_agent_delivered() {
+        let env = factory().await;
+        reviewed(&env).await;
+        let told = env.card_of(MessageKind::Delivered);
+        assert_eq!(told.merge_requests, [MR]);
+        assert!(env.last_message().actions.contains(&MessageAction::Deliveries));
+
+        // The same for a merge request the master named himself.
+        let env = factory().await;
+        let input = CreateAgentInput {
+            steps: Some(vec![PlannedStep::from(POSTED_REVIEW_BRICK.to_owned())]),
+            mr_url: Some(MR.to_owned()),
+            ..env.launch_input()
+        };
+        let agent = env.launch(input).await;
+        env.close_step(&agent.id).await;
+        assert_eq!(env.card_of(MessageKind::Delivered).merge_requests, [MR]);
+        assert!(env.last_message().actions.contains(&MessageAction::Deliveries));
     }
 
     #[tokio::test]

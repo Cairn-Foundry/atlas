@@ -790,6 +790,7 @@ mod tests {
                 text: "Sur quelle table ?".into(),
                 created_at: "2026-01-01T11:00:00.000Z".into(),
             }],
+            is_answering: true,
             created_at: "2026-01-01T10:00:00.000Z".into(),
             updated_at: "2026-01-01T11:00:00.000Z".into(),
         };

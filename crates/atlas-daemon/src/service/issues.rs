@@ -17,7 +17,7 @@ use crate::projects::ticket_prefix;
 use crate::store::{AgentRecord, MessageExtras};
 
 use super::tasks::{Errand, TEXT_MAX_CHARS, TITLE_MAX_CHARS, new_content};
-use super::{AgentService, Event, blocking};
+use super::{AgentService, blocking};
 
 /// A text no session manages to put in words of its own is left to the master.
 const DIGEST_TRIES: u8 = 3;
@@ -177,7 +177,7 @@ impl AgentService {
         // An exploration would have the main session, which can do a lot, work from a text of others.
         content.is_explored = true;
         let task = self.store().add_task(TaskState::Proposed, repo_path, &content)?;
-        self.emit(Event::Task(Box::new(self.store().task_view(task)?)));
+        self.tell_task(&task)?;
         Ok(true)
     }
 

@@ -640,22 +640,27 @@ impl AgentService {
                     ..start
                 },
             )?;
-            if self.is_reviewing_assigned(&done)? {
+            // A merge request the agent was given to read is not one it opened.
+            let has_opened_mr = agent
+                .steps
+                .iter()
+                .any(|step| step.output.as_ref().is_some_and(|output| output.contains_key("mrUrl")));
+            if !has_opened_mr && self.is_reviewing(&done)? {
                 self.emit(Event::Deliveries);
                 let text = tr!(
                     "{} est relue, le rapport est dans Livraison.",
                     "{} is reviewed, the report is under Deliveries.",
                     agent.ticket_ref
                 );
-                let alert = Alert::new(MessageKind::Delivered, vec![MessageAction::Deliveries]);
+                let mut alert = Alert::new(MessageKind::Delivered, vec![MessageAction::Deliveries]);
+                alert.merge_requests = done
+                    .merge_requests
+                    .iter()
+                    .map(|reviewed| reviewed.url.clone())
+                    .collect();
                 self.alert_master(&text, Some(&done), alert)?;
                 return Ok("Report filed. This session is about to close.".to_owned());
             }
-            // A merge request the agent was given to read is not one it opened.
-            let has_opened_mr = agent
-                .steps
-                .iter()
-                .any(|step| step.output.as_ref().is_some_and(|output| output.contains_key("mrUrl")));
             let what = if has_opened_mr {
                 tr!("La MR de {} est ouverte", "The MR of {} is open", agent.ticket_ref)
             } else {

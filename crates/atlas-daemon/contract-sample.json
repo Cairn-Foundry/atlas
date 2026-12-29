@@ -1218,6 +1218,7 @@
                 "createdAt": "2026-01-01T11:00:00.000Z"
               }
             ],
+            "isAnswering": true,
             "createdAt": "2026-01-01T10:00:00.000Z",
             "updatedAt": "2026-01-01T11:00:00.000Z"
           }
@@ -2042,6 +2043,7 @@
             "createdAt": "2026-01-01T11:00:00.000Z"
           }
         ],
+        "isAnswering": true,
         "createdAt": "2026-01-01T10:00:00.000Z",
         "updatedAt": "2026-01-01T11:00:00.000Z"
       }

@@ -3,6 +3,9 @@
 
 //! The tasks: what is put off, what brings it back, and what Atlas does of it by itself.
 
+use std::collections::HashMap;
+use std::sync::{MutexGuard, PoisonError};
+
 use atlas_link::settings::{EXPLORE, FIXES};
 use chrono::Duration;
 use serde::Deserialize;
@@ -143,7 +146,19 @@ impl AgentService {
     /// The tasks the clients show: those that are open, then the latest that are over.
     pub fn task_views(&self) -> Result<Vec<TaskView>> {
         let tasks = self.shown_tasks()?.into_iter();
-        tasks.map(|task| self.store().task_view(task)).collect()
+        tasks.map(|task| self.task_view(task)).collect()
+    }
+
+    fn unanswered(&self) -> MutexGuard<'_, HashMap<String, usize>> {
+        self.0.unanswered.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn task_view(&self, task: TaskRecord) -> Result<TaskView> {
+        let is_answering = self.unanswered().contains_key(&task.id);
+        Ok(TaskView {
+            is_answering,
+            ..self.store().task_view(task)?
+        })
     }
 
     /// The same ones as a session of the orchestrator reads them.
@@ -166,8 +181,8 @@ impl AgentService {
         Ok(task)
     }
 
-    fn tell_task(&self, task: &TaskRecord) -> Result<()> {
-        self.emit(Event::Task(Box::new(self.store().task_view(task.clone())?)));
+    pub(super) fn tell_task(&self, task: &TaskRecord) -> Result<()> {
+        self.emit(Event::Task(Box::new(self.task_view(task.clone())?)));
         Ok(())
     }
 
@@ -205,7 +220,7 @@ impl AgentService {
         self.send_errand(Errand::Sort {
             task_id: task.id.clone(),
         });
-        self.store().task_view(task)
+        self.task_view(task)
     }
 
     /// An agent reports something worth doing that is not its work. The master decides.
@@ -358,10 +373,27 @@ impl AgentService {
             );
         }
         self.add_comment(task_id, MessageRole::User, words)?;
+        *self.unanswered().entry(task_id.to_owned()).or_default() += 1;
+        self.tell_task(&self.store().require_task(task_id)?)?;
         self.send_errand(Errand::Comment {
             task_id: task_id.to_owned(),
         });
         Ok(())
+    }
+
+    /// A comment of the master was handled, whether or not it got an answer.
+    pub fn end_answer(&self, task_id: &str) -> Result<()> {
+        {
+            let mut unanswered = self.unanswered();
+            if let Some(count) = unanswered.get_mut(task_id) {
+                *count -= 1;
+            }
+            unanswered.retain(|_, count| *count > 0);
+        }
+        match self.store().get_task(task_id)? {
+            Some(task) => self.tell_task(&task),
+            None => Ok(()),
+        }
     }
 
     /// Posts under a task, and tells the clients of it.
