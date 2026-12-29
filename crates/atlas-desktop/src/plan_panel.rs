@@ -8,8 +8,8 @@ use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::{
-    AppContext as _, Context, Entity, Focusable as _, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, StatefulInteractiveElement, Styled, Window, div,
+    AppContext as _, Context, Entity, Focusable as _, FontWeight, IntoElement, ParentElement, Render, Styled, Window,
+    div,
 };
 use serde_json::{Value, json};
 
@@ -19,7 +19,7 @@ use crate::model::PendingPlanView;
 use crate::recap::field_title;
 use crate::store::Store;
 use crate::theme::{Palette, READING_WIDTH, text};
-use crate::ui::{ButtonVariant, button};
+use crate::ui::{ButtonVariant, button, scrolling};
 
 const COMMENT_MIN_ROWS: usize = 4;
 const COMMENT_MAX_ROWS: usize = 13;
@@ -150,7 +150,7 @@ impl Render for PlanPanel {
             .flex_col()
             .size_full()
             .child(
-                div().id("plan-text").flex_1().min_h_0().overflow_y_scroll().child(
+                scrolling("plan-text", div().flex_1().min_h_0()).child(
                     div()
                         .mx_auto()
                         .w_full()

@@ -27,7 +27,7 @@ use crate::model::{DeliveryView, RiskLevel};
 use crate::navigation::search_field;
 use crate::store::{LanguageChanged, Section, Store};
 use crate::theme::{Palette, text};
-use crate::ui::{KeyboardStop as _, Pill, bare_pill, disc, menu, menu_row, pill};
+use crate::ui::{KeyboardStop as _, Pill, bare_pill, disc, empty_list, menu, menu_row, nothing_found, pill, scrolling};
 
 /// The merge of several at once, apart from what is done on each.
 const MERGE: &str = "merge-deliveries";
@@ -146,6 +146,12 @@ impl DeliveriesView {
 
     fn read_shown(&mut self, cx: &mut Context<Self>) {
         if self.store.read(cx).section != Section::Deliveries {
+            return;
+        }
+        if let Some(url) = self.store.update(cx, |store, _| store.wanted_delivery.take()) {
+            // What was typed must not hide the one asked for.
+            self.search.update(cx, |field, cx| field.set_text("", cx));
+            self.show(url, cx);
             return;
         }
         if let Some(delivery) = self.shown(cx) {
@@ -464,12 +470,19 @@ impl DeliveriesView {
         let shown_url = self.shown(cx).map(|delivery| delivery.url);
         let found = self.found(cx);
         let nothing = found.is_empty().then(|| {
-            div()
-                .px_3()
-                .py_2()
-                .text_size(text::LABEL)
-                .text_color(palette.muted_foreground)
-                .child(tr!("Aucune MR à relire", "No MR to read"))
+            let query = self.search.read(cx).text().trim().to_owned();
+            if !query.is_empty() {
+                return nothing_found(&query, &palette);
+            }
+            empty_list(
+                IconName::Merge,
+                tr!("Aucune MR à relire", "No MR to read"),
+                tr!(
+                    "Celles des agents et celles qu'on vous attribue arrivent ici.",
+                    "Those of the agents and those you are given come here."
+                ),
+                &palette,
+            )
         });
         let (assigned, own): (Vec<_>, Vec<_>) = found.iter().partition(|delivery| delivery.assigned.is_some());
         let by_risk = LEVELS.into_iter().map(|level| {
@@ -524,11 +537,7 @@ impl DeliveriesView {
             .child(search_field(&self.search, &palette))
             .children(self.merge_bar(&palette, cx))
             .child(
-                div()
-                    .id("deliveries")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
+                scrolling("deliveries", div().flex_1().min_h_0())
                     .children(groups)
                     .children(nothing),
             )
@@ -548,14 +557,8 @@ impl Render for DeliveriesView {
             .size_full()
             .child(header)
             .child(
-                div()
-                    .id(SharedString::from(format!("delivery-sheet:{}", delivery.url)))
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_8()
-                    .py_8()
-                    .child(self.sheet(&delivery, &palette, cx)),
+                scrolling(format!("delivery-sheet:{}", delivery.url), div().flex_1().min_h_0())
+                    .child(div().px_8().py_8().child(self.sheet(&delivery, &palette, cx))),
             )
             .into_any_element()
     }

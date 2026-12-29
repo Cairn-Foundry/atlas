@@ -10,9 +10,8 @@ use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    AnyElement, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use serde_json::json;
 
@@ -30,7 +29,7 @@ use crate::store::Store;
 use crate::theme::{Palette, text};
 use crate::thread::{COLUMN_WIDTH, Thread, Withdraw};
 use crate::thread_card::{answer_key, step_mark, step_note};
-use crate::ui::{Pill, bare_pill, call_pill, disc, drag_area, link, menu, menu_row, pill, round_button};
+use crate::ui::{Pill, bare_pill, call_pill, disc, drag_area, link, menu, menu_row, pill, round_button, scrolling};
 use crate::welcome;
 use crate::workflow::elapsed_label;
 
@@ -318,13 +317,11 @@ impl ConversationView {
             let title = tr!("Bienvenue dans Atlas", "Welcome to Atlas");
             (main_mark(36.0, palette), title, note)
         } else {
-            let count = store.factory.agents.len();
-            let note = match count {
-                0 => tr!("Aucun agent en cours", "No agent at work"),
-                1 => tr!("1 agent en cours", "1 agent under way"),
-                _ => tr!("{count} agents en cours", "{count} agents under way"),
-            };
-            (main_mark(36.0, palette), tr!("Fil principal", "Main thread"), note)
+            (
+                main_mark(36.0, palette),
+                channel_text::main_title(),
+                channel_text::main_note(&store.factory),
+            )
         };
         let (live, archived) = self.agents(cx);
         let count = live.len() + archived.len();
@@ -927,7 +924,7 @@ impl ConversationView {
                         )),
                 )
                 .child(
-                    div().id("workflow-panel").flex_1().min_h_0().overflow_y_scroll().child(
+                    scrolling("workflow-panel", div().flex_1().min_h_0()).child(
                         div()
                             .flex()
                             .flex_col()

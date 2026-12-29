@@ -11,8 +11,8 @@ use adret::metrics::space;
 use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, AppContext as _, Context, Div, Entity, IntoElement, ParentElement, Render, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
 
 use crate::format;
@@ -25,7 +25,7 @@ use crate::recap::{pass_label, step_recap};
 use crate::store::Store;
 use crate::terminal::TerminalView;
 use crate::theme::{MONO_FONT, Palette, READING_WIDTH, text};
-use crate::ui::{ButtonVariant, button, call_button, icon_button};
+use crate::ui::{ButtonVariant, button, call_button, icon_button, scrolling};
 
 /// The step after which the master may go on without waiting for the threads.
 const SKIPPABLE_BRICK: &str = "address-threads";
@@ -245,8 +245,8 @@ impl SessionView {
         let main = if agent.live_session_id.is_some() {
             call(
                 routes::AGENT_CLOSE,
-                tr!("Fermer la session", "Close the session"),
-                tr!("La fermeture n'a pas abouti.", "Closing did not work."),
+                tr!("Arrêter l'agent", "Stop the agent"),
+                tr!("L'arrêt n'a pas abouti.", "Stopping did not work."),
                 ButtonVariant::Outline,
             )
         } else {
@@ -305,10 +305,7 @@ impl SessionView {
         let time = format::message_time(&report.written_at, store.now);
         let id = format!("report:{}:{}", agent.id, report.written_at);
         let text = markdown(id, &report.markdown, &store.factory.agents, &[], &self.store);
-        div()
-            .id("report")
-            .size_full()
-            .overflow_y_scroll()
+        scrolling("report", div().size_full())
             .child(
                 div()
                     .mx_auto()
@@ -336,10 +333,7 @@ impl SessionView {
                 .children(self.plan.as_ref().map(|plan| plan.view.clone()))
                 .into_any_element(),
             (Pane::Report, Some(report), _) => self.report(agent, report, palette, cx),
-            (Pane::Step, _, Some(step)) => div()
-                .id(SharedString::from(format!("step:{}", step.id)))
-                .size_full()
-                .overflow_y_scroll()
+            (Pane::Step, _, Some(step)) => scrolling(format!("step:{}", step.id), div().size_full())
                 .child(
                     div()
                         .mx_auto()
@@ -375,8 +369,8 @@ impl SessionView {
                         .line_height(px(21.0))
                         .text_color(palette.terminal_foreground.opacity(0.7))
                         .child(tr!(
-                            "Session fermée. Relancer la rouvre là où elle s'est arrêtée.",
-                            "Session closed. Resume reopens it where it stopped."
+                            "Agent arrêté. Relancer le reprend là où il en était.",
+                            "Agent stopped. Resume picks up where it was."
                         )),
                 })
                 .into_any_element(),

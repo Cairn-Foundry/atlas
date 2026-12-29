@@ -11,10 +11,11 @@ use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::routes;
 use chrono::TimeDelta;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight, HighlightStyle,
-    InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, StyledText, Task, Window, div, list, prelude::FluentBuilder, px,
+    AnyElement, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FollowMode, FontWeight,
+    HighlightStyle, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Pixels, Render,
+    SharedString, StatefulInteractiveElement, Styled, StyledText, Task, Window, div, list, prelude::FluentBuilder, px,
 };
 
 use crate::chat_card::{chat_card, is_plain_text};
@@ -28,7 +29,7 @@ use crate::settings::Tab;
 use crate::store::{Section, Store, animation_now};
 use crate::theme::{Palette, text};
 use crate::thread_card::{CARD_WIDTH, CardUse, progress_card, thread_card, waiting_card};
-use crate::ui::{Pill, link, pill, round_button};
+use crate::ui::{Pill, bare_pill, link, pill, round_button};
 use crate::welcome::Welcome;
 
 /// The column of the messages, in the middle of the sheet.
@@ -123,6 +124,8 @@ pub struct Thread {
     welcome: Entity<Welcome>,
     rows: Vec<Row>,
     list: ListState,
+    /// How many messages came at the end while the master was reading higher.
+    unseen: usize,
     orb: Entity<Orb>,
     thinking_label: Entity<ThinkingLabel>,
     /// The rows that just came, and when: they slide into the thread.
@@ -189,7 +192,8 @@ impl Thread {
             key,
             welcome,
             rows: Vec::new(),
-            list: ListState::new(0, ListAlignment::Top, OVERDRAW),
+            list: ListState::new(0, ListAlignment::Top, OVERDRAW).measure_all(),
+            unseen: 0,
             orb: cx.new(|_| Orb::new()),
             thinking_label: cx.new(|_| ThinkingLabel),
             arrivals: HashMap::new(),
@@ -199,6 +203,7 @@ impl Thread {
             thinking_since: None,
             _clock: None,
         };
+        thread.show_end();
         thread.follow(cx);
         thread
     }
@@ -221,17 +226,23 @@ impl Thread {
             let (start, end) = kept_rows(&self.rows, &new);
             self.list.splice(start..self.rows.len() - end, new.len() - end - start);
             let has_new_end = newest(&self.rows) != newest(&new);
+            let is_new = |row: &&Row| matches!(row, Row::Message(_)) && !self.rows.contains(row);
+            let came = new[start..].iter().filter(is_new).count();
             // What the thread opens on is already there, and so are the older messages.
             if !self.rows.is_empty() && has_new_end && !cx.reduce_motion() {
                 let now = animation_now();
-                let came = new[start..]
-                    .iter()
-                    .filter(|row| matches!(row, Row::Message(_)) && !self.rows.contains(row));
-                self.arrivals.extend(came.map(|row| (row.clone(), now)));
+                let arrivals: Vec<_> = new[start..].iter().filter(is_new).cloned().collect();
+                self.arrivals.extend(arrivals.into_iter().map(|row| (row, now)));
             }
             self.rows = new;
             if has_new_end {
-                self.list.scroll_to_end();
+                let last = self.last_message(cx);
+                let is_from_master = last.is_some_and(|message| message.role == MessageRole::User);
+                if is_from_master || self.is_at_end() {
+                    self.show_end();
+                } else {
+                    self.unseen += came;
+                }
             }
         }
         if is_busy && self.thinking_since.is_none() {
@@ -248,6 +259,54 @@ impl Thread {
             self.thinking_since = None;
             self._clock = None;
         }
+    }
+
+    fn last_message<'a>(&self, cx: &'a Context<Self>) -> Option<&'a Arc<ChatMessage>> {
+        self.store.read(cx).factory.thread(&self.key)?.messages.last()
+    }
+
+    /// Whether the last message is in sight, or the thread is about to bring it there.
+    fn is_at_end(&self) -> bool {
+        self.list.is_following_tail() || self.list.is_scrolled_to_end() == Some(true)
+    }
+
+    /// Shows the last message, and those to come as they come.
+    fn show_end(&mut self) {
+        self.unseen = 0;
+        self.list.set_follow_mode(FollowMode::Tail);
+    }
+
+    /// The messages that came under what the master reads, and the way back to them.
+    fn unseen(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
+        let label = match self.unseen {
+            0 => return None,
+            1 => tr!("1 nouveau message", "1 new message"),
+            count => tr!("{count} nouveaux messages", "{count} new messages"),
+        };
+        let button = bare_pill(
+            "unseen",
+            label.clone(),
+            Pill::Accent,
+            false,
+            palette,
+            cx.listener(|this, _, _, cx| {
+                this.show_end();
+                cx.notify();
+            }),
+        )
+        .shadow_md()
+        .child(label)
+        .child(Icon::new(IconName::ArrowDown).color(gpui_kit::white()));
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_3()
+                .flex()
+                .justify_center()
+                .child(button),
+        )
     }
 
     pub fn toggle_file(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -382,6 +441,7 @@ impl Thread {
             .failure(&key, tr!("L'annulation n'a pas abouti.", "The undo did not work."));
         let text = div()
             .id(SharedString::from(format!("notice:{}", message.id)))
+            .flex_initial()
             .min_w_0()
             .when(is_undone, |text| text.line_through())
             .child(message.text.clone())
@@ -400,14 +460,21 @@ impl Thread {
         });
         div()
             .flex()
-            .flex_wrap()
-            .items_center()
+            .items_start()
             .gap_2()
             .px_4()
             .text_size(text::LABEL)
             .line_height(px(20.0))
             .text_color(palette.subtle)
-            .child(Icon::new(IconName::ArrowRight))
+            // As high as a line: the arrow stays in front of the first one, however long the text.
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h(px(20.0))
+                    .items_center()
+                    .child(Icon::new(IconName::ArrowRight)),
+            )
             .child(text)
             .children(habits.filter(|_| !is_undone))
             .when(undo == Some(false), |line| {
@@ -610,7 +677,15 @@ impl Render for Thread {
         let rows = list(self.list.clone(), move |index, _, cx| {
             thread.update(cx, |thread, cx| thread.row(index, cx))
         });
-        div().size_full().child(rows.size_full())
+        if self.unseen > 0 && self.is_at_end() {
+            self.show_end();
+        }
+        div()
+            .relative()
+            .size_full()
+            .child(rows.size_full())
+            .vertical_scrollbar(&self.list)
+            .children(self.unseen(&palette, cx))
     }
 }
 

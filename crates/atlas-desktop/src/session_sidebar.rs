@@ -25,7 +25,7 @@ use crate::recap::{feedback_loop_line, pipeline_dot};
 use crate::session_view::SessionView;
 use crate::sticky::{StickySection, sticky_section};
 use crate::theme::{MONO_FONT, Palette, text};
-use crate::ui::{KeyboardStop as _, dot, icon_button, pulsing_dot, recap_row, tip};
+use crate::ui::{KeyboardStop as _, dot, icon_button, pulsing_dot, recap_row, scrolling, tip};
 use crate::workflow::{RowItem, WorkflowLoop, active_ms, elapsed_label, group_loops, weighted_tokens};
 
 const COPIED_NOTICE: Duration = Duration::from_millis(1500);
@@ -882,11 +882,7 @@ impl SessionView {
             .border_color(palette.line)
             .child(head)
             .child(
-                div()
-                    .id("session-sections")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
+                scrolling("session-sections", div().flex_1().min_h_0())
                     .child(section(
                         tr!("Étapes", "Steps"),
                         tr!("{} sur {}", "{} of {}", summary.done_step_count, summary.step_count),

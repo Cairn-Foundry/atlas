@@ -7,7 +7,7 @@ use adret::metrics::radius;
 use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
-    AnyElement, App, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px,
 };
 
@@ -23,6 +23,9 @@ use crate::store::{Call, Section, Store};
 use crate::theme::{MONO_FONT, Palette, text};
 use crate::thread::Thread;
 use crate::ui::{ButtonVariant, KeyboardStop as _, button, call_button, pulsing_dot, tip};
+
+/// The corners of a row under the pointer, set in from the edge of its card.
+const ROW_RADIUS: Pixels = px(12.0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tone {
@@ -317,6 +320,13 @@ fn copy(kind: MessageKind, message: &ChatMessage, note: Option<(&Option<String>,
                 })
             }
         }
+        MessageKind::Delivered if message.actions.contains(&MessageAction::Deliveries) => explains(
+            tr!("La review est prête", "The review is ready"),
+            tr!(
+                "Les remarques et le risque sont dans Livraison.",
+                "The findings and the risk are under Deliveries."
+            ),
+        ),
         MessageKind::Delivered => {
             let count = message.card.as_ref().map_or(0, |card| card.merge_requests.len());
             delivered_copy(count, detail)
@@ -495,9 +505,13 @@ fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: 
                     })
                 }
                 MessageAction::Deliveries => {
-                    let label = tr!("Lire le rapport", "Read the report");
+                    let label = tr!("Lire la review", "Read the review");
+                    let url = message
+                        .card
+                        .as_ref()
+                        .and_then(|card| card.merge_requests.first().cloned());
                     button(id, label, look, false, move |_, _, cx| {
-                        handle.update(cx, |store, cx| store.show_section(Section::Deliveries, cx));
+                        handle.update(cx, |store, cx| store.open_delivery(url.clone(), cx));
                     })
                 }
                 MessageAction::ApplyCatalogueChange { .. } | MessageAction::Habits | MessageAction::Undo { .. } => {
@@ -604,62 +618,63 @@ fn merge_request_row(message_id: &str, url: &str, request: Option<&MergeRequestV
         .min_w_0()
         .items_center()
         .gap_2()
-        .border_t_1()
-        .border_color(palette.line)
-        .px_3()
-        .py_2()
+        .rounded(ROW_RADIUS)
+        .px_2()
+        .py_1()
         .hover(move |style| style.bg(hover))
         .when(is_external_link(url), |row| {
             row.cursor_pointer()
                 .keyboard_stop(palette)
                 .on_click(move |_, _, cx| cx.open_url(&opened))
         });
+    let line = div().border_t_1().border_color(palette.line).p_1();
     let Some(request) = request else {
-        return row
+        let row = row
             .text_size(text::SMALL)
-            .child(div().min_w_0().truncate().child(url.to_owned()))
-            .into_any_element();
+            .child(div().min_w_0().truncate().child(url.to_owned()));
+        return line.child(row).into_any_element();
     };
-    row.children(request.pipeline.map(|pipeline| match pipeline {
-        // Amber here: nothing else in the thread tells it apart from one without a result.
-        PipelineState::Running => pulsing_dot(7.0, palette.waiting),
-        _ => pipeline_dot(pipeline, 7.0, palette),
-    }))
-    .child(
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .children(request.title.clone().map(|title| {
-                div()
-                    .truncate()
-                    .text_size(px(12.5))
-                    .line_height(px(19.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title)
-            }))
-            .child(
-                div()
-                    .font_family(MONO_FONT)
-                    .text_size(px(11.5))
-                    .line_height(px(18.0))
-                    .text_color(palette.muted_foreground)
-                    .child(describe(request)),
-            )
-            .children(request.read_error.clone().map(|error| {
-                div()
-                    .text_size(text::SMALL)
-                    .text_color(palette.blocked_text)
-                    .child(tr!("Lecture impossible : {error}", "Cannot be read: {error}"))
-            })),
-    )
-    .child(
-        div()
-            .text_color(palette.muted_foreground)
-            .child(icon(icons::CHEVRON_RIGHT, 12.0)),
-    )
-    .into_any_element()
+    let row = row
+        .children(request.pipeline.map(|pipeline| match pipeline {
+            // Amber here: nothing else in the thread tells it apart from one without a result.
+            PipelineState::Running => pulsing_dot(7.0, palette.waiting),
+            _ => pipeline_dot(pipeline, 7.0, palette),
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .children(request.title.clone().map(|title| {
+                    div()
+                        .truncate()
+                        .text_size(px(12.5))
+                        .line_height(px(19.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title)
+                }))
+                .child(
+                    div()
+                        .font_family(MONO_FONT)
+                        .text_size(px(11.5))
+                        .line_height(px(18.0))
+                        .text_color(palette.muted_foreground)
+                        .child(describe(request)),
+                )
+                .children(request.read_error.clone().map(|error| {
+                    div()
+                        .text_size(text::SMALL)
+                        .text_color(palette.blocked_text)
+                        .child(tr!("Lecture impossible : {error}", "Cannot be read: {error}"))
+                })),
+        )
+        .child(
+            div()
+                .text_color(palette.muted_foreground)
+                .child(icon(icons::CHEVRON_RIGHT, 12.0)),
+        );
+    line.child(row).into_any_element()
 }
 
 /// The merge requests an agent opened, followed live: pipeline, threads, loop.
@@ -743,8 +758,10 @@ fn file_view(
                 .flex()
                 .items_center()
                 .gap_2()
-                .px_3()
-                .py_2()
+                .m_1()
+                .rounded(ROW_RADIUS)
+                .px_2()
+                .py_1()
                 .font_family(MONO_FONT)
                 .text_size(px(11.5))
                 .line_height(px(18.0))

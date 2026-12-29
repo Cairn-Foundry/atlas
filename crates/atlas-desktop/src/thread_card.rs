@@ -8,8 +8,8 @@ use std::sync::Arc;
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use gpui_kit::{
-    AnyElement, App, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px,
+    AnyElement, App, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px,
 };
 
 use crate::channel_text;
@@ -26,6 +26,8 @@ use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, pill};
 use crate::workflow::elapsed_label;
 
 pub const CARD_WIDTH: f32 = 600.0;
+/// The corners of what lies against the outline of a card, inside it.
+pub const FRAME_INNER_RADIUS: Pixels = px(19.0);
 /// What is shown of the parts of a plan before the master unfolds them.
 const FOLDED_HEIGHT: f32 = 220.0;
 /// Steps shown side by side at most: past that, they are read in the workflow panel.
@@ -40,7 +42,7 @@ pub fn frame(palette: &Palette) -> Div {
         .max_w(px(CARD_WIDTH))
         .min_w_0()
         .overflow_hidden()
-        .rounded(px(20.0))
+        .rounded(FRAME_INNER_RADIUS + px(1.0))
         .border_1()
         .border_color(palette.line)
         .bg(palette.background)
@@ -645,11 +647,15 @@ pub fn progress_card(
 /// The channels that wait for the master, followed live in the main thread.
 pub fn waiting_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Option<AnyElement> {
     let factory = &store.read(cx).factory;
+    let count = factory.waiting_channels().count();
     let rows: Vec<_> = factory
         .waiting_channels()
-        .map(|channel| {
+        .enumerate()
+        .map(|(index, channel)| {
             let asked = factory.open_card(&channel.id).map(|card| card.content.title.clone());
-            waiting_row(channel, asked, store, palette)
+            let row = waiting_row(channel, asked, store, palette);
+            // The card clips its rows to a rectangle: the last one follows the corners itself.
+            row.when(index + 1 == count, |row| row.rounded_b(FRAME_INNER_RADIUS))
         })
         .collect();
     if rows.is_empty() {
@@ -669,7 +675,7 @@ fn waiting_row(
     asked: Option<String>,
     store: &Entity<Store>,
     palette: &Palette,
-) -> AnyElement {
+) -> Stateful<Div> {
     let (store, id, hover) = (store.clone(), channel.id.clone(), palette.bubble);
     let title = channel_text::title(channel);
     div()
@@ -715,7 +721,6 @@ fn waiting_row(
                 ),
         )
         .child(Icon::new(IconName::CaretRight).color(palette.muted_foreground))
-        .into_any_element()
 }
 
 #[cfg(test)]

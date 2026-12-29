@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::model::{
     AgentStatus, AgentView, ApprovalRecord, BrickSummary, CardState, CardView, ChannelState, ChannelView, ChatMessage,
     DecisionView, DeliveryView, HabitView, OnboardingStep, PlannedLaunchView, ProjectSummary, QuotaView, ServerEvent,
-    SettingScope, SettingView, TaskView, ThreadActivity, ThreadView,
+    SettingScope, SettingView, TaskState, TaskView, ThreadActivity, ThreadView,
 };
 
 /// Names a thread: the id of its channel, none for the main one.
@@ -146,6 +146,18 @@ impl Factory {
     /// The channels that wait for the master, in the order of the list.
     pub fn waiting_channels(&self) -> impl Iterator<Item = &Arc<ChannelView>> {
         self.channels.iter().filter(|channel| is_waiting(channel))
+    }
+
+    /// The tasks whose fate the master must decide.
+    pub fn tasks_to_decide(&self) -> impl Iterator<Item = &Arc<TaskView>> {
+        self.tasks
+            .iter()
+            .filter(|task| matches!(task.state, TaskState::Due | TaskState::Proposed))
+    }
+
+    /// The merge requests nothing holds back any more: only the master is missing.
+    pub fn deliveries_to_handle(&self) -> impl Iterator<Item = &DeliveryView> {
+        self.deliveries.iter().filter(|delivery| delivery.blocker.is_none())
     }
 
     /// The open card of a channel that waits for the master.

@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 
 use crate::behaviour::{always_asked, card_row, card_title, failure, freedoms_card, tone_card, tone_summary};
+use crate::channel_text;
 use crate::habits::HabitsView;
 use crate::model::OnboardingStep;
 use crate::navigation::{ListRow, list_row, main_mark};
@@ -141,7 +142,7 @@ pub fn step_list(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
                             div().text_size(text::BODY)
                                 .line_height(px(20.0))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(tr!("Fil principal", "Main thread")),
+                                .child(channel_text::main_title()),
                         )
                         .child(
                             div().text_size(text::SMALL)

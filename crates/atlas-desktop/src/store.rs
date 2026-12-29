@@ -102,6 +102,8 @@ pub struct Store {
     pub thread_failure: Option<String>,
     /// What was read of the delivery that is shown, none until it is.
     pub delivery: Option<ReadDelivery>,
+    /// The merge request to show, until the view of the deliveries takes it.
+    pub wanted_delivery: Option<String>,
     client: Option<DaemonClient>,
     calls: HashMap<String, Call>,
     _clock: Task<()>,
@@ -184,6 +186,7 @@ impl Store {
             opened_agent_id: None,
             thread_failure: None,
             delivery: None,
+            wanted_delivery: None,
             client: None,
             calls: HashMap::new(),
             _clock: clock,
@@ -205,6 +208,7 @@ impl Store {
             opened_agent_id: None,
             thread_failure: None,
             delivery: None,
+            wanted_delivery: None,
             client: None,
             calls: HashMap::new(),
             _clock: Task::ready(()),
@@ -312,6 +316,12 @@ impl Store {
             self.read_archives(cx);
         }
         cx.notify();
+    }
+
+    /// Shows the deliveries, on the merge request at `url` when there is one.
+    pub fn open_delivery(&mut self, url: Option<String>, cx: &mut Context<Self>) {
+        self.wanted_delivery = url;
+        self.show_section(Section::Deliveries, cx);
     }
 
     fn read_archives(&self, cx: &Context<Self>) {

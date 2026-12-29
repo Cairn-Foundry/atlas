@@ -14,6 +14,7 @@ use gpui_kit::{
 use crate::format;
 use crate::icons;
 use crate::model::QuotaWindow;
+use crate::shell::RAIL_SLOT;
 use crate::store::Store;
 use crate::theme::{Palette, text};
 use crate::ui::{KeyboardStop as _, tip};
@@ -105,7 +106,7 @@ impl QuotaMeter {
             .occlude()
             .track_focus(&self.focus)
             .absolute()
-            .left(px(SIDE + 24.0))
+            .left(px(RAIL_SLOT + 20.0))
             .bottom(px(-60.0))
             .flex()
             .flex_col()
@@ -166,28 +167,37 @@ impl Render for QuotaMeter {
         let shares = shown.map(|window| (share(window.used_percent), share(window.limit_percent)));
         let is_open = self.is_open;
         let label = tr!("Utilisation du quota Claude", "Usage of the Claude quota");
+        let hover = palette.bubble;
         let ring = div()
             .id("quota-ring")
-            .relative()
             .flex()
-            .size(px(SIDE))
+            .size(px(RAIL_SLOT))
             .items_center()
             .justify_center()
             .rounded_full()
             .cursor_pointer()
+            .hover(move |style| style.bg(hover))
             .text_size(text::TINY)
             .font_weight(FontWeight::BOLD)
             .keyboard_stop(&palette)
             .aria_label(label.clone())
             .when(!is_open, |ring| ring.tooltip(tip(label)))
-            .child(icons::ring(
-                SIDE,
-                shares,
-                palette.accent,
-                palette.bubble_hover,
-                palette.foreground,
-            ))
-            .child(shown.map_or_else(|| "?".to_owned(), |window| window.used_percent.to_string()))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .size(px(SIDE))
+                    .items_center()
+                    .justify_center()
+                    .child(icons::ring(
+                        SIDE,
+                        shares,
+                        palette.accent,
+                        palette.bubble_hover,
+                        palette.foreground,
+                    ))
+                    .child(shown.map_or_else(|| "?".to_owned(), |window| window.used_percent.to_string())),
+            )
             .on_click(cx.listener(|this, _, window, cx| {
                 this.is_open = !this.is_open;
                 if this.is_open {

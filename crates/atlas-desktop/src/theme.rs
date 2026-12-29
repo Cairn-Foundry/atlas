@@ -44,6 +44,8 @@ struct Tones {
     window: u32,
     sidebar: u32,
     sheet: u32,
+    /// What is typed in, on a sheet: barely apart from it, since a grey field looks out of reach.
+    field: u32,
     /// The bubbles of Atlas and the resting fill of a control.
     bubble: u32,
     bubble_hover: u32,
@@ -64,6 +66,7 @@ const LIGHT_TONES: Tones = Tones {
     window: 0xe6e9f3,
     sidebar: 0xf2f4fa,
     sheet: 0xffffff,
+    field: 0xfafbfd,
     bubble: 0xf1f2f6,
     bubble_hover: 0xe6e8ef,
     floating: 0xffffff,
@@ -82,6 +85,7 @@ const DARK_TONES: Tones = Tones {
     window: 0x07080b,
     sidebar: 0x0f1015,
     sheet: 0x16181e,
+    field: 0x1b1e25,
     bubble: 0x23262f,
     bubble_hover: 0x2e323d,
     floating: 0x23262f,
@@ -112,6 +116,7 @@ fn recolor(theme: &mut Adret) {
     let (high, mid, low) = (hex(tones.high), hex(tones.mid), hex(tones.low));
     theme.surface.window = hex(tones.window);
     theme.surface.sheet = hex(tones.sheet);
+    theme.surface.well = hex(tones.field);
     theme.surface.control = hex(tones.bubble);
     theme.surface.control_hover = hex(tones.bubble_hover);
     theme.surface.control_pressed = hex(tones.bubble_hover);
@@ -289,7 +294,15 @@ pub fn show(is_dark: bool, cx: &mut App) {
     cx.set_global(palette);
     let mode = if is_dark { ThemeMode::Dark } else { ThemeMode::Light };
     Theme::change(mode, None, cx);
-    let theme = Theme::global_mut(cx);
+    // Through `update`: the scrollbar reads a copy of the theme that `global_mut` leaves behind.
+    Theme::update(cx, |theme| dress(theme, &palette));
+    cx.refresh_windows();
+}
+
+fn dress(theme: &mut Theme, palette: &Palette) {
+    theme.scrollbar = gpui_kit::transparent_black();
+    theme.scrollbar_thumb = palette.muted_foreground.opacity(0.35);
+    theme.scrollbar_thumb_hover = palette.muted_foreground.opacity(0.6);
     theme.font_family = SANS_FONT.into();
     theme.mono_font_family = MONO_FONT.into();
     theme.radius = radius::CONTROL;
@@ -314,5 +327,4 @@ pub fn show(is_dark: bool, cx: &mut App) {
     theme.link_active = palette.subtle;
     theme.table_head = palette.secondary;
     theme.selection = palette.foreground.opacity(0.2);
-    cx.refresh_windows();
 }

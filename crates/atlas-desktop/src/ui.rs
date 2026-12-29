@@ -14,7 +14,9 @@ use adret::icon::IconName;
 use adret::metrics::{radius, size};
 use adret::theme::ActiveTheme as _;
 use adret::typography::TextStyles as _;
+use atlas_i18n::tr;
 use gpui_kit::component::FocusTrapElement as _;
+use gpui_kit::component::scroll::{Scrollable, ScrollableElement as _};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, FocusHandle,
     FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Role, SharedString, Stateful,
@@ -78,7 +80,7 @@ pub fn call_button(
     let call = store.call(&key);
     let is_disabled = call == Some(&Call::Pending) || (is_single_use && call == Some(&Call::Done));
     let label = match call {
-        Some(Call::Failed(_)) => atlas_i18n::tr!("Échec, réessayer", "Failed, retry"),
+        Some(Call::Failed(_)) => tr!("Échec, réessayer", "Failed, retry"),
         _ => label,
     };
     button(SharedString::from(key), label, look, is_disabled, on_click)
@@ -247,6 +249,34 @@ pub fn round_button(
         .on_click(on_click)
 }
 
+/// The round button that sends what is typed next to it, out of reach while there is nothing to send.
+pub fn send_button(
+    id: &'static str,
+    side: f32,
+    can_send: bool,
+    palette: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = tr!("Envoyer", "Send");
+    let (fill, color) = if can_send {
+        (palette.accent, gpui_kit::white())
+    } else {
+        (palette.bubble, palette.muted_foreground.opacity(0.6))
+    };
+    let hover = palette.accent.opacity(0.88);
+    disc(IconName::ArrowUp, side, fill, color)
+        .id(id)
+        .aria_label(label.clone())
+        .tooltip(tip(label))
+        .when(can_send, |button| {
+            button
+                .cursor_pointer()
+                .keyboard_stop(palette)
+                .hover(move |style| style.bg(hover))
+                .on_click(on_click)
+        })
+}
+
 /// An area without controls that moves the window when it is dragged, as a title bar does.
 pub fn drag_area(area: Div, id: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let is_pressed = window.use_keyed_state(id, cx, |_, _| false);
@@ -296,6 +326,88 @@ pub fn segments(
 
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
     Tooltip::new(text).build()
+}
+
+/// The tooltip of what needs a sentence or two on top of its name.
+pub fn tip_about(
+    text: impl Into<SharedString>,
+    about: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
+    Tooltip::new(text).description(about).build()
+}
+
+/// A column that scrolls, with the bar that tells where it stands.
+pub fn scrolling(id: impl Into<SharedString>, column: Div) -> Scrollable<Div> {
+    column.overflow_y_scrollbar().id(id.into())
+}
+
+/// How many things wait, over the corner of the relative element it is put in. Nothing when none does.
+pub fn count_badge(count: usize, palette: &Palette) -> Option<Div> {
+    let text = match count {
+        0 => return None,
+        1..=99 => count.to_string(),
+        _ => "99+".to_owned(),
+    };
+    Some(
+        div()
+            .absolute()
+            .top(px(1.0))
+            .right(px(1.0))
+            .flex()
+            .min_w(px(18.0))
+            .h(px(18.0))
+            .px(px(4.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(9.0))
+            .bg(palette.accent)
+            .text_color(gpui_kit::white())
+            .text_size(px(10.0))
+            .line_height(px(18.0))
+            .font_weight(FontWeight::BOLD)
+            .child(text),
+    )
+}
+
+/// What a list shows when it has nothing to show: why, and what to do about it.
+pub fn empty_list(name: IconName, title: String, hint: String, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .px_4()
+        .py_8()
+        .text_center()
+        .child(disc(name, 48.0, palette.floating, palette.subtle).mb_2())
+        .child(
+            div()
+                .text_size(text::BODY)
+                .line_height(px(20.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(
+            div()
+                .max_w(px(260.0))
+                .text_size(text::LABEL)
+                .line_height(px(18.0))
+                .text_color(palette.muted_foreground)
+                .child(hint),
+        )
+}
+
+/// The empty list of a search, which names what was looked for.
+pub fn nothing_found(query: &str, palette: &Palette) -> Div {
+    empty_list(
+        IconName::Search,
+        tr!("Aucun résultat", "No result"),
+        tr!(
+            "Rien ne correspond à \"{query}\". Essayez un mot plus court.",
+            "Nothing matches \"{query}\". Try a shorter word."
+        ),
+        palette,
+    )
 }
 
 pub fn dot(side: f32, color: Hsla) -> Div {
@@ -370,7 +482,7 @@ pub fn menu<V: 'static>(
         .flex()
         .flex_col()
         .mt(px(6.0))
-        .w(px(244.0))
+        .min_w(px(244.0))
         .rounded(px(18.0))
         .bg(palette.background)
         .border_1()
@@ -425,6 +537,7 @@ pub fn menu_row(
         .text_size(text::BODY)
         .font_weight(FontWeight::MEDIUM)
         .text_color(color)
+        .whitespace_nowrap()
         .cursor_pointer()
         .keyboard_stop(palette)
         .role(Role::MenuItem)

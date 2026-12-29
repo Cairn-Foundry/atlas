@@ -7,7 +7,6 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use adret::icon::{Icon, IconName};
 use adret::theme::ActiveTheme as _;
 use atlas_i18n::tr;
 use atlas_link::routes;
@@ -26,7 +25,7 @@ use crate::message_history::{Browse, recall_next, recall_previous};
 use crate::model::{MessageRole, OnboardingStep};
 use crate::store::{LanguageChanged, Store};
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
-use crate::ui::{KeyboardStop as _, tip};
+use crate::ui::{KeyboardStop as _, send_button, tip};
 
 const TEXT_SIZE: Pixels = px(15.0);
 const LINE_HEIGHT: Pixels = px(22.0);
@@ -458,9 +457,10 @@ impl Composer {
             .activity(&self.key)
             .and_then(|activity| activity.stoppable_run_id.clone())
             .filter(|_| is_empty);
-        let round = |id: &'static str, label: String| {
-            div()
-                .id(id)
+        if let Some(run_id) = run_id {
+            let label = tr!("Arrêter", "Stop");
+            return div()
+                .id("stop")
                 .flex()
                 .flex_none()
                 .size(px(SIDE))
@@ -468,13 +468,9 @@ impl Composer {
                 .justify_center()
                 .rounded_full()
                 .bg(palette.accent)
-                .text_color(gpui_kit::white())
                 .keyboard_stop(palette)
                 .aria_label(label.clone())
                 .tooltip(tip(label))
-        };
-        if let Some(run_id) = run_id {
-            return round("stop", tr!("Arrêter", "Stop"))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
                     // The second click of a double click on Send lands here once the field empties.
@@ -485,17 +481,13 @@ impl Composer {
                 .child(div().size(px(12.0)).rounded(px(3.0)).bg(gpui_kit::white()));
         }
         let can_send = !is_empty && !self.is_sending;
-        round("send", tr!("Envoyer", "Send"))
-            .map(|button| {
-                if can_send {
-                    button
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
-                } else {
-                    button
-                }
-            })
-            .child(Icon::new(IconName::ArrowUp).size(px(18.0)))
+        send_button(
+            "send",
+            SIDE,
+            can_send,
+            palette,
+            cx.listener(|this, _, window, cx| this.send(window, cx)),
+        )
     }
 }
 

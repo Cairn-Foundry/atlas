@@ -25,7 +25,10 @@ use crate::model::{
 use crate::navigation::search_field;
 use crate::store::{LanguageChanged, Store};
 use crate::theme::{Palette, text};
-use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, drag_area, link, pill, round_button, tip};
+use crate::ui::{
+    KeyboardStop as _, Pill, call_pill, disc, drag_area, empty_list, link, nothing_found, pill, pulsing_dot,
+    round_button, scrolling, send_button, tip,
+};
 use crate::{channel_text, format};
 
 const COLUMN_WIDTH: f32 = 720.0;
@@ -35,16 +38,24 @@ const MORNING: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
+    All,
     Active,
     Later,
     Ended,
 }
 
-fn tab_of(state: TaskState) -> Tab {
-    match state {
-        TaskState::Due | TaskState::Running => Tab::Active,
-        TaskState::Proposed | TaskState::Waiting => Tab::Later,
-        TaskState::Done | TaskState::Dropped => Tab::Ended,
+fn is_ended(state: TaskState) -> bool {
+    matches!(state, TaskState::Done | TaskState::Dropped)
+}
+
+impl Tab {
+    fn holds(self, state: TaskState) -> bool {
+        match self {
+            Self::All => true,
+            Self::Active => matches!(state, TaskState::Due | TaskState::Running),
+            Self::Later => matches!(state, TaskState::Proposed | TaskState::Waiting),
+            Self::Ended => is_ended(state),
+        }
     }
 }
 
@@ -205,6 +216,7 @@ impl TasksView {
             if matches!(event, InputEvent::Submitted) {
                 this.send_comment(cx);
             }
+            cx.notify();
         })
         .detach();
         Self {
@@ -240,7 +252,7 @@ impl TasksView {
                 let tasks: Vec<_> = factory
                     .tasks
                     .iter()
-                    .filter(|task| tab_of(task.state) == self.tab && is_found(task, &query))
+                    .filter(|task| self.tab.holds(task.state) && is_found(task, &query))
                     .filter(|task| group_of(task, channel(task)) == group)
                     .cloned()
                     .collect();
@@ -328,11 +340,12 @@ impl TasksView {
 
     fn tabs(&self, palette: &Palette, cx: &Context<Self>) -> Div {
         let tabs = [
-            (Tab::Active, "tasks-active", IconName::Play, tr!("Actif", "Active")),
-            (Tab::Later, "tasks-later", IconName::Calendar, tr!("À venir", "Later")),
-            (Tab::Ended, "tasks-ended", IconName::Folder, tr!("Archivé", "Archived")),
+            (Tab::All, "tasks-all", tr!("Tous", "All")),
+            (Tab::Active, "tasks-active", tr!("Actif", "Active")),
+            (Tab::Later, "tasks-later", tr!("À venir", "Later")),
+            (Tab::Ended, "tasks-ended", tr!("Archivé", "Archived")),
         ];
-        let tabs = tabs.map(|(tab, id, icon, label)| {
+        let tabs = tabs.map(|(tab, id, label)| {
             let is_shown = tab == self.tab;
             let hover = palette.selected.opacity(0.5);
             div()
@@ -341,7 +354,6 @@ impl TasksView {
                 .flex_none()
                 .h(px(36.0))
                 .items_center()
-                .gap_2()
                 .px_3()
                 .rounded(px(18.0))
                 .text_size(text::BODY)
@@ -361,7 +373,6 @@ impl TasksView {
                     this.tab = tab;
                     this.show(None, cx);
                 }))
-                .child(Icon::new(icon))
                 .child(label)
         });
         div()
@@ -388,7 +399,7 @@ impl TasksView {
         let channel = task.channel_id.as_deref().and_then(|id| store.factory.channel(id));
         let (state, color, note) = state_text(task, channel.map(AsRef::as_ref), store.now, palette);
         let (hover, box_hover) = (palette.selected.opacity(0.5), palette.accent_wash);
-        let is_ended = tab_of(task.state) == Tab::Ended;
+        let is_ended = is_ended(task.state);
         let (id, picked) = (task.id.clone(), task.id.clone());
         let label = if is_ended {
             tr!("Rouvrir", "Reopen")
@@ -486,19 +497,45 @@ impl TasksView {
             .map(|task| task.id.clone());
         let groups = self.groups(cx);
         let nothing = groups.is_empty().then(|| {
-            let is_searching = !self.search.read(cx).text().trim().is_empty();
-            let text = match self.tab {
-                _ if is_searching => tr!("Aucune tâche trouvée", "No task found"),
-                Tab::Active => tr!("Rien ne vous attend", "Nothing waits for you"),
-                Tab::Later => tr!("Rien n'est reporté", "Nothing is put off"),
-                Tab::Ended => tr!("Aucune tâche terminée", "No task is over yet"),
+            let query = self.search.read(cx).text().trim().to_owned();
+            if !query.is_empty() {
+                return nothing_found(&query, &palette);
+            }
+            let (icon, title, hint) = match self.tab {
+                Tab::All => (
+                    IconName::List,
+                    tr!("Aucune tâche", "No task"),
+                    tr!(
+                        "Notez-en une avec le bouton + : je la range.",
+                        "Write one down with the + button: I sort it."
+                    ),
+                ),
+                Tab::Active => (
+                    IconName::Check,
+                    tr!("Rien ne vous attend", "Nothing waits for you"),
+                    tr!(
+                        "Ce qui est à décider ou en cours s'affiche ici.",
+                        "What is to decide or under way shows here."
+                    ),
+                ),
+                Tab::Later => (
+                    IconName::Calendar,
+                    tr!("Rien n'est reporté", "Nothing is put off"),
+                    tr!(
+                        "Ce que vous gardez pour plus tard revient au bon moment.",
+                        "What you keep for later comes back at the right time."
+                    ),
+                ),
+                Tab::Ended => (
+                    IconName::Folder,
+                    tr!("Aucune tâche terminée", "No task is over yet"),
+                    tr!(
+                        "Les tâches faites ou abandonnées se rangent ici.",
+                        "The tasks done or given up are put away here."
+                    ),
+                ),
             };
-            div()
-                .px_3()
-                .py_2()
-                .text_size(text::LABEL)
-                .text_color(palette.muted_foreground)
-                .child(text)
+            empty_list(icon, title, hint, &palette)
         });
         let groups = groups.into_iter().map(|(group, tasks)| {
             let (icon, title) = group_title(group);
@@ -546,11 +583,7 @@ impl TasksView {
                     .child(text)
             }))
             .child(
-                div()
-                    .id("tasks")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
+                scrolling("tasks", div().flex_1().min_h_0())
                     .children(groups)
                     .children(nothing),
             )
@@ -806,15 +839,39 @@ impl TasksView {
             .pl_4()
             .pr(px(4.0))
             .child(div().flex_1().min_w_0().py(px(6.0)).child(self.comment.clone()))
-            .child(round_button(
+            .child(send_button(
                 "send-comment",
-                IconName::ArrowUp,
-                tr!("Envoyer", "Send"),
                 34.0,
+                !self.comment.read(cx).text().trim().is_empty(),
                 palette,
                 cx.listener(|this, _, _, cx| this.send_comment(cx)),
             ));
-        div().flex().flex_col().gap_2().children(said).child(field)
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(said)
+            .children(task.is_answering.then(|| Self::answering(palette)))
+            .child(field)
+    }
+
+    /// Tells that Atlas saw the last comment, until it answers it.
+    fn answering(palette: &Palette) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .rounded(px(16.0))
+            .bg(palette.bubble)
+            .px_4()
+            .py_3()
+            .text_size(text::LABEL)
+            .text_color(palette.subtle)
+            .child(pulsing_dot(8.0, palette.working))
+            .child(tr!(
+                "Atlas a vu votre message et s'en occupe",
+                "Atlas saw your message and is on it"
+            ))
     }
 
     fn sheet(&self, task: &TaskView, palette: &Palette, cx: &Context<Self>) -> Div {
@@ -1013,16 +1070,7 @@ impl Render for TasksView {
             .flex_col()
             .size_full()
             .children(header)
-            .child(
-                div()
-                    .id("task-sheet")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_8()
-                    .py_8()
-                    .child(content),
-            )
+            .child(scrolling("task-sheet", div().flex_1().min_h_0()).child(div().px_8().py_8().child(content)))
             .into_any_element()
     }
 }

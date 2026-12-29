@@ -7,6 +7,7 @@ use adret::icon::IconName;
 use atlas_i18n::tr;
 use gpui_kit::Hsla;
 
+use crate::factory::Factory;
 use crate::format;
 use crate::model::{ChannelKind, ChannelState, ChannelView, LaunchCondition};
 use crate::theme::Palette;
@@ -20,6 +21,20 @@ pub fn icon(channel: &ChannelView) -> IconName {
         (_, ChannelState::Ready) => IconName::Merge,
         (_, ChannelState::Merged) => IconName::Check,
         _ => IconName::Components,
+    }
+}
+
+/// The name of the main thread, everywhere it is shown.
+pub fn main_title() -> String {
+    tr!("Atlas - Fil principal", "Atlas - Main thread")
+}
+
+/// What the main thread says of itself: what calls for the master, never what the agents are doing.
+pub fn main_note(factory: &Factory) -> String {
+    match factory.waiting_channels().count() {
+        0 => tr!("Tout est à jour", "All caught up"),
+        1 => tr!("1 channel vous attend", "1 channel waits for you"),
+        count => tr!("{count} channels vous attendent", "{count} channels wait for you"),
     }
 }
 

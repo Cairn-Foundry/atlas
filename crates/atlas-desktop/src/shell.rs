@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use adret::components::window::{Shell as Frame, TitleBar};
 use adret::icon::{Icon, IconName};
+use adret::metrics::size;
 use adret::typography::TextStyles as _;
 use atlas_i18n::tr;
 use gpui_kit::{
@@ -28,14 +29,18 @@ use crate::settings::{SettingsView, Tab};
 use crate::store::{Gate, Section, Store};
 use crate::tasks::TasksView;
 use crate::theme::{Palette, text};
-use crate::ui::{ButtonVariant, KeyboardStop as _, Pill, button, drag_area, pill, tip};
+use crate::ui::{ButtonVariant, KeyboardStop as _, Pill, button, count_badge, drag_area, pill, tip, tip_about};
 use crate::updater::Updater;
 use crate::welcome;
 
 const STARTUP_LOGO_HEIGHT: f32 = 14.0;
 /// What the window keeps around the rail, the list and the sheet.
 const MARGIN: f32 = 10.0;
+/// How much of the height of the title bar its logo takes.
+const TITLE_LOGO_SHARE: f32 = 0.36;
 const RAIL_WIDTH: f32 = 60.0;
+/// What each icon of the rail takes, whatever it holds: they stay evenly apart.
+pub const RAIL_SLOT: f32 = 44.0;
 const LIST_WIDTH: f32 = 288.0;
 /// For the lists whose rows say more than a name.
 const WIDE_LIST_WIDTH: f32 = 396.0;
@@ -175,9 +180,10 @@ impl Shell {
         let (store, hover) = (self.store.clone(), palette.bubble);
         div()
             .id(id)
+            .relative()
             .flex()
             .flex_none()
-            .size(px(44.0))
+            .size(px(RAIL_SLOT))
             .items_center()
             .justify_center()
             .rounded_full()
@@ -215,6 +221,8 @@ impl Shell {
                 .p_2()
                 .occlude()
         };
+        let factory = &self.store.read(cx).factory;
+        let is_keeping_awake = factory.is_keeping_awake;
         let channels = self.rail_item(
             "rail-channels",
             IconName::Chat,
@@ -223,6 +231,7 @@ impl Shell {
             palette,
             cx,
         );
+        let channels = channels.children(count_badge(factory.waiting_channels().count(), palette));
         let tasks = self.rail_item(
             "rail-tasks",
             IconName::List,
@@ -231,6 +240,7 @@ impl Shell {
             palette,
             cx,
         );
+        let tasks = tasks.children(count_badge(factory.tasks_to_decide().count(), palette));
         let deliveries = self.rail_item(
             "rail-deliveries",
             IconName::Merge,
@@ -239,6 +249,7 @@ impl Shell {
             palette,
             cx,
         );
+        let deliveries = deliveries.children(count_badge(factory.deliveries_to_handle().count(), palette));
         let settings = self.rail_item(
             "rail-settings",
             IconName::Settings,
@@ -247,18 +258,25 @@ impl Shell {
             palette,
             cx,
         );
-        let awake = self.store.read(cx).factory.is_keeping_awake.then(|| {
+        let awake = is_keeping_awake.then(|| {
+            let hover = palette.bubble;
             div()
                 .id("keep-awake")
                 .flex()
-                .size(px(36.0))
+                .flex_none()
+                .size(px(RAIL_SLOT))
                 .items_center()
                 .justify_center()
+                .rounded_full()
                 .text_color(palette.subtle)
-                .tooltip(tip(tr!(
-                    "Machine maintenue éveillée. Atlas empêche la mise en veille tant qu'un agent est encore dans son workflow (caffeinate).",
-                    "Machine kept awake. Atlas prevents sleep while an agent is still in its workflow (caffeinate)."
-                )))
+                .hover(move |style| style.bg(hover))
+                .tooltip(tip_about(
+                    tr!("Machine maintenue éveillée", "Machine kept awake"),
+                    tr!(
+                        "Pas de mise en veille tant qu'un agent travaille. Se coupe dans les réglages.",
+                        "No sleep while an agent works. It is turned off in the settings."
+                    ),
+                ))
                 .child(icon(icons::COFFEE, 18.0))
         });
         let column = div()
@@ -313,7 +331,8 @@ impl Shell {
             .gap_2()
             .w(px(width + COVERED))
             .h_full()
-            .rounded(px(22.0))
+            // Straight on the side the sheet covers: its rounded corners show this ground behind them.
+            .rounded_l(px(22.0))
             .bg(palette.sidebar)
             .p(px(MARGIN))
             .pr(px(MARGIN + COVERED))
@@ -413,7 +432,11 @@ impl Render for Shell {
         if cfg!(target_os = "macos") {
             frame
         } else {
-            frame.title_bar(TitleBar::new().on_close(close_window))
+            let mark = div()
+                .pl_2()
+                .text_color(palette.foreground)
+                .child(logo(f32::from(size::TITLEBAR) * TITLE_LOGO_SHARE, palette.working));
+            frame.title_bar(TitleBar::new().start(mark).on_close(close_window))
         }
     }
 }

@@ -18,8 +18,8 @@ use atlas_i18n::tr;
 use atlas_link::routes;
 
 use gpui_kit::{
-    App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px,
+    App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use serde::de::DeserializeOwned;
 
@@ -32,7 +32,7 @@ use crate::projects::ProjectPicker;
 use crate::settings_usage::UsageView;
 use crate::store::{Section, Store};
 use crate::theme::{Palette, text};
-use crate::ui::{disc, drag_area, link};
+use crate::ui::{disc, drag_area, link, scrolling};
 use crate::updater::Updater;
 
 pub use rows::{failed_line, muted_line};
@@ -398,28 +398,23 @@ impl Render for SettingsView {
             .size_full()
             .child(drag_area(bar, "settings-header", window, cx))
             .child(
-                div()
-                    .id(("settings", self.tab as usize))
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .mx_auto()
-                            .w_full()
-                            .max_w(px(768.0))
-                            .py_6()
-                            .child(
-                                div()
-                                    .px_6()
-                                    .pb_2()
-                                    .text_size(px(26.0))
-                                    .line_height(px(32.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(self.tab.label()),
-                            )
-                            .child(content),
-                    ),
+                scrolling(format!("settings:{}", self.tab as usize), div().flex_1().min_h_0()).child(
+                    div()
+                        .mx_auto()
+                        .w_full()
+                        .max_w(px(768.0))
+                        .py_6()
+                        .child(
+                            div()
+                                .px_6()
+                                .pb_2()
+                                .text_size(px(26.0))
+                                .line_height(px(32.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(self.tab.label()),
+                        )
+                        .child(content),
+                ),
             )
     }
 }

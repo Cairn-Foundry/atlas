@@ -20,10 +20,13 @@ use crate::format;
 use crate::model::{ChannelView, OnboardingStep};
 use crate::store::{LanguageChanged, Section, Store};
 use crate::theme::{Palette, text};
-use crate::ui::{KeyboardStop as _, disc, dot, link};
+use crate::ui::{KeyboardStop as _, disc, dot, empty_list, link, nothing_found, scrolling};
 
 /// What the sheet covers of the list, under its rounded corner.
 pub const COVERED: f32 = 24.0;
+
+/// Between two rows, so that the ground of one under the pointer does not touch the shown one.
+pub const ROW_GAP: f32 = 4.0;
 
 /// A field to search in, laid on the list.
 pub fn search_field(field: &Entity<TextInput>, palette: &Palette) -> Div {
@@ -109,7 +112,11 @@ pub fn list_row(
 
 /// The line that ties a row to the one above it.
 pub fn branch(index: usize, palette: &Palette) -> Div {
-    let (top, height) = if index == 0 { (-6.0, 32.0) } else { (-34.0, 60.0) };
+    let (top, height) = if index == 0 {
+        (-6.0, 32.0)
+    } else {
+        (-34.0 - ROW_GAP, 60.0 + ROW_GAP)
+    };
     div()
         .absolute()
         .left(px(27.0))
@@ -224,17 +231,16 @@ impl ChannelList {
         let store = self.store.read(cx);
         let factory = &store.factory;
         let query = self.query(cx);
-        let main_note = match (factory.onboarding, factory.waiting_channels().count()) {
-            (step, _) if step != OnboardingStep::Done => tr!("Mise en route", "Getting started"),
-            (_, 0) => tr!("Tout est à jour", "All caught up"),
-            (_, 1) => tr!("1 channel vous attend", "1 channel waits for you"),
-            (_, count) => tr!("{count} channels vous attendent", "{count} channels wait for you"),
+        let main_note = if factory.onboarding == OnboardingStep::Done {
+            channel_text::main_note(factory)
+        } else {
+            tr!("Mise en route", "Getting started")
         };
         let handle = self.store.clone();
         let main = ListRow {
             id: "main-thread".into(),
             mark: main_mark(36.0, palette).into_any_element(),
-            title: tr!("Fil principal", "Main thread"),
+            title: channel_text::main_title(),
             note: main_note,
             note_color: palette.muted_foreground,
             is_shown: store.thread.is_none(),
@@ -262,14 +268,7 @@ impl ChannelList {
             hanging(index, row.into_any_element())
         });
         let is_searching = !query.is_empty();
-        let nothing = (is_searching && count == 0).then(|| {
-            div()
-                .pl(px(48.0))
-                .py_2()
-                .text_size(text::LABEL)
-                .text_color(palette.muted_foreground)
-                .child(tr!("Aucun channel trouvé", "No channel found"))
-        });
+        let nothing = (is_searching && count == 0).then(|| nothing_found(&query, palette));
         let new = (!is_searching).then(|| {
             let (handle, hover) = (self.store.clone(), palette.selected.opacity(0.5));
             let label = tr!("Nouveau channel", "New channel");
@@ -298,6 +297,7 @@ impl ChannelList {
         div()
             .flex()
             .flex_col()
+            .gap(px(ROW_GAP))
             .child(div().flex().child(main))
             .children(rows)
             .children(nothing)
@@ -346,21 +346,26 @@ impl ChannelList {
         .py_2()
         .text_size(text::BODY)
         .on_click(move |_, _, cx| handle.update(cx, |store, cx| store.show_section(Section::Channels, cx)));
-        let mut groups = div().flex().flex_col().child(back);
+        let mut groups = div().flex().flex_col().gap(px(ROW_GAP)).child(back);
         let is_empty = !store
             .factory
             .archived_channels
             .iter()
             .any(|channel| is_found(channel, &query));
         if is_empty {
-            return groups.child(
-                div()
-                    .px(px(10.0))
-                    .py_2()
-                    .text_size(text::LABEL)
-                    .text_color(palette.muted_foreground)
-                    .child(tr!("Aucun channel archivé", "No archived channel")),
-            );
+            return groups.child(if query.is_empty() {
+                empty_list(
+                    IconName::Folder,
+                    tr!("Aucun channel archivé", "No archived channel"),
+                    tr!(
+                        "Un channel fini se range ici, avec tout ce qui s'y est dit.",
+                        "A finished channel is put away here, with all that was said in it."
+                    ),
+                    palette,
+                )
+            } else {
+                nothing_found(&query, palette)
+            });
         }
         for wanted in [Age::Week, Age::Month, Age::Older] {
             let mut rows = store
@@ -417,7 +422,7 @@ impl Render for ChannelList {
             .size_full()
             .gap_2()
             .child(search_field(&self.search, &palette))
-            .child(div().id("channels").flex_1().min_h_0().overflow_y_scroll().child(rows))
+            .child(scrolling("channels", div().flex_1().min_h_0()).child(rows))
             .children(archives.map(|row| div().flex().flex_none().child(row)))
     }
 }
