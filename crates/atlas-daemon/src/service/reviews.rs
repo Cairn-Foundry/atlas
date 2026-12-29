@@ -4,7 +4,7 @@
 //! The merge requests of others given to the master: each gets a channel and a review as soon as it
 //! is seen, and another review when something is pushed on it. The report stays in Atlas.
 
-use atlas_link::settings::REVIEWS;
+use atlas_link::settings::{REVIEWER, REVIEWS};
 use chrono::Duration;
 
 use crate::clock::{iso, parse_iso};
@@ -31,6 +31,11 @@ const COMMIT_FIELD: &str = "commit";
 const NEWS_DAYS: i64 = 30;
 /// How long a merge request must stay as it is before it is reviewed again: pushes come in bursts.
 const SETTLED_MINUTES: i64 = 10;
+
+/// The setting that lets Atlas review what the master was given, by what is expected of him.
+fn setting_of(is_reviewer: bool) -> &'static str {
+    if is_reviewer { REVIEWER } else { REVIEWS }
+}
 
 fn planned_review() -> Vec<PlannedStep> {
     vec![PlannedStep::from(REVIEW_BRICK.to_owned())]
@@ -76,7 +81,8 @@ impl AgentService {
         let accounts = self.forge_accounts()?;
         for project in self.projects().views().await? {
             let upkeep = self.store().upkeep_channel(&project.path)?;
-            if !self.is_on(REVIEWS, upkeep.as_ref())? {
+            let is_reviewed = |is_reviewer| self.is_on(setting_of(is_reviewer), upkeep.as_ref());
+            if !is_reviewed(true)? && !is_reviewed(false)? {
                 continue;
             }
             let Some(source) = project.remote_url.as_deref().and_then(|url| accounts.project_of(url)) else {
@@ -84,7 +90,7 @@ impl AgentService {
             };
             let assigned = self.0.deps.forge.assigned(source.clone()).await;
             for merge_request in self.note_forge_answer(&source, assigned)?.unwrap_or_default() {
-                if !self.is_new_assignment(&merge_request)? {
+                if !is_reviewed(merge_request.is_reviewer)? || !self.is_new_assignment(&merge_request)? {
                     continue;
                 }
                 // The others wait for the next look.
@@ -133,10 +139,17 @@ impl AgentService {
                 mr_url: Some(merge_request.url.clone()),
                 channel_id: Some(channel.id.clone()),
                 steps: Some(planned_review()),
-                reason: Some(tr!(
-                    "Cette MR vous est attribuée : je la relis.",
-                    "This MR is assigned to you: I am reviewing it."
-                )),
+                reason: Some(if merge_request.is_reviewer {
+                    tr!(
+                        "Cette MR attend votre review : je la relis.",
+                        "This MR waits for your review: I am reviewing it."
+                    )
+                } else {
+                    tr!(
+                        "Cette MR vous est attribuée : je la relis.",
+                        "This MR is assigned to you: I am reviewing it."
+                    )
+                }),
                 ..CreateAgentInput::default()
             })
             .await;
@@ -151,6 +164,7 @@ impl AgentService {
         let content = DeliveryContent {
             assignment: Some(Assignment {
                 author: merge_request.author.clone(),
+                is_reviewer: merge_request.is_reviewer,
                 reviewed_sha: merge_request.head_sha.clone(),
                 pushed: None,
             }),
@@ -163,15 +177,19 @@ impl AgentService {
             actions: vec![MessageAction::Channel { channel_id: channel.id }],
             ..MessageExtras::default()
         };
-        self.post_message(
-            &tr!(
-                "{} vous est attribuée, je la relis",
-                "{} is assigned to you, I am reviewing it",
-                merge_request.reference
-            ),
-            None,
-            extras,
-        )?;
+        let reference = &merge_request.reference;
+        let told = if merge_request.is_reviewer {
+            tr!(
+                "{reference} attend votre review, je la relis",
+                "{reference} waits for your review, I am reviewing it"
+            )
+        } else {
+            tr!(
+                "{reference} vous est attribuée, je la relis",
+                "{reference} is assigned to you, I am reviewing it"
+            )
+        };
+        self.post_message(&told, None, extras)?;
         Ok(())
     }
 
@@ -206,7 +224,8 @@ impl AgentService {
             return self.store().save_delivery(&agent.id, &merge_request.url, &content);
         };
         let is_settled = self.now() - seen_at >= Duration::minutes(SETTLED_MINUTES);
-        if !is_settled || !self.is_on_for(REVIEWS, agent)? || !self.may_review()? {
+        let setting = setting_of(assignment.is_reviewer);
+        if !is_settled || !self.is_on_for(setting, agent)? || !self.may_review()? {
             return Ok(());
         }
         if let Err(error) = self.review_again(agent, &merge_request.url, head) {
@@ -305,6 +324,7 @@ mod tests {
             author: "jane".to_owned(),
             head_sha: "abc123".to_owned(),
             updated_at: "2026-01-01T09:00:00.000Z".to_owned(),
+            is_reviewer: false,
         }
     }
 
@@ -481,6 +501,16 @@ mod tests {
         env.service.set_setting(&input).expect("setting");
         env.service.poll_assigned_reviews().await.expect("reviews");
         assert_eq!(env.terminals.count(), 0);
+
+        // A review asked of the master has a setting of its own, still on.
+        let asked = AssignedMergeRequest {
+            updated_at: iso(env.service.now()),
+            is_reviewer: true,
+            ..assigned()
+        };
+        env.forge.set_assigned(vec![asked]);
+        env.service.poll_assigned_reviews().await.expect("reviews");
+        assert_eq!(env.terminals.count(), 1);
     }
 
     #[tokio::test]

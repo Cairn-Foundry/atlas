@@ -38,6 +38,9 @@ pub struct DeliveryContent {
 #[serde(rename_all = "camelCase")]
 pub struct Assignment {
     pub author: String,
+    /// His review is waited for; false when he is only its assignee.
+    #[serde(default)]
+    pub is_reviewer: bool,
     /// The last commit a review was asked for, whatever became of it: never asked twice.
     pub reviewed_sha: String,
     /// A later commit, and when Atlas first saw it.

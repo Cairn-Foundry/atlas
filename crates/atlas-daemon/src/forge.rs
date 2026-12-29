@@ -182,6 +182,8 @@ pub struct AssignedMergeRequest {
     pub author: String,
     pub head_sha: String,
     pub updated_at: String,
+    /// His review is waited for; false when he is only its assignee.
+    pub is_reviewer: bool,
 }
 
 /// A project on its forge.
@@ -263,14 +265,13 @@ fn parse_assigned(answer: &Value, viewer: &str, project: &ForgeProject) -> Optio
             "/sha",
         ),
     };
+    let names_viewer = |merge_request: &Value, role: &str| {
+        let people = merge_request[role].as_array();
+        people.is_some_and(|people| people.iter().any(|person| person[login] == viewer))
+    };
     let is_for_viewer = |merge_request: &&Value| {
-        let people = ["assignees", reviewers].map(|role| merge_request[role].as_array());
-        merge_request["draft"] != true
-            && people
-                .into_iter()
-                .flatten()
-                .flatten()
-                .any(|person| person[login] == viewer)
+        let is_named = names_viewer(merge_request, "assignees") || names_viewer(merge_request, reviewers);
+        merge_request["draft"] != true && is_named
     };
     let name = project.path.rsplit('/').next().unwrap_or(&project.path);
     answer
@@ -286,6 +287,7 @@ fn parse_assigned(answer: &Value, viewer: &str, project: &ForgeProject) -> Optio
                 author: merge_request[author][login].as_str().unwrap_or_default().to_owned(),
                 head_sha: text_at(merge_request, head)?,
                 updated_at: merge_request["updated_at"].as_str()?.to_owned(),
+                is_reviewer: names_viewer(merge_request, reviewers),
             })
         })
         .collect()
@@ -653,11 +655,13 @@ mod tests {
             parse_assigned(answer, "jane", &project).map(|found| {
                 let names = found
                     .into_iter()
-                    .map(|found| (found.reference, found.author, found.head_sha));
+                    .map(|found| (found.reference, found.author, found.head_sha, found.is_reviewer));
                 names.collect::<Vec<_>>()
             })
         };
-        let kept = |reference: &str| (reference.to_owned(), "john".to_owned(), "abc".to_owned());
+        let kept = |reference: &str, is_reviewer: bool| {
+            (reference.to_owned(), "john".to_owned(), "abc".to_owned(), is_reviewer)
+        };
         let (jane, john) = (json!({ "login": "jane" }), json!({ "login": "john" }));
         let pull = |number: u64, assignees: Value, reviewers: Value, is_draft: bool| {
             json!({ "number": number, "html_url": format!("https://github.com/team/shop/pull/{number}"),
@@ -671,13 +675,16 @@ mod tests {
             pull(4, json!([jane]), json!([]), true),
         ]);
         let github = "git@github.com:team/shop.git";
-        assert_eq!(read(github, &answer), Some(vec![kept("shop#1"), kept("shop#2")]));
+        assert_eq!(
+            read(github, &answer),
+            Some(vec![kept("shop#1", false), kept("shop#2", true)])
+        );
         let answer = json!([{ "iid": 7, "web_url": "https://gitlab.com/team/shop/-/merge_requests/7",
             "author": { "username": "john" }, "sha": "abc", "draft": false, "updated_at": "2026-01-01T10:00:00Z",
             "assignees": [], "reviewers": [{ "username": "jane" }] }]);
         assert_eq!(
             read("git@gitlab.com:team/shop.git", &answer),
-            Some(vec![kept("shop!7")])
+            Some(vec![kept("shop!7", true)])
         );
         assert_eq!(read(github, &json!({ "message": "Not Found" })), None);
     }
