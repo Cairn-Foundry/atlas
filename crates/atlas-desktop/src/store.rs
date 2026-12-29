@@ -18,6 +18,7 @@ use crate::connection;
 use crate::factory::{Factory, ThreadKey};
 use crate::model::{AgentView, ChannelView, OnboardingStep, ServerEvent, ThreadView};
 use crate::preferences::Preferences;
+use crate::settings::Tab;
 
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(10);
 const FIRST_RETRY_DELAY: Duration = Duration::from_millis(500);
@@ -50,7 +51,8 @@ pub enum Section {
     /// The channels, with the archived ones in the list.
     Archives,
     Tasks,
-    Settings,
+    /// The settings, opened on that tab.
+    Settings(Tab),
 }
 
 enum StreamUpdate {

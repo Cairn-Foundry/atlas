@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::model::{
     AgentStatus, AgentView, BrickSummary, CardState, CardView, ChannelState, ChannelView, ChatMessage, DecisionView,
-    OnboardingStep, PlannedLaunchView, ProjectSummary, ServerEvent, SettingScope, SettingView, TaskView,
+    HabitView, OnboardingStep, PlannedLaunchView, ProjectSummary, ServerEvent, SettingScope, SettingView, TaskView,
     ThreadActivity, ThreadView,
 };
 
@@ -46,6 +46,7 @@ pub struct Factory {
     pub cards: HashMap<String, Arc<CardView>>,
     /// Every open task, and the last ones that ended.
     pub tasks: Vec<Arc<TaskView>>,
+    pub habits: Vec<HabitView>,
     pub onboarding: OnboardingStep,
     pub settings: Vec<SettingView>,
     pub is_keeping_awake: bool,
@@ -210,6 +211,7 @@ impl Factory {
             self.sort_channels();
             self.archived_channel_count = snapshot.archived_channel_count;
             self.tasks = shared(snapshot.tasks);
+            self.habits = snapshot.habits;
             self.onboarding = snapshot.onboarding;
             self.settings = snapshot.settings;
             self.is_keeping_awake = snapshot.is_keeping_awake;
@@ -286,6 +288,7 @@ impl Factory {
                     thread.launches = launches;
                 }
             }
+            ServerEvent::Habits { habits } => self.habits = habits,
             ServerEvent::Settings { settings } => self.settings = settings,
             ServerEvent::Onboarding { step } => self.onboarding = step,
             ServerEvent::MessagesRemoved { message_ids } => {
@@ -383,7 +386,7 @@ pub mod tests {
             "channels": [channel_json("c1", "2026-01-01", None), channel_json("c2", "2026-01-02", None)],
             "archivedChannelCount": 0,
             "messages": [message_json("m1", "one", None), message_json("m2", "two", None)], "cards": [],
-            "tasks": [],
+            "tasks": [], "habits": [],
             "activities": [{ "channelId": null,"isBusy": true, "queuedMessageIds": ["m2"], "stoppableRunId": "r1" }],
             "onboarding": "done", "settings": [], "isKeepingAwake": false
         }}))

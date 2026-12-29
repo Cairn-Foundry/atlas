@@ -24,7 +24,8 @@ use crate::frames;
 use crate::markdown::{markdown, plain_text};
 use crate::model::{ChatMessage, MessageAction, MessageKind, MessageRole, OnboardingStep};
 use crate::points::{PointCloud, SharedCloud, point_cloud};
-use crate::store::{Store, animation_now};
+use crate::settings::Tab;
+use crate::store::{Section, Store, animation_now};
 use crate::theme::Palette;
 use crate::thread_card::{CARD_WIDTH, CardUse, progress_card, thread_card, waiting_card};
 use crate::ui::{Pill, link, pill, round_button};
@@ -390,6 +391,13 @@ impl Thread {
                     .hover(|style| style.underline())
                     .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_channel(&channel_id, cx)))
             });
+        let habits = message.actions.contains(&MessageAction::Habits).then(|| {
+            let store = self.store.clone();
+            let label = tr!("Voir mes habitudes", "See my habits");
+            link(format!("habits:{}", message.id), label, palette).on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| store.show_section(Section::Settings(Tab::Habits), cx));
+            })
+        });
         div()
             .flex()
             .flex_wrap()
@@ -401,6 +409,7 @@ impl Thread {
             .text_color(palette.subtle)
             .child(Icon::new(IconName::ArrowRight))
             .child(text)
+            .children(habits.filter(|_| !is_undone))
             .when(undo == Some(false), |line| {
                 let (store, message_id, call_key) = (self.store.clone(), message.id.clone(), key.clone());
                 line.child(

@@ -22,13 +22,14 @@ use serde_json::{Value, json};
 use crate::behaviour;
 use crate::client::path_segment;
 use crate::factory::count_with;
+use crate::habits::HabitsView;
 use crate::model::{AgentStatus, BrickSummary, DaemonHealth, OnboardingStep, ProjectView, ToolId, ToolState, ToolView};
 use crate::navigation::{ListRow, list_row};
 use crate::preferences::Preferences;
 use crate::settings_usage::UsageView;
-use crate::store::Store;
+use crate::store::{Section, Store};
 use crate::theme::{self, MONO_FONT, Palette, SANS_FONT};
-use crate::ui::{ButtonVariant, KeyboardStop as _, button, disc, dot, drag_area, segments, tag, tip};
+use crate::ui::{ButtonVariant, KeyboardStop as _, button, disc, dot, drag_area, link, segments, tag, tip};
 use crate::updater::{Phase, Updater};
 
 const CACHE_TTLS: [&str; 2] = ["5m", "1h"];
@@ -60,10 +61,11 @@ impl<T> Loaded<T> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
+pub enum Tab {
     General,
     Tone,
     Autonomy,
+    Habits,
     Projects,
     Memory,
     Bricks,
@@ -72,10 +74,11 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::General,
         Self::Tone,
         Self::Autonomy,
+        Self::Habits,
         Self::Projects,
         Self::Memory,
         Self::Bricks,
@@ -88,6 +91,7 @@ impl Tab {
             Self::General => tr!("Général", "General"),
             Self::Tone => tr!("Le ton", "Tone"),
             Self::Autonomy => tr!("Autonomie", "Autonomy"),
+            Self::Habits => tr!("Habitudes", "Habits"),
             Self::Projects => tr!("Projets", "Projects"),
             Self::Memory => tr!("Mémoire", "Memory"),
             Self::Bricks => "Workflow".to_owned(),
@@ -101,6 +105,7 @@ impl Tab {
             Self::General => tr!("Langue, apparence, accueil", "Language, appearance, welcome"),
             Self::Tone => tr!("La façon dont Atlas vous parle", "How Atlas speaks to you"),
             Self::Autonomy => tr!("Ce qu'Atlas fait sans demander", "What Atlas does without asking"),
+            Self::Habits => tr!("Ce qu'Atlas fait de lui-même", "What Atlas does by itself"),
             Self::Projects => tr!("Où Atlas peut travailler", "Where Atlas can work"),
             Self::Memory => tr!("Ce qu'Atlas retient", "What Atlas remembers"),
             Self::Bricks => tr!("Les briques des agents", "The bricks of the agents"),
@@ -114,6 +119,7 @@ impl Tab {
             Self::General => IconName::Settings,
             Self::Tone => IconName::Chat,
             Self::Autonomy => IconName::Play,
+            Self::Habits => IconName::Calendar,
             Self::Projects => IconName::Folder,
             Self::Memory => IconName::File,
             Self::Bricks => IconName::Components,
@@ -137,6 +143,7 @@ pub struct SettingsView {
     projects_key: Vec<String>,
     notes: Loaded<Vec<String>>,
     usage: Option<Entity<UsageView>>,
+    habits: Entity<HabitsView>,
     /// The refusal of the last change of a brick, on the row of that brick.
     brick_failure: Option<(String, String)>,
     pending_brick: Option<String>,
@@ -479,7 +486,7 @@ fn measure_description(
 }
 
 impl SettingsView {
-    pub fn new(store: Entity<Store>, updater: Entity<Updater>, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<Store>, updater: Entity<Updater>, tab: Tab, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |this, _, cx| {
             if this.tab == Tab::Projects && this.projects_key != this.current_projects_key(cx) {
                 this.read_projects(cx);
@@ -489,6 +496,7 @@ impl SettingsView {
         .detach();
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         let mut view = Self {
+            habits: cx.new(|cx| HabitsView::new(store.clone(), cx)),
             store,
             updater,
             tab: Tab::General,
@@ -514,6 +522,7 @@ impl SettingsView {
         })
         .detach();
         view.check_tools(cx);
+        view.show_tab(tab, cx);
         view
     }
 
@@ -575,7 +584,7 @@ impl SettingsView {
         self.tab = tab;
         self.usage = None;
         match tab {
-            Tab::General | Tab::Tone | Tab::Autonomy | Tab::Bricks | Tab::Tools => {}
+            Tab::General | Tab::Tone | Tab::Autonomy | Tab::Habits | Tab::Bricks | Tab::Tools => {}
             Tab::Projects => self.read_projects(cx),
             Tab::Memory => self.read_notes(cx),
             Tab::Usage => self.usage = Some(cx.new(|cx| UsageView::new(self.store.clone(), cx))),
@@ -1127,6 +1136,40 @@ impl SettingsView {
             .child(behaviour::permissions_card(store, palette, cx).max_w_full())
     }
 
+    fn habits(&self, palette: &Palette) -> Div {
+        let store = self.store.clone();
+        let ask = link(
+            "ask-habit".to_owned(),
+            tr!("Le demander dans le fil principal", "Asking in the main thread"),
+            palette,
+        )
+        .on_click(move |_, _, cx| {
+            store.update(cx, |store, cx| {
+                store.thread = None;
+                store.show_section(Section::Channels, cx);
+            });
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .px_6()
+            .py_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x_1()
+                    .child(tr!(
+                        "Dites avec vos mots ce qu'Atlas doit faire de lui-même.",
+                        "Say in your words what Atlas must do by itself."
+                    ))
+                    .child(ask)
+                    .child(tr!("revient au même.", "does the same.")),
+            )
+            .child(self.habits.clone())
+    }
+
     fn tone(&self, palette: &Palette, cx: &Context<Self>) -> Div {
         div()
             .px_6()
@@ -1161,6 +1204,7 @@ impl Render for SettingsView {
             Tab::General => self.general(&palette, cx),
             Tab::Tone => self.tone(&palette, cx),
             Tab::Autonomy => self.autonomy(&palette, cx),
+            Tab::Habits => self.habits(&palette),
             Tab::Projects => self.projects(&palette, cx),
             Tab::Memory => self.memory(&palette, cx),
             Tab::Bricks => self.bricks(&palette, cx),

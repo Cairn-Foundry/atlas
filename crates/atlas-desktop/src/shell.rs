@@ -22,7 +22,7 @@ use crate::model::OnboardingStep;
 use crate::navigation::{COVERED, ChannelList};
 use crate::resident::close_window;
 use crate::session_view::SessionView;
-use crate::settings::SettingsView;
+use crate::settings::{SettingsView, Tab};
 use crate::store::{Gate, Section, Store};
 use crate::tasks::TasksView;
 use crate::theme::Palette;
@@ -81,7 +81,10 @@ impl Shell {
         // One view per session: opening another agent starts afresh, with a terminal of its own.
         let opened = store.opened_agent().map(|agent| agent.id.clone());
         let key = store.thread.clone();
-        let is_settings = store.section == Section::Settings;
+        let shown_tab = match store.section {
+            Section::Settings(tab) => Some(tab),
+            _ => None,
+        };
         self.conversations
             .retain(|held, _| held.as_ref().is_none_or(|id| store.factory.channel(id).is_some()));
         if opened.as_deref() != self.session.as_ref().map(|session| session.read(cx).agent_id()) {
@@ -93,17 +96,19 @@ impl Shell {
             let view = cx.new(|cx| ConversationView::new(store, key.clone(), window, cx));
             self.conversations.insert(key, view);
         }
-        if !is_settings {
-            self.settings = None;
-        } else if self.settings.is_none() {
-            let (store, updater) = (self.store.clone(), self.updater.clone());
-            self.settings = Some(cx.new(|cx| SettingsView::new(store, updater, cx)));
+        match shown_tab {
+            None => self.settings = None,
+            Some(tab) if self.settings.is_none() => {
+                let (store, updater) = (self.store.clone(), self.updater.clone());
+                self.settings = Some(cx.new(|cx| SettingsView::new(store, updater, tab, cx)));
+            }
+            Some(_) => {}
         }
     }
 
     pub fn open_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.store
-            .update(cx, |store, cx| store.show_section(Section::Settings, cx));
+            .update(cx, |store, cx| store.show_section(Section::Settings(Tab::General), cx));
     }
 
     fn gate(&self, reason: Option<&str>, palette: &Palette) -> Div {
@@ -154,8 +159,11 @@ impl Shell {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let shown = self.store.read(cx).section;
-        // The archives are a list of channels too.
-        let is_shown = section == shown || (section == Section::Channels && shown == Section::Archives);
+        let is_shown = match (section, shown) {
+            // The archives are a list of channels too.
+            (Section::Channels, Section::Archives) | (Section::Settings(_), Section::Settings(_)) => true,
+            _ => section == shown,
+        };
         let (store, hover) = (self.store.clone(), palette.bubble);
         div()
             .id(id)
@@ -219,7 +227,7 @@ impl Shell {
             "rail-settings",
             IconName::Settings,
             tr!("Réglages", "Settings"),
-            Section::Settings,
+            Section::Settings(Tab::General),
             palette,
             cx,
         );

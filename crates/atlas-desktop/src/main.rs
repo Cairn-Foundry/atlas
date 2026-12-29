@@ -21,6 +21,7 @@ mod daemon;
 mod factory;
 mod format;
 mod frames;
+mod habits;
 mod icons;
 mod logger;
 mod markdown;

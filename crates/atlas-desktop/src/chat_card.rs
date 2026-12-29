@@ -491,7 +491,9 @@ fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: 
                         handle.update(cx, |store, cx| store.show_section(Section::Tasks, cx));
                     })
                 }
-                MessageAction::ApplyCatalogueChange { .. } | MessageAction::Undo { .. } => return None,
+                MessageAction::ApplyCatalogueChange { .. } | MessageAction::Habits | MessageAction::Undo { .. } => {
+                    return None;
+                }
             };
             Some(shown.into_any_element())
         })

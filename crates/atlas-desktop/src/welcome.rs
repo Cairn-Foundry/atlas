@@ -3,23 +3,21 @@
 
 //! The welcome: five steps in the main thread that fit Atlas to the way the master works.
 
-use adret::components::text_input::TextInput;
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    SharedString, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::behaviour::{always_asked, card_row, card_title, failure, freedoms_card, tone_card, tone_summary};
+use crate::habits::HabitsView;
 use crate::model::OnboardingStep;
 use crate::navigation::{ListRow, list_row, main_mark};
 use crate::store::Store;
 use crate::theme::Palette;
 use crate::thread_card::{CARD_WIDTH, frame};
-use crate::ui::{Pill, disc, link, pill};
-
-const INSTRUCTIONS: &str = "instructions";
+use crate::ui::{Pill, disc, pill};
 
 pub const STEPS: [OnboardingStep; 5] = [
     OnboardingStep::Discover,
@@ -45,7 +43,7 @@ fn step_text(step: OnboardingStep) -> (String, String) {
         ),
         OnboardingStep::Habits => (
             tr!("Les habitudes", "Habits"),
-            tr!("Ce que je dois toujours suivre", "What I must always follow"),
+            tr!("Ce que je fais de moi-même", "What I do by myself"),
         ),
         OnboardingStep::Projects | OnboardingStep::Done => (
             tr!("Vos projets", "Your projects"),
@@ -176,24 +174,14 @@ pub fn step_list(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
 /// The step under way: what Atlas says and its card, in the thread.
 pub struct Welcome {
     store: Entity<Store>,
-    instruction: Entity<TextInput>,
+    habits: Entity<HabitsView>,
 }
 
 impl Welcome {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        let instruction = cx.new(|cx| {
-            TextInput::area(
-                tr!("Ce que vous voulez, et dans quel cas", "What you want, and when"),
-                2,
-                cx,
-            )
-            .placeholder(tr!(
-                "Par exemple : lance toujours les tests avant d'ouvrir une MR",
-                "For example: always run the tests before opening an MR"
-            ))
-        });
-        Self { store, instruction }
+        let habits = cx.new(|cx| HabitsView::new(store.clone(), cx));
+        Self { store, habits }
     }
 
     fn go(&self, id: &'static str, label: String, look: Pill, step: OnboardingStep, palette: &Palette) -> AnyElement {
@@ -206,29 +194,6 @@ impl Welcome {
             button.child(Icon::new(IconName::ArrowRight).color(gpui_kit::white()))
         })
         .into_any_element()
-    }
-
-    /// Keeps what is typed with the instructions every session follows.
-    fn add_instruction(&mut self, cx: &mut Context<Self>) {
-        let typed = self.instruction.read(cx).text().trim().to_owned();
-        if typed.is_empty() {
-            return;
-        }
-        let held = self
-            .store
-            .read(cx)
-            .factory
-            .setting(INSTRUCTIONS)
-            .unwrap_or_default()
-            .to_owned();
-        let next = if held.is_empty() {
-            typed
-        } else {
-            format!("{held}\n{typed}")
-        };
-        self.store
-            .update(cx, |store, cx| store.set_setting(INSTRUCTIONS, next, cx));
-        self.instruction.update(cx, |field, cx| field.set_text("", cx));
     }
 
     fn discover(&self, palette: &Palette) -> Vec<AnyElement> {
@@ -266,68 +231,6 @@ impl Welcome {
             )))
             .children(lines.map(|(title, detail)| card_row(title, Some(detail), None, palette)));
         vec![card.into_any_element()]
-    }
-
-    fn habits(&self, palette: &Palette, cx: &Context<Self>) -> Vec<AnyElement> {
-        let held = self
-            .store
-            .read(cx)
-            .factory
-            .setting(INSTRUCTIONS)
-            .unwrap_or_default()
-            .to_owned();
-        let kept = (!held.is_empty()).then(|| {
-            let store = self.store.clone();
-            let lines = held.lines().map(|line| {
-                div()
-                    .px_5()
-                    .py_3()
-                    .border_t_1()
-                    .border_color(palette.line)
-                    .child(line.to_owned())
-            });
-            frame(palette)
-                .child(
-                    card_title(tr!("Ce que je suis déjà", "What I already follow"))
-                        .flex()
-                        .justify_between()
-                        .child(
-                            link(
-                                "clear-instructions".to_owned(),
-                                tr!("Tout retirer", "Remove all"),
-                                palette,
-                            )
-                            .on_click(move |_, _, cx| {
-                                store.update(cx, |store, cx| store.set_setting(INSTRUCTIONS, "", cx));
-                            }),
-                        ),
-                )
-                .children(lines)
-                .into_any_element()
-        });
-        let add = frame(palette).child(
-            div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_3()
-                .p_5()
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr!("Ce que vous voulez, et dans quel cas", "What you want, and when")),
-                )
-                .child(self.instruction.clone())
-                .child(pill(
-                    "add-instruction",
-                    tr!("Ajouter", "Add"),
-                    Pill::Quiet,
-                    false,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.add_instruction(cx)),
-                )),
-        );
-        kept.into_iter().chain([add.into_any_element()]).collect()
     }
 
     fn projects(&self, palette: &Palette, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -372,8 +275,8 @@ impl Render for Welcome {
                 "Here is what I can do without asking you. Turn off what bothers you, you can come back to it."
             ),
             OnboardingStep::Habits => tr!(
-                "Que dois-je toujours suivre, et dans quel cas ? Écrivez-le comme vous le diriez.",
-                "What must I always follow, and in which case? Write it as you would say it."
+                "Que dois-je faire de moi-même, et dans quel cas ? Écrivez-le comme vous le diriez.",
+                "What must I do by myself, and in which case? Write it as you would say it."
             ),
             OnboardingStep::Projects | OnboardingStep::Done => tr!(
                 "Dernière étape. Voici les dossiers dans lesquels je peux travailler.",
@@ -387,7 +290,7 @@ impl Render for Welcome {
                 freedoms_card(&self.store, &palette, cx).into_any_element(),
                 always_asked(&palette).into_any_element(),
             ],
-            OnboardingStep::Habits => self.habits(&palette, cx),
+            OnboardingStep::Habits => vec![self.habits.clone().into_any_element()],
             OnboardingStep::Projects | OnboardingStep::Done => self.projects(&palette, cx),
         };
         let place = STEPS.iter().position(|known| *known == step).unwrap_or_default();

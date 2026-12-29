@@ -333,6 +333,30 @@ pub struct TaskView {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HabitState {
+    Reading,
+    On,
+    Off,
+    Unclear,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HabitView {
+    pub id: String,
+    pub text: String,
+    pub state: HabitState,
+    pub when: Option<String>,
+    pub action: Option<String>,
+    pub exception: Option<String>,
+    /// None: all of them.
+    pub project: Option<String>,
+    pub problem: Option<String>,
+    pub next_at: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadView {
@@ -553,6 +577,7 @@ pub enum CatalogueDecision {
 pub enum MessageAction {
     Session,
     Tasks,
+    Habits,
     Link {
         label: String,
         url: String,
@@ -636,6 +661,7 @@ pub struct Snapshot {
     pub cards: Vec<CardView>,
     pub activities: Vec<ThreadActivity>,
     pub tasks: Vec<TaskView>,
+    pub habits: Vec<HabitView>,
     pub onboarding: OnboardingStep,
     pub settings: Vec<SettingView>,
     pub is_keeping_awake: bool,
@@ -672,6 +698,9 @@ pub enum ServerEvent {
     },
     Task {
         task: Box<TaskView>,
+    },
+    Habits {
+        habits: Vec<HabitView>,
     },
     Notes {
         channel_id: String,
@@ -829,5 +858,6 @@ mod tests {
         read::<Vec<TaskState>>(&names["taskState"]);
         read::<Vec<TaskAuthor>>(&names["taskAuthor"]);
         read::<Vec<TaskPriority>>(&names["taskPriority"]);
+        read::<Vec<HabitState>>(&names["habitState"]);
     }
 }

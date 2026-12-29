@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use crate::factory::tests::{agent_json, event};
 use crate::factory::{Factory, ThreadKey};
 use crate::preferences::Preferences;
+use crate::settings::Tab;
 use crate::shell::Shell;
 use crate::store::{Section, Store};
 use crate::{terminal, theme};
@@ -66,6 +67,12 @@ fn task(id: &str, state: &str, author: &str, title: &str, channel: Option<&str>)
         "priorityReason": "Le support reçoit la même question chaque jour.",
         "comments": [{ "id": "c1", "role": "assistant", "text": "Faut-il aussi un e-mail ?", "createdAt": ago(30) }],
         "createdAt": ago(300), "updatedAt": ago(30) })
+}
+
+fn habit(id: &str, state: &str, text: &str, when: &str) -> Value {
+    json!({ "id": id, "state": state, "text": text, "when": (!when.is_empty()).then_some(when), "action": null,
+        "exception": null, "project": null, "nextAt": null,
+        "problem": (state == "unclear").then_some("Que faut-il surveiller, et à partir de quand est-ce grave ?") })
 }
 
 fn settings() -> Value {
@@ -150,6 +157,13 @@ fn factory(onboarding: &str) -> Factory {
             task("t6", "done", "master", "Recherche produits", None),
             task("t7", "dropped", "agent", "Changer de police", None),
         ],
+        "habits": [
+            habit("h1", "on", "Le matin, dis-moi par quoi commencer.", "Chaque jour à 9 h"),
+            habit("h2", "on", "Quand une pipeline échoue, cherche la cause.", "Dès qu'une pipeline échoue"),
+            habit("h3", "off", "Le vendredi, résume ce qui a été livré.", "Vendredi à 17 h, s'il y a eu un merge"),
+            habit("h4", "reading", "Le premier du mois, regarde les dépendances.", ""),
+            habit("h5", "unclear", "Préviens-moi si ça chauffe.", ""),
+        ],
         "activities": [], "onboarding": onboarding, "settings": settings(), "isKeepingAwake": true
     }})));
     let threads = [
@@ -228,13 +242,14 @@ const fn scene(name: &'static str, onboarding: &'static str, section: Section, t
     }
 }
 
-const SCENES: [Scene; 11] = [
+const SCENES: [Scene; 12] = [
+    scene("habits", "done", Section::Settings(Tab::Habits), None),
     scene("tasks", "done", Section::Tasks, None),
     scene("main", "done", Section::Channels, None),
     scene("question", "done", Section::Channels, Some("payment")),
     scene("plan", "done", Section::Channels, Some("migration")),
     scene("progress", "done", Section::Channels, Some("export")),
-    scene("settings", "done", Section::Settings, None),
+    scene("settings", "done", Section::Settings(Tab::General), None),
     scene("welcome-1", "discover", Section::Channels, None),
     scene("welcome-2", "tone", Section::Channels, None),
     scene("welcome-3", "autonomy", Section::Channels, None),
