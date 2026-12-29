@@ -23,12 +23,12 @@ use crate::factory::ThreadKey;
 use crate::format;
 use crate::frames;
 use crate::markdown::{markdown, plain_text};
-use crate::model::{ChatMessage, MessageAction, MessageKind, MessageRole, OnboardingStep};
+use crate::model::{AgentView, ChatMessage, MessageAction, MessageKind, MessageRole, OnboardingStep};
 use crate::points::{PointCloud, SharedCloud, point_cloud};
 use crate::settings::Tab;
 use crate::store::{Section, Store, animation_now};
 use crate::theme::{Palette, text};
-use crate::thread_card::{CARD_WIDTH, CardUse, progress_card, thread_card, waiting_card};
+use crate::thread_card::{CARD_WIDTH, CardUse, thread_card, waiting_card};
 use crate::ui::{Pill, bare_pill, link, pill, round_button};
 use crate::welcome::Welcome;
 
@@ -414,25 +414,38 @@ impl Thread {
         let factory = &self.store.read(cx).factory;
         let id = format!("message:{}", message.id);
         let text = markdown(id, &message.text, &factory.agents, &factory.projects, &self.store);
+        let channel = linked_channel(message).map(|channel_id| {
+            let store = self.store.clone();
+            let label = tr!("Ouvrir le channel", "Open the channel");
+            div().flex().pl_4().text_size(text::LABEL).child(
+                link(format!("channel-of:{}", message.id), label, palette)
+                    .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_channel(&channel_id, cx))),
+            )
+        });
         div()
             .flex()
+            .flex_col()
             .w_full()
-            .items_center()
             .gap(px(6.0))
-            .child(bubble(palette.bubble, text).max_w(px(592.0)).rounded_bl(px(6.0)))
-            .child(self.copy_button(message, palette, cx))
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(bubble(palette.bubble, text).max_w(px(592.0)).rounded_bl(px(6.0)))
+                    .child(self.copy_button(message, palette, cx)),
+            )
+            .children(channel)
     }
 
     /// Something Atlas did, told in a line, that the master can undo.
-    fn notice(&self, message: &ChatMessage, palette: &Palette, cx: &Context<Self>) -> Div {
+    fn notice(&self, message: &ChatMessage, words: String, palette: &Palette, cx: &Context<Self>) -> Div {
         let undo = message.actions.iter().find_map(|action| match action {
             MessageAction::Undo { is_undone } => Some(*is_undone),
             _ => None,
         });
-        let channel = message.actions.iter().find_map(|action| match action {
-            MessageAction::Channel { channel_id } => Some(channel_id.clone()),
-            _ => None,
-        });
+        let channel = linked_channel(message);
         let is_undone = undo == Some(true);
         let key = format!("undo:{}", message.id);
         let failure = self
@@ -444,7 +457,7 @@ impl Thread {
             .flex_initial()
             .min_w_0()
             .when(is_undone, |text| text.line_through())
-            .child(message.text.clone())
+            .child(words)
             .when_some(channel.filter(|_| !is_undone), |text, channel_id| {
                 let store = self.store.clone();
                 text.cursor_pointer()
@@ -496,17 +509,27 @@ impl Thread {
 
     fn answered(&self, message: &Arc<ChatMessage>, palette: &Palette, cx: &Context<Self>) -> Div {
         let factory = &self.store.read(cx).factory;
-        if message.kind == MessageKind::Notice {
-            return self.notice(message, palette, cx);
+        let agent = message.agent_id.as_deref().and_then(|id| factory.known_agent(id));
+        if let Some(words) = one_line(message, agent.map(AsRef::as_ref)) {
+            let delivery = message
+                .card
+                .as_ref()
+                .filter(|_| message.kind == MessageKind::Delivered)
+                .and_then(|card| card.merge_requests.first().cloned());
+            let reading = delivery.map(|url| {
+                let store = self.store.clone();
+                link(format!("read:{}", message.id), tr!("Relire", "Review"), palette).on_click(move |_, _, cx| {
+                    let url = Some(url.clone());
+                    store.update(cx, |store, cx| store.open_delivery(url, cx));
+                })
+            });
+            return self.notice(message, words, palette, cx).children(reading);
         }
         let card = message.card_id.as_ref().and_then(|id| factory.cards.get(id));
-        let agent = message.agent_id.as_deref().and_then(|id| factory.known_agent(id));
         let weak = cx.weak_entity();
         let shown = if let Some(card) = card {
             let held = self.cards.get(&card.id).copied().unwrap_or_default();
             thread_card(card, held, &self.store, &weak, palette, cx)
-        } else if let (MessageKind::Launch, Some(agent)) = (message.kind, agent) {
-            progress_card(&message.id, agent, &self.store, palette, cx)
         } else if is_plain_text(message) || message.kind == MessageKind::Card {
             return self.said(message, palette, cx);
         } else {
@@ -627,6 +650,42 @@ impl Thread {
     }
 }
 
+/// The channel a message is about, when it leads to one.
+fn linked_channel(message: &ChatMessage) -> Option<String> {
+    message.actions.iter().find_map(|action| match action {
+        MessageAction::Channel { channel_id } => Some(channel_id.clone()),
+        _ => None,
+    })
+}
+
+/// What a message comes down to when it asks nothing and another part of the window already shows the
+/// rest: the progress stands above the field, the merge requests have their own card.
+fn one_line(message: &ChatMessage, agent: Option<&AgentView>) -> Option<String> {
+    match message.kind {
+        MessageKind::Notice | MessageKind::Decision | MessageKind::Workflow => Some(message.text.clone()),
+        MessageKind::Launch => Some(match agent {
+            Some(agent) => tr!("Agent lancé : {}", "Agent launched: {}", agent.title),
+            None => message.text.clone(),
+        }),
+        MessageKind::Delivered => {
+            let card = message.card.as_ref()?;
+            let is_only_ready = card.detail.is_none() && card.report.is_none();
+            let is_review = message.actions.contains(&MessageAction::Deliveries);
+            match card.merge_requests.len() {
+                _ if !is_only_ready => None,
+                0 => None,
+                _ if is_review => Some(tr!("La review est prête.", "The review is ready.")),
+                1 => Some(tr!("La MR attend votre relecture.", "The MR waits for your review.")),
+                _ => Some(tr!(
+                    "Les MR attendent votre relecture.",
+                    "The MRs wait for your review."
+                )),
+            }
+        }
+        _ => None,
+    }
+}
+
 fn bubble(fill: gpui_kit::Hsla, text: Div) -> Div {
     div()
         .min_w_0()
@@ -722,6 +781,28 @@ mod tests {
             rows(&messages, false, Some(Row::Waiting), false),
             [at("a"), at("b"), at("c"), Row::Waiting]
         );
+    }
+
+    #[test]
+    fn a_delivery_that_leaves_something_to_read_keeps_its_card() {
+        let _english = atlas_i18n::scoped(atlas_i18n::Language::En);
+        let delivered = |card: serde_json::Value| {
+            let mut message = ChatMessage::clone(&message("a", "assistant"));
+            message.kind = MessageKind::Delivered;
+            message.card = serde_json::from_value(card).expect("a card");
+            one_line(&message, None)
+        };
+        let urls = json!(["https://example.com/1"]);
+        assert_eq!(
+            delivered(json!({ "ticketRef": null, "steps": [], "mergeRequests": urls })).as_deref(),
+            Some("The MR waits for your review.")
+        );
+        for card in [
+            json!({ "ticketRef": null, "steps": [], "mergeRequests": urls, "detail": "a test fails" }),
+            json!({ "ticketRef": null, "steps": [], "mergeRequests": [], "report": "Three causes." }),
+        ] {
+            assert_eq!(delivered(card), None);
+        }
     }
 
     #[test]

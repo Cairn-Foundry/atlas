@@ -23,6 +23,8 @@ mod deliveries;
 mod factory;
 mod format;
 mod frames;
+#[cfg(any(target_os = "linux", test))]
+mod gtk_modules;
 mod habits;
 mod icons;
 mod logger;
@@ -38,6 +40,7 @@ mod preferences;
 mod projects;
 mod quota;
 mod recap;
+mod references;
 mod resident;
 mod session_sidebar;
 mod session_view;
@@ -113,6 +116,8 @@ fn start(preferences: Preferences, launches: Receiver<()>, cx: &mut App) {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    gtk_modules::drop_built_in();
     logger::start();
     let preferences = Preferences::load();
     // Until the daemon tells which one the factory speaks.

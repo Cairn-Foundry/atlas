@@ -19,7 +19,7 @@ use crate::connection;
 use crate::factory::{Factory, ThreadKey};
 use crate::model::{
     AgentView, ChannelView, DeliveryDetail, DeliveryView, JobView, OnboardingStep, PipelineState, ReviewProgress,
-    ServerEvent, ThreadView,
+    ServerEvent, ThreadView, TriageField, TriageView,
 };
 use crate::preferences::Preferences;
 use crate::settings::Tab;
@@ -91,6 +91,25 @@ pub struct ReadDelivery {
     pub detail: Option<Result<Arc<DeliveryDetail>, String>>,
 }
 
+/// What the menu of a channel begins in its view, where the master goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelAct {
+    Rename,
+    Delete,
+}
+
+/// The key of what is changed of the people and labels of a merge request.
+pub fn triage_key(url: &str) -> String {
+    format!("triage:{url}")
+}
+
+/// The people and the labels of a merge request.
+pub struct ReadTriage {
+    pub url: String,
+    /// None while they are read for the first time.
+    pub triage: Option<Result<TriageView, String>>,
+}
+
 /// The jobs of the merge request on the sheet, read again for as long as it stays there.
 pub struct ReadJobs {
     pub url: String,
@@ -131,6 +150,12 @@ pub struct Store {
     pub jobs: Option<ReadJobs>,
     /// The merge request to show, until the view of the deliveries takes it.
     pub wanted_delivery: Option<String>,
+    /// The task to show, until the view of the tasks takes it.
+    pub wanted_task: Option<String>,
+    /// What to begin in a channel, until its view takes it.
+    pub wanted_act: Option<(String, ChannelAct)>,
+    /// Who the delivery on the sheet is given to and its labels.
+    pub triage: Option<ReadTriage>,
     client: Option<DaemonClient>,
     calls: HashMap<String, Call>,
     _clock: Task<()>,
@@ -215,6 +240,9 @@ impl Store {
             delivery: None,
             jobs: None,
             wanted_delivery: None,
+            wanted_task: None,
+            wanted_act: None,
+            triage: None,
             client: None,
             calls: HashMap::new(),
             _clock: clock,
@@ -238,6 +266,9 @@ impl Store {
             delivery: None,
             jobs: None,
             wanted_delivery: None,
+            wanted_task: None,
+            wanted_act: None,
+            triage: None,
             client: None,
             calls: HashMap::new(),
             _clock: Task::ready(()),
@@ -351,6 +382,98 @@ impl Store {
     pub fn open_delivery(&mut self, url: Option<String>, cx: &mut Context<Self>) {
         self.wanted_delivery = url;
         self.show_section(Section::Deliveries, cx);
+    }
+
+    pub fn open_task(&mut self, id: String, cx: &mut Context<Self>) {
+        self.wanted_task = Some(id);
+        self.show_section(Section::Tasks, cx);
+    }
+
+    /// Opens a channel and begins something in it.
+    pub fn begin_in_channel(&mut self, channel_id: &str, act: ChannelAct, cx: &mut Context<Self>) {
+        self.wanted_act = Some((channel_id.to_owned(), act));
+        self.open_channel(channel_id, cx);
+    }
+
+    /// Posts to a channel one of the calls that take no argument, under the key its view looks at.
+    pub fn post_to_channel(&mut self, name: &str, route: &str, channel_id: &str, cx: &mut Context<Self>) {
+        let path = routes::path(route, &[channel_id]);
+        self.act(format!("{name}:{channel_id}"), cx, move |client| {
+            client.post(&path, None)
+        });
+    }
+
+    /// Reads who a delivery is given to and its labels, unless they are already there.
+    pub fn read_triage(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
+        if self.triage.as_ref().is_some_and(|read| read.url == delivery.url) {
+            return;
+        }
+        let url = delivery.url.clone();
+        self.triage = Some(ReadTriage {
+            url: url.clone(),
+            triage: None,
+        });
+        let path = format!(
+            "{}?agentId={}&url={}",
+            routes::DELIVERY_TRIAGE,
+            routes::encoded(&delivery.agent_id),
+            routes::encoded(&url)
+        );
+        let answer = self.request(cx, move |client| client.get::<TriageView>(&path));
+        cx.spawn(async move |this, cx| {
+            let triage = answer.await.map_err(|error| {
+                error.message_or(tr!(
+                    "Les personnes et les labels n'ont pas pu être lus.",
+                    "The people and the labels could not be read."
+                ))
+            });
+            let _ = this.update(cx, |this, cx| this.show_triage(&url, triage, cx));
+        })
+        .detach();
+    }
+
+    fn show_triage(&mut self, url: &str, triage: Result<TriageView, String>, cx: &mut Context<Self>) {
+        // Another one may be on the sheet by now.
+        if let Some(read) = self.triage.as_mut().filter(|read| read.url == url) {
+            read.triage = Some(triage);
+            cx.notify();
+        }
+    }
+
+    /// Gives a field of a delivery these names, and only them.
+    pub fn set_triage(
+        &mut self,
+        delivery: &DeliveryView,
+        field: TriageField,
+        names: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        let (url, key) = (delivery.url.clone(), triage_key(&delivery.url));
+        if self.is_pending(&key) {
+            return;
+        }
+        self.calls.insert(key.clone(), Call::Pending);
+        cx.notify();
+        let body = serde_json::json!({ "agentId": delivery.agent_id, "url": url,
+            "headSha": delivery.head_sha, "field": field, "names": names });
+        let answer = self.request(cx, move |client| {
+            client.post_for::<TriageView>(routes::DELIVERY_TRIAGE, &body)
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                let call = match answer {
+                    Ok(triage) => {
+                        this.show_triage(&url, Ok(triage), cx);
+                        Call::Done
+                    }
+                    Err(error) => Call::Failed(error),
+                };
+                this.calls.insert(key, call);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn read_archives(&self, cx: &Context<Self>) {

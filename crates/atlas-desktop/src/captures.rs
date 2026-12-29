@@ -11,16 +11,19 @@ use std::time::Duration;
 
 use atlas_link::settings;
 use chrono::{SecondsFormat, TimeDelta, Utc};
-use gpui_kit::{AppContext as _, HeadlessAppContext, px, size};
+use gpui_kit::{
+    App, AppContext as _, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
+    ScrollDelta, ScrollEvent, Window, point, px, size,
+};
 use serde_json::{Value, json};
 
 use crate::factory::tests::{agent_json, event};
 use crate::factory::{Factory, ThreadKey};
-use crate::model::{PipelineState, ReviewProgress};
+use crate::model::{PipelineState, ReviewProgress, TriageView};
 use crate::preferences::Preferences;
 use crate::settings::Tab;
 use crate::shell::Shell;
-use crate::store::{ReadDelivery, ReadJobs, Section, Store};
+use crate::store::{ReadDelivery, ReadJobs, ReadTriage, Section, Store};
 use crate::{terminal, theme};
 
 const WIDTH: f32 = 1440.0;
@@ -31,8 +34,10 @@ fn ago(minutes: i64) -> String {
 }
 
 fn channel(id: &str, title: &str, project: &str, state: &str, detail: Option<&str>, minutes: i64) -> Value {
-    json!({ "id": id, "kind": if id == "upkeep" { "upkeep" } else { "topic" }, "title": title, "project": project,
-        "ticketRef": (id == "export").then_some("SHOP-12"), "summary": null, "origin": null, "state": state,
+    json!({ "id": id, "title": title, "isNaming": title.is_empty(), "project": project,
+        "ticketRef": (id == "export").then_some("SHOP-12"),
+        "summary": (id == "export").then_some("Exporter les commandes en CSV, avec les filtres affichés à l'écran."),
+        "origin": null, "state": state,
         "stateDetail": detail, "waitingCount": u8::from(matches!(state, "question" | "plan")),
         "agentCount": u8::from(state != "quiet"), "activeAt": ago(minutes), "archivedAt": null })
 }
@@ -102,6 +107,15 @@ fn read_delivery() -> ReadDelivery {
         pipeline: PipelineState::Success,
         detail: Some(Ok(Arc::new(serde_json::from_value(detail).expect("a delivery")))),
     }
+}
+
+fn read_triage() -> TriageView {
+    let triage = json!({ "author": "jane",
+        "people": [{ "login": "jane", "name": "Jane Doe" }, { "login": "sam", "name": "Sam Roe" },
+            { "login": "robin", "name": null }],
+        "labels": [{ "name": "bug", "color": "d73a4a" }, { "name": "export", "color": "0e8a16" }],
+        "assignees": ["jane"], "reviewers": ["sam", "robin"], "chosenLabels": ["export"] });
+    serde_json::from_value(triage).expect("a triage")
 }
 
 fn read_jobs(delivery: &ReadDelivery) -> ReadJobs {
@@ -199,6 +213,15 @@ fn factory(onboarding: &str) -> Factory {
     let mut routed = message("m4", "assistant", "Transmis à Export des commandes.", None, None, 12);
     routed["kind"] = json!("notice");
     routed["actions"] = json!([{ "type": "channel", "channelId": "export" }, { "type": "undo", "isUndone": false }]);
+    let mut ended = message(
+        "m5",
+        "assistant",
+        "**Recherche lente** : j'ai terminé l'analyse, trois requêtes prennent l'essentiel du temps.",
+        None,
+        None,
+        6,
+    );
+    ended["actions"] = json!([{ "type": "channel", "channelId": "guide" }]);
     let mut factory = Factory::default();
     factory.apply(event(json!({ "type": "snapshot", "snapshot": {
         "language": "fr", "bricks": [
@@ -215,7 +238,7 @@ fn factory(onboarding: &str) -> Factory {
             channel("payment", "Échecs de paiement", "shop", "question", None, 12),
             channel("migration", "Migration de la base", "shop", "plan", None, 50),
             channel("guide", "Guide de démarrage", "docs", "merged", None, 60 * 20),
-            channel("upkeep", "Entretien", "shop", "quiet", None, 60 * 30),
+            channel("naming", "", "shop", "quiet", None, 0),
         ],
         "archivedChannelCount": 4,
         "messages": [
@@ -224,6 +247,7 @@ fn factory(onboarding: &str) -> Factory {
             message("m3", "assistant", "Il est en cours de code : le format CSV est prêt, il reste **le filtre par date**. La relecture suivra, sans action de votre part.", None, None, 13),
             message("m4b", "user", "Ajoute aussi le numéro de client dans le fichier", None, None, 12),
             routed,
+            ended,
         ],
         "cards": [
             card("question", Some("payment"), "question", json!({ "title": "Que faire d'un paiement refusé deux fois ?",
@@ -272,7 +296,65 @@ fn factory(onboarding: &str) -> Factory {
         },
         "activities": [], "onboarding": onboarding, "settings": settings(), "isKeepingAwake": true
     }})));
+    let of_agent = |id: &str, kind: &str, text: &str, card: Value, minutes: i64| {
+        let mut message = message(id, "assistant", text, None, None, minutes);
+        message["kind"] = json!(kind);
+        message["agentId"] = json!("a");
+        message["card"] = card;
+        message
+    };
+    let report = "## Ce qui ralentit la recherche\n\nTrois requêtes prennent 90 % du temps, toutes sur la table des \
+        produits.\n\n- Le tri par nom lit la table entière.\n- Le filtre par catégorie n'a pas d'index.\n- Le \
+        compteur relit toutes les lignes à chaque page.\n\n## Ce que je propose\n\nAjouter deux index, puis garder \
+        le compteur en mémoire pendant une minute. Aucune donnée ne change.\n\n| Page | Avant | Après |\n| --- | --- \
+        | --- |\n| Liste | 1,8 s | 0,2 s |\n| Fiche | 0,4 s | 0,1 s |\n\nLe détail des mesures est dans le dossier \
+        de l'agent.";
     let threads = [
+        (
+            "naming",
+            vec![message(
+                "n1",
+                "user",
+                "Regarde pourquoi la page des stocks se vide le soir",
+                Some("naming"),
+                None,
+                0,
+            )],
+        ),
+        (
+            "guide",
+            vec![
+                message(
+                    "r1",
+                    "user",
+                    "Pourquoi la recherche est-elle lente ?",
+                    Some("guide"),
+                    None,
+                    50,
+                ),
+                of_agent(
+                    "r2",
+                    "launch",
+                    "Lancé avec le parcours par défaut.",
+                    json!({ "ticketRef": null, "steps": [], "mergeRequests": [] }),
+                    49,
+                ),
+                of_agent(
+                    "r3",
+                    "delivered",
+                    "",
+                    json!({ "ticketRef": null, "steps": [], "mergeRequests": [], "report": report }),
+                    20,
+                ),
+                of_agent(
+                    "r4",
+                    "delivered",
+                    "",
+                    json!({ "ticketRef": null, "steps": [], "mergeRequests": ["https://example.com/shop/pull/1"] }),
+                    10,
+                ),
+            ],
+        ),
         (
             "payment",
             vec![
@@ -337,6 +419,15 @@ struct Scene {
     onboarding: &'static str,
     section: Section,
     thread: Option<&'static str>,
+    /// What the pointer does before the picture is taken.
+    gesture: Option<Gesture>,
+}
+
+#[derive(Clone, Copy)]
+enum Gesture {
+    /// Down the sheet, by that much.
+    Scroll(f32),
+    Click(MouseButton, f32, f32),
 }
 
 const fn scene(name: &'static str, onboarding: &'static str, section: Section, thread: Option<&'static str>) -> Scene {
@@ -345,10 +436,75 @@ const fn scene(name: &'static str, onboarding: &'static str, section: Section, t
         onboarding,
         section,
         thread,
+        gesture: None,
     }
 }
 
-const SCENES: [Scene; 18] = [
+const fn after(scene: Scene, gesture: Gesture) -> Scene {
+    Scene {
+        gesture: Some(gesture),
+        ..scene
+    }
+}
+
+fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
+    let events = match gesture {
+        Gesture::Scroll(height) => vec![PlatformInput::Scroll(ScrollEvent {
+            position: point(px(900.0), px(300.0)),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-height))),
+            ..ScrollEvent::default()
+        })],
+        Gesture::Click(button, x, y) => {
+            let position = point(px(x), px(y));
+            vec![
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    ..MouseMoveEvent::default()
+                }),
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button,
+                    position,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button,
+                    position,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+            ]
+        }
+    };
+    for event in events {
+        window.dispatch_event(event, cx);
+    }
+}
+
+const SCENES: [Scene; 26] = [
+    after(
+        scene("scrolled", "done", Section::Deliveries, None),
+        Gesture::Scroll(1720.0),
+    ),
+    after(
+        scene("triage", "done", Section::Deliveries, None),
+        Gesture::Click(MouseButton::Left, 750.0, 82.0),
+    ),
+    after(
+        scene("menu", "done", Section::Channels, Some("export")),
+        Gesture::Click(MouseButton::Right, 250.0, 265.0),
+    ),
+    after(
+        scene("references", "done", Section::Channels, Some("export")),
+        Gesture::Click(MouseButton::Left, 1105.0, 43.0),
+    ),
+    after(
+        scene("workflow", "done", Section::Channels, Some("export")),
+        Gesture::Click(MouseButton::Left, 1270.0, 43.0),
+    ),
+    scene("reading", "done", Section::Deliveries, None),
+    scene("naming", "done", Section::Channels, Some("naming")),
+    scene("report", "done", Section::Channels, Some("guide")),
     scene("deliveries", "done", Section::Deliveries, None),
     scene("usage", "done", Section::Settings(Tab::Usage), None),
     scene("habits", "done", Section::Settings(Tab::Habits), None),
@@ -394,17 +550,39 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
             let thread: ThreadKey = scene.thread.map(str::to_owned);
             let store = cx.new(|_| {
                 let mut store = Store::showing(factory(scene.onboarding), scene.section, thread);
-                let delivery = read_delivery();
+                let mut delivery = read_delivery();
                 store.jobs = Some(read_jobs(&delivery));
+                let is_read = scene.name != "reading";
+                store.triage = Some(ReadTriage {
+                    url: delivery.url.clone(),
+                    triage: is_read.then(|| Ok(read_triage())),
+                });
+                delivery.detail = delivery.detail.filter(|_| is_read);
                 store.delivery = Some(delivery);
                 store
             });
             cx.new(|cx| Shell::new(store, window, cx))
         })
         .expect("a window");
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.advance_clock(Duration::from_millis(400));
+    let settle = |cx: &mut HeadlessAppContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.advance_clock(Duration::from_millis(400));
+        }
+    };
+    settle(&mut cx);
+    if let Some(gesture) = scene.gesture {
+        // What is under the pointer is only known once a frame was drawn.
+        cx.capture_screenshot(window.into()).expect("a first picture");
+        cx.update_window(window.into(), |_, window, cx| play(gesture, window, cx))
+            .expect("a window");
+        settle(&mut cx);
+        // What just came fades in from the first frame that draws it, by the clock of the machine.
+        cx.capture_screenshot(window.into()).expect("a second picture");
+        std::thread::sleep(Duration::from_millis(200));
+        cx.update_window(window.into(), |_, window, _| window.refresh())
+            .expect("a window");
+        settle(&mut cx);
     }
     let suffix = if is_dark { "dark" } else { "light" };
     let path = folder.join(format!("{}-{suffix}.png", scene.name));

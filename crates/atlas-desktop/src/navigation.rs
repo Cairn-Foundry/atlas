@@ -8,19 +8,22 @@ use std::sync::Arc;
 use adret::components::text_input::{InputEvent, TextInput};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
+use atlas_link::routes;
 use chrono::{DateTime, TimeDelta, Utc};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, Hsla,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::channel_text;
 use crate::format;
 use crate::model::{ChannelView, OnboardingStep};
-use crate::store::{LanguageChanged, Section, Store};
+use crate::store::{ChannelAct, LanguageChanged, Section, Store};
 use crate::theme::{Palette, text};
-use crate::ui::{KeyboardStop as _, disc, dot, empty_list, link, nothing_found, scrolling};
+use crate::ui::{
+    KeyboardStop as _, context_menu, disc, empty_list, link, menu_row, nothing_found, pulsing_dot, scrolling, skeleton,
+};
 
 /// What the sheet covers of the list, under its rounded corner.
 pub const COVERED: f32 = 24.0;
@@ -55,12 +58,18 @@ pub fn search_input<V: 'static>(label: String, cx: &mut Context<V>) -> Entity<Te
 pub struct ListRow {
     pub id: SharedString,
     pub mark: AnyElement,
+    /// Empty while a name is on its way: its place is shown.
     pub title: String,
     pub note: String,
     pub note_color: Hsla,
     pub is_shown: bool,
     /// Large for the first rows of a list, smaller for what hangs under them.
     pub is_large: bool,
+}
+
+/// What the place of a name on its way is read as.
+pub fn naming_label() -> String {
+    tr!("Nom en cours d'écriture", "Name being written")
 }
 
 pub fn list_row(
@@ -70,6 +79,18 @@ pub fn list_row(
 ) -> Stateful<Div> {
     let hover = palette.selected.opacity(0.5);
     let (padding, radius) = if row.is_large { (10.0, 16.0) } else { (8.0, 14.0) };
+    let (name, title) = if row.title.is_empty() {
+        let place = div().flex().h(px(20.0)).items_center();
+        (naming_label(), place.child(skeleton(px(130.0), 12.0, palette)))
+    } else {
+        let title = div()
+            .truncate()
+            .text_size(text::BODY)
+            .line_height(px(20.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(row.title.clone());
+        (row.title, title)
+    };
     div()
         .id(row.id)
         .flex()
@@ -81,7 +102,7 @@ pub fn list_row(
         .rounded(px(radius))
         .cursor_pointer()
         .keyboard_stop(palette)
-        .aria_label(row.title.clone())
+        .aria_label(name)
         .aria_selected(row.is_shown)
         .map(|element| {
             if row.is_shown {
@@ -93,27 +114,14 @@ pub fn list_row(
         .on_click(on_click)
         .child(row.mark)
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(text::BODY)
-                        .line_height(px(20.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(row.title),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(text::SMALL)
-                        .line_height(px(16.0))
-                        .text_color(row.note_color)
-                        .child(row.note),
-                ),
+            div().flex().flex_col().flex_1().min_w_0().child(title).child(
+                div()
+                    .truncate()
+                    .text_size(text::SMALL)
+                    .line_height(px(16.0))
+                    .text_color(row.note_color)
+                    .child(row.note),
+            ),
         )
 }
 
@@ -161,9 +169,15 @@ fn age(archived_at: Option<&str>, now: DateTime<Utc>) -> Age {
     }
 }
 
+/// What a row of the menu of a channel does with its id.
+type ChannelAction = Box<dyn Fn(&mut Store, &str, &mut Context<Store>)>;
+
 pub struct ChannelList {
     store: Entity<Store>,
     search: Entity<TextInput>,
+    /// The channel that was right clicked, and where.
+    menu: Option<(Arc<ChannelView>, Point<Pixels>)>,
+    menu_focus: FocusHandle,
 }
 
 fn is_found(channel: &ChannelView, query: &str) -> bool {
@@ -195,14 +209,95 @@ impl ChannelList {
         cx.subscribe(&store, |_, _, _: &LanguageChanged, cx| cx.notify())
             .detach();
         cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()).detach();
-        Self { store, search }
+        Self {
+            store,
+            search,
+            menu: None,
+            menu_focus: cx.focus_handle(),
+        }
+    }
+
+    /// What can be done with the channel that was right clicked, without opening it first.
+    fn menu(&self, palette: &Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        let (channel, at) = self.menu.as_ref()?;
+        let mut rows = Vec::new();
+        let mut row = |id, name, label: String, color, act: ChannelAction| {
+            let channel_id = channel.id.clone();
+            rows.push(menu_row(
+                id,
+                name,
+                label,
+                color,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.menu = None;
+                    this.store.update(cx, |store, cx| act(store, &channel_id, cx));
+                    cx.notify();
+                }),
+            ));
+        };
+        let strong = palette.foreground;
+        row(
+            "channel-open",
+            IconName::Chat,
+            tr!("Ouvrir", "Open"),
+            strong,
+            Box::new(Store::open_channel),
+        );
+        row(
+            "channel-rename",
+            IconName::Edit,
+            tr!("Renommer", "Rename"),
+            strong,
+            Box::new(|store, id, cx| store.begin_in_channel(id, ChannelAct::Rename, cx)),
+        );
+        let name = channel_text::title(channel);
+        row(
+            "channel-copy",
+            IconName::Copy,
+            tr!("Copier le nom", "Copy the name"),
+            strong,
+            Box::new(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(name.clone()))),
+        );
+        if channel.archived_at.is_some() {
+            row(
+                "channel-reopen",
+                IconName::Refresh,
+                tr!("Rouvrir", "Reopen"),
+                strong,
+                Box::new(|store, id, cx| store.post_to_channel("reopen", routes::CHANNEL_REOPEN, id, cx)),
+            );
+        } else {
+            row(
+                "channel-archive",
+                IconName::Folder,
+                tr!("Archiver", "Archive"),
+                strong,
+                Box::new(|store, id, cx| store.post_to_channel("archive", routes::CHANNEL_ARCHIVE, id, cx)),
+            );
+        }
+        row(
+            "channel-delete",
+            IconName::Trash,
+            tr!("Supprimer", "Delete"),
+            palette.blocked_text,
+            Box::new(|store, id, cx| store.begin_in_channel(id, ChannelAct::Delete, cx)),
+        );
+        let close = |this: &mut Self, _: &mut Context<Self>| this.menu = None;
+        Some(context_menu(*at, &self.menu_focus, palette, cx, close, rows))
     }
 
     fn query(&self, cx: &App) -> String {
         self.search.read(cx).text().trim().to_lowercase()
     }
 
-    fn channel_row(&self, channel: &Arc<ChannelView>, note: String, palette: &Palette, cx: &App) -> Stateful<Div> {
+    fn channel_row(
+        &self,
+        channel: &Arc<ChannelView>,
+        note: String,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let store = self.store.read(cx);
         let is_archived = channel.archived_at.is_some();
         let id = channel.id.clone();
@@ -218,20 +313,41 @@ impl ChannelList {
                 palette.foreground
             },
         );
+        // Asked from the menu of the row: what refused it is told where it was asked.
+        let refused = ["archive", "reopen"].iter().find_map(|verb| {
+            let fallback = tr!("L'action n'a pas abouti.", "The action did not go through.");
+            store.failure(&format!("{verb}:{id}"), fallback)
+        });
+        let (note, note_color) = match refused {
+            Some(reason) => (reason, palette.blocked_text),
+            None => (note, channel_text::tone(channel.state, palette)),
+        };
         let row = ListRow {
             id: SharedString::from(format!("channel:{id}")),
             mark: mark.into_any_element(),
-            title: channel_text::title(channel),
+            title: if channel_text::is_being_named(channel, &store.factory) {
+                String::new()
+            } else {
+                channel_text::title(channel)
+            },
             note,
-            note_color: channel_text::tone(channel.state, palette),
+            note_color,
             is_shown,
             is_large: false,
         };
-        let handle = self.store.clone();
+        let (handle, clicked) = (self.store.clone(), channel.clone());
         list_row(row, palette, move |_, _, cx| {
             handle.update(cx, |store, cx| store.open_channel(&id, cx));
         })
-        .when(is_busy, |row| row.child(dot(8.0, palette.working)))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.menu = Some((clicked.clone(), event.position));
+                this.menu_focus.focus(window, cx);
+                cx.notify();
+            }),
+        )
+        .when(is_busy, |row| row.child(pulsing_dot(8.0, palette.working)))
     }
 
     fn open_channels(&self, palette: &Palette, cx: &Context<Self>) -> Div {
@@ -271,7 +387,7 @@ impl ChannelList {
             .collect();
         let count = found.len();
         let rows = found.into_iter().enumerate().map(|(index, channel)| {
-            let row = self.channel_row(channel, channel_text::state(channel), palette, cx);
+            let row = self.channel_row(channel, channel_text::live_state(channel, factory), palette, cx);
             hanging(index, row.into_any_element())
         });
         let is_searching = !query.is_empty();
@@ -431,6 +547,7 @@ impl Render for ChannelList {
             .child(search_field(&self.search, &palette))
             .child(scrolling("channels", div().flex_1().min_h_0()).child(rows))
             .children(archives.map(|row| div().flex().flex_none().child(row)))
+            .children(self.menu(&palette, cx))
     }
 }
 

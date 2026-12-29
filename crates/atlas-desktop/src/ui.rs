@@ -19,8 +19,8 @@ use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::component::scroll::{Scrollable, ScrollableElement as _};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, FocusHandle,
-    FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, WindowControlArea, anchored, deferred, div, point,
+    FontWeight, Hsla, InteractiveElement, IntoElement, Length, ParentElement, Pixels, Point, Role, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, WindowControlArea, anchored, deferred, div, point,
     prelude::FluentBuilder, pulsating_between, px,
 };
 
@@ -465,14 +465,14 @@ pub fn ruled(palette: &Palette) -> Div {
         .border_color(palette.line)
 }
 
-/// The actions of a thread, under the button they come from, that a click outside or Escape closes.
-/// `focus` holds the focus of the window while it is open.
-pub fn menu<V: 'static>(
+/// The surface of a menu, that a click outside or Escape closes. `focus` holds the focus of the
+/// window while it is open.
+fn menu_surface<V: 'static, E: IntoElement>(
     focus: &FocusHandle,
     palette: &Palette,
     cx: &Context<V>,
     close: impl Fn(&mut V, &mut Context<V>) + Clone + 'static,
-    rows: impl IntoIterator<Item = Stateful<Div>>,
+    rows: impl IntoIterator<Item = E>,
 ) -> AnyElement {
     let close_on_escape = close.clone();
     let surface = div()
@@ -501,19 +501,61 @@ pub fn menu<V: 'static>(
         }))
         .children(rows)
         .focus_trap("menu", focus);
+    fading_in("menu-fade", surface).into_any_element()
+}
+
+/// A menu under the button it comes from.
+pub fn menu<V: 'static, E: IntoElement>(
+    focus: &FocusHandle,
+    palette: &Palette,
+    cx: &Context<V>,
+    close: impl Fn(&mut V, &mut Context<V>) + Clone + 'static,
+    rows: impl IntoIterator<Item = E>,
+) -> AnyElement {
+    let surface = menu_surface(focus, palette, cx, close, rows);
     div()
         .absolute()
         .left_0()
         .bottom_0()
         .size_0()
-        .child(
-            deferred(
-                anchored()
-                    .snap_to_window_with_margin(px(20.0))
-                    .child(fading_in("menu-fade", surface)),
-            )
-            .with_priority(1),
-        )
+        .child(deferred(anchored().snap_to_window_with_margin(px(20.0)).child(surface)).with_priority(1))
+        .into_any_element()
+}
+
+/// The menu of a right click, where the pointer was.
+pub fn context_menu<V: 'static, E: IntoElement>(
+    at: Point<Pixels>,
+    focus: &FocusHandle,
+    palette: &Palette,
+    cx: &Context<V>,
+    close: impl Fn(&mut V, &mut Context<V>) + Clone + 'static,
+    rows: impl IntoIterator<Item = E>,
+) -> AnyElement {
+    let surface = menu_surface(focus, palette, cx, close, rows);
+    deferred(
+        anchored()
+            .position(at)
+            .snap_to_window_with_margin(px(8.0))
+            .child(surface),
+    )
+    .with_priority(1)
+    .into_any_element()
+}
+
+/// The place of a text that is on its way. It fades in and out, unless the system asks for less motion.
+pub fn skeleton(width: impl Into<Length> + Clone, height: f32, palette: &Palette) -> AnyElement {
+    let pulse = Animation::new(PULSE)
+        .repeat_synced()
+        .with_easing(pulsating_between(0.45, 1.0))
+        .with_max_fps(PULSE_FRAMES_PER_SECOND);
+    div()
+        .flex_none()
+        .w(width)
+        .h(px(height))
+        .rounded(px((height / 2.0).min(10.0)))
+        // Over any ground, the one of a selected row included.
+        .bg(palette.foreground.opacity(0.12))
+        .with_animation("skeleton", pulse, gpui_kit::Styled::opacity)
         .into_any_element()
 }
 

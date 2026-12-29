@@ -10,8 +10,9 @@ use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
 use serde_json::json;
 
@@ -20,22 +21,28 @@ use crate::composer::Composer;
 use crate::factory::{Factory, ThreadKey};
 use crate::format;
 use crate::model::{
-    AgentView, CardAnswer, CardKind, CardState, ChannelDeletionView, ChannelKind, ChannelView, DecisionView,
+    AgentStatus, AgentView, CardAnswer, CardKind, CardState, ChannelDeletionView, ChannelView, DecisionView,
     OnboardingStep, PlannedLaunchView, StepState,
 };
 use crate::navigation::main_mark;
 use crate::recap::workflow_summary;
-use crate::store::Store;
+use crate::references::{self, Reference};
+use crate::store::{ChannelAct, Store};
 use crate::theme::{Palette, text};
 use crate::thread::{COLUMN_WIDTH, Thread, Withdraw};
-use crate::thread_card::{answer_key, step_mark, step_note};
-use crate::ui::{Pill, bare_pill, call_pill, disc, drag_area, link, menu, menu_row, pill, round_button, scrolling};
+use crate::thread_card::{answer_key, progress_row, step_mark, step_note};
+use crate::ui::{
+    Pill, bare_pill, call_pill, disc, drag_area, link, menu, menu_row, pill, round_button, scrolling, skeleton,
+    tip_about,
+};
 use crate::welcome;
 use crate::workflow::elapsed_label;
 
 const PANEL_WIDTH: f32 = 320.0;
 /// Replies offered at once.
 const MAX_SUGGESTIONS: usize = 3;
+/// Agents whose progress is shown above the field: the others are one click away.
+const MAX_PROGRESS: usize = 2;
 
 /// What stands between the header and the messages until the master closes it.
 enum Notice {
@@ -60,7 +67,14 @@ pub struct ConversationView {
     correcting: Option<(String, Entity<TextInput>)>,
     is_menu_open: bool,
     menu_focus: FocusHandle,
-    is_workflow_open: bool,
+    panel: Option<Panel>,
+}
+
+/// What is shown beside the messages of a channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    Workflow,
+    References,
 }
 
 /// The replies offered above the field: those of the card that waits, else those of the last message.
@@ -78,6 +92,19 @@ fn suggestions(factory: &Factory, key: &ThreadKey) -> Vec<String> {
         None => &last.suggestions,
     };
     offered.iter().take(MAX_SUGGESTIONS).cloned().collect()
+}
+
+/// Rows of a panel that go together, under their title.
+fn panel_group(title: String, rows: Vec<Div>, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .rounded(px(20.0))
+        .bg(palette.background)
+        .p_4()
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .children(rows)
 }
 
 impl ConversationView {
@@ -99,8 +126,26 @@ impl ConversationView {
             correcting: None,
             is_menu_open: false,
             menu_focus: cx.focus_handle(),
-            is_workflow_open: false,
+            panel: None,
         }
+    }
+
+    /// Does what the menu of the list asked for this channel.
+    fn take_wanted_act(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = self.store.read(cx).wanted_act.as_ref();
+        if wanted.is_none_or(|(id, _)| self.key.as_ref() != Some(id)) {
+            return;
+        }
+        match self.store.update(cx, |store, _| store.wanted_act.take()) {
+            Some((_, ChannelAct::Rename)) => self.start_renaming(window, cx),
+            Some((_, ChannelAct::Delete)) => self.ask_deletion(cx),
+            None => {}
+        }
+    }
+
+    fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.panel = (self.panel != Some(panel)).then_some(panel);
+        cx.notify();
     }
 
     fn channel<'a>(&self, cx: &'a Context<Self>) -> Option<&'a Arc<ChannelView>> {
@@ -221,7 +266,6 @@ impl ConversationView {
         };
         let strong = palette.foreground;
         if let Some(channel) = self.channel(cx) {
-            let is_upkeep = channel.kind == ChannelKind::Upkeep;
             row(
                 "rename",
                 IconName::Edit,
@@ -239,7 +283,7 @@ impl ConversationView {
                         this.post("reopen", this.channel_path(routes::CHANNEL_REOPEN), cx);
                     },
                 );
-            } else if !is_upkeep {
+            } else {
                 row(
                     "archive",
                     IconName::Folder,
@@ -250,15 +294,13 @@ impl ConversationView {
                     },
                 );
             }
-            if !is_upkeep {
-                row(
-                    "delete",
-                    IconName::Trash,
-                    tr!("Supprimer", "Delete"),
-                    palette.blocked_text,
-                    |this, _, cx| this.ask_deletion(cx),
-                );
-            }
+            row(
+                "delete",
+                IconName::Trash,
+                tr!("Supprimer", "Delete"),
+                palette.blocked_text,
+                |this, _, cx| this.ask_deletion(cx),
+            );
         } else {
             row(
                 "broadcast",
@@ -300,15 +342,28 @@ impl ConversationView {
     fn header(&self, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.store.read(cx);
         let is_onboarding = self.key.is_none() && store.factory.onboarding != OnboardingStep::Done;
+        // A channel with a description puts it under its name, and where it stands beside.
+        let mut beside = None;
         let (mark, title, note) = if let Some(channel) = self.channel(cx) {
             let about = [
-                Some(channel_text::state(channel)),
+                Some(channel_text::live_state(channel, &store.factory)),
                 channel.ticket_ref.clone(),
                 channel.project.clone(),
             ];
             let about = about.into_iter().flatten().collect::<Vec<_>>().join(", ");
             let mark = disc(channel_text::icon(channel), 36.0, palette.bubble, palette.foreground);
-            (mark, channel_text::title(channel), about)
+            let title = if channel_text::is_being_named(channel, &store.factory) {
+                String::new()
+            } else {
+                channel_text::title(channel)
+            };
+            match channel.summary.clone().filter(|summary| !summary.trim().is_empty()) {
+                Some(summary) => {
+                    beside = Some(about);
+                    (mark, title, summary)
+                }
+                None => (mark, title, about),
+            }
         } else if is_onboarding {
             let note = tr!(
                 "Deux minutes pour l'adapter à votre façon de travailler",
@@ -337,10 +392,7 @@ impl ConversationView {
                 Pill::Quiet,
                 false,
                 palette,
-                cx.listener(|this, _, _, cx| {
-                    this.is_workflow_open = !this.is_workflow_open;
-                    cx.notify();
-                }),
+                cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Workflow, cx)),
             )
             .child(Icon::new(IconName::Roadmap))
             .child("Workflow")
@@ -350,6 +402,26 @@ impl ConversationView {
                     .text_color(palette.subtle)
                     .child(count)
             }))
+        });
+        let found: usize = self.references(cx).iter().map(|(_, rows)| rows.len()).sum();
+        let references = (found > 0).then(|| {
+            let label = tr!("Références", "References");
+            bare_pill(
+                "references",
+                label.clone(),
+                Pill::Quiet,
+                false,
+                palette,
+                cx.listener(|this, _, _, cx| this.toggle_panel(Panel::References, cx)),
+            )
+            .child(Icon::new(IconName::Link))
+            .child(label)
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.subtle)
+                    .child(found.to_string()),
+            )
         });
         let more = if is_onboarding {
             let store = self.store.clone();
@@ -411,24 +483,48 @@ impl ConversationView {
                     }),
                 ))
         } else {
+            let label = title.clone();
+            let name = if title.is_empty() {
+                skeleton(px(180.0), 14.0, palette)
+            } else {
+                div()
+                    .truncate()
+                    .text_size(text::HEADING)
+                    .line_height(px(20.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title)
+                    .into_any_element()
+            };
+            let is_described = beside.is_some();
             div()
                 .flex()
                 .flex_col()
                 .min_w_0()
                 .child(
                     div()
-                        .truncate()
-                        .text_size(text::HEADING)
-                        .line_height(px(20.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
+                        .flex()
+                        .h(px(20.0))
+                        .min_w_0()
+                        .items_center()
+                        .gap_2()
+                        .child(name)
+                        .children(beside.map(|about| {
+                            div()
+                                .flex_none()
+                                .text_size(text::LABEL)
+                                .text_color(palette.subtle)
+                                .child(about)
+                        })),
                 )
                 .child(
                     div()
+                        .id("conversation-note")
                         .truncate()
                         .text_size(text::LABEL)
                         .line_height(px(17.0))
                         .text_color(palette.muted_foreground)
+                        // The header cuts it short: it is read whole under the pointer.
+                        .when(is_described, |line| line.tooltip(tip_about(label, note.clone())))
                         .child(note),
                 )
         };
@@ -445,6 +541,7 @@ impl ConversationView {
             .border_color(palette.line)
             .child(mark)
             .child(name.flex_1())
+            .children(references)
             .children(workflow)
             .child(more);
         drag_area(bar, "conversation-header", window, cx)
@@ -568,38 +665,68 @@ impl ConversationView {
             .or_else(|| store.thread_failure.clone())
     }
 
-    /// The plan that waits, or the archive the channel is in.
+    /// The archive the channel is in.
     fn banner(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
         let channel = self.channel(cx)?;
         let store = self.store.read(cx);
-        if let Some(at) = &channel.archived_at {
-            let at = format::message_time(at, store.now);
-            let key = format!("reopen:{}", channel.id);
-            let reopen = call_pill(
-                &key,
-                tr!("Rouvrir", "Reopen"),
-                Pill::Accent,
-                store,
-                palette,
-                cx.listener(|this, _, _, cx| this.post("reopen", this.channel_path(routes::CHANNEL_REOPEN), cx)),
-            );
-            let text = tr!("Channel archivé, {at}", "Channel archived, {at}");
-            return Some(self.band(palette.bubble, text, vec![reopen.into_any_element()]));
-        }
-        let card = store.factory.open_card(&channel.id)?;
-        let agent_id = card.agent_id.clone().filter(|_| card.kind == CardKind::Plan)?;
-        store.factory.agent(&agent_id)?;
-        let handle = self.store.clone();
-        let open = pill(
-            "open-plan",
-            tr!("Ouvrir le dossier", "Open the plan"),
+        let at = format::message_time(channel.archived_at.as_ref()?, store.now);
+        let key = format!("reopen:{}", channel.id);
+        let reopen = call_pill(
+            &key,
+            tr!("Rouvrir", "Reopen"),
             Pill::Accent,
-            false,
+            store,
             palette,
-            move |_, _, cx| handle.update(cx, |store, cx| store.open_agent(&agent_id, cx)),
+            cx.listener(|this, _, _, cx| this.post("reopen", this.channel_path(routes::CHANNEL_REOPEN), cx)),
         );
-        let text = tr!("Un dossier attend votre décision", "A plan waits for your decision");
-        Some(self.band(palette.waiting_wash, text, vec![open.into_any_element()]))
+        let text = tr!("Channel archivé, {at}", "Channel archived, {at}");
+        Some(self.band(palette.bubble, text, vec![reopen.into_any_element()]))
+    }
+
+    /// The agents at work in the channel, always in sight above the field. The workflow panel says the
+    /// same in full: one of them is shown at a time.
+    fn progress(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
+        if self.panel == Some(Panel::Workflow) {
+            return None;
+        }
+        let (live, _) = self.agents(cx);
+        let mut at_work: Vec<_> = live.iter().filter(|agent| agent.status != AgentStatus::Done).collect();
+        // Those that wait for the master are never the ones left out.
+        at_work.sort_by_key(|agent| agent.status == AgentStatus::Working);
+        let hidden = at_work.len().saturating_sub(MAX_PROGRESS);
+        let others = (hidden > 0).then(|| {
+            let label = if hidden == 1 {
+                tr!("1 autre agent", "1 more agent")
+            } else {
+                tr!("{hidden} autres agents", "{hidden} more agents")
+            };
+            div().flex().text_size(text::LABEL).child(
+                link("more-progress".to_owned(), label, palette)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(Panel::Workflow, cx))),
+            )
+        });
+        let rows = at_work
+            .iter()
+            .take(MAX_PROGRESS)
+            .map(|agent| progress_row(agent, &self.store, palette, cx));
+        (!at_work.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .rounded(px(20.0))
+                .bg(palette.bubble)
+                .px_4()
+                .py_3()
+                .children(rows)
+                .children(others)
+        })
+    }
+
+    fn references(&self, cx: &Context<Self>) -> Vec<(String, Vec<Reference>)> {
+        self.key
+            .as_ref()
+            .map_or_else(Vec::new, |id| references::references(&self.store.read(cx).factory, id))
     }
 
     fn suggestion_pills(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
@@ -859,19 +986,7 @@ impl ConversationView {
             .map(|agent| self.agent_card(agent, true, palette, cx))
             .chain(archived.iter().map(|agent| self.agent_card(agent, false, palette, cx)));
         let held = self.store.read(cx).factory.thread(&self.key);
-        let group = |title: String, rows: Vec<Div>| {
-            (!rows.is_empty()).then(|| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .rounded(px(20.0))
-                    .bg(palette.background)
-                    .p_4()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                    .children(rows)
-            })
-        };
+        let group = |title: String, rows: Vec<Div>| (!rows.is_empty()).then(|| panel_group(title, rows, palette));
         let launches = held.map_or_else(Vec::new, |thread| {
             thread
                 .launches
@@ -886,6 +1001,37 @@ impl ConversationView {
                 .map(|decision| self.decision(decision, palette, cx))
                 .collect()
         });
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(agents)
+            .children(group(tr!("Programmé", "Planned"), launches))
+            .children(group(tr!("Décidé pour vous", "Decided for you"), decisions));
+        self.panel_frame("Workflow".to_owned(), content, palette, cx)
+    }
+
+    fn references_panel(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+        let groups = self.references(cx).into_iter().map(|(name, found)| {
+            let rows = found
+                .iter()
+                .enumerate()
+                .map(|(index, found)| {
+                    let id = format!("reference:{name}:{index}");
+                    div()
+                        .mx(px(-8.0))
+                        .child(references::row(id, found, &self.store, palette))
+                })
+                .collect();
+            panel_group(name.clone(), rows, palette).gap_1()
+        });
+        let content = div().flex().flex_col().gap_3().children(groups);
+        self.panel_frame(tr!("Références", "References"), content, palette, cx)
+    }
+
+    /// What stands beside the messages, under its title, until the master closes it.
+    fn panel_frame(&self, title: String, content: Div, palette: &Palette, cx: &Context<Self>) -> Div {
+        let id = SharedString::from(format!("panel:{title}"));
         div().flex_none().h_full().p_3().child(
             div()
                 .flex()
@@ -909,31 +1055,21 @@ impl ConversationView {
                             div()
                                 .text_size(text::PROSE)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("Workflow"),
+                                .child(title),
                         )
                         .child(round_button(
-                            "close-workflow",
+                            "close-panel",
                             IconName::Close,
                             tr!("Fermer", "Close"),
                             32.0,
                             palette,
                             cx.listener(|this, _, _, cx| {
-                                this.is_workflow_open = false;
+                                this.panel = None;
                                 cx.notify();
                             }),
                         )),
                 )
-                .child(
-                    scrolling("workflow-panel", div().flex_1().min_h_0()).child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .children(agents)
-                            .children(group(tr!("Programmé", "Planned"), launches))
-                            .children(group(tr!("Décidé pour vous", "Decided for you"), decisions)),
-                    ),
-                ),
+                .child(scrolling(id, div().flex_1().min_h_0()).child(content)),
         )
     }
 
@@ -963,6 +1099,7 @@ impl ConversationView {
 impl Render for ConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
+        self.take_wanted_act(window, cx);
         let header = self.header(&palette, window, cx).into_any_element();
         let failure = self.failure(cx).map(|failure| {
             div()
@@ -973,7 +1110,11 @@ impl Render for ConversationView {
                 .text_color(palette.blocked_text)
                 .child(failure)
         });
-        let has_panel = self.is_workflow_open && self.has_workflow(cx);
+        let panel = match self.panel {
+            Some(Panel::Workflow) if self.has_workflow(cx) => Some(self.workflow_panel(&palette, cx)),
+            Some(Panel::References) => Some(self.references_panel(&palette, cx)),
+            _ => None,
+        };
         let form = div().flex_none().px_8().pt_1().pb_5().child(
             div()
                 .mx_auto()
@@ -983,6 +1124,7 @@ impl Render for ConversationView {
                 .flex_col()
                 .gap_3()
                 .children(self.suggestion_pills(&palette, cx))
+                .children(self.progress(&palette, cx))
                 .children(self.broadcast_notice(&palette, cx))
                 .child(self.composer.clone()),
         );
@@ -996,14 +1138,12 @@ impl Render for ConversationView {
             .children(failure)
             .child(div().flex_1().min_h_0().child(self.thread.clone()))
             .child(form);
-        div().flex().flex_col().size_full().child(header).child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(column)
-                .children(has_panel.then(|| self.workflow_panel(&palette, cx))),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(div().flex().flex_1().min_h_0().child(column).children(panel))
     }
 }
 

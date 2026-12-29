@@ -7,22 +7,23 @@ use adret::metrics::radius;
 use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
-    AnyElement, App, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px,
+    AnyElement, App, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
+    SharedString, StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px,
 };
 
 use crate::icons::{self, Icon, icon};
 use crate::markdown::{is_external_link, markdown};
 use crate::merge_requests;
 use crate::model::{
-    AgentView, CardStep, CatalogueChange, CatalogueDecision, ChatMessage, MergeRequestState, MergeRequestView,
-    MessageAction, MessageKind, PipelineState, StepState,
+    AgentView, CatalogueChange, CatalogueDecision, ChatMessage, MergeRequestState, MergeRequestView, MessageAction,
+    MessageKind, PipelineState,
 };
 use crate::recap::{feedback_loop_line, pipeline_dot};
 use crate::store::{Call, Section, Store};
 use crate::theme::{MONO_FONT, Palette, text};
 use crate::thread::Thread;
-use crate::ui::{ButtonVariant, KeyboardStop as _, button, call_button, pulsing_dot, tip};
+use crate::thread_card::{FOLDED_HEIGHT, LONG_TEXT};
+use crate::ui::{ButtonVariant, KeyboardStop as _, button, call_button, link, pulsing_dot};
 
 /// The corners of a row under the pointer, set in from the edge of its card.
 const ROW_RADIUS: Pixels = px(12.0);
@@ -328,8 +329,11 @@ fn copy(kind: MessageKind, message: &ChatMessage, note: Option<(&Option<String>,
             ),
         ),
         MessageKind::Delivered => {
-            let count = message.card.as_ref().map_or(0, |card| card.merge_requests.len());
-            delivered_copy(count, detail)
+            let card = message.card.as_ref();
+            if detail.is_none() && card.is_some_and(|card| card.report.is_some()) {
+                return says(tr!("Le travail est terminé", "The work is done"));
+            }
+            delivered_copy(card.map_or(0, |card| card.merge_requests.len()), detail)
         }
         MessageKind::InstallFailed => Copy {
             code: detail,
@@ -351,58 +355,48 @@ fn copy(kind: MessageKind, message: &ChatMessage, note: Option<(&Option<String>,
     }
 }
 
-/// The workflow as one thin bar, a segment per step, with the current one named under it.
-fn step_progress(message_id: &str, steps: &[CardStep], palette: &Palette) -> AnyElement {
-    let current = steps.iter().position(|step| step.state == StepState::Current);
-    let segments = steps.iter().enumerate().map(|(index, step)| {
-        let state = match step.state {
-            StepState::Upcoming => tr!("à venir", "upcoming"),
-            StepState::Current => tr!("en cours", "in progress"),
-            StepState::Done => tr!("terminée", "done"),
-            StepState::Skipped => tr!("retirée", "removed"),
-            StepState::External => tr!("hors Atlas", "outside Atlas"),
+/// What the thread holds open to know that a report is read whole.
+fn report_key(message_id: &str) -> String {
+    format!("report:{message_id}")
+}
+
+/// What came out of a work, whole when it is short, else its start until the master unfolds it.
+fn report_view(
+    message_id: &str,
+    text: Div,
+    length: usize,
+    is_open: bool,
+    thread: &WeakEntity<Thread>,
+    palette: &Palette,
+) -> AnyElement {
+    let is_long = length > LONG_TEXT;
+    let more = is_long.then(|| {
+        let (thread, key) = (thread.clone(), report_key(message_id));
+        let label = if is_open {
+            tr!("Voir moins", "Show less")
+        } else {
+            tr!("Tout lire", "Read it all")
         };
-        let segment = div()
-            .id(SharedString::from(format!("segment:{message_id}:{index}")))
-            .h(px(3.0))
-            .flex_1()
-            .min_w_0()
-            .tooltip(tip(format!("{} ({state})", step.name)));
-        match step.state {
-            StepState::Upcoming => segment.rounded(radius::MARK).bg(palette.line),
-            StepState::Current => segment.rounded(radius::MARK).bg(palette.working),
-            StepState::Done | StepState::External => segment.rounded(radius::MARK).bg(palette.slot),
-            StepState::Skipped => segment.border_t(px(3.0)).border_dashed().border_color(palette.slot),
-        }
+        link(format!("unfold-{key}"), label, palette).on_click(move |_, _, cx| {
+            let _ = thread.update(cx, |thread, cx| thread.toggle_file(&key, cx));
+        })
     });
     div()
-        .mt_2()
         .flex()
         .flex_col()
-        .gap_1()
-        .child(div().flex().gap(px(3.0)).children(segments))
-        .children(current.map(|index| {
-            let (step, total) = (index + 1, steps.len());
+        .items_start()
+        .gap_2()
+        .pt_1()
+        .child(
             div()
-                .flex()
-                .justify_between()
-                .gap_2()
-                .text_size(px(11.5))
-                .line_height(px(16.0))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(steps[index].name.clone()),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(palette.muted_foreground)
-                        .child(tr!("étape {step} sur {total}", "step {step} of {total}")),
-                )
-        }))
+                .w_full()
+                .min_w_0()
+                .when(is_long && !is_open, |body| {
+                    body.max_h(px(FOLDED_HEIGHT)).overflow_hidden()
+                })
+                .child(text),
+        )
+        .children(more)
         .into_any_element()
 }
 
@@ -524,7 +518,14 @@ fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: 
 }
 
 /// Any message that calls for a card, apart from merge requests and the catalogue.
-fn plain_card(message: &ChatMessage, store: &Entity<Store>, palette: &Palette, cx: &App) -> Card {
+fn plain_card(
+    message: &ChatMessage,
+    is_file_open: &dyn Fn(&str) -> bool,
+    thread: &WeakEntity<Thread>,
+    store: &Entity<Store>,
+    palette: &Palette,
+    cx: &App,
+) -> Card {
     let note = message.actions.iter().find_map(|action| match action {
         MessageAction::SaveNote { repo, note } => Some((repo, note)),
         _ => None,
@@ -572,8 +573,12 @@ fn plain_card(message: &ChatMessage, store: &Entity<Store>, palette: &Palette, c
             let id = format!("message:{}", message.id);
             markdown(id, &message.text, &factory.agents, &factory.projects, store).into_any_element()
         }),
-        card.filter(|card| !card.steps.is_empty())
-            .map(|card| step_progress(&message.id, &card.steps, palette)),
+        card.and_then(|card| card.report.as_deref()).map(|report| {
+            let is_open = is_file_open(&report_key(&message.id));
+            let id = format!("report:{}", message.id);
+            let text = markdown(id, report, &factory.agents, &factory.projects, store);
+            report_view(&message.id, text, report.chars().count(), is_open, thread, palette)
+        }),
     ];
     Card {
         icon,
@@ -593,7 +598,7 @@ fn plain_card(message: &ChatMessage, store: &Entity<Store>, palette: &Palette, c
 }
 
 /// Where a merge request stands, in one line: its number, its state, its pipeline, its threads.
-fn describe(request: &MergeRequestView) -> String {
+pub fn describe(request: &MergeRequestView) -> String {
     [
         Some(merge_requests::reference(request)),
         request
@@ -888,9 +893,13 @@ fn catalogue_card(
     }
 }
 
-/// Whether the orchestrator only says something: no card, nothing to do.
+/// Whether the orchestrator only says something: no card, at most a channel to open.
 pub fn is_plain_text(message: &ChatMessage) -> bool {
-    message.kind == MessageKind::Text && message.actions.is_empty()
+    message.kind == MessageKind::Text
+        && message
+            .actions
+            .iter()
+            .all(|action| matches!(action, MessageAction::Channel { .. }))
 }
 
 /// The card of a message that is more than words.
@@ -914,7 +923,7 @@ pub fn chat_card(
         let agent = message.agent_id.as_deref().and_then(|id| found.factory.agent(id));
         merge_requests_card(message, agent.map(AsRef::as_ref), found, &palette)
     } else {
-        plain_card(message, store, &palette, cx)
+        plain_card(message, is_file_open, thread, store, &palette, cx)
     };
     card.render(&message.id, store, &palette)
 }

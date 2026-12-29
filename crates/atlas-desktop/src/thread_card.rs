@@ -15,23 +15,23 @@ use gpui_kit::{
 use crate::channel_text;
 use crate::markdown::{is_external_link, markdown};
 use crate::model::{
-    AgentStepView, AgentView, CardAnswer, CardContent, CardKind, CardOption, CardState, CardView, ChannelView,
-    StepState,
+    AgentStatus, AgentStepView, AgentView, CardAnswer, CardContent, CardKind, CardOption, CardState, CardView,
+    ChannelView, StepState,
 };
 use crate::recap::field_title;
 use crate::store::Store;
 use crate::theme::{MONO_FONT, Palette, text};
 use crate::thread::Thread;
-use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, pill};
+use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, dot, link, pill, pulsing_dot, tip};
 use crate::workflow::elapsed_label;
 
 pub const CARD_WIDTH: f32 = 600.0;
 /// The corners of what lies against the outline of a card, inside it.
 pub const FRAME_INNER_RADIUS: Pixels = px(19.0);
-/// What is shown of the parts of a plan before the master unfolds them.
-const FOLDED_HEIGHT: f32 = 220.0;
-/// Steps shown side by side at most: past that, they are read in the workflow panel.
-const MAX_STEPS: usize = 6;
+/// What is shown of a long text before the master unfolds it.
+pub const FOLDED_HEIGHT: f32 = 220.0;
+/// Past that many characters a text is folded.
+pub const LONG_TEXT: usize = 500;
 
 /// The outline every card of a thread shares.
 pub fn frame(palette: &Palette) -> Div {
@@ -48,18 +48,6 @@ pub fn frame(palette: &Palette) -> Div {
         .bg(palette.background)
         .text_size(text::BODY)
         .line_height(px(20.0))
-}
-
-pub fn footer(palette: &Palette) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .px_4()
-        .py_3()
-        .border_t_1()
-        .border_color(palette.line)
 }
 
 /// The disc of a radio button.
@@ -212,25 +200,32 @@ impl Drawing<'_> {
     }
 
     fn sections(&self, content: &CardContent, is_unfolded: bool) -> Option<Div> {
-        if content.sections.is_empty() {
-            return None;
-        }
-        let parts = content.sections.iter().map(|section| {
+        // The first part is what he decides on; the others are named, and one click away.
+        let (first, others) = content.sections.split_first()?;
+        let is_long = first.text.chars().count() > LONG_TEXT;
+        let shown = if is_unfolded {
+            content.sections.as_slice()
+        } else {
+            std::slice::from_ref(first)
+        };
+        let has_titles = shown.len() > 1;
+        let parts = shown.iter().map(|section| {
             div()
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(field_title(&section.name)),
-                )
+                .when(has_titles, |part| {
+                    part.child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(field_title(&section.name)),
+                    )
+                })
                 .child(self.text(&section.name, &section.text))
         });
-        let length: usize = content.sections.iter().map(|section| section.text.len()).sum();
-        let is_long = length > 500;
+        let names: Vec<_> = others.iter().map(|section| field_title(&section.name)).collect();
         let (thread, card_id) = (self.thread.clone(), self.card.id.clone());
-        let more = is_long.then(|| {
+        let more = (is_long || !others.is_empty()).then(|| {
             div()
                 .id(SharedString::from(format!("unfold:{card_id}")))
                 .text_color(self.palette.accent_text)
@@ -242,8 +237,11 @@ impl Drawing<'_> {
                 })
                 .child(if is_unfolded {
                     tr!("Voir moins", "Show less")
-                } else {
+                } else if names.is_empty() {
                     tr!("Tout lire", "Read it all")
+                } else {
+                    let names = names.join(", ").to_lowercase();
+                    tr!("Voir le détail : {names}", "See the details: {names}")
                 })
         });
         Some(
@@ -533,115 +531,93 @@ pub fn step_note(step: &AgentStepView, elapsed: Option<&str>) -> String {
     }
 }
 
-/// The steps shown side by side: around the current one when they are too many.
-fn shown_steps(steps: &[AgentStepView]) -> &[AgentStepView] {
-    if steps.len() <= MAX_STEPS {
-        return steps;
-    }
-    let current = steps
+/// Where an agent stands in its workflow: "Code, step 3 of 5, 12 min".
+fn progress_text(agent: &AgentView, elapsed: Option<&str>) -> String {
+    let kept: Vec<_> = agent
+        .steps
         .iter()
-        .position(|step| matches!(step.state, StepState::Current | StepState::Upcoming))
-        .unwrap_or(steps.len() - 1);
-    let start = current.saturating_sub(MAX_STEPS / 2).min(steps.len() - MAX_STEPS);
-    &steps[start..start + MAX_STEPS]
+        .filter(|step| step.state != StepState::Skipped)
+        .collect();
+    let count = kept.len();
+    let place = kept
+        .iter()
+        .position(|step| step.state == StepState::Current)
+        .map(|index| {
+            let (name, number) = (&kept[index].name, index + 1);
+            tr!("{name}, étape {number} sur {count}", "{name}, step {number} of {count}")
+        });
+    let parts = [place, elapsed.map(str::to_owned)];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
-/// The workflow of an agent, step by step, followed live.
-pub fn progress_card(
-    message_id: &str,
-    agent: &Arc<AgentView>,
-    store: &Entity<Store>,
-    palette: &Palette,
-    cx: &App,
-) -> AnyElement {
-    let now = store.read(cx).now;
-    let elapsed = elapsed_label(agent, now);
-    let steps = shown_steps(&agent.steps);
-    let columns = steps.iter().enumerate().map(|(index, step)| {
-        let is_last = index + 1 == steps.len();
-        let is_past = matches!(step.state, StepState::Done | StepState::External);
-        div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .gap(px(10.0))
-            .map(|column| if is_last { column.flex_none() } else { column.flex_1() })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(step_mark(step.state, 24.0, palette))
-                    .when(!is_last, |line| {
-                        line.child(div().flex_1().h(px(2.0)).mr_2().bg(if is_past {
-                            palette.accent
-                        } else {
-                            palette.border
-                        }))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .pr_2()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(step.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(text::SMALL)
-                            .text_color(palette.muted_foreground)
-                            .child(step_note(step, elapsed.as_deref())),
-                    ),
-            )
-    });
-    let is_open = store.read(cx).factory.agent(&agent.id).is_some();
-    let session = is_open.then(|| {
-        let (store, agent_id) = (store.clone(), agent.id.clone());
-        let id = SharedString::from(format!("progress:{message_id}"));
-        let label = tr!("Voir la session", "See the session");
-        footer(palette).child(pill(id, label, Pill::Quiet, false, palette, move |_, _, cx| {
-            store.update(cx, |store, cx| store.open_agent(&agent_id, cx));
-        }))
-    });
-    frame(palette)
+/// The progress of an agent in two lines, that stays in sight above the field while it is at work.
+pub fn progress_row(agent: &Arc<AgentView>, store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
+    let elapsed = elapsed_label(agent, store.read(cx).now);
+    let progress = progress_text(agent, elapsed.as_deref());
+    let (mark, state) = match agent.status {
+        AgentStatus::Waiting => (
+            dot(8.0, palette.waiting).into_any_element(),
+            Some((tr!("Vous attend", "Waits for you"), palette.waiting_text)),
+        ),
+        AgentStatus::Blocked => (
+            dot(8.0, palette.blocked).into_any_element(),
+            Some((tr!("Bloqué", "Blocked"), palette.blocked_text)),
+        ),
+        AgentStatus::Working | AgentStatus::Done => (pulsing_dot(8.0, palette.working), None),
+    };
+    let segments = agent
+        .steps
+        .iter()
+        .filter(|step| step.state != StepState::Skipped)
+        .enumerate()
+        .map(|(index, step)| {
+            div()
+                .id(SharedString::from(format!("segment:{}:{index}", agent.id)))
+                .h(px(4.0))
+                .flex_1()
+                .min_w_0()
+                .rounded(px(2.0))
+                .tooltip(tip(format!("{}: {}", step.name, step_note(step, None))))
+                .bg(match step.state {
+                    StepState::Done | StepState::External => palette.accent,
+                    StepState::Current => palette.accent.opacity(0.45),
+                    StepState::Upcoming | StepState::Skipped => palette.selected,
+                })
+        });
+    let (handle, agent_id) = (store.clone(), agent.id.clone());
+    let session = link(format!("progress:{}", agent.id), "Session".to_owned(), palette)
+        .on_click(move |_, _, cx| handle.update(cx, |store, cx| store.open_agent(&agent_id, cx)));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap_3()
-                .px_5()
-                .pt_4()
-                .pb_4()
+                .items_center()
+                .gap_2()
+                .text_size(text::LABEL)
+                .line_height(px(18.0))
+                .child(mark)
                 .child(
                     div()
-                        .flex()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(agent.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(text::LABEL)
-                                .text_color(palette.subtle)
-                                .child(agent.ticket_ref.clone()),
-                        ),
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(agent.title.clone()),
                 )
-                .child(div().flex().children(columns)),
+                .children(state.map(|(label, color)| {
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color)
+                        .child(label)
+                }))
+                .child(div().flex_none().text_color(palette.muted_foreground).child(progress))
+                .child(session),
         )
-        .children(session)
-        .into_any_element()
+        .child(div().flex().gap(px(3.0)).children(segments))
 }
 
 /// The channels that wait for the master, followed live in the main thread.
@@ -725,24 +701,25 @@ fn waiting_row(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::factory::tests::agent;
     use crate::workflow::tests::step;
 
     #[test]
-    fn a_long_workflow_shows_the_steps_around_the_current_one() {
-        let steps: Vec<_> = (0..10)
-            .map(|index| {
-                let state = match index {
-                    0..7 => "done",
-                    7 => "current",
-                    _ => "upcoming",
-                };
-                step(&format!("s{index}"), "code", state, 1)
-            })
-            .collect();
-        let shown: Vec<_> = shown_steps(&steps).iter().map(|step| step.id.as_str()).collect();
-        assert_eq!(shown, ["s4", "s5", "s6", "s7", "s8", "s9"]);
-        assert_eq!(shown_steps(&steps[..3]).len(), 3);
+    fn progress_counts_only_the_steps_the_agent_goes_through() {
+        let _english = atlas_i18n::scoped(atlas_i18n::Language::En);
+        let mut agent = agent("a", json!({}));
+        agent.steps = vec![
+            step("s1", "plan", "done", 1),
+            step("s2", "design", "skipped", 1),
+            step("s3", "code", "current", 1),
+            step("s4", "review", "upcoming", 1),
+        ];
+        assert_eq!(progress_text(&agent, Some("12 min")), "code, step 2 of 3, 12 min");
+        agent.steps.truncate(1);
+        assert_eq!(progress_text(&agent, None), "");
     }
 
     #[test]

@@ -130,13 +130,6 @@ pub struct ChannelRef {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum ChannelKind {
-    Topic,
-    Upkeep,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum ChannelState {
     Quiet,
     Working,
@@ -152,8 +145,9 @@ pub enum ChannelState {
 #[serde(rename_all = "camelCase")]
 pub struct ChannelView {
     pub id: String,
-    pub kind: ChannelKind,
     pub title: String,
+    /// Whether its name is being drawn from what the master just wrote.
+    pub is_naming: bool,
     pub project: Option<String>,
     pub ticket_ref: Option<String>,
     pub summary: Option<String>,
@@ -559,6 +553,9 @@ pub struct MessageCard {
     pub merge_requests: Vec<String>,
     #[serde(default)]
     pub detail: Option<String>,
+    /// Markdown: what came out of a work that opens no merge request.
+    #[serde(default)]
+    pub report: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -758,7 +755,8 @@ pub struct DeliverySection {
     pub is_main: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+/// The worst one first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FindingSeverity {
     Critical,
@@ -808,6 +806,40 @@ pub struct JobView {
     pub url: Option<String>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
+}
+
+/// Someone a merge request can be given to.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PersonView {
+    pub login: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LabelView {
+    pub name: String,
+    /// Six hexadecimal digits.
+    pub color: String,
+}
+
+/// Who a merge request is given to and its labels, with those it could get.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriageView {
+    pub author: String,
+    pub people: Vec<PersonView>,
+    pub labels: Vec<LabelView>,
+    pub assignees: Vec<String>,
+    pub reviewers: Vec<String>,
+    pub chosen_labels: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TriageField {
+    Assignees,
+    Reviewers,
+    Labels,
 }
 
 /// A whole file, as the merge request leaves it.
@@ -1071,6 +1103,7 @@ mod tests {
         assert_eq!(read::<DeliveryDetail>(&sample["deliveryDetail"]), left_aside(&[]));
         assert_eq!(read::<Vec<JobView>>(&sample["deliveryJobs"]), left_aside(&[]));
         assert_eq!(read::<FileText>(&sample["deliveryFile"]), left_aside(&[]));
+        assert_eq!(read::<TriageView>(&sample["deliveryTriage"]), left_aside(&[]));
         assert_eq!(read::<EnvironmentView>(&sample["localEnvironment"]), left_aside(&[]));
         assert_eq!(
             read::<EnvironmentAddress>(&sample["environmentAddress"]),
@@ -1100,7 +1133,6 @@ mod tests {
         read::<Vec<CatalogueDecision>>(&names["catalogueDecision"]);
         read::<Vec<ToolId>>(&names["toolId"]);
         read::<Vec<ToolState>>(&names["toolState"]);
-        read::<Vec<ChannelKind>>(&names["channelKind"]);
         read::<Vec<ChannelState>>(&names["channelState"]);
         read::<Vec<CardKind>>(&names["cardKind"]);
         read::<Vec<CardState>>(&names["cardState"]);

@@ -109,6 +109,11 @@ fn group_title(group: Group) -> (IconName, String) {
     }
 }
 
+/// Where a task stands, in the words of the group it is listed in.
+pub fn standing(task: &TaskView, channel: Option<&ChannelView>) -> (IconName, String) {
+    group_title(group_of(task, channel))
+}
+
 fn is_found(task: &TaskView, query: &str) -> bool {
     let holds = |text: &str| text.to_lowercase().contains(query);
     query.is_empty()
@@ -193,7 +198,14 @@ pub struct TasksView {
 
 impl TasksView {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |this, store, cx| {
+            let is_wanted = store.read(cx).wanted_task.is_some();
+            if is_wanted && let Some(id) = store.update(cx, |store, _| store.wanted_task.take()) {
+                this.show(Some(id), cx);
+            }
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&store, |this, _, _: &LanguageChanged, cx| {
             let (search, comment) = (Self::search_text(), Self::comment_text());
             this.search.update(cx, |field, cx| field.set_placeholder(search, cx));

@@ -9,17 +9,16 @@ use gpui_kit::Hsla;
 
 use crate::factory::Factory;
 use crate::format;
-use crate::model::{ChannelKind, ChannelState, ChannelView, LaunchCondition};
+use crate::model::{ChannelState, ChannelView, LaunchCondition};
 use crate::theme::Palette;
 
 pub fn icon(channel: &ChannelView) -> IconName {
-    match (channel.kind, channel.state) {
-        (ChannelKind::Upkeep, _) => IconName::Sliders,
-        (_, ChannelState::Blocked) => IconName::Warning,
-        (_, ChannelState::Plan) => IconName::File,
-        (_, ChannelState::Planned) => IconName::Clock,
-        (_, ChannelState::Ready) => IconName::Merge,
-        (_, ChannelState::Merged) => IconName::Check,
+    match channel.state {
+        ChannelState::Blocked => IconName::Warning,
+        ChannelState::Plan => IconName::File,
+        ChannelState::Planned => IconName::Clock,
+        ChannelState::Ready => IconName::Merge,
+        ChannelState::Merged => IconName::Check,
         _ => IconName::Components,
     }
 }
@@ -44,6 +43,21 @@ pub fn title(channel: &ChannelView) -> String {
         tr!("Nouveau channel", "New channel")
     } else {
         channel.title.clone()
+    }
+}
+
+/// Whether the channel has no name yet, and one is on its way.
+pub fn is_being_named(channel: &ChannelView, factory: &Factory) -> bool {
+    channel.title.trim().is_empty() && (channel.is_naming || factory.is_busy(&Some(channel.id.clone())))
+}
+
+/// The state of a channel, with what its own session is doing when no agent of it is at work.
+pub fn live_state(channel: &ChannelView, factory: &Factory) -> String {
+    let is_busy = channel.is_naming || factory.is_busy(&Some(channel.id.clone()));
+    if channel.state == ChannelState::Quiet && is_busy {
+        tr!("Réflexion en cours", "Thinking")
+    } else {
+        state(channel)
     }
 }
 

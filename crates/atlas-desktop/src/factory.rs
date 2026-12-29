@@ -379,7 +379,7 @@ pub mod tests {
     }
 
     fn channel_json(id: &str, active_at: &str, archived_at: Option<&str>) -> Value {
-        json!({ "id": id, "kind": "topic", "title": id, "project": null, "ticketRef": null, "summary": null,
+        json!({ "id": id, "title": id, "isNaming": false, "project": null, "ticketRef": null, "summary": null,
             "origin": null, "state": "quiet", "stateDetail": null, "waitingCount": 0, "agentCount": 0,
             "activeAt": active_at, "archivedAt": archived_at })
     }
