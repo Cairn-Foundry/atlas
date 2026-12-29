@@ -76,7 +76,7 @@ const fn bound(key: &'static str, default: &'static str, bounds: RangeInclusive<
     }
 }
 
-const SETTINGS: [Setting; 25] = [
+const SETTINGS: [Setting; 27] = [
     setting(settings::TONE_STYLE, settings::DIRECT, Values::OneOf(&settings::STYLES)),
     setting(
         settings::TONE_ADDRESS,
@@ -103,6 +103,7 @@ const SETTINGS: [Setting; 25] = [
         default: OFF,
         ..freedom(settings::ISSUES)
     },
+    freedom(settings::REVIEWER),
     freedom(settings::REVIEWS),
     freedom(settings::TICKETS),
     bound(settings::SESSIONS, "3", settings::SESSION_BOUNDS),
@@ -118,6 +119,7 @@ const SETTINGS: [Setting; 25] = [
         settings::ALL,
         Values::OneOf(&[settings::ALL, settings::NONE]),
     ),
+    setting(settings::KEEP_AWAKE, ON, Values::OneOf(&[OFF, ON])),
 ];
 
 fn find(key: &str) -> Result<&'static Setting> {

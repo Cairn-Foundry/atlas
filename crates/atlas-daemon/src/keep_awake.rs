@@ -1,50 +1,122 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Keeps the machine awake with `caffeinate` while an agent is still in its workflow.
+//! Keeps the machine awake with the command of its system while an agent is still in its workflow.
 
 use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use atlas_link::settings::KEEP_AWAKE;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::language::tr;
 use crate::process_tree::TreeKiller;
 use crate::service::{AgentService, Event};
 
-/// The command that holds the machine awake until it is ended, tied to the daemon's process so it
-/// ends with it, even after a crash. macOS ships `caffeinate`; on Linux it comes with caffeine and
-/// runs a command, here one that waits for the daemon. Windows has none.
-fn assertion_command() -> Option<Vec<String>> {
-    let pid = std::process::id().to_string();
-    let command: &[&str] = if cfg!(target_os = "macos") {
-        &["caffeinate", "-i", "-w", &pid]
-    } else if cfg!(target_os = "linux") {
-        &["caffeinate", "tail", &format!("--pid={pid}"), "-f", "/dev/null"]
-    } else {
-        return None;
-    };
-    Some(command.iter().map(|part| (*part).to_owned()).collect())
+/// What each Linux may have, the most common first: systemd, a system without it (elogind), the two
+/// main desktops, then caffeine. Each one holds the machine awake for as long as a command runs.
+const LINUX_INHIBITORS: [&[&str]; 5] = [
+    &[
+        "systemd-inhibit",
+        "--what=idle:sleep",
+        "--who=Atlas",
+        "--why=Agents at work",
+    ],
+    &[
+        "elogind-inhibit",
+        "--what=idle:sleep",
+        "--who=Atlas",
+        "--why=Agents at work",
+    ],
+    &[
+        "gnome-session-inhibit",
+        "--inhibit",
+        "suspend:idle",
+        "--reason",
+        "Agents at work",
+    ],
+    &["kde-inhibit", "--power"],
+    &["caffeinate"],
+];
+
+/// The commands that hold the machine awake until they are ended, tied to the daemon's process so
+/// they end with it, even after a crash. macOS ships `caffeinate`; on Linux the command that runs is
+/// one that waits for the daemon. Windows has none.
+fn assertion_commands(pid: u32) -> Vec<Vec<String>> {
+    if cfg!(target_os = "macos") {
+        return vec![["caffeinate", "-i", "-w", &pid.to_string()].map(str::to_owned).to_vec()];
+    }
+    if cfg!(target_os = "linux") {
+        return linux_commands(pid);
+    }
+    Vec::new()
+}
+
+fn linux_commands(pid: u32) -> Vec<Vec<String>> {
+    let waiting = format!("--pid={pid}");
+    let wait = ["tail", &waiting, "-f", "/dev/null"];
+    LINUX_INHIBITORS
+        .iter()
+        .map(|inhibitor| inhibitor.iter().chain(&wait).map(|part| (*part).to_owned()).collect())
+        .collect()
+}
+
+fn is_file(path: &Path) -> bool {
+    path.metadata().is_ok_and(|metadata| metadata.is_file())
+}
+
+/// The first of `commands` whose program is in a folder of `path`, with where it is.
+fn find_installed(commands: Vec<Vec<String>>, path: &str) -> Option<(PathBuf, Vec<String>)> {
+    commands.into_iter().find_map(|command| {
+        let program = std::env::split_paths(path)
+            .map(|folder| folder.join(&command[0]))
+            .find(|file| is_file(file))?;
+        Some((program, command))
+    })
+}
+
+/// Whether Atlas knows how to keep this kind of system awake.
+pub fn is_supported() -> bool {
+    !assertion_commands(0).is_empty()
+}
+
+/// The program that keeps this machine awake, none when none of those Atlas knows is on `path`.
+pub fn installed_program(path: &str) -> Option<PathBuf> {
+    find_installed(assertion_commands(0), path).map(|(program, _)| program)
 }
 
 /// Holds the machine awake from now on whenever an agent is on the board and not done: an agent
-/// waiting for the master still has work left once he answers.
+/// waiting for the master still has work left once he answers. The master may turn it off.
 pub fn keep_awake_while_agents_work(service: AgentService) {
-    let Some(command) = assertion_command() else {
+    let mut commands = assertion_commands(std::process::id());
+    if commands.is_empty() {
         return;
+    }
+    let path = std::env::var("PATH").unwrap_or_default();
+    // Without any of them, the first one says that it is missing.
+    let command = match find_installed(commands.clone(), &path) {
+        Some((_, command)) => command,
+        None => commands.remove(0),
     };
     let mut assertion = Assertion::new(command);
     let mut events = service.subscribe();
     tokio::spawn(async move {
         loop {
-            match service.active_agent_count() {
-                Ok(count) => service.set_keeping_awake(assertion.hold(count > 0)),
-                Err(error) => tracing::warn!("{}", tr!("caffeinate : {error}", "caffeinate: {error}")),
+            let is_wanted = service
+                .is_on(KEEP_AWAKE, None)
+                .and_then(|is_on| Ok(is_on && service.active_agent_count()? > 0));
+            match is_wanted {
+                Ok(is_wanted) => service.set_keeping_awake(assertion.hold(is_wanted)),
+                Err(error) => tracing::warn!(
+                    "{}",
+                    tr!("maintien en éveil : {error}", "keeping the machine awake: {error}")
+                ),
             }
-            // Only a change of an agent can change the count; a missed event is caught up the same way.
+            // Nothing else can change the answer; a missed event is caught up the same way.
             loop {
                 match events.recv().await {
-                    Ok(Event::Agent(_) | Event::Archived(_)) | Err(RecvError::Lagged(_)) => break,
+                    Ok(Event::Agent(_) | Event::Archived(_) | Event::Settings) | Err(RecvError::Lagged(_)) => break,
                     Ok(_) => {}
                     Err(RecvError::Closed) => return,
                 }
@@ -100,7 +172,7 @@ impl Assertion {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        // Its own group, ended as one: on Linux `caffeinate` runs the command that waits.
+        // Its own group, ended as one: on Linux it runs the command that waits.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         match command.spawn() {
@@ -225,12 +297,22 @@ mod tests {
 
     #[test]
     fn ties_the_command_to_the_daemon_where_there_is_one() {
-        let command = assertion_command().expect("a command on macOS and Linux");
-        assert_eq!(command[0], "caffeinate");
-        assert!(
-            command
-                .iter()
-                .any(|part| part.contains(&std::process::id().to_string()))
-        );
+        let commands = assertion_commands(4242);
+        assert!(!commands.is_empty(), "a command on macOS and Linux");
+        for command in commands.into_iter().chain(linux_commands(4242)) {
+            assert!(command.iter().any(|part| part.contains("4242")), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn takes_the_first_command_of_the_system_that_is_installed() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().to_string_lossy().into_owned();
+        let found = || find_installed(linux_commands(1), &path).map(|(_, command)| command[0].clone());
+        assert_eq!(found(), None);
+        std::fs::write(dir.path().join("caffeinate"), "").expect("caffeinate");
+        assert_eq!(found().as_deref(), Some("caffeinate"));
+        std::fs::write(dir.path().join("systemd-inhibit"), "").expect("systemd-inhibit");
+        assert_eq!(found().as_deref(), Some("systemd-inhibit"));
     }
 }
