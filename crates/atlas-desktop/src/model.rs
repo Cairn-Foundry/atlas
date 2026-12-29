@@ -594,6 +594,7 @@ pub enum MessageAction {
     Session,
     Tasks,
     Habits,
+    Deliveries,
     Link {
         label: String,
         url: String,
@@ -713,6 +714,22 @@ pub struct DeliveryView {
     /// What must end before it is merged without a look.
     pub blocker: Option<String>,
     pub approval: Option<DeliveryApproval>,
+    /// Someone else's, given to the master: none for the work of an agent.
+    pub assigned: Option<AssignedView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AssignedView {
+    pub author: String,
+    pub review: ReviewProgress,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReviewProgress {
+    UnderWay,
+    UpToDate,
+    Outdated,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -876,6 +893,13 @@ pub struct ToolView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct JiraView {
+    pub site: String,
+    pub account: String,
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectView {
     pub name: String,
@@ -927,6 +951,7 @@ mod tests {
         assert_eq!(read::<Vec<UsageReport>>(&sample["usage"]), left_aside(&["id", "since"]));
         assert_eq!(read::<Vec<ProjectView>>(&sample["projects"]), left_aside(&[]));
         assert_eq!(read::<Vec<ToolView>>(&sample["tools"]), left_aside(&[]));
+        assert_eq!(read::<JiraView>(&sample["jira"]), left_aside(&[]));
         // A page is read for a channel already known, and its decisions and launches are shown there.
         let page = everything
             .union(&left_aside(&["agentId", "channelId"]))
@@ -972,5 +997,6 @@ mod tests {
         read::<Vec<RiskLevel>>(&names["riskLevel"]);
         read::<Vec<DeliveryKind>>(&names["deliveryKind"]);
         read::<Vec<DeliveryApproval>>(&names["deliveryApproval"]);
+        read::<Vec<ReviewProgress>>(&names["reviewProgress"]);
     }
 }

@@ -129,11 +129,22 @@ pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
             approval_text(store.read(cx).factory.approval_record),
         ),
         (
+            "sources.reviews",
+            tr!(
+                "Relire les MR qui vous sont attribuées",
+                "Review the MRs assigned to you"
+            ),
+            tr!(
+                "Le rapport va dans Livraison, rien n'est publié sur la forge",
+                "The report goes to Deliveries, nothing is posted on the forge"
+            ),
+        ),
+        (
             "sources.issues",
             tr!("Suivre les tickets assignés", "Follow the assigned issues"),
             tr!(
-                "Ceux de GitHub et GitLab entrent dans vos tâches, à vous de les lancer",
-                "Those of GitHub and GitLab enter your tasks, for you to start"
+                "Ceux de GitHub, GitLab et Jira entrent dans vos tâches, à vous de les lancer",
+                "Those of GitHub, GitLab and Jira enter your tasks, for you to start"
             ),
         ),
     ];
@@ -450,6 +461,7 @@ pub fn failure(store: &Store) -> Option<String> {
             "autonomy.advised",
             "autonomy.resume",
             "autonomy.approve",
+            "sources.reviews",
             "sources.issues",
         ])
         .find_map(|key| store.failure(&format!("setting:{key}"), fallback()))

@@ -24,6 +24,7 @@ mod format;
 mod frames;
 mod habits;
 mod icons;
+mod jira;
 mod logger;
 mod markdown;
 mod mentions;

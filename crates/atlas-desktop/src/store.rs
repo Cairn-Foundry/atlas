@@ -16,7 +16,9 @@ use serde::Deserialize;
 use crate::client::{ApiError, DaemonClient, path_segment};
 use crate::connection;
 use crate::factory::{Factory, ThreadKey};
-use crate::model::{AgentView, ChannelView, DeliveryDetail, DeliveryView, OnboardingStep, ServerEvent, ThreadView};
+use crate::model::{
+    AgentView, ChannelView, DeliveryDetail, DeliveryView, OnboardingStep, ReviewProgress, ServerEvent, ThreadView,
+};
 use crate::preferences::Preferences;
 use crate::settings::Tab;
 
@@ -76,6 +78,8 @@ struct CreatedChannel {
 pub struct ReadDelivery {
     pub url: String,
     pub head_sha: Option<String>,
+    /// Where its review stood: the report comes with its end, on the same commit.
+    pub review: Option<ReviewProgress>,
     /// None while it is being read, else what was read or why it could not be.
     pub detail: Option<Result<Arc<DeliveryDetail>, String>>,
 }
@@ -418,20 +422,22 @@ impl Store {
 
     /// Reads the changes of a delivery, unless they are those already read.
     pub fn read_delivery(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
-        let is_same = |read: &ReadDelivery| read.url == delivery.url && read.head_sha == delivery.head_sha;
-        if self.delivery.as_ref().is_some_and(is_same) {
+        let review = delivery.assigned.as_ref().map(|assigned| assigned.review);
+        let (url, head_sha) = (delivery.url.clone(), delivery.head_sha.clone());
+        let is_same = move |read: &ReadDelivery| read.url == url && read.head_sha == head_sha && read.review == review;
+        if self.delivery.as_ref().is_some_and(&is_same) {
             return;
         }
-        let (url, head_sha) = (delivery.url.clone(), delivery.head_sha.clone());
         self.delivery = Some(ReadDelivery {
-            url: url.clone(),
-            head_sha: head_sha.clone(),
+            url: delivery.url.clone(),
+            head_sha: delivery.head_sha.clone(),
+            review,
             detail: None,
         });
         let path = format!(
             "/api/deliveries?agentId={}&url={}",
             path_segment(&delivery.agent_id),
-            path_segment(&url)
+            path_segment(&delivery.url)
         );
         let answer = self.request(cx, move |client| client.get::<DeliveryDetail>(&path));
         cx.spawn(async move |this, cx| {
@@ -443,10 +449,7 @@ impl Store {
             });
             let _ = this.update(cx, |this, cx| {
                 // Another one may be shown by now.
-                if let Some(read) = &mut this.delivery
-                    && read.url == url
-                    && read.head_sha == head_sha
-                {
+                if let Some(read) = this.delivery.as_mut().filter(|read| is_same(read)) {
                     read.detail = Some(detail);
                     cx.notify();
                 }

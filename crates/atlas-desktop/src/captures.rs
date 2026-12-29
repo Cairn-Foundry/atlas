@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::factory::tests::{agent_json, event};
 use crate::factory::{Factory, ThreadKey};
+use crate::model::ReviewProgress;
 use crate::preferences::Preferences;
 use crate::settings::Tab;
 use crate::shell::Shell;
@@ -48,7 +49,15 @@ fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, 
         "project": "example/shop", "channelId": channel, "state": "open", "pipeline": "success", "kind": kind,
         "risk": risk, "reasons": if risk == Some("high") { json!(["touche aux données"]) } else { json!([]) },
         "added": 4, "removed": 1, "blocker": blocker,
-        "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested") })
+        "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested"), "assigned": null })
+}
+
+/// A merge request of someone else, given to the master.
+fn assigned(title: &str, risk: Option<&str>, review: &str, blocker: Option<&str>) -> Value {
+    let mut given = delivery(title, Some("export"), "feature", risk, blocker);
+    given["assigned"] = json!({ "author": "jane", "review": review });
+    given["approval"] = Value::Null;
+    given
 }
 
 fn read_delivery() -> ReadDelivery {
@@ -56,8 +65,9 @@ fn read_delivery() -> ReadDelivery {
         "sections": [
             { "title": "Ce qui change",
               "text": "La liste des factures s'exporte en CSV, avec les filtres affichés à l'écran." },
-            { "title": "Vérifié", "text": "- L'export suit les filtres choisis\n- Une liste vide donne un fichier valide" },
-            { "title": "Review de l'agent", "text": "Rien de bloquant. Le changement est isolé et facile à annuler." },
+            { "title": "Review de l'agent", "text": "- **Moyen**, `src/invoices/invoice-list.tsx:14` : un filtre vide exporte tout le catalogue." },
+            { "title": "Depuis la review précédente", "text": "Le nom du fichier est corrigé." },
+            { "title": "Risque selon la review", "text": "Faible : le changement est isolé et facile à annuler." },
         ],
         "files": [
             { "path": "src/invoices/invoice-list.tsx", "previousPath": null, "added": 2, "removed": 1, "isTest": false,
@@ -67,8 +77,9 @@ fn read_delivery() -> ReadDelivery {
         ],
     });
     ReadDelivery {
-        url: format!("{DELIVERY_URL}feat: un bouton pour exporter les factures"),
+        url: format!("{DELIVERY_URL}feat: exporter la liste des factures"),
         head_sha: Some("abc".to_owned()),
+        review: Some(ReviewProgress::UpToDate),
         detail: Some(Ok(Arc::new(serde_json::from_value(detail).expect("a delivery")))),
     }
 }
@@ -122,6 +133,8 @@ fn settings() -> Value {
         ("autonomy.advised", "on"),
         ("autonomy.resume", "on"),
         ("autonomy.sessions", "3"),
+        ("sources.reviews", "on"),
+        ("sources.issues", "on"),
         ("notifications", "all"),
     ];
     values
@@ -198,6 +211,8 @@ fn factory(onboarding: &str) -> Factory {
         ],
         "approvalRecord": { "agreed": 11, "disagreed": 1 },
         "deliveries": [
+            assigned("feat: exporter la liste des factures", Some("low"), "up-to-date", None),
+            assigned("fix: arrondi de la TVA", None, "under-way", Some("review en cours")),
             delivery("feat: un bouton pour exporter les factures", Some("export"), "feature", Some("very-low"), None),
             delivery("fix: un accent mal affiché", None, "fix", Some("very-low"), None),
             delivery("docs: une étape manquait", None, "docs", Some("very-low"), Some("pipeline en cours")),
@@ -286,7 +301,7 @@ const fn scene(name: &'static str, onboarding: &'static str, section: Section, t
     }
 }
 
-const SCENES: [Scene; 14] = [
+const SCENES: [Scene; 16] = [
     scene("deliveries", "done", Section::Deliveries, None),
     scene("usage", "done", Section::Settings(Tab::Usage), None),
     scene("habits", "done", Section::Settings(Tab::Habits), None),
@@ -296,6 +311,8 @@ const SCENES: [Scene; 14] = [
     scene("plan", "done", Section::Channels, Some("migration")),
     scene("progress", "done", Section::Channels, Some("export")),
     scene("settings", "done", Section::Settings(Tab::General), None),
+    scene("settings-tools", "done", Section::Settings(Tab::Tools), None),
+    scene("settings-autonomy", "done", Section::Settings(Tab::Autonomy), None),
     scene("welcome-1", "discover", Section::Channels, None),
     scene("welcome-2", "tone", Section::Channels, None),
     scene("welcome-3", "autonomy", Section::Channels, None),

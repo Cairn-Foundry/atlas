@@ -18,7 +18,9 @@ use serde_json::{Value, json};
 
 use crate::channel_text;
 use crate::markdown::{is_external_link, markdown};
-use crate::model::{DeliveryApproval, DeliveryDetail, DeliveryKind, DeliveryView, FileChange, RiskLevel};
+use crate::model::{
+    AssignedView, DeliveryApproval, DeliveryDetail, DeliveryKind, DeliveryView, FileChange, ReviewProgress, RiskLevel,
+};
 use crate::navigation::search_field;
 use crate::store::{LanguageChanged, Section, Store};
 use crate::theme::{MONO_FONT, Palette};
@@ -82,6 +84,10 @@ fn subject(title: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(letters).collect())
         .unwrap_or_default()
+}
+
+fn by_author(assigned: &AssignedView) -> String {
+    tr!("de {}", "by {}", assigned.author)
 }
 
 fn is_approved(delivery: &DeliveryView) -> bool {
@@ -230,6 +236,10 @@ impl DeliveriesView {
 
     /// What a row and the sheet are named after: the channel, else the merge request.
     fn title(&self, delivery: &DeliveryView, cx: &App) -> String {
+        // The channel of a review is named after the number of the merge request.
+        if delivery.assigned.is_some() {
+            return subject(&delivery.title);
+        }
         let factory = &self.store.read(cx).factory;
         delivery
             .channel_id
@@ -241,14 +251,14 @@ impl DeliveriesView {
     fn found(&self, cx: &App) -> Vec<DeliveryView> {
         let query = self.search.read(cx).text().trim().to_lowercase();
         let holds = |text: &str| text.to_lowercase().contains(&query);
-        self.store
-            .read(cx)
-            .factory
-            .deliveries
-            .iter()
+        let deliveries = self.store.read(cx).factory.deliveries.iter();
+        let mut found: Vec<_> = deliveries
             .filter(|delivery| holds(&delivery.title) || holds(&delivery.project) || holds(&self.title(delivery, cx)))
             .cloned()
-            .collect()
+            .collect();
+        // Those given to the master come first, as in the list.
+        found.sort_by_key(|delivery| delivery.assigned.is_none());
+        found
     }
 
     /// The one the master picked, else the first of the list.
@@ -300,6 +310,15 @@ impl DeliveriesView {
         self.store.update(cx, |store, cx| {
             store.act(call_key(delivery), cx, move |client| {
                 client.post("/api/deliveries/approve", Some(&body))
+            });
+        });
+    }
+
+    fn review_again(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
+        let body = delivery_ref(delivery);
+        self.store.update(cx, |store, cx| {
+            store.act(call_key(delivery), cx, move |client| {
+                client.post("/api/deliveries/review", Some(&body))
             });
         });
     }
@@ -362,7 +381,8 @@ impl DeliveriesView {
             };
             (chosen, label)
         } else {
-            let chosen = ready(&|delivery| delivery.risk == Some(RiskLevel::VeryLow));
+            // The work of someone else is only merged on purpose.
+            let chosen = ready(&|delivery| delivery.risk == Some(RiskLevel::VeryLow) && delivery.assigned.is_none());
             let count = chosen.len();
             let label = match count {
                 0 => tr!("Rien à merger sans relire", "Nothing to merge without a look"),
@@ -480,12 +500,17 @@ impl DeliveriesView {
     fn row(&self, delivery: &DeliveryView, is_shown: bool, palette: &Palette, cx: &Context<Self>) -> impl IntoElement {
         let (icon, kind) = kind_label(delivery.kind);
         let title = self.title(delivery, cx);
-        let about = match (&delivery.blocker, delivery.reasons.first()) {
-            (Some(blocker), _) => blocker.clone(),
-            (None, Some(reason)) => reason.clone(),
-            (None, None) => Some(subject(&delivery.title))
-                .filter(|subject| *subject != title)
-                .unwrap_or_else(|| delivery.project.clone()),
+        let about = match (&delivery.assigned, &delivery.blocker, delivery.reasons.first()) {
+            (Some(assigned), Some(blocker), _) => format!("{}, {blocker}", by_author(assigned)),
+            (Some(assigned), None, _) => {
+                format!("{}, {}", by_author(assigned), risk_label(delivery.risk).to_lowercase())
+            }
+            (None, Some(blocker), _) => format!("{kind}, {blocker}"),
+            (None, None, Some(reason)) => format!("{kind}, {reason}"),
+            (None, None, None) => {
+                let subject = Some(subject(&delivery.title)).filter(|subject| *subject != title);
+                format!("{kind}, {}", subject.unwrap_or_else(|| delivery.project.clone()))
+            }
         };
         let hover = palette.selected.opacity(0.5);
         let (url, picked_url) = (delivery.url.clone(), delivery.url.clone());
@@ -549,7 +574,7 @@ impl DeliveriesView {
                             .text_size(px(12.0))
                             .line_height(px(18.0))
                             .text_color(palette.subtle)
-                            .child(format!("{kind}, {about}")),
+                            .child(about),
                     ),
             )
             .when(is_approved(delivery), |row| {
@@ -570,38 +595,49 @@ impl DeliveriesView {
                 .text_color(palette.muted_foreground)
                 .child(tr!("Aucune MR à relire", "No MR to read"))
         });
-        let groups = LEVELS.into_iter().filter_map(|level| {
-            let deliveries: Vec<_> = found.iter().filter(|delivery| delivery.risk == level).collect();
-            if deliveries.is_empty() {
-                return None;
-            }
-            let title = format!("{} {}", risk_label(level), deliveries.len());
-            let rows = deliveries.into_iter().map(|delivery| {
-                let is_shown = shown_url.as_ref() == Some(&delivery.url);
-                self.row(delivery, is_shown, &palette, cx).into_any_element()
-            });
-            Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .pt_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .pb_1()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.subtle)
-                            .child(risk_bars(level, &palette))
-                            .child(title),
-                    )
-                    .children(rows),
-            )
+        let (assigned, own): (Vec<_>, Vec<_>) = found.iter().partition(|delivery| delivery.assigned.is_some());
+        let by_risk = LEVELS.into_iter().map(|level| {
+            let deliveries: Vec<_> = own.iter().copied().filter(|delivery| delivery.risk == level).collect();
+            (risk_label(level), risk_bars(level, &palette), deliveries)
         });
+        let given = (
+            tr!("Attribuées à vous", "Assigned to you"),
+            div().child(Icon::new(IconName::Eye).color(palette.subtle)),
+            assigned,
+        );
+        let groups = std::iter::once(given)
+            .chain(by_risk)
+            .filter_map(|(label, mark, deliveries)| {
+                if deliveries.is_empty() {
+                    return None;
+                }
+                let title = format!("{label} {}", deliveries.len());
+                let rows = deliveries.into_iter().map(|delivery| {
+                    let is_shown = shown_url.as_ref() == Some(&delivery.url);
+                    self.row(delivery, is_shown, &palette, cx).into_any_element()
+                });
+                Some(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .pt_3()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .pb_1()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.subtle)
+                                .child(mark)
+                                .child(title),
+                        )
+                        .children(rows),
+                )
+            });
         div()
             .flex()
             .flex_col()
@@ -666,14 +702,28 @@ impl DeliveriesView {
         let store = self.store.read(cx);
         let key = call_key(delivery);
         let (icon, kind) = kind_label(delivery.kind);
-        let change = call_pill(
-            &key,
-            tr!("Demander un changement", "Ask for a change"),
-            Pill::Quiet,
-            store,
-            palette,
-            cx.listener(|this, _, window, cx| this.start_change(window, cx)),
-        );
+        let change = match &delivery.assigned {
+            None => Some(call_pill(
+                &key,
+                tr!("Demander un changement", "Ask for a change"),
+                Pill::Quiet,
+                store,
+                palette,
+                cx.listener(|this, _, window, cx| this.start_change(window, cx)),
+            )),
+            Some(assigned) if assigned.review == ReviewProgress::UnderWay => None,
+            Some(_) => {
+                let picked = delivery.clone();
+                Some(call_pill(
+                    &key,
+                    tr!("Relire à nouveau", "Review again"),
+                    Pill::Quiet,
+                    store,
+                    palette,
+                    cx.listener(move |this, _, _, cx| this.review_again(&picked, cx)),
+                ))
+            }
+        };
         let approved = is_approved(delivery);
         let picked = delivery.clone();
         let approve = call_pill(
@@ -761,7 +811,7 @@ impl DeliveriesView {
                             .child(div().min_w_0().truncate().text_color(palette.subtle).child(kind)),
                     ),
             )
-            .child(change)
+            .children(change)
             .child(approve)
             .child(merge)
             .child(
@@ -821,6 +871,14 @@ impl DeliveriesView {
                 palette.bubble,
                 palette.subtle,
             ))
+            .children(delivery.assigned.as_ref().map(|assigned| {
+                chip(
+                    IconName::Eye,
+                    tr!("Attribuée à vous, {}", "Assigned to you, {}", by_author(assigned)),
+                    palette.bubble,
+                    palette.subtle,
+                )
+            }))
             .children(delivery.blocker.clone().map(|text| waiting(IconName::Clock, text)))
             .children(
                 delivery
@@ -1117,8 +1175,8 @@ impl DeliveriesView {
                     .line_height(px(22.0))
                     .text_color(palette.subtle)
                     .child(tr!(
-                        "Les MR ouvertes par les agents arrivent ici, avec leur niveau de risque et de quoi les merger.",
-                        "The MRs the agents open come here, with their level of risk and what it takes to merge them."
+                        "Les MR des agents et celles qui vous sont attribuées arrivent ici, relues, avec leur niveau de risque.",
+                        "The MRs of the agents and those assigned to you come here, reviewed, with their level of risk."
                     )),
             )
     }

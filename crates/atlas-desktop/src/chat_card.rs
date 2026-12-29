@@ -491,6 +491,12 @@ fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: 
                         handle.update(cx, |store, cx| store.show_section(Section::Tasks, cx));
                     })
                 }
+                MessageAction::Deliveries => {
+                    let label = tr!("Lire le rapport", "Read the report");
+                    button(id, label, look, false, move |_, _, cx| {
+                        handle.update(cx, |store, cx| store.show_section(Section::Deliveries, cx));
+                    })
+                }
                 MessageAction::ApplyCatalogueChange { .. } | MessageAction::Habits | MessageAction::Undo { .. } => {
                     return None;
                 }
