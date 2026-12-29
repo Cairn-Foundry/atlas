@@ -202,6 +202,54 @@
     }
   },
   {
+    "name": "propose_task",
+    "description": "Reports something worth doing that is not your work: a bug you came across, a refactor, an optimisation. The master decides about it later. Does not block your work, and you do not do it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "What there is to do, in a few words, in the language of the master."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What you saw and where, in one or two sentences."
+        },
+        "sections": {
+          "type": "array",
+          "description": "What helps to decide, each under a short name: what you propose, why it can wait.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "project": {
+          "type": "string",
+          "description": "Name of the project it is about, when it is not the one you work on."
+        }
+      },
+      "required": [
+        "title",
+        "summary"
+      ]
+    }
+  },
+  {
     "name": "reply_to_thread",
     "description": "Answers a thread of one of your merge requests, as a comment in that thread: what you fixed and in which commit, or why you leave it as it is. Every thread the feedback section hands over gets its answer, through this tool only. Without body, nothing is posted: for a thread that awaits no answer, such as a command to a bot or an acknowledgement; it comes back as soon as someone writes in it again.",
     "inputSchema": {

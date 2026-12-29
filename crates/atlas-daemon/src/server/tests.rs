@@ -1592,6 +1592,7 @@ mod mcp_servers {
                 "propose_note",
                 "ask_user",
                 "record_decision",
+                "propose_task",
                 "reply_to_thread",
                 "block"
             ]

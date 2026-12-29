@@ -16,9 +16,11 @@ pub use atlas_link::DAEMON_NAME;
 
 mod channels;
 mod settings;
+mod tasks;
 
 pub use channels::*;
 pub use settings::*;
+pub use tasks::*;
 
 use crate::text::to_camel_case;
 
@@ -664,6 +666,8 @@ pub enum MessageAction {
     /// Open a channel.
     #[serde(rename_all = "camelCase")]
     Channel { channel_id: String },
+    /// Open the tasks.
+    Tasks,
     /// Take back what the message tells; the message keeps it once it is.
     #[serde(rename_all = "camelCase")]
     Undo { target: UndoTarget, is_undone: bool },
@@ -771,6 +775,8 @@ pub struct Snapshot {
     pub cards: Vec<CardView>,
     /// The threads where a session is thinking.
     pub activities: Vec<ThreadActivity>,
+    /// The tasks that are open, then the latest that are over.
+    pub tasks: Vec<TaskView>,
     pub onboarding: OnboardingStep,
     /// The value of every setting, for the scopes that set one and for everywhere.
     pub settings: Vec<SettingView>,
@@ -846,6 +852,9 @@ pub enum ServerEvent {
         channel_id: String,
         decisions: Vec<DecisionView>,
         launches: Vec<PlannedLaunchView>,
+    },
+    Task {
+        task: Box<TaskView>,
     },
     /// A setting changed: all of them.
     Settings {
@@ -1694,6 +1703,7 @@ mod tests {
                 MessageAction::Channel {
                     channel_id: "channel-1".into(),
                 },
+                MessageAction::Tasks,
                 MessageAction::Undo {
                     target: UndoTarget::Route {
                         message_id: "message-3".into(),
@@ -1832,6 +1842,37 @@ mod tests {
             scope,
         })
         .collect();
+        let task = TaskView {
+            id: "task-1".into(),
+            title: "Index de recherche".into(),
+            summary: "Chaque recherche relit toute la liste.".into(),
+            sections: vec![StepField {
+                name: "Ce que je propose".into(),
+                text: "Ajouter un index.".into(),
+            }],
+            state: TaskState::Waiting,
+            project: Some("shop".into()),
+            channel_id: Some("channel-1".into()),
+            origins: vec![TaskOrigin {
+                author: TaskAuthor::External,
+                label: Some("SHOP-12".into()),
+                url: Some("https://example.com/SHOP-12".into()),
+            }],
+            reason: Some("La lenteur se voit à peine.".into()),
+            conditions: vec![LaunchCondition::Date {
+                at: "2026-01-05T09:00:00.000Z".into(),
+            }],
+            priority: TaskPriority::High,
+            priority_reason: Some("Le catalogue double.".into()),
+            comments: vec![TaskComment {
+                id: "comment-1".into(),
+                role: MessageRole::User,
+                text: "Sur quelle table ?".into(),
+                created_at: "2026-01-01T11:00:00.000Z".into(),
+            }],
+            created_at: "2026-01-01T10:00:00.000Z".into(),
+            updated_at: "2026-01-01T11:00:00.000Z".into(),
+        };
         let snapshot = Snapshot {
             language: Language::Fr,
             bricks: vec![BrickSummary {
@@ -1855,6 +1896,7 @@ mod tests {
             messages: vec![message.clone(), plain],
             cards: vec![card.clone()],
             activities: vec![activity.clone()],
+            tasks: vec![task.clone()],
             onboarding: OnboardingStep::Tone,
             settings: settings.clone(),
             is_keeping_awake: true,
@@ -1901,6 +1943,9 @@ mod tests {
                 "cardState": names_of::<CardState>(),
                 "decisionAuthor": names_of::<DecisionAuthor>(),
                 "onboardingStep": names_of::<OnboardingStep>(),
+                "taskState": names_of::<TaskState>(),
+                "taskAuthor": names_of::<TaskAuthor>(),
+                "taskPriority": names_of::<TaskPriority>(),
             },
             "thread": ThreadView {
                 channel_id: Some("channel-1".into()),
@@ -1957,6 +2002,7 @@ mod tests {
                     decisions: vec![decision],
                     launches: vec![launch],
                 },
+                ServerEvent::Task { task: Box::new(task) },
                 ServerEvent::Settings { settings },
                 ServerEvent::Onboarding { step: OnboardingStep::Done },
                 ServerEvent::MessagesRemoved { message_ids: vec!["message-2".into()] },

@@ -1399,6 +1399,26 @@ async fn posts_nothing_when_atlas_already_showed_everything() {
 }
 
 #[tokio::test]
+async fn answers_under_the_task_and_leaves_the_thread_and_its_session_alone() {
+    let (env, script) = (Env::new(), Script::default());
+    script.answer(said("Depuis quel jour ?", "errand-1"));
+    let orchestrator = orchestrator(&env, &script);
+    let task = env.service.write_task("Recherche lente").expect("task");
+    env.service.comment_task(&task.id, "C'est urgent.").expect("comment");
+    orchestrator
+        .handle_errand(Errand::Comment {
+            task_id: task.id.clone(),
+        })
+        .await;
+    let comments = env.service.task_views().expect("tasks").remove(0).comments;
+    assert_eq!(comments.last().expect("answer").text, "Depuis quel jour ?");
+    assert!(texts(&env).is_empty());
+    assert_eq!(script.runs()[0].scope, RunScope::Errand { is_deep: false });
+    post(&env, &orchestrator, "Bonjour").await.expect("run");
+    assert_eq!(script.runs()[1].resume_id, None);
+}
+
+#[tokio::test]
 async fn says_in_english_that_a_stopped_run_had_done_nothing() {
     crate::language::speak(Language::En);
     let (env, script) = (Env::new(), Script::gated());

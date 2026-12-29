@@ -74,6 +74,8 @@ const fn bound(key: &'static str, default: &'static str, least: u32, most: u32) 
 pub const TONE_STYLE: &str = "tone.style";
 pub const TONE_ADDRESS: &str = "tone.address";
 pub const INSTRUCTIONS: &str = "instructions";
+pub const EXPLORE: &str = "autonomy.explore";
+pub const FIXES: &str = "autonomy.fixes";
 pub const ADVISED: &str = "autonomy.advised";
 pub const RESUME: &str = "autonomy.resume";
 pub const SESSIONS: &str = "autonomy.sessions";
@@ -92,8 +94,8 @@ const SETTINGS: [Setting; 21] = [
     permission("allow.install"),
     permission("allow.delete"),
     permission("allow.launch"),
-    freedom("autonomy.explore"),
-    freedom("autonomy.fixes"),
+    freedom(EXPLORE),
+    freedom(FIXES),
     freedom(ADVISED),
     freedom(RESUME),
     bound(SESSIONS, "3", 1, 10),
@@ -153,8 +155,8 @@ fn label(key: &str) -> String {
         "allow.install" => tr!("Changer votre système", "Change your system"),
         "allow.delete" => tr!("Supprimer pour de bon", "Delete for good"),
         "allow.launch" => tr!("Lancer un gros chantier", "Launch a big piece of work"),
-        "autonomy.explore" => tr!("Explorer et proposer des tâches", "Explore and suggest tasks"),
-        "autonomy.fixes" => tr!("Lancer les petits fixes", "Launch small fixes"),
+        EXPLORE => tr!("Explorer et proposer des tâches", "Explore and suggest tasks"),
+        FIXES => tr!("Lancer les petits fixes", "Launch small fixes"),
         ADVISED => tr!("Suivre l'option conseillée", "Follow the advised option"),
         RESUME => tr!("Reprendre quand le quota revient", "Resume when the quota is back"),
         SESSIONS => tr!("Sessions autonomes à la fois", "Autonomous sessions at once"),

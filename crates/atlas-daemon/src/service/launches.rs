@@ -34,7 +34,7 @@ pub struct ConditionInput {
     pub at: Option<String>,
 }
 
-enum Progress {
+pub(super) enum Progress {
     Met,
     Waiting,
     Problem(String),
@@ -51,8 +51,8 @@ impl AgentService {
             .collect())
     }
 
-    /// A condition in a few words, for the list of channels.
-    pub(super) fn describe_condition(&self, condition: &LaunchCondition) -> String {
+    /// A condition in a few words, for the lists of channels and of tasks.
+    pub fn describe_condition(&self, condition: &LaunchCondition) -> String {
         match condition {
             LaunchCondition::AgentMerged { label, .. } => tr!("Attend {label}", "Waits for {label}"),
             LaunchCondition::MergeRequestMerged { url } => {
@@ -69,7 +69,7 @@ impl AgentService {
         }
     }
 
-    fn read_condition(&self, input: ConditionInput) -> Result<LaunchCondition> {
+    pub(super) fn read_condition(&self, input: ConditionInput) -> Result<LaunchCondition> {
         match (input.agent_id, input.mr_url, input.at) {
             (Some(agent_id), None, None) => {
                 let agent = self.store().require_agent(&agent_id)?;
@@ -288,7 +288,7 @@ impl AgentService {
         Ok(())
     }
 
-    async fn read_progress(&self, condition: &mut LaunchCondition) -> Result<Progress> {
+    pub(super) async fn read_progress(&self, condition: &mut LaunchCondition) -> Result<Progress> {
         match condition {
             LaunchCondition::Date { at } => Ok(match parse_iso(at) {
                 Some(at) if at <= self.now() => Progress::Met,
@@ -368,7 +368,7 @@ impl AgentService {
     }
 
     /// Whether Atlas may open one more session by itself. What the master asks for never waits.
-    fn has_room(&self) -> Result<bool> {
+    pub(super) fn has_room(&self) -> Result<bool> {
         let limit = usize::try_from(self.number_setting(SESSIONS)?).unwrap_or(usize::MAX);
         let working = self
             .store()

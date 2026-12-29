@@ -31,11 +31,11 @@ use crate::contract::{
 use crate::error::{Error, Result, refuse};
 use crate::files::write_whole;
 use crate::language::tr;
-use crate::orchestrator_prompt::{build_orchestrator_prompt, thread_role};
+use crate::orchestrator_prompt::{ERRAND_ROLE, build_orchestrator_prompt, thread_role};
 use crate::process_tree::{TreeKiller, in_own_group};
 use crate::service::settings::{CHANNEL_MODEL, MAIN_MODEL};
-use crate::service::{AgentService, Anomaly, ApprovalRequest, Event, ThreadMessage, Wakeup};
-use crate::store::{AgentRecord, ChannelPatch, MessageExtras, OrchestratorRun, OrchestratorRunKind, Store};
+use crate::service::{AgentService, Anomaly, ApprovalRequest, Errand, Event, ThreadMessage, Wakeup};
+use crate::store::{AgentRecord, ChannelPatch, MessageExtras, OrchestratorRun, OrchestratorRunKind, Store, TaskRecord};
 use crate::workflow::{active_step_ms, require_brick};
 
 const ORCHESTRATOR_SESSION_KEY: &str = "orchestrator.chatSessionId";
@@ -57,6 +57,10 @@ pub type ThreadId = Option<String>;
 pub enum RunScope {
     /// The validation of a step, apart from the threads.
     Approval,
+    /// Work nobody waits for, apart from the threads too; a deep one takes the model of the channels.
+    Errand {
+        is_deep: bool,
+    },
     Thread(ThreadId),
 }
 
@@ -165,6 +169,7 @@ impl Runner {
         let url = &self.link.daemon_url;
         let (dir, endpoint) = match &run.scope {
             RunScope::Approval => (self.dir.join("approval"), format!("{url}/mcp/orchestrator")),
+            RunScope::Errand { .. } => (self.dir.join("errand"), format!("{url}/mcp/orchestrator")),
             RunScope::Thread(None) => (self.dir.join(MAIN_THREAD), format!("{url}/mcp/orchestrator/queue")),
             RunScope::Thread(Some(id)) => (
                 self.dir.join("channels").join(id),
@@ -342,6 +347,8 @@ struct Inner {
     max_context_tokens: u64,
     now: Clock,
     queues: Mutex<HashMap<ThreadId, Queue>>,
+    /// Held by the errand under way: they go one at a time.
+    errand: tokio::sync::Mutex<()>,
 }
 
 /// Where the runs of a thread wait for one another. A run takes its place when it is sent, not
@@ -427,6 +434,7 @@ impl Orchestrator {
             max_context_tokens: config.orchestrator_max_context_tokens,
             now,
             queues: Mutex::default(),
+            errand: tokio::sync::Mutex::default(),
         }))
     }
 
@@ -440,6 +448,7 @@ impl Orchestrator {
                 match wakeup {
                     Wakeup::Anomaly(anomaly) => drop(tokio::spawn(orchestrator.handle_anomaly(anomaly))),
                     Wakeup::Approval(request) => drop(tokio::spawn(orchestrator.handle_approval(request))),
+                    Wakeup::Errand(errand) => drop(tokio::spawn(orchestrator.handle_errand(errand))),
                 }
             }
         });
@@ -750,6 +759,11 @@ impl Orchestrator {
     }
 
     fn model_and_role(&self, scope: &RunScope) -> Result<(String, String)> {
+        if let RunScope::Errand { is_deep } = scope {
+            let key = if *is_deep { CHANNEL_MODEL } else { MAIN_MODEL };
+            let role = format!("{}\n\n{}", ERRAND_ROLE.trim_end(), self.0.service.preferences(None)?);
+            return Ok((self.0.service.setting(key, None)?, role));
+        }
         let channel = match scope {
             RunScope::Thread(Some(id)) => Some(self.0.store.require_channel(id)?),
             _ => None,
@@ -1234,6 +1248,85 @@ impl Orchestrator {
             let settled = orchestrator.0.service.settle_approval(&request.agent_id, request.id);
             orchestrator.report(&None, outcome.and(settled));
         }
+    }
+
+    /// Work on a task nobody waits for: a one-shot run, after the ones sent before it.
+    pub fn handle_errand(&self, errand: Errand) -> impl Future<Output = ()> + Send + 'static {
+        let orchestrator = self.clone();
+        async move {
+            let _turn = orchestrator.0.errand.lock().await;
+            let outcome = orchestrator.run_errand(&errand).await;
+            orchestrator.report(&None, outcome);
+        }
+    }
+
+    async fn run_errand(&self, errand: &Errand) -> Result<()> {
+        // Decided, merged or given up while the errand waited its turn.
+        let Some(task) = self.0.store.get_task(errand.task_id())? else {
+            return Ok(());
+        };
+        if !task.state.is_open() && !matches!(errand, Errand::Comment { .. }) {
+            return Ok(());
+        }
+        let scope = RunScope::Errand {
+            is_deep: matches!(errand, Errand::Explore { .. }),
+        };
+        let prompt = self.describe_errand(errand, task)?;
+        let result = self.run(prompt, None, scope.clone()).await?;
+        self.record(OrchestratorRunKind::Errand, &scope, &result)?;
+        if result.is_error {
+            let reason = if result.text.is_empty() {
+                tr!("échec du travail sur une tâche", "the work on a task failed")
+            } else {
+                result.text
+            };
+            return Err(Error::Internal(reason));
+        }
+        let answer = result.text.trim();
+        if matches!(errand, Errand::Comment { .. }) && !answer.is_empty() && answer != NOTHING_TO_ADD {
+            self.0
+                .service
+                .add_comment(errand.task_id(), MessageRole::Assistant, answer)?;
+        }
+        Ok(())
+    }
+
+    fn describe_errand(&self, errand: &Errand, task: TaskRecord) -> Result<String> {
+        let (id, folder) = (task.id.clone(), task.repo_path.clone());
+        let task = serde_json::to_string(&self.0.store.task_view(task)?)?;
+        let today = (self.0.now)()
+            .with_timezone(&chrono::Local)
+            .format("%A %Y-%m-%d %H:%M %:z");
+        let errand = match errand {
+            Errand::Sort { .. } => [
+                "Errand: a task just came in. Clear it up with save_task and its taskId, without changing what it asks for:",
+                "- title: a few words that say what to do. summary: one or two sentences. project: when it is clear which one it is, among those of list_repos.",
+                "- priority, and priorityReason in one sentence. isSmall: true only when it is quick, asks no question, touches neither data, authentication, payment nor an interface used elsewhere, and is easy to take back.",
+                "- reason: why it can wait. after: only when it names or implies a date or something to wait for; otherwise leave it out, it comes back at the next regular point.",
+                "- list_tasks: another open task asks for the same thing: merge_tasks, the older one stays.",
+                "Do not look into the code. Answer \"-\".",
+            ]
+            .join("\n"),
+            Errand::Comment { .. } => [
+                "Errand: the master wrote the last comment of this task. Answer him: your answer is posted under the task.",
+                "He asks for a change: make it with save_task. He asks for something you must look up: read what it takes. A detail is missing: ask for it, in one question.",
+                "He asks to start it, to put it off or to give it up: decide_task.",
+            ]
+            .join("\n"),
+            Errand::Explore { .. } => [
+                &format!(
+                    "Errand: look into this task before the master decides about it. The code is in {}: read, search, reproduce, compare, as far as it takes. Change nothing, there or anywhere.",
+                    folder.as_deref().unwrap_or("no folder")
+                ),
+                "Then save_task with its taskId and what you found, for a reader in a hurry, honest and complete:",
+                "- summary: what it is really about, in one or two sentences.",
+                "- sections, each with a short name in the language of the master: what you propose, why do it, why not do it, what you are not sure of. Facts you checked, with the files, not guesses. A part with nothing to say is left out.",
+                "- isSmall, priority and priorityReason, when what you read changes them.",
+                "The task turns out to be already done or pointless: say so in summary. Answer \"-\".",
+            ]
+            .join("\n"),
+        };
+        Ok(format!("{errand}\n\nNow: {today}.\ntaskId: {id}\nThe task:\n{task}"))
     }
 
     pub fn describe_approval(&self, request: &ApprovalRequest) -> Result<String> {

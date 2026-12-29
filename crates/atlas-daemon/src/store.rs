@@ -32,6 +32,7 @@ mod conversion;
 mod rows;
 mod schema;
 mod settings;
+mod tasks;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -39,6 +40,7 @@ pub use cards::NewCard;
 pub use channels::{ChannelPatch, ChannelRecord, NewChannel, NewDecision, PlannedLaunch};
 pub use conversion::CONVERTED_KEY;
 pub use settings::SettingChange;
+pub use tasks::{TaskContent, TaskRecord};
 
 use rows::{to_agent, to_merge_request, to_message, to_repo, to_session, to_step, to_usage_run, to_usage_step};
 pub use rows::{to_agent_view, to_archived_workflow_view};
@@ -266,6 +268,7 @@ pub enum OrchestratorRunKind {
     Chat,
     Approval,
     Anomaly,
+    Errand,
 }
 
 impl OrchestratorRunKind {
@@ -274,6 +277,7 @@ impl OrchestratorRunKind {
             Self::Chat => "chat",
             Self::Approval => "approval",
             Self::Anomaly => "anomaly",
+            Self::Errand => "errand",
         }
     }
 }

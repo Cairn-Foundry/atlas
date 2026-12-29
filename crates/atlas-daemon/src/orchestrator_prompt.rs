@@ -15,6 +15,8 @@ const ROLE: &str = include_str!("../assets/orchestrator-role.txt");
 const RULES: &str = include_str!("../assets/orchestrator-rules.txt");
 const MAIN_ROLE: &str = include_str!("../assets/main-thread-role.txt");
 const CHANNEL_ROLE: &str = include_str!("../assets/channel-role.txt");
+/// What a session is there for when it works apart from the threads.
+pub const ERRAND_ROLE: &str = include_str!("../assets/errand-role.txt");
 
 /// One line per brick: what the orchestrator needs to choose it, never its instructions.
 pub fn describe_brick(brick: &Brick) -> String {

@@ -28,7 +28,7 @@ use crate::config::AtlasConfig;
 use crate::contract::{
     AgentStatus, CardContent, CardKind, CardStep, CardView, CatalogueChange, CatalogueDecision, ChannelView,
     ChatMessage, DecisionView, MessageAction, MessageCard, MessageKind, MessageRole, OnboardingStep, PlannedLaunchView,
-    ThreadActivity, parse_repo_note,
+    TaskView, ThreadActivity, parse_repo_note,
 };
 use crate::error::{Error, Result, refuse};
 use crate::forge::ForgeClient;
@@ -55,6 +55,7 @@ mod sessions;
 pub mod settings;
 mod steps;
 mod supervision;
+mod tasks;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -67,6 +68,7 @@ pub use permissions::{Permission, Requester};
 pub use steps::CompleteStepInput;
 #[cfg(test)]
 pub use steps::FieldValue;
+pub use tasks::Errand;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Anomaly {
@@ -137,6 +139,7 @@ pub struct ApprovalRequest {
 pub enum Wakeup {
     Anomaly(Anomaly),
     Approval(ApprovalRequest),
+    Errand(Errand),
 }
 
 /// What the clients of the factory are told as it happens.
@@ -159,6 +162,8 @@ pub enum Event {
         decisions: Vec<DecisionView>,
         launches: Vec<PlannedLaunchView>,
     },
+    /// A task was written down, or anything of it changed.
+    Task(Box<TaskView>),
     /// A setting changed.
     Settings,
     Onboarding(OnboardingStep),

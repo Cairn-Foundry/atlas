@@ -121,6 +121,25 @@
       "habits",
       "projects",
       "done"
+    ],
+    "taskState": [
+      "proposed",
+      "waiting",
+      "due",
+      "running",
+      "done",
+      "dropped"
+    ],
+    "taskAuthor": [
+      "master",
+      "orchestrator",
+      "agent",
+      "external"
+    ],
+    "taskPriority": [
+      "high",
+      "normal",
+      "low"
     ]
   },
   "thread": {
@@ -217,6 +236,9 @@
           {
             "type": "channel",
             "channelId": "channel-1"
+          },
+          {
+            "type": "tasks"
           },
           {
             "type": "undo",
@@ -939,6 +961,9 @@
                 "channelId": "channel-1"
               },
               {
+                "type": "tasks"
+              },
+              {
                 "type": "undo",
                 "target": {
                   "kind": "route",
@@ -1041,6 +1066,48 @@
               "message-2"
             ],
             "stoppableRunId": "run-1"
+          }
+        ],
+        "tasks": [
+          {
+            "id": "task-1",
+            "title": "Index de recherche",
+            "summary": "Chaque recherche relit toute la liste.",
+            "sections": [
+              {
+                "name": "Ce que je propose",
+                "text": "Ajouter un index."
+              }
+            ],
+            "state": "waiting",
+            "project": "shop",
+            "channelId": "channel-1",
+            "origins": [
+              {
+                "author": "external",
+                "label": "SHOP-12",
+                "url": "https://example.com/SHOP-12"
+              }
+            ],
+            "reason": "La lenteur se voit à peine.",
+            "conditions": [
+              {
+                "type": "date",
+                "at": "2026-01-05T09:00:00.000Z"
+              }
+            ],
+            "priority": "high",
+            "priorityReason": "Le catalogue double.",
+            "comments": [
+              {
+                "id": "comment-1",
+                "role": "user",
+                "text": "Sur quelle table ?",
+                "createdAt": "2026-01-01T11:00:00.000Z"
+              }
+            ],
+            "createdAt": "2026-01-01T10:00:00.000Z",
+            "updatedAt": "2026-01-01T11:00:00.000Z"
           }
         ],
         "onboarding": "tone",
@@ -1591,6 +1658,9 @@
             "channelId": "channel-1"
           },
           {
+            "type": "tasks"
+          },
+          {
             "type": "undo",
             "target": {
               "kind": "route",
@@ -1751,6 +1821,49 @@
           "createdAt": "2026-01-01T10:00:00.000Z"
         }
       ]
+    },
+    {
+      "type": "task",
+      "task": {
+        "id": "task-1",
+        "title": "Index de recherche",
+        "summary": "Chaque recherche relit toute la liste.",
+        "sections": [
+          {
+            "name": "Ce que je propose",
+            "text": "Ajouter un index."
+          }
+        ],
+        "state": "waiting",
+        "project": "shop",
+        "channelId": "channel-1",
+        "origins": [
+          {
+            "author": "external",
+            "label": "SHOP-12",
+            "url": "https://example.com/SHOP-12"
+          }
+        ],
+        "reason": "La lenteur se voit à peine.",
+        "conditions": [
+          {
+            "type": "date",
+            "at": "2026-01-05T09:00:00.000Z"
+          }
+        ],
+        "priority": "high",
+        "priorityReason": "Le catalogue double.",
+        "comments": [
+          {
+            "id": "comment-1",
+            "role": "user",
+            "text": "Sur quelle table ?",
+            "createdAt": "2026-01-01T11:00:00.000Z"
+          }
+        ],
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "updatedAt": "2026-01-01T11:00:00.000Z"
+      }
     },
     {
       "type": "settings",

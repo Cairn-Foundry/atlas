@@ -88,6 +88,23 @@ CREATE TABLE IF NOT EXISTS planned_launches (
   problem TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  repo_path TEXT,
+  channel_id TEXT,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS task_comments (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  role TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_comments_task ON task_comments(task_id);
 -- The scope is '' for everywhere, 'project:<repo path>' or 'channel:<id>'.
 CREATE TABLE IF NOT EXISTS settings (
   scope TEXT NOT NULL,

@@ -30,10 +30,10 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::contract::{
     BrickCacheTtlInput, BrickEnabledInput, BrickSummary, CardAnswerInput, CardState, CatalogueDecisionInput,
-    ChannelTitleInput, CreateAgentInput, CreateChannelInput, DAEMON_NAME, DAEMON_VERSION, DaemonHealth, Issue,
-    LanguageInput, MessageKind, MessageRole, OnboardingInput, PlanDecisionInput, PostMessageInput, ProjectSummary,
-    ServerEvent, SettingInput, Snapshot, TerminalClientEvent, TerminalServerEvent, ToolView, UsageReport,
-    parse_repo_note,
+    ChannelTitleInput, CreateAgentInput, CreateChannelInput, CreateTaskInput, DAEMON_NAME, DAEMON_VERSION,
+    DaemonHealth, Issue, LanguageInput, MessageKind, MessageRole, OnboardingInput, PlanDecisionInput, PostMessageInput,
+    ProjectSummary, ServerEvent, SettingInput, Snapshot, TaskCommentInput, TaskDecision, TerminalClientEvent,
+    TerminalServerEvent, ToolView, UsageReport, parse_repo_note,
 };
 use crate::error::{Error, Result};
 use crate::mcp::{Hands, McpServer};
@@ -306,6 +306,7 @@ fn snapshot(state: &ServerDeps) -> Result<Snapshot> {
         messages: main.messages,
         cards,
         activities: state.orchestrator.activities(),
+        tasks: state.service.task_views()?,
         onboarding: state.service.onboarding_step()?,
         settings: state.service.setting_views()?,
         is_keeping_awake: state.service.is_keeping_awake(),
@@ -608,6 +609,33 @@ fn done(outcome: Result<()>) -> Response {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
     }
+}
+
+async fn write_task(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: CreateTaskInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    match state.service.write_task(&input.text) {
+        Ok(task) => (StatusCode::CREATED, axum::Json(task)).into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+async fn comment_task(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
+    let input: TaskCommentInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.comment_task(&id, &input.text))
+}
+
+async fn decide_task(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
+    let decision: TaskDecision = match parse_body(&body, Ok) {
+        Ok(decision) => decision,
+        Err(response) => return *response,
+    };
+    pass_on(&state, state.service.decide_task(&id, &decision))
 }
 
 async fn open_channel(State(state): State<AppState>, body: Bytes) -> Response {
@@ -1012,6 +1040,7 @@ fn to_server_event(event: Event, service: &AgentService) -> Result<Option<Server
             decisions,
             launches,
         },
+        Event::Task(task) => ServerEvent::Task { task },
         Event::Settings => ServerEvent::Settings {
             settings: service.setting_views()?,
         },
@@ -1202,6 +1231,9 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route("/api/decisions/{id}/correct", post(correct_decision))
         .route("/api/launches/{id}/start", post(start_launch))
         .route("/api/launches/{id}/cancel", post(cancel_launch))
+        .route("/api/tasks", post(write_task))
+        .route("/api/tasks/{id}/comments", post(comment_task))
+        .route("/api/tasks/{id}/state", post(decide_task))
         .route("/api/settings", post(set_setting))
         .route("/api/onboarding", post(set_onboarding))
         .route(PERMISSION_ROUTE, post(hold_action))

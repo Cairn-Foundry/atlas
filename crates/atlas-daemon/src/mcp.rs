@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 
 use crate::contract::{
     CardContent, CardKind, CardOption, CatalogueChange, ChannelView, CreateAgentInput, DAEMON_VERSION, MessageRole,
-    PlannedStep, RepoInput, SettingInput, SettingScope, StepState, ThreadView, inline_issues,
+    PlannedStep, RepoInput, SettingInput, SettingScope, StepState, TaskDecision, TaskState, TaskView, ThreadView,
+    inline_issues,
 };
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
@@ -214,6 +215,7 @@ async fn call_agent_tool(service: &AgentService, agent_id: &str, tool: &str, inp
             required("reason", &input.reason)?;
             service.request_repo(agent_id, &input.repo, &input.reason).await
         }
+        "propose_task" => service.propose_task(agent_id, arguments(tool, input)?),
         "propose_note" => {
             let input: ProposeNote = arguments(tool, input)?;
             service.propose_note(
@@ -435,6 +437,63 @@ struct ShowCard {
 #[derive(Deserialize)]
 struct SuggestReplies {
     replies: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ListTasks {
+    #[serde(default)]
+    ended: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergeTasks {
+    task_id: String,
+    into: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DecideTask {
+    task_id: String,
+    decision: DecisionName,
+    at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum DecisionName {
+    Start,
+    Later,
+    Done,
+    Drop,
+    Reopen,
+}
+
+/// One task on one line: what it asks for and when it comes back.
+fn describe_task_line(service: &AgentService, task: &TaskView) -> String {
+    let mut facts = vec![
+        task.title.clone(),
+        task.state.as_str().to_owned(),
+        format!("priority {}", task.priority.as_str()),
+        format!("from {}", task.origins[0].author.as_str()),
+    ];
+    facts.extend(task.project.iter().map(|project| format!("project {project}")));
+    facts.extend(task.origins[0].label.clone());
+    if task.state == TaskState::Waiting {
+        facts.push(if task.conditions.is_empty() {
+            "back at the next regular point".to_owned()
+        } else {
+            let conditions = task.conditions.iter();
+            conditions
+                .map(|condition| service.describe_condition(condition))
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+    }
+    facts.extend((!task.summary.is_empty()).then(|| task.summary.clone()));
+    facts.push(format!("taskId {}", task.id));
+    facts.join(" | ")
 }
 
 /// One channel on one line, as short as the line of an agent.
@@ -667,6 +726,45 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
             let input: LaunchOnly = arguments(tool, input)?;
             service.cancel_launch(&input.launch_id)?;
             "Planned launch cancelled.".to_owned()
+        }
+        "list_tasks" => {
+            let input: ListTasks = arguments(tool, input)?;
+            let lines: Vec<String> = service
+                .task_views()?
+                .iter()
+                .filter(|task| task.state.is_open() != input.ended)
+                .map(|task| describe_task_line(service, task))
+                .collect();
+            if lines.is_empty() {
+                "No task.".to_owned()
+            } else {
+                lines.join("\n")
+            }
+        }
+        "save_task" => {
+            let id = input.get("taskId").and_then(Value::as_str).map(str::to_owned);
+            service.save_task(id.as_deref(), arguments(tool, input)?)?
+        }
+        "merge_tasks" => {
+            let input: MergeTasks = arguments(tool, input)?;
+            service.merge_tasks(&input.task_id, &input.into)?
+        }
+        "decide_task" => {
+            let input: DecideTask = arguments(tool, input)?;
+            let decision = match input.decision {
+                DecisionName::Start => TaskDecision::Start,
+                DecisionName::Later => TaskDecision::Later { at: input.at },
+                DecisionName::Done => TaskDecision::Done,
+                DecisionName::Drop => TaskDecision::Drop,
+                DecisionName::Reopen => TaskDecision::Reopen,
+            };
+            match service.decide_task(&input.task_id, &decision)? {
+                None => "Task updated.".to_owned(),
+                Some(message) => {
+                    hands.orchestrator.say(message)?;
+                    "Task handed to its channel, whose session does it.".to_owned()
+                }
+            }
         }
         _ => return Ok(None),
     }))
@@ -906,6 +1004,9 @@ fn describe_action(tool: &str, input: &Value, store: &Store) -> Result<Option<St
         }
         "start_launch" => tr!("Lancement prévu démarré", "Planned launch started"),
         "cancel_launch" => tr!("Lancement prévu annulé", "Planned launch cancelled"),
+        "save_task" => tr!("Tâche notée", "Task written down"),
+        "merge_tasks" => tr!("Deux tâches réunies", "Two tasks merged"),
+        "decide_task" => tr!("Tâche mise à jour", "Task updated"),
         "create_channel" => tr!("Channel {} ouvert", "Channel {} opened", text("title")),
         "route_message" => tr!("Message transmis à un channel", "Message handed to a channel"),
         "describe_channel" => tr!(
@@ -1110,7 +1211,7 @@ mod tests {
 
     #[test]
     fn ships_every_tool_with_a_description_and_an_object_schema() {
-        for (tools, count) in [(&*AGENT_TOOLS, 9), (&*ORCHESTRATOR_TOOLS, 33)] {
+        for (tools, count) in [(&*AGENT_TOOLS, 10), (&*ORCHESTRATOR_TOOLS, 37)] {
             let tools = tools.as_array().expect("array");
             assert_eq!(tools.len(), count);
             for tool in tools {
@@ -1143,7 +1244,8 @@ mod tests {
     #[tokio::test]
     async fn words_what_every_tool_that_acts_has_done_and_nothing_for_one_that_reads() {
         // The replies offered under an answer go with it: a run that is stopped offers none.
-        const READ_ONLY: [&str; 8] = [
+        const READ_ONLY: [&str; 9] = [
+            "list_tasks",
             "list_repos",
             "list_agents",
             "get_agent",

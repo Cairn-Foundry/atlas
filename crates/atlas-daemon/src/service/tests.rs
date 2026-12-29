@@ -34,7 +34,7 @@ fn read_json(path: &Path) -> Value {
 fn request_id(wakeup: &Wakeup) -> u64 {
     match wakeup {
         Wakeup::Approval(request) => request.id,
-        Wakeup::Anomaly(anomaly) => panic!("not an approval request: {anomaly:?}"),
+        other => panic!("not an approval request: {other:?}"),
     }
 }
 
