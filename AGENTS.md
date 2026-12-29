@@ -22,7 +22,8 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | `crates/atlas-daemon/src/service/` | Agent lifecycle: launch, steps, sessions, validations, worktrees, supervision |
 | `crates/atlas-daemon/src/service/channels.rs`, `cards.rs`, `tasks.rs`, `habits.rs`, `settings.rs` | The main thread and its channels, the decisions asked in cards, the todo, the habits, what the master tunes |
 | `crates/atlas-daemon/src/service/deliveries.rs`, `risk.rs` | The merge requests the master reads, approves and merges in Atlas, and the risk of each |
-| `crates/atlas-daemon/src/service/issues.rs`, `forge.rs` | The issues assigned to the master; what Atlas asks `gh` and `glab` |
+| `crates/atlas-daemon/src/service/reviews.rs` | The merge requests assigned to the master: a channel and a review each, and another review when they change |
+| `crates/atlas-daemon/src/service/issues.rs`, `forge.rs`, `jira.rs` | The issues assigned to the master and their digest; what Atlas asks `gh`, `glab` and the API of Jira |
 | `crates/atlas-daemon/src/service/quota.rs`, `permissions.rs`, `sensitive.rs` | How much of the subscription Atlas may use; the actions held until the master decides |
 | `crates/atlas-daemon/src/workflow.rs` | Rules of a workflow: order of the bricks, review passes, session sharing |
 | `crates/atlas-daemon/src/orchestrator.rs` | The runs of the orchestrator and their queue |
@@ -41,6 +42,7 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | `crates/atlas-desktop/src/model.rs` | What the client reads of the contract |
 | `crates/atlas-desktop/src/shell.rs`, `navigation.rs` | The window: the rail, the list of a section, its sheet |
 | `crates/atlas-desktop/src/conversation.rs`, `tasks.rs`, `deliveries.rs`, `habits.rs`, `welcome.rs` | One view each: a thread, the todo, the merge requests, the habits, the first steps |
+| `crates/atlas-desktop/src/settings.rs`, `behaviour.rs`, `jira.rs` | The settings: their tabs, what Atlas may do by itself, the connection to Jira |
 | `crates/atlas-desktop/src/captures.rs` | Pictures of the views in both themes, to look at after a change |
 | `crates/atlas-desktop/src/theme.rs`, `ui.rs` | The colours the views read, taken from Adret for both themes; the elements they share on top of its components |
 | `crates/atlas-desktop/src/resident.rs`, `tray.rs`, `single_instance.rs`, `update.rs` | Life without a window, menu bar icon, second launch, updates |
@@ -177,6 +179,9 @@ the page of the release.
   `store/schema.rs` comes with its upgrade and its test.
 - **Security of the daemon**: listens on `127.0.0.1` only, local host required, origin of the page
   checked, token required everywhere but `/api/health`. A new route keeps these checks.
+- **A text from outside gives no order**: only a run without any tool (`RunScope::Digest`) reads a
+  ticket as it was written, and the channel that works on something from outside keeps its `origin`,
+  which puts its agents in auto mode and confines what they read.
 - **Three systems**: macOS, Linux and Windows (ConPTY, `claude.cmd` through `cmd.exe`). No path or
   command specific to one without a branch for the others.
 

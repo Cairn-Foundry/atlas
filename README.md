@@ -28,10 +28,13 @@ You talk to Atlas in one main thread; each subject gets a channel of its own, wh
 
 - **Cards** ask for your decisions: a plan, a choice, a sensitive action to confirm.
 - **Tasks** hold what waits: what you write down, what the agents find, and, once you turn it on,
-  the GitHub and GitLab issues assigned to you.
+  the GitHub, GitLab and Jira issues assigned to you. A session without any tool digests their
+  text first: the agents never take their orders from a ticket.
 - **Habits** are sentences of yours ("every morning, tell me where to start"), played when they say.
 - **Deliveries** list the merge requests of the agents by risk: read the changes, ask for a
-  correction, approve, merge one or several. An approval stays in Atlas.
+  correction, approve, merge one or several. An approval stays in Atlas. The ones assigned to you,
+  or that wait for your review, are there too: Atlas reviews them as they come, and again when they
+  change. The report stays in Atlas, nothing is posted on the forge.
 - **Quota**: Atlas stops starting work by itself past the share of your subscription you set.
 
 ## Requirements
@@ -45,8 +48,10 @@ You talk to Atlas in one main thread; each subject gets a channel of its own, wh
 - Claude Code installed and signed in to your subscription (`claude`); no API key is used
 - The MCP servers of your forges (GitLab, Jira...) configured in Claude Code: the agents use them
   to read tickets and open merge requests
-- `gh` or `glab`, signed in, for Atlas itself to follow and merge the merge requests and to read
-  your issues
+- `gh` or `glab`, signed in, for Atlas itself to follow, review and merge the merge requests and to
+  read your issues
+- For the issues of Jira, an API token given in the settings (Tools), kept in `jira.json` of the
+  folder of Atlas, readable by you only
 
 ## Getting started
 
@@ -83,11 +88,13 @@ On first run, Atlas creates `~/.atlas/` (or `$ATLAS_HOME`):
 | `agents/<id>/` | What Atlas hands to an agent's sessions: its MCP configuration, its hooks and the plugin holding its brick's skills and subagents |
 | `orchestrator/` | The system prompt and the MCP configuration of the orchestrator |
 | `token` | Secret shared between the daemon, the desktop application, the hooks and the agents' MCP clients |
+| `jira.json` | The site and the API token of Jira, once connected |
 | `daemon.log` | Output of the daemon started by the client |
 | `desktop.json` | Language, theme and panel width the client opens with |
 
-The shipped catalogue holds twelve bricks: `qualification`, `plan`, `implementation`, `tests`,
-`review`, `correction`, `ship`, `review-mr` (reviewing someone else's merge request), `tache` (free
+The shipped catalogue holds thirteen bricks: `qualification`, `plan`, `implementation`, `tests`,
+`review`, `correction`, `ship`, `review-mr` (reviewing someone else's merge request),
+`review-assigned` (the same for one assigned to you, its report kept in Atlas), `tache` (free
 task), `rapport` (report), `mr-watch` (run by Atlas after each ship: waits for the pipelines and the
 feedback of the merge requests) and `address-threads` (fixes that feedback and answers each
 thread). The feedback loop stops after five passes: an agent that still has feedback is blocked,
