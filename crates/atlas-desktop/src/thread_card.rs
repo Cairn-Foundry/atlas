@@ -5,24 +5,25 @@
 
 use std::sync::Arc;
 
+use adret::components::text_input::TextInput;
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use gpui_kit::{
-    AnyElement, App, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Role,
+    AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Role,
     SharedString, Stateful, StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder, px,
 };
 
 use crate::channel_text;
-use crate::markdown::{is_external_link, markdown};
+use crate::markdown::{is_external_link, markdown, plain_text};
 use crate::model::{
     AgentStatus, AgentStepView, AgentView, CardAnswer, CardContent, CardKind, CardOption, CardState, CardView,
-    ChannelView, StepState,
+    ChannelView, StepField, StepState,
 };
 use crate::recap::field_title;
 use crate::store::Store;
 use crate::theme::{MONO_FONT, Palette, text};
 use crate::thread::Thread;
-use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, dot, link, pill, pulsing_dot, tip};
+use crate::ui::{KeyboardStop as _, Pill, bare_pill, call_pill, disc, dot, link, pill, pulsing_dot, tip};
 use crate::workflow::elapsed_label;
 
 pub const CARD_WIDTH: f32 = 600.0;
@@ -32,6 +33,10 @@ pub const FRAME_INNER_RADIUS: Pixels = px(19.0);
 pub const FOLDED_HEIGHT: f32 = 220.0;
 /// Past that many characters a text is folded.
 pub const LONG_TEXT: usize = 500;
+/// A content to copy is there to be read: more of it is shown before it folds.
+const CONTENT_HEIGHT: f32 = 380.0;
+const LONG_CONTENT: usize = 1400;
+const LONG_CONTENT_LINES: usize = 18;
 
 /// The outline every card of a thread shares.
 pub fn frame(palette: &Palette) -> Div {
@@ -131,11 +136,66 @@ pub fn option_row(
         })
 }
 
-/// What the thread keeps of a card: the option picked, and whether its parts are unfolded.
-#[derive(Debug, Clone, Copy, Default)]
+/// What the thread keeps of a card.
+#[derive(Clone, Default)]
 pub struct CardUse {
     pub picked: Option<usize>,
     pub is_unfolded: bool,
+    /// Whether its content was copied a moment ago.
+    pub is_copied: bool,
+    /// Where the master writes what to change of a plan.
+    pub changes: Option<Entity<TextInput>>,
+}
+
+/// One line of a list of a plan: its name, then what is said of it.
+#[derive(Debug, PartialEq, Eq)]
+struct PlanLine {
+    name: String,
+    detail: Option<String>,
+}
+
+/// The items of a list, each cut at `separator`; none when the text is not only a list.
+fn plan_lines(text: &str, separator: &str) -> Option<Vec<PlanLine>> {
+    let mut items: Vec<String> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let numbered = line
+            .split_once(". ")
+            .filter(|(number, _)| number.parse::<u32>().is_ok())
+            .map(|(_, item)| item);
+        match line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).or(numbered) {
+            Some(item) => items.push(item.to_owned()),
+            None => {
+                let item = items.last_mut()?;
+                item.push(' ');
+                item.push_str(line);
+            }
+        }
+    }
+    let line = |item: String| {
+        let plain = |text: &str| text.replace("**", "").trim().to_owned();
+        match item.split_once(separator) {
+            Some((name, detail)) => PlanLine {
+                name: plain(name),
+                detail: Some(plain(detail)),
+            },
+            None => PlanLine {
+                name: plain(&item),
+                detail: None,
+            },
+        }
+    };
+    (!items.is_empty()).then(|| items.into_iter().map(line).collect())
+}
+
+/// A text between the fences of a block of code, longer than any it holds.
+fn fenced(text: &str, language: &str) -> String {
+    let longest = text
+        .split(|character| character != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}{language}\n{}\n{fence}", text.trim_end_matches('\n'))
 }
 
 /// The option shown as picked until the master picks one: the advised one, else the first.
@@ -190,6 +250,16 @@ impl Drawing<'_> {
         )
     }
 
+    fn ask_changes(&self) -> AnyElement {
+        let (thread, card_id) = (self.thread.clone(), self.card.id.clone());
+        let id = SharedString::from(format!("changes:{card_id}"));
+        let label = tr!("Demander un changement", "Ask for a change");
+        pill(id, label, Pill::Quiet, false, self.palette, move |_, window, cx| {
+            let _ = thread.update(cx, |thread, cx| thread.ask_changes(&card_id, window, cx));
+        })
+        .into_any_element()
+    }
+
     fn text(&self, part: &str, text: &str) -> Div {
         let factory = &self.store.read(self.cx).factory;
         let id = format!("card:{}:{part}", self.card.id);
@@ -197,6 +267,263 @@ impl Drawing<'_> {
             .text_size(text::BODY)
             .line_height(px(20.0))
             .text_color(self.palette.subtle)
+    }
+
+    /// The link that shows the rest of a card, named by `closed`, or folds it back.
+    fn unfold(&self, is_unfolded: bool, closed: String) -> Stateful<Div> {
+        let (thread, card_id) = (self.thread.clone(), self.card.id.clone());
+        div()
+            .id(SharedString::from(format!("unfold:{card_id}")))
+            .text_color(self.palette.accent_text)
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .keyboard_stop(self.palette)
+            .on_click(move |_, _, cx| {
+                let _ = thread.update(cx, |thread, cx| thread.unfold(&card_id, cx));
+            })
+            .child(if is_unfolded {
+                tr!("Voir moins", "Show less")
+            } else {
+                closed
+            })
+    }
+
+    /// A part of a card under its title.
+    fn part(&self, section: &StepField, has_title: bool) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .when(has_title, |part| {
+                part.child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(field_title(&section.name)),
+                )
+            })
+            .child(self.text(&section.name, &section.text))
+    }
+
+    /// The steps of a plan, numbered along a line.
+    fn plan_steps(&self, steps: &[PlanLine]) -> Div {
+        let palette = self.palette;
+        let last = steps.len().saturating_sub(1);
+        let rows = steps.iter().enumerate().map(|(index, step)| {
+            let number = div()
+                .flex()
+                .flex_none()
+                .size(px(24.0))
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(palette.accent_wash)
+                .text_size(text::SMALL)
+                .font_weight(FontWeight::BOLD)
+                .text_color(palette.accent_text)
+                .child((index + 1).to_string());
+            div()
+                .flex()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .flex_col()
+                        .items_center()
+                        .child(number)
+                        .when(index < last, |line| {
+                            line.child(div().w(px(2.0)).flex_1().min_h(px(8.0)).bg(palette.accent_wash))
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .pt(px(2.0))
+                        .when(index < last, |words| words.pb_3())
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(step.name.clone()))
+                        .children(step.detail.clone().map(|detail| {
+                            div()
+                                .text_size(text::LABEL)
+                                .line_height(px(18.0))
+                                .text_color(palette.subtle)
+                                .child(detail)
+                        })),
+                )
+        });
+        div().flex().flex_col().children(rows)
+    }
+
+    /// What Atlas settled for the master in a plan, each choice with its answer.
+    fn plan_choices(&self, choices: &[PlanLine]) -> Div {
+        let palette = self.palette;
+        let rows = choices.iter().map(|choice| {
+            div()
+                .flex()
+                .flex_col()
+                .child(div().text_color(palette.subtle).child(choice.name.clone()))
+                .children(choice.detail.clone().map(|answer| {
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .child(
+                            div().flex().flex_none().h(px(20.0)).items_center().child(
+                                Icon::new(IconName::ArrowRight)
+                                    .size(px(14.0))
+                                    .color(palette.accent_text),
+                            ),
+                        )
+                        .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(answer))
+                }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded(px(14.0))
+            .bg(palette.bubble)
+            .px_4()
+            .py_3()
+            .child(
+                div()
+                    .text_size(text::SMALL)
+                    .line_height(px(16.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.muted_foreground)
+                    .child(tr!(
+                        "Mes choix, à corriger si besoin",
+                        "My choices, correct them if need be"
+                    )),
+            )
+            .children(rows)
+    }
+
+    /// A plan drawn to be read at a glance; none when its steps are not written as a list.
+    fn plan(&self, content: &CardContent, is_unfolded: bool) -> Option<Div> {
+        let named = |name: &str| content.sections.iter().find(|section| section.name == name);
+        let steps = plan_lines(&named("steps")?.text, " : ").or_else(|| plan_lines(&named("steps")?.text, ": "))?;
+        let choices = named("choices").and_then(|section| plan_lines(&section.text, "->"));
+        let is_drawn =
+            |section: &&StepField| section.name == "steps" || (section.name == "choices" && choices.is_some());
+        let others: Vec<_> = content.sections.iter().filter(|section| !is_drawn(section)).collect();
+        let names: Vec<_> = others.iter().map(|section| field_title(&section.name)).collect();
+        let names = names.join(", ").to_lowercase();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.plan_steps(&steps))
+                .children(choices.as_ref().map(|choices| self.plan_choices(choices)))
+                .when(is_unfolded, |plan| {
+                    plan.children(others.iter().map(|section| self.part(section, true)))
+                })
+                .when(!others.is_empty(), |plan| {
+                    let closed = tr!("Voir le détail : {names}", "See the details: {names}");
+                    plan.child(div().flex().child(self.unfold(is_unfolded, closed)))
+                }),
+        )
+    }
+
+    /// Something written for the master to take elsewhere: shown exactly as it is copied.
+    fn content(&self, content: &CardContent, held: &CardUse) -> Div {
+        let palette = self.palette;
+        let body = content.body.clone().unwrap_or_default();
+        let id = format!("card:{}:content", self.card.id);
+        let shown = match &content.language {
+            Some(language) => markdown(id, &fenced(&body, language), &[], &[], self.store),
+            None => plain_text(id, &body, &[], &[], self.store)
+                .rounded(px(14.0))
+                .bg(palette.bubble)
+                .px_4()
+                .py_3()
+                .text_size(text::BODY),
+        };
+        let is_long = body.lines().count() > LONG_CONTENT_LINES || body.chars().count() > LONG_CONTENT;
+        let is_folded = is_long && !held.is_unfolded;
+        let (name, label) = if held.is_copied {
+            (IconName::Check, tr!("Copié", "Copied"))
+        } else {
+            (IconName::Copy, tr!("Copier", "Copy"))
+        };
+        let (thread, card_id) = (self.thread.clone(), self.card.id.clone());
+        let look = if held.is_copied { Pill::Quiet } else { Pill::Accent };
+        let copy = bare_pill(
+            SharedString::from(format!("copy-content:{card_id}")),
+            label.clone(),
+            look,
+            false,
+            palette,
+            move |_, _, cx| {
+                let _ = thread.update(cx, |thread, cx| thread.copy(&card_id, body.clone(), cx));
+            },
+        )
+        .child(Icon::new(name).size(px(14.0)).color(if held.is_copied {
+            palette.foreground
+        } else {
+            gpui_kit::white()
+        }))
+        .child(label);
+        let head = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::PROSE)
+                    .line_height(px(22.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(content.title.clone()),
+            )
+            .child(copy);
+        frame(palette)
+            .gap_3()
+            .px_5()
+            .py_4()
+            .child(head)
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .when(is_folded, |text| text.max_h(px(CONTENT_HEIGHT)).overflow_hidden())
+                    .child(shown),
+            )
+            .when(is_long, |card| {
+                let closed = tr!("Tout afficher", "Show it all");
+                card.child(div().flex().child(self.unfold(held.is_unfolded, closed)))
+            })
+    }
+
+    /// Where the master writes what to change of a plan, once he asked to.
+    fn changes(&self, field: &Entity<TextInput>) -> Div {
+        let act = |id: &'static str, label: String, look, act: fn(&mut Thread, &str, &mut Context<Thread>)| {
+            let (thread, card_id) = (self.thread.clone(), self.card.id.clone());
+            pill(id, label, look, false, self.palette, move |_, _, cx| {
+                let _ = thread.update(cx, |thread, cx| act(thread, &card_id, cx));
+            })
+        };
+        div().flex().flex_col().gap_2().child(field.clone()).child(
+            div()
+                .flex()
+                .gap_2()
+                .child(act(
+                    "send-changes",
+                    tr!("Envoyer", "Send"),
+                    Pill::Accent,
+                    Thread::send_changes,
+                ))
+                .child(act(
+                    "drop-changes",
+                    tr!("Annuler", "Cancel"),
+                    Pill::Quiet,
+                    Thread::drop_changes,
+                )),
+        )
     }
 
     fn sections(&self, content: &CardContent, is_unfolded: bool) -> Option<Div> {
@@ -209,40 +536,16 @@ impl Drawing<'_> {
             std::slice::from_ref(first)
         };
         let has_titles = shown.len() > 1;
-        let parts = shown.iter().map(|section| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .when(has_titles, |part| {
-                    part.child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(field_title(&section.name)),
-                    )
-                })
-                .child(self.text(&section.name, &section.text))
-        });
+        let parts = shown.iter().map(|section| self.part(section, has_titles));
         let names: Vec<_> = others.iter().map(|section| field_title(&section.name)).collect();
-        let (thread, card_id) = (self.thread.clone(), self.card.id.clone());
         let more = (is_long || !others.is_empty()).then(|| {
-            div()
-                .id(SharedString::from(format!("unfold:{card_id}")))
-                .text_color(self.palette.accent_text)
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .keyboard_stop(self.palette)
-                .on_click(move |_, _, cx| {
-                    let _ = thread.update(cx, |thread, cx| thread.unfold(&card_id, cx));
-                })
-                .child(if is_unfolded {
-                    tr!("Voir moins", "Show less")
-                } else if names.is_empty() {
-                    tr!("Tout lire", "Read it all")
-                } else {
-                    let names = names.join(", ").to_lowercase();
-                    tr!("Voir le détail : {names}", "See the details: {names}")
-                })
+            let closed = if names.is_empty() {
+                tr!("Tout lire", "Read it all")
+            } else {
+                let names = names.join(", ").to_lowercase();
+                tr!("Voir le détail : {names}", "See the details: {names}")
+            };
+            self.unfold(is_unfolded, closed)
         });
         Some(
             div()
@@ -299,8 +602,9 @@ impl Drawing<'_> {
             }
             CardKind::Plan => vec![
                 Some(self.answer(tr!("Valider", "Approve"), Pill::Accent, CardAnswer::Approve)),
-                self.open_session(tr!("Ouvrir le dossier", "Open the plan"), Pill::Quiet),
+                Some(self.ask_changes()),
             ],
+            CardKind::Content => Vec::new(),
             CardKind::Block => vec![self.open_session(tr!("Voir la session", "See the session"), Pill::Accent)],
             CardKind::Confirmation => vec![
                 Some(self.answer(tr!("Autoriser", "Allow"), Pill::Accent, CardAnswer::Approve)),
@@ -394,6 +698,9 @@ pub fn thread_card(
     let content = &card.content;
     // What informs is never answered: it stays open for good.
     let is_open = card.state == CardState::Open;
+    if card.kind == CardKind::Content {
+        return drawing.content(content, &held).into_any_element();
+    }
     let picked = held.picked.unwrap_or_else(|| default_option(&content.options));
     let failure = store.read(cx).failure(
         &answer_key(&card.id),
@@ -442,8 +749,13 @@ pub fn thread_card(
             .child(tr!("Mon conseil : {advice}", "My advice: {advice}"))
     });
     let mut actions = drawing.links(content);
-    actions.extend(drawing.actions(content, picked));
+    if held.changes.is_none() {
+        actions.extend(drawing.actions(content, picked));
+    }
     let has_options = !content.options.is_empty();
+    let plan = (card.kind == CardKind::Plan)
+        .then(|| drawing.plan(content, held.is_unfolded))
+        .flatten();
     frame(palette)
         .child(
             div()
@@ -454,7 +766,7 @@ pub fn thread_card(
                 .pt_4()
                 .pb_4()
                 .child(head)
-                .children(drawing.sections(content, held.is_unfolded))
+                .children(plan.or_else(|| drawing.sections(content, held.is_unfolded)))
                 .children(command)
                 .when(has_options, |body| {
                     // The rows reach further than the text, so that their own padding lines them up with it.
@@ -469,6 +781,7 @@ pub fn thread_card(
                 })
                 .children(advice)
                 .children(failure.map(|failure| div().text_color(palette.blocked_text).child(failure)))
+                .children(held.changes.as_ref().map(|field| drawing.changes(field)))
                 .when(!actions.is_empty(), |body| {
                     body.child(div().flex().flex_wrap().gap_2().children(actions))
                 }),
@@ -628,7 +941,10 @@ pub fn waiting_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Optio
         .waiting_channels()
         .enumerate()
         .map(|(index, channel)| {
-            let asked = factory.open_card(&channel.id).map(|card| card.content.title.clone());
+            let asked = factory
+                .open_cards(&channel.id)
+                .next()
+                .map(|card| card.content.title.clone());
             let row = waiting_row(channel, asked, store, palette);
             // The card clips its rows to a rectangle: the last one follows the corners itself.
             row.when(index + 1 == count, |row| row.rounded_b(FRAME_INNER_RADIUS))
@@ -720,6 +1036,34 @@ mod tests {
         assert_eq!(progress_text(&agent, Some("12 min")), "code, step 2 of 3, 12 min");
         agent.steps.truncate(1);
         assert_eq!(progress_text(&agent, None), "");
+    }
+
+    #[test]
+    fn a_plan_is_cut_into_its_steps_and_choices() {
+        let line = |name: &str, detail: Option<&str>| PlanLine {
+            name: name.to_owned(),
+            detail: detail.map(str::to_owned),
+        };
+        assert_eq!(
+            plan_lines("- **Read the cart** : once per page,\n  not per line\n2. Check", " : "),
+            Some(vec![
+                line("Read the cart", Some("once per page, not per line")),
+                line("Check", None)
+            ])
+        );
+        assert_eq!(
+            plan_lines("- Old carts? -> kept", "->"),
+            Some(vec![line("Old carts?", Some("kept"))])
+        );
+        // A plan written another way is shown as it is.
+        assert_eq!(plan_lines("First we read the cart.\n- then", " : "), None);
+        assert_eq!(plan_lines("", " : "), None);
+    }
+
+    #[test]
+    fn a_content_never_closes_its_own_fence() {
+        assert_eq!(fenced("a = 1\n", "rust"), "```rust\na = 1\n```");
+        assert_eq!(fenced("```\nx\n```", "markdown"), "````markdown\n```\nx\n```\n````");
     }
 
     #[test]

@@ -19,10 +19,12 @@ use gpui_kit::{
 use crate::channel_text;
 use crate::format;
 use crate::model::{ChannelView, OnboardingStep};
+use crate::preferences::Preferences;
 use crate::store::{ChannelAct, LanguageChanged, Section, Store};
 use crate::theme::{Palette, text};
 use crate::ui::{
-    KeyboardStop as _, context_menu, disc, empty_list, link, menu_row, nothing_found, pulsing_dot, scrolling, skeleton,
+    KeyboardStop as _, context_menu, disc, dot, empty_list, menu_row, nothing_found, pulsing_dot, scrolling, skeleton,
+    tip,
 };
 
 /// What the sheet covers of the list, under its rounded corner.
@@ -30,6 +32,9 @@ pub const COVERED: f32 = 24.0;
 
 /// Between two rows, so that the ground of one under the pointer does not touch the shown one.
 pub const ROW_GAP: f32 = 4.0;
+
+/// Open channels in sight on the row that leads back to them.
+const SHOWN_MARKS: usize = 2;
 
 /// A field to search in, laid on the list.
 pub fn search_field(field: &Entity<TextInput>, palette: &Palette) -> Div {
@@ -123,6 +128,29 @@ pub fn list_row(
                     .child(row.note),
             ),
         )
+}
+
+/// Marks a row that holds something the master did not see yet.
+fn news_dot(palette: &Palette) -> Stateful<Div> {
+    dot(9.0, palette.accent)
+        .id("news")
+        .mr_1()
+        .tooltip(tip(tr!("Du nouveau pour vous", "Something new for you")))
+}
+
+/// A row that leads to another list, laid on a ground of its own; `aside` stands before its arrow.
+fn door(
+    row: ListRow,
+    aside: impl IntoElement,
+    palette: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    list_row(row, palette, on_click)
+        .bg(palette.floating)
+        .border_1()
+        .border_color(palette.line)
+        .pr_3()
+        .child(aside)
 }
 
 /// The line that ties a row to the one above it.
@@ -303,6 +331,7 @@ impl ChannelList {
         let id = channel.id.clone();
         let is_shown = store.thread.as_ref() == Some(&id);
         let is_busy = store.factory.is_busy(&Some(id.clone()));
+        let is_unseen = !is_archived && store.factory.is_unseen(channel, &Preferences::of(cx).seen_waits);
         let mark = disc(
             channel_text::icon(channel),
             32.0,
@@ -348,6 +377,7 @@ impl ChannelList {
             }),
         )
         .when(is_busy, |row| row.child(pulsing_dot(8.0, palette.working)))
+        .when(is_unseen, |row| row.child(news_dot(palette)))
     }
 
     fn open_channels(&self, palette: &Palette, cx: &Context<Self>) -> Div {
@@ -371,7 +401,8 @@ impl ChannelList {
         };
         let main = list_row(main, palette, move |_, _, cx| {
             handle.update(cx, |store, cx| store.open_thread(None, cx));
-        });
+        })
+        .when(store.is_main_unread(cx), |row| row.child(news_dot(palette)));
         let hanging = |index: usize, row: AnyElement| {
             div()
                 .relative()
@@ -443,7 +474,7 @@ impl ChannelList {
         };
         let row = ListRow {
             id: "archives".into(),
-            mark: disc(IconName::Folder, 36.0, palette.floating, palette.subtle).into_any_element(),
+            mark: disc(IconName::Folder, 36.0, palette.accent_wash, palette.accent_text).into_any_element(),
             title: tr!("Archivés", "Archived"),
             note,
             note_color: palette.muted_foreground,
@@ -451,25 +482,45 @@ impl ChannelList {
             is_large: true,
         };
         let handle = self.store.clone();
-        Some(list_row(row, palette, move |_, _, cx| {
+        let arrow = Icon::new(IconName::CaretRight).color(palette.muted_foreground);
+        Some(door(row, arrow, palette, move |_, _, cx| {
             handle.update(cx, |store, cx| store.show_section(Section::Archives, cx));
         }))
+    }
+
+    /// The way back to the open channels, with the first of them in sight.
+    fn channels_row(&self, palette: &Palette, cx: &App) -> Stateful<Div> {
+        let factory = &self.store.read(cx).factory;
+        let note = match factory.channels.len() {
+            0 => channel_text::main_title(),
+            1 => tr!("1 channel ouvert", "1 open channel"),
+            count => tr!("{count} channels ouverts", "{count} open channels"),
+        };
+        let row = ListRow {
+            id: "all-channels".into(),
+            mark: disc(IconName::CaretLeft, 36.0, palette.accent_wash, palette.accent_text).into_any_element(),
+            title: tr!("Tous les channels", "All channels"),
+            note,
+            note_color: palette.muted_foreground,
+            is_shown: false,
+            is_large: true,
+        };
+        let marks = factory
+            .channels
+            .iter()
+            .take(SHOWN_MARKS)
+            .map(|channel| disc(channel_text::icon(channel), 26.0, palette.bubble, palette.subtle));
+        let marks = div().flex().flex_none().gap(px(3.0)).children(marks);
+        let handle = self.store.clone();
+        door(row, marks, palette, move |_, _, cx| {
+            handle.update(cx, |store, cx| store.show_section(Section::Channels, cx));
+        })
     }
 
     fn archived_channels(&self, palette: &Palette, cx: &Context<Self>) -> Div {
         let store = self.store.read(cx);
         let query = self.query(cx);
-        let handle = self.store.clone();
-        let back = link(
-            "all-channels".to_owned(),
-            tr!("Tous les channels", "All channels"),
-            palette,
-        )
-        .px(px(10.0))
-        .py_2()
-        .text_size(text::BODY)
-        .on_click(move |_, _, cx| handle.update(cx, |store, cx| store.show_section(Section::Channels, cx)));
-        let mut groups = div().flex().flex_col().gap(px(ROW_GAP)).child(back);
+        let mut groups = div().flex().flex_col().gap(px(ROW_GAP));
         let is_empty = !store
             .factory
             .archived_channels
@@ -539,13 +590,17 @@ impl Render for ChannelList {
             self.open_channels(&palette, cx)
         };
         let archives = (!is_archives).then(|| self.archives_row(&palette, cx)).flatten();
+        let back = is_archives.then(|| self.channels_row(&palette, cx));
+        // Each list keeps its own scroll.
+        let list = if is_archives { "archived-channels" } else { "channels" };
         div()
             .flex()
             .flex_col()
             .size_full()
             .gap_2()
+            .children(back.map(|row| div().flex().flex_none().child(row)))
             .child(search_field(&self.search, &palette))
-            .child(scrolling("channels", div().flex_1().min_h_0()).child(rows))
+            .child(scrolling(list, div().flex_1().min_h_0()).child(rows))
             .children(archives.map(|row| div().flex().flex_none().child(row)))
             .children(self.menu(&palette, cx))
     }

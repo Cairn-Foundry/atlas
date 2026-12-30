@@ -54,7 +54,8 @@ fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, 
     json!({ "agentId": "a", "url": format!("{DELIVERY_URL}{title}"), "headSha": "abc", "title": title,
         "project": "example/shop", "channelId": channel, "state": "open", "pipeline": "success", "kind": kind,
         "risk": risk, "reasons": if risk == Some("high") { json!(["touche aux données"]) } else { json!([]) },
-        "added": 4, "removed": 1, "blocker": blocker, "isEnvironmentOpen": true,
+        "added": 4, "removed": 1, "blocker": blocker, "isEnvironmentOpen": true, "targetBranch": "main",
+        "hasConflicts": blocker.is_some_and(|blocker| blocker.contains("conflit")),
         "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested"), "assigned": null })
 }
 
@@ -97,8 +98,7 @@ fn read_delivery() -> ReadDelivery {
             { "path": "src/invoices/export.ts", "previousPath": null, "added": 5, "removed": 0, "isTest": false,
               "patch": "@@ -0,0 +1,5 @@\n+// One line per invoice.\n+export async function exportRows(filters: Filters): Promise<string> {\n+  const rows = await fetchInvoices(filters, { limit: 5000 });\n+  return rows.map((row) => row.join(';')).join('\\n');\n+}" },
             { "path": "tests/export.test.ts", "previousPath": null, "added": 2, "removed": 0, "isTest": true,
-              "patch": "@@ -0,0 +1,2 @@\n+it('exports the filtered list', () => {\n+});" },
-        ],
+              "patch": "@@ -0,0 +1,2 @@\n+it('exports the filtered list', () => {\n+});" },        ],
     });
     ReadDelivery {
         url: format!("{DELIVERY_URL}feat: exporter la liste des factures"),
@@ -114,7 +114,8 @@ fn read_triage() -> TriageView {
         "people": [{ "login": "jane", "name": "Jane Doe" }, { "login": "sam", "name": "Sam Roe" },
             { "login": "robin", "name": null }],
         "labels": [{ "name": "bug", "color": "d73a4a" }, { "name": "export", "color": "0e8a16" }],
-        "assignees": ["jane"], "reviewers": ["sam", "robin"], "chosenLabels": ["export"] });
+        "assignees": ["jane"], "reviewers": ["sam", "robin"], "chosenLabels": ["export"],
+        "branches": ["main", "develop", "release"], "target": "main" });
     serde_json::from_value(triage).expect("a triage")
 }
 
@@ -136,7 +137,7 @@ fn read_jobs(delivery: &ReadDelivery) -> ReadJobs {
 
 fn card(id: &str, channel: Option<&str>, kind: &str, content: Value) -> Value {
     let mut full = json!({ "title": "", "body": null, "options": [], "advice": null, "sections": [],
-        "suggestions": [], "command": null, "mergeRequests": [], "launchId": null });
+        "suggestions": [], "command": null, "mergeRequests": [], "launchId": null, "language": null });
     for (key, value) in content.as_object().expect("an object") {
         full[key] = value.clone();
     }
@@ -222,6 +223,15 @@ fn factory(onboarding: &str) -> Factory {
         6,
     );
     ended["actions"] = json!([{ "type": "channel", "channelId": "guide" }]);
+    let mut launched = message(
+        "m6",
+        "assistant",
+        "Lancé dans le channel \u{ab} Échecs de paiement \u{bb} : je cherche pourquoi la reprise ne s'arrête pas.",
+        None,
+        None,
+        5,
+    );
+    launched["actions"] = json!([{ "type": "channel", "channelId": "payment" }]);
     let mut factory = Factory::default();
     factory.apply(event(json!({ "type": "snapshot", "snapshot": {
         "language": "fr", "bricks": [
@@ -248,6 +258,7 @@ fn factory(onboarding: &str) -> Factory {
             message("m4b", "user", "Ajoute aussi le numéro de client dans le fichier", None, None, 12),
             routed,
             ended,
+            launched,
         ],
         "cards": [
             card("question", Some("payment"), "question", json!({ "title": "Que faire d'un paiement refusé deux fois ?",
@@ -259,10 +270,14 @@ fn factory(onboarding: &str) -> Factory {
                 "advice": "Le client sait quoi faire, et rien ne se perd.",
                 "suggestions": ["Pourquoi pas les deux ?"] })),
             card("plan", Some("migration"), "plan", json!({ "title": "Migration de la base en deux temps",
-                "body": "Une copie, puis la bascule.",
-                "sections": [{ "name": "approach", "text": "Copier les tables, vérifier, basculer." },
-                    { "name": "risks", "text": "Une minute de lecture seule." }],
+                "body": "Changer de base sans perdre une commande.",
+                "sections": [{ "name": "steps", "text": "- **Copier les tables** : la boutique reste ouverte pendant la copie.\n- **Comparer les deux bases** : le nombre de lignes, puis les totaux.\n- **Basculer** : une minute de lecture seule." },
+                    { "name": "choices", "text": "- Quand basculer ? -> La nuit, quand personne ne commande.\n- Garder l'ancienne base ? -> Oui, une semaine." }],
                 "suggestions": ["C'est trop risqué"] })),
+            card("content", Some("guide"), "content", json!({ "title": "Mail au client", "language": null,
+                "body": "Bonjour,\n\nVotre commande est prête. Vous pouvez venir la chercher dès demain, de 9 h à 18 h.\n\nBonne journée,\nLa boutique" })),
+            card("code", Some("guide"), "content", json!({ "title": "Script de sauvegarde", "language": "sh",
+                "body": "#!/bin/sh\nset -eu\npg_dump shop > \"backup-$(date +%F).sql\"" })),
         ],
         "tasks": [
             task("t1", "due", "external", "Dire au client pourquoi son paiement est refusé", None),
@@ -288,7 +303,7 @@ fn factory(onboarding: &str) -> Factory {
             delivery("fix: un accent mal affiché", None, "fix", Some("very-low"), None),
             delivery("docs: une étape manquait", None, "docs", Some("very-low"), Some("pipeline en cours")),
             delivery("test: cas de la carte expirée", None, "tests", Some("low"), None),
-            delivery("feat: adresse de livraison", None, "feature", Some("high"), None),
+            delivery("feat: adresse de livraison", None, "feature", Some("high"), Some("en conflit avec main")),
         ],
         "quota": {
             "fiveHour": { "usedPercent": 42, "limitPercent": 80, "resetsAt": (Utc::now() + TimeDelta::hours(2)).to_rfc3339() },
@@ -353,6 +368,8 @@ fn factory(onboarding: &str) -> Factory {
                     json!({ "ticketRef": null, "steps": [], "mergeRequests": ["https://example.com/shop/pull/1"] }),
                     10,
                 ),
+                message("r5", "assistant", "", Some("guide"), Some("content"), 8),
+                message("r6", "assistant", "", Some("guide"), Some("code"), 7),
             ],
         ),
         (
@@ -428,6 +445,8 @@ enum Gesture {
     /// Down the sheet, by that much.
     Scroll(f32),
     Click(MouseButton, f32, f32),
+    /// From one point to another, the button held.
+    Drag((f32, f32), (f32, f32)),
 }
 
 const fn scene(name: &'static str, onboarding: &'static str, section: Section, thread: Option<&'static str>) -> Scene {
@@ -475,13 +494,52 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
                 }),
             ]
         }
+        Gesture::Drag((from_x, from_y), (to_x, to_y)) => {
+            let to = point(px(to_x), px(to_y));
+            vec![
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position: point(px(from_x), px(from_y)),
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: to,
+                    pressed_button: Some(MouseButton::Left),
+                    ..MouseMoveEvent::default()
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position: to,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+            ]
+        }
     };
     for event in events {
         window.dispatch_event(event, cx);
     }
 }
 
-const SCENES: [Scene; 26] = [
+const SCENES: [Scene; 30] = [
+    after(
+        scene("archives", "done", Section::Channels, None),
+        Gesture::Click(MouseButton::Left, 200.0, 850.0),
+    ),
+    after(
+        scene("conflict", "done", Section::Deliveries, None),
+        Gesture::Click(MouseButton::Left, 280.0, 645.0),
+    ),
+    after(
+        scene("target", "done", Section::Deliveries, None),
+        Gesture::Click(MouseButton::Left, 900.0, 85.0),
+    ),
+    // To see with a height that shows the changes: ATLAS_CAPTURES_HEIGHT=2700.
+    after(
+        scene("picked-code", "done", Section::Deliveries, None),
+        Gesture::Drag((920.0, 2047.0), (1050.0, 2091.0)),
+    ),
     after(
         scene("scrolled", "done", Section::Deliveries, None),
         Gesture::Scroll(1720.0),

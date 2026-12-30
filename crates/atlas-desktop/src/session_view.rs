@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The session of an agent: its column on the left, then its plan, its report, its terminal or the recap of a step.
+//! The session of an agent: its column on the left, then its report, its terminal or the recap of a step.
 
 use std::sync::Arc;
 
@@ -19,7 +19,6 @@ use crate::format;
 use crate::icons;
 use crate::markdown::markdown;
 use crate::model::{AgentReport, AgentStatus, AgentStepView, AgentView, PipelineState, StepState};
-use crate::plan_panel::PlanPanel;
 use crate::preferences::Preferences;
 use crate::recap::{pass_label, step_recap};
 use crate::store::Store;
@@ -32,7 +31,6 @@ const SKIPPABLE_BRICK: &str = "address-threads";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pane {
-    Plan,
     Report,
     Terminal,
     /// The recap of a closed step picked in the timeline.
@@ -52,7 +50,6 @@ pub struct SessionView {
     chosen_pane: Option<Pane>,
     selected_step_id: Option<String>,
     terminal: Option<Keyed<TerminalView>>,
-    plan: Option<Keyed<PlanPanel>>,
     /// The merge requests whose pipeline failed, as last seen.
     failed_urls: Vec<String>,
     error: Option<String>,
@@ -73,7 +70,6 @@ impl SessionView {
             chosen_pane: None,
             selected_step_id: None,
             terminal: None,
-            plan: None,
             failed_urls: Vec::new(),
             error: None,
             is_pending: false,
@@ -101,7 +97,6 @@ impl SessionView {
 
     fn panes(&self, agent: &AgentView) -> Vec<Pane> {
         [
-            agent.pending_plan.as_ref().map(|_| Pane::Plan),
             agent.report.as_ref().map(|_| Pane::Report),
             Some(Pane::Terminal),
             self.selected_step(agent).map(|_| Pane::Step),
@@ -111,12 +106,10 @@ impl SessionView {
         .collect()
     }
 
-    /// The pane picked while it still exists, else a plan to decide on, else the report of a closed session.
+    /// The pane picked while it still exists, else the report of a closed session.
     fn pane(&self, agent: &AgentView) -> Pane {
         if let Some(chosen) = self.chosen_pane.filter(|chosen| self.panes(agent).contains(chosen)) {
             chosen
-        } else if agent.pending_plan.is_some() {
-            Pane::Plan
         } else if agent.report.is_some() && agent.live_session_id.is_none() {
             Pane::Report
         } else {
@@ -149,18 +142,6 @@ impl SessionView {
             self.terminal = session_id.map(|key| Keyed {
                 key,
                 view: cx.new(|cx| TerminalView::new(&self.store, &self.agent_id, window, cx)),
-            });
-        }
-
-        // Kept while another pane is shown: a comment being written must not be lost.
-        let plan = agent
-            .pending_plan
-            .clone()
-            .map(|plan| (format!("{}-{}", plan.step_id, plan.version), plan));
-        if self.plan.as_ref().map(|shown| &shown.key) != plan.as_ref().map(|(key, _)| key) {
-            self.plan = plan.map(|(key, plan)| Keyed {
-                key,
-                view: cx.new(|cx| PlanPanel::new(self.store.clone(), self.agent_id.clone(), plan, window, cx)),
             });
         }
     }
@@ -226,7 +207,6 @@ impl SessionView {
 
     fn pane_label(&self, pane: Pane, agent: &AgentView) -> String {
         match pane {
-            Pane::Plan => tr!("Plan à valider", "Plan to review"),
             Pane::Report => tr!("Rapport", "Report"),
             Pane::Terminal => "Terminal".to_owned(),
             Pane::Step => self.selected_step(agent).map_or_else(String::new, |step| {
@@ -328,10 +308,6 @@ impl SessionView {
 
     fn content(&self, agent: &Arc<AgentView>, pane: Pane, palette: &Palette, cx: &Context<Self>) -> AnyElement {
         match (pane, &agent.report, self.selected_step(agent)) {
-            (Pane::Plan, ..) => div()
-                .size_full()
-                .children(self.plan.as_ref().map(|plan| plan.view.clone()))
-                .into_any_element(),
             (Pane::Report, Some(report), _) => self.report(agent, report, palette, cx),
             (Pane::Step, _, Some(step)) => scrolling(format!("step:{}", step.id), div().size_full())
                 .child(

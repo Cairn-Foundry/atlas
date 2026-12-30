@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use adret::icon::{Icon, IconName};
 use adret::metrics::radius;
 use atlas_i18n::tr;
 use gpui_kit::component::input::{Copy, SelectAll};
@@ -14,8 +15,8 @@ use gpui_kit::component::text::{
     markdown_ast,
 };
 use gpui_kit::{
-    App, ClipboardItem, Div, Entity, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px, rems,
+    App, ClipboardItem, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, px, rems,
 };
 
 use crate::mentions::{MentionTarget, find_mentions};
@@ -27,6 +28,9 @@ use crate::ui::tip;
 const AGENT_SCHEME: &str = "atlas-agent:";
 /// Only marks the name of a project, which has no page to open.
 const PROJECT_LINK: &str = "atlas-project:";
+const CHANNEL_SCHEME: &str = "atlas-channel:";
+/// What the name of a channel may be quoted with.
+const QUOTES: [(char, char); 3] = [('\u{ab}', '\u{bb}'), ('\u{201c}', '\u{201d}'), ('"', '"')];
 const WEB_SCHEMES: [&str; 3] = ["https://", "http://", "mailto:"];
 
 /// Whether a link leaves Atlas for the browser or the mail; every other one stays plain text.
@@ -81,6 +85,28 @@ fn mark_mentions(text: &str, agents: &[Arc<AgentView>], projects: &[ProjectSumma
     marked
 }
 
+/// Makes a link of the first place where `text` names the channel, the quotes around it left out;
+/// none when it does not, or only in code.
+pub fn link_channel(text: &str, title: &str, channel_id: &str) -> Option<String> {
+    let is_in_code = |at: usize| text[..at].matches('`').count() % 2 == 1;
+    let (at, _) = text.match_indices(title).find(|(at, _)| !is_in_code(*at))?;
+    let (mut before, mut after) = (&text[..at], &text[at + title.len()..]);
+    for (open, close) in QUOTES {
+        let is_space = |character: char| character == ' ' || character == '\u{a0}' || character == '\u{202f}';
+        let quoted = before
+            .trim_end_matches(is_space)
+            .strip_suffix(open)
+            .zip(after.trim_start_matches(is_space).strip_prefix(close));
+        if let Some(outside) = quoted {
+            (before, after) = outside;
+            break;
+        }
+    }
+    let mut linked = format!("{before}[");
+    escape(title, &mut linked);
+    Some(format!("{linked}]({CHANNEL_SCHEME}{channel_id}){after}"))
+}
+
 fn style(palette: &Palette) -> TextViewStyle {
     let mut code_block = gpui_kit::StyleRefinement::default();
     code_block.text.font_size = Some(px(12.0).into());
@@ -94,7 +120,25 @@ fn style(palette: &Palette) -> TextViewStyle {
     .code_block(code_block)
 }
 
-/// Draws the mentions of a text as chips; that of an agent opens its session.
+/// What a chip leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ChipTarget {
+    Agent(String),
+    Channel(String),
+    Project,
+}
+
+fn chip_target(url: &str) -> Option<ChipTarget> {
+    if url == PROJECT_LINK {
+        return Some(ChipTarget::Project);
+    }
+    let named = |scheme: &str| url.strip_prefix(scheme).map(str::to_owned);
+    named(AGENT_SCHEME)
+        .map(ChipTarget::Agent)
+        .or_else(|| named(CHANNEL_SCHEME).map(ChipTarget::Channel))
+}
+
+/// Draws the mentions of a text as chips: that of an agent opens its session, that of a channel its thread.
 struct MentionChips {
     store: Entity<Store>,
 }
@@ -108,13 +152,10 @@ impl MarkdownPlugin for MentionChips {
         let markdown_ast::Node::Link(link) = node else {
             return None;
         };
-        let agent_id = link.url.strip_prefix(AGENT_SCHEME).map(str::to_owned);
-        if agent_id.is_none() && link.url != PROJECT_LINK {
-            return None;
-        }
+        let target = chip_target(&link.url)?;
         let shown = node.to_string();
         Some(
-            MarkdownNode::new(self.name().to_owned(), agent_id)
+            MarkdownNode::new(self.name().to_owned(), target)
                 .text(shown.clone())
                 .markdown(shown),
         )
@@ -131,19 +172,39 @@ impl MarkdownPlugin for MentionChips {
             .border_color(palette.border)
             .bg(palette.background.opacity(0.7))
             .px_1()
-            .font_family(MONO_FONT)
-            .text_size(px(12.5))
             .line_height(px(17.0))
             .text_color(palette.foreground);
-        let Some(agent_id) = node.data::<Option<String>>().cloned().flatten() else {
-            return chip.tooltip(tip(tr!("Projet {name}", "Project {name}"))).child(shown);
-        };
+        let code = |chip: Stateful<Div>| chip.font_family(MONO_FONT).text_size(px(12.5));
         let (store, hover) = (self.store.clone(), palette.background);
-        chip.cursor_pointer()
-            .hover(move |style| style.bg(hover))
-            .tooltip(tip(tr!("Ouvrir la session de {name}", "Open the session of {name}")))
-            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_agent(&agent_id, cx)))
-            .child(shown)
+        match node.data::<ChipTarget>().cloned() {
+            Some(ChipTarget::Channel(channel_id)) => chip
+                .flex()
+                .items_center()
+                .gap_1()
+                .px(px(6.0))
+                .line_height(px(20.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.accent_text)
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .tooltip(tip(tr!("Ouvrir le channel", "Open the channel")))
+                .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_channel(&channel_id, cx)))
+                .child(shown)
+                .child(
+                    Icon::new(IconName::ArrowRight)
+                        .size(px(12.0))
+                        .color(palette.accent_text),
+                ),
+            Some(ChipTarget::Agent(agent_id)) => code(chip)
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .tooltip(tip(tr!("Ouvrir la session de {name}", "Open the session of {name}")))
+                .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_agent(&agent_id, cx)))
+                .child(shown),
+            _ => code(chip)
+                .tooltip(tip(tr!("Projet {name}", "Project {name}")))
+                .child(shown),
+        }
     }
 }
 
@@ -310,6 +371,25 @@ mod tests {
         );
         assert_eq!(marked("run `@APP-1`"), "run `@APP-1`");
         assert_eq!(marked("```\n@APP-1\n```\n"), "```\n@APP-1\n```\n");
+    }
+
+    #[test]
+    fn a_channel_named_in_a_text_becomes_a_link_without_its_quotes() {
+        let linked = |text| link_channel(text, "Shop: cart", "c1");
+        let quoted = "Started in \u{ab}\u{a0}Shop: cart\u{a0}\u{bb}: one agent.";
+        let expected = "Started in [Shop\\: cart](atlas-channel:c1): one agent.";
+        assert_eq!(linked(quoted).as_deref(), Some(expected));
+        assert_eq!(
+            linked("Started in Shop: cart: one agent.").as_deref(),
+            Some("Started in [Shop\\: cart](atlas-channel:c1): one agent.")
+        );
+        assert_eq!(linked("Started in `Shop: cart`."), None);
+        assert_eq!(linked("Started."), None);
+        assert_eq!(
+            chip_target("atlas-channel:c1"),
+            Some(ChipTarget::Channel("c1".to_owned()))
+        );
+        assert_eq!(chip_target("https://example.com"), None);
     }
 
     #[test]

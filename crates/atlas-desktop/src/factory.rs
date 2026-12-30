@@ -6,10 +6,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::format;
 use crate::model::{
-    AgentStatus, AgentView, ApprovalRecord, BrickSummary, CardState, CardView, ChannelState, ChannelView, ChatMessage,
-    DecisionView, DeliveryView, HabitView, OnboardingStep, PlannedLaunchView, ProjectSummary, QuotaView, ServerEvent,
-    SettingScope, SettingView, TaskState, TaskView, ThreadActivity, ThreadView,
+    AgentStatus, AgentView, ApprovalRecord, BrickSummary, CardKind, CardState, CardView, ChannelState, ChannelView,
+    ChatMessage, DecisionView, DeliveryView, HabitView, MessageRole, OnboardingStep, PlannedLaunchView, ProjectSummary,
+    QuotaView, ServerEvent, SettingScope, SettingView, TaskState, TaskView, ThreadActivity, ThreadView,
 };
 
 /// Names a thread: the id of its channel, none for the main one.
@@ -148,6 +149,35 @@ impl Factory {
         self.channels.iter().filter(|channel| is_waiting(channel))
     }
 
+    /// When the last thing Atlas said in the main thread was written, once it is later than `read_at`.
+    pub fn unread_main(&self, read_at: Option<&str>) -> Option<&str> {
+        let messages = &self.thread(&None)?.messages;
+        let last = messages
+            .iter()
+            .rfind(|message| message.role == MessageRole::Assistant)?;
+        let is_read = read_at
+            .and_then(format::parse_date)
+            .zip(format::parse_date(&last.created_at))
+            .is_some_and(|(read, written)| written <= read);
+        (!is_read).then_some(last.created_at.as_str())
+    }
+
+    /// What names the wait of a channel, so that the next one is told apart from it; none when
+    /// the channel does not wait.
+    pub fn wait_of(&self, channel: &ChannelView) -> Option<String> {
+        is_waiting(channel).then(|| {
+            let mut cards: Vec<_> = self.open_cards(&channel.id).map(|card| card.id.as_str()).collect();
+            cards.sort_unstable();
+            format!("{:?}:{}", channel.state, cards.join(","))
+        })
+    }
+
+    /// Whether the master has yet to look at what a channel waits for.
+    pub fn is_unseen(&self, channel: &ChannelView, seen: &HashMap<String, String>) -> bool {
+        self.wait_of(channel)
+            .is_some_and(|wait| seen.get(&channel.id) != Some(&wait))
+    }
+
     /// The tasks whose fate the master must decide.
     pub fn tasks_to_decide(&self) -> impl Iterator<Item = &Arc<TaskView>> {
         self.tasks
@@ -160,11 +190,15 @@ impl Factory {
         self.deliveries.iter().filter(|delivery| delivery.blocker.is_none())
     }
 
-    /// The open card of a channel that waits for the master.
-    pub fn open_card(&self, channel_id: &str) -> Option<&Arc<CardView>> {
-        self.cards
-            .values()
-            .find(|card| card.channel_id.as_deref() == Some(channel_id) && card.state == CardState::Open)
+    /// The cards of a channel that wait for the master, those that only inform left out.
+    pub fn open_cards(&self, channel_id: &str) -> impl Iterator<Item = &Arc<CardView>> {
+        self.cards.values().filter(move |card| {
+            let is_informing = matches!(
+                card.kind,
+                CardKind::Progress | CardKind::Result | CardKind::Exploration | CardKind::Content
+            );
+            card.channel_id.as_deref() == Some(channel_id) && card.state == CardState::Open && !is_informing
+        })
     }
 
     /// Holds a thread from now on, so that its messages are kept as they come.
@@ -439,6 +473,45 @@ pub mod tests {
         assert_eq!(activity.queued_message_ids, ["m2"]);
         assert_eq!(activity.stoppable_run_id.as_deref(), Some("r1"));
         assert_eq!(texts(&factory, &None), ["one", "two"]);
+    }
+
+    #[test]
+    fn only_what_atlas_said_since_is_unread() {
+        let mut factory = empty();
+        let mut say = |id: &str, role: &str, at: &str| {
+            let mut message = message_json(id, id, None);
+            message["role"] = json!(role);
+            message["createdAt"] = json!(at);
+            factory.apply(event(json!({ "type": "message", "message": message })));
+            factory.unread_main(Some("2026-01-01T10:00:00Z")).map(str::to_owned)
+        };
+        assert_eq!(say("a", "assistant", "2026-01-01T10:00:00Z"), None);
+        assert_eq!(say("b", "user", "2026-01-01T11:00:00Z"), None);
+        let later = "2026-01-01T12:00:00Z";
+        assert_eq!(say("c", "assistant", later).as_deref(), Some(later));
+    }
+
+    #[test]
+    fn a_wait_already_seen_is_marked_again_only_when_it_is_another_one() {
+        let mut factory = loaded();
+        let mut send = |state: &str, seen: &HashMap<String, String>| {
+            let mut channel = channel_json("c1", "2026-01-03", None);
+            channel["state"] = json!(state);
+            factory.apply(event(
+                json!({ "type": "channel", "channel": channel, "archivedCount": 0 }),
+            ));
+            let channel = factory.channel("c1").expect("a channel");
+            (factory.is_unseen(channel, seen), factory.wait_of(channel))
+        };
+        let nothing = HashMap::new();
+        for state in ["working", "planned", "merged", "quiet"] {
+            assert_eq!(send(state, &nothing), (false, None), "{state}");
+        }
+        let (is_unseen, wait) = send("ready", &nothing);
+        assert!(is_unseen);
+        let seen = HashMap::from([("c1".to_owned(), wait.expect("it waits"))]);
+        assert!(!send("ready", &seen).0);
+        assert!(send("blocked", &seen).0);
     }
 
     #[test]

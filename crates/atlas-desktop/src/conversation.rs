@@ -143,6 +143,18 @@ impl ConversationView {
         }
     }
 
+    /// Writes in the field what another view asked to talk about here.
+    fn take_wanted_words(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = self.store.read(cx).wanted_words.as_ref();
+        if wanted.is_none_or(|(id, _)| self.key.as_ref() != Some(id)) {
+            return;
+        }
+        if let Some((_, words)) = self.store.update(cx, |store, _| store.wanted_words.take()) {
+            self.composer
+                .update(cx, |composer, cx| composer.quote(&words, window, cx));
+        }
+    }
+
     fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.panel = (self.panel != Some(panel)).then_some(panel);
         cx.notify();
@@ -665,10 +677,29 @@ impl ConversationView {
             .or_else(|| store.thread_failure.clone())
     }
 
-    /// The archive the channel is in.
+    /// The archive the channel is in, or the plan it waits for: its card may be out of sight.
     fn banner(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
         let channel = self.channel(cx)?;
         let store = self.store.read(cx);
+        if let Some(plan) = store
+            .factory
+            .open_cards(&channel.id)
+            .find(|card| card.kind == CardKind::Plan)
+        {
+            let card_id = plan.id.clone();
+            let show = pill(
+                "show-plan",
+                tr!("Voir le plan", "See the plan"),
+                Pill::Accent,
+                false,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.thread.update(cx, |thread, cx| thread.show_card(&card_id, cx));
+                }),
+            );
+            let text = tr!("Un dossier attend votre décision", "A plan waits for your decision");
+            return Some(self.band(palette.waiting_wash, text, vec![show.into_any_element()]));
+        }
         let at = format::message_time(channel.archived_at.as_ref()?, store.now);
         let key = format!("reopen:{}", channel.id);
         let reopen = call_pill(
@@ -1100,6 +1131,11 @@ impl Render for ConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
         self.take_wanted_act(window, cx);
+        self.take_wanted_words(window, cx);
+        if let Some(id) = self.key.clone().filter(|_| window.is_window_active()) {
+            let store = self.store.clone();
+            cx.defer(move |cx| store.update(cx, |store, cx| store.see_channel(&id, cx)));
+        }
         let header = self.header(&palette, window, cx).into_any_element();
         let failure = self.failure(cx).map(|failure| {
             div()

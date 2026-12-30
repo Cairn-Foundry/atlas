@@ -405,7 +405,6 @@ fn session_call(kind: MessageKind) -> Option<String> {
     match kind {
         MessageKind::Question => Some(tr!("Répondre", "Answer")),
         MessageKind::Blocked => Some(tr!("Voir le blocage", "See what blocks it")),
-        MessageKind::Plan => Some(tr!("Relire le plan", "Read the plan")),
         _ => None,
     }
 }

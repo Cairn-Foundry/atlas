@@ -85,10 +85,7 @@ pub fn group_loops<'a>(steps: &'a [AgentStepView], bricks: &'a [BrickSummary]) -
             }
         }
         let looping = bricks.iter().find(|brick| {
-            brick.id == step.brick_id
-                && brick.max_passes.is_some()
-                && !brick.fixed_by.is_empty()
-                && can_run_again(brick, steps.get(index + 1))
+            brick.id == step.brick_id && !brick.fixed_by.is_empty() && can_run_again(brick, steps.get(index + 1))
         });
         items.push(match looping {
             Some(brick) => RowItem::Loop(WorkflowLoop {

@@ -184,6 +184,18 @@ impl Composer {
         }
     }
 
+    /// Writes what the master wants to talk about, after what he already typed.
+    pub fn quote(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.text(cx);
+        let text = if typed.trim().is_empty() {
+            words.to_owned()
+        } else {
+            format!("{}\n\n{words}", typed.trim_end())
+        };
+        self.put(&text, text.len(), window, cx);
+        self.field.update(cx, |field, cx| field.focus(window, cx));
+    }
+
     fn suggestions(&self, window: &Window, cx: &App) -> Option<Suggestions> {
         let field = self.field.read(cx);
         if self.is_list_closed || !field.focus_handle(cx).is_focused(window) {

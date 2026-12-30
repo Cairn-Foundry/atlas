@@ -1,8 +1,9 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the master chose for this window, kept in the folder of Atlas: theme, language, folded sections.
+//! What the master chose for this window and read in it, kept in the folder of Atlas: theme, language, folded sections.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -26,6 +27,10 @@ pub struct Preferences {
     pub is_done_steps_open: bool,
     /// The colours of the languages in the changes of a merge request.
     pub is_code_highlighted: bool,
+    /// When the last message the master read in the main thread was written.
+    pub main_read_at: Option<String>,
+    /// What the master already saw waiting in each channel, by the id of the channel.
+    pub seen_waits: HashMap<String, String>,
 }
 
 impl Default for Preferences {
@@ -39,6 +44,8 @@ impl Default for Preferences {
             is_usage_open: false,
             is_done_steps_open: false,
             is_code_highlighted: false,
+            main_read_at: None,
+            seen_waits: HashMap::new(),
         }
     }
 }

@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use crate::client::{ApiError, DaemonClient};
 use crate::connection;
-use crate::factory::{Factory, ThreadKey};
+use crate::factory::{Factory, ThreadKey, is_waiting};
 use crate::model::{
     AgentView, ChannelView, DeliveryDetail, DeliveryView, JobView, OnboardingStep, PipelineState, ReviewProgress,
     ServerEvent, ThreadView, TriageField, TriageView,
@@ -154,6 +154,8 @@ pub struct Store {
     pub wanted_task: Option<String>,
     /// What to begin in a channel, until its view takes it.
     pub wanted_act: Option<(String, ChannelAct)>,
+    /// What to write in the field of a channel, until its view takes it.
+    pub wanted_words: Option<(String, String)>,
     /// Who the delivery on the sheet is given to and its labels.
     pub triage: Option<ReadTriage>,
     client: Option<DaemonClient>,
@@ -242,6 +244,7 @@ impl Store {
             wanted_delivery: None,
             wanted_task: None,
             wanted_act: None,
+            wanted_words: None,
             triage: None,
             client: None,
             calls: HashMap::new(),
@@ -268,6 +271,7 @@ impl Store {
             wanted_delivery: None,
             wanted_task: None,
             wanted_act: None,
+            wanted_words: None,
             triage: None,
             client: None,
             calls: HashMap::new(),
@@ -307,6 +311,7 @@ impl Store {
                     self.show_language(snapshot.language, cx);
                 }
                 self.factory.apply(*event);
+                self.forget_ended_waits(cx);
                 // Deleted while it was shown, or gone while the connection was down.
                 if let Some(id) = &self.thread
                     && self.factory.channel(id).is_none()
@@ -319,6 +324,56 @@ impl Store {
             }
         }
         cx.notify();
+    }
+
+    /// Whether Atlas said something in the main thread that the master did not read.
+    pub fn is_main_unread(&self, cx: &App) -> bool {
+        let read_at = Preferences::of(cx).main_read_at.as_deref();
+        self.factory.unread_main(read_at).is_some()
+    }
+
+    /// The master has the end of the main thread under his eyes.
+    pub fn read_main_thread(&mut self, cx: &mut Context<Self>) {
+        let read_at = Preferences::of(cx).main_read_at.clone();
+        let Some(at) = self.factory.unread_main(read_at.as_deref()).map(str::to_owned) else {
+            return;
+        };
+        self.remember(cx, |preferences| preferences.main_read_at = Some(at));
+    }
+
+    /// The master looks at a channel: what it waits for is no longer news to him.
+    pub fn see_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        let Some(channel) = self.factory.channel(channel_id) else {
+            return;
+        };
+        if !self.factory.is_unseen(channel, &Preferences::of(cx).seen_waits) {
+            return;
+        }
+        if let Some(wait) = self.factory.wait_of(channel) {
+            let id = channel_id.to_owned();
+            self.remember(cx, |preferences| {
+                preferences.seen_waits.insert(id, wait);
+            });
+        }
+    }
+
+    /// A channel that no longer waits is news again the next time it does.
+    fn forget_ended_waits(&self, cx: &mut Context<Self>) {
+        let is_ended = |id: &String| {
+            let channel = self.factory.channels.iter().find(|channel| channel.id == *id);
+            channel.is_none_or(|channel| !is_waiting(channel))
+        };
+        if Preferences::of(cx).seen_waits.keys().any(is_ended) {
+            self.remember(cx, |preferences| preferences.seen_waits.retain(|id, _| !is_ended(id)));
+        }
+    }
+
+    /// Keeps what was read, of a real factory only.
+    fn remember(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Preferences)) {
+        if self.client.is_some() {
+            Preferences::change(cx, change);
+            cx.notify();
+        }
     }
 
     /// Reads the shown thread, or the messages before the first one held of it.
@@ -392,6 +447,12 @@ impl Store {
     /// Opens a channel and begins something in it.
     pub fn begin_in_channel(&mut self, channel_id: &str, act: ChannelAct, cx: &mut Context<Self>) {
         self.wanted_act = Some((channel_id.to_owned(), act));
+        self.open_channel(channel_id, cx);
+    }
+
+    /// Opens a channel with these words in its field, for the master to go on from.
+    pub fn discuss_in_channel(&mut self, channel_id: &str, words: String, cx: &mut Context<Self>) {
+        self.wanted_words = Some((channel_id.to_owned(), words));
         self.open_channel(channel_id, cx);
     }
 

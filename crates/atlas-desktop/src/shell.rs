@@ -231,7 +231,9 @@ impl Shell {
             palette,
             cx,
         );
-        let channels = channels.children(count_badge(factory.waiting_channels().count(), palette));
+        // The main thread counts for one, however many messages it has to read.
+        let count = factory.waiting_channels().count() + usize::from(self.store.read(cx).is_main_unread(cx));
+        let channels = channels.children(count_badge(count, palette));
         let tasks = self.rail_item(
             "rail-tasks",
             IconName::List,

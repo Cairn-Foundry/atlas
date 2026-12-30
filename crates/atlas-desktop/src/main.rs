@@ -34,7 +34,6 @@ mod merge_requests;
 mod message_history;
 mod model;
 mod navigation;
-mod plan_panel;
 mod points;
 mod preferences;
 mod projects;
@@ -88,6 +87,7 @@ fn window_options(cx: &App) -> WindowOptions {
 fn start(preferences: Preferences, launches: Receiver<()>, cx: &mut App) {
     gpui_kit::init(cx);
     terminal::init(cx);
+    deliveries::init(cx);
     theme::init(cx);
     store::speak(atlas_i18n::current(), cx);
     let is_dark = preferences

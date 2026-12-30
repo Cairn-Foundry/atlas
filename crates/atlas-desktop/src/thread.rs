@@ -7,28 +7,31 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use adret::components::text_input::{InputEvent, TextInput};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::routes;
 use chrono::TimeDelta;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, FollowMode, FontWeight,
-    HighlightStyle, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Pixels, Render,
-    SharedString, StatefulInteractiveElement, Styled, StyledText, Task, Window, div, list, prelude::FluentBuilder, px,
+    AnyElement, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, Focusable as _, FollowMode,
+    FontWeight, HighlightStyle, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Pixels,
+    Render, SharedString, StatefulInteractiveElement, Styled, StyledText, Task, Window, div, list,
+    prelude::FluentBuilder, px,
 };
 
+use crate::channel_text;
 use crate::chat_card::{chat_card, is_plain_text};
 use crate::factory::ThreadKey;
 use crate::format;
 use crate::frames;
-use crate::markdown::{markdown, plain_text};
-use crate::model::{AgentView, ChatMessage, MessageAction, MessageKind, MessageRole, OnboardingStep};
+use crate::markdown::{link_channel, markdown, plain_text};
+use crate::model::{AgentView, CardAnswer, ChatMessage, MessageAction, MessageKind, MessageRole, OnboardingStep};
 use crate::points::{PointCloud, SharedCloud, point_cloud};
 use crate::settings::Tab;
 use crate::store::{Section, Store, animation_now};
 use crate::theme::{Palette, text};
-use crate::thread_card::{CARD_WIDTH, CardUse, thread_card, waiting_card};
+use crate::thread_card::{CARD_WIDTH, CardUse, FRAME_INNER_RADIUS, answer_key, thread_card, waiting_card};
 use crate::ui::{Pill, bare_pill, link, pill, round_button};
 use crate::welcome::Welcome;
 
@@ -39,6 +42,9 @@ const ORB_SIDE: f32 = 22.0;
 const SHIMMER_MS: f64 = 1800.0;
 const ARRIVAL_MS: f64 = 300.0;
 const COPIED_NOTICE: Duration = Duration::from_millis(1500);
+/// How long a card the master was led to stays lit, and how much of it is the light going out.
+const HIGHLIGHT: Duration = Duration::from_millis(3000);
+const HIGHLIGHT_FADE_MS: f64 = 900.0;
 const CLOCK_TICK: Duration = Duration::from_secs(1);
 /// What is laid out above and under the visible part of the thread, so that a scroll shows no gap.
 const OVERDRAW: Pixels = px(400.0);
@@ -130,10 +136,14 @@ pub struct Thread {
     thinking_label: Entity<ThinkingLabel>,
     /// The rows that just came, and when: they slide into the thread.
     arrivals: HashMap<Row, f64>,
-    /// The message whose text was just copied.
+    /// The message or the card whose text was just copied.
     copied_id: Option<String>,
     open_files: HashSet<String>,
     cards: HashMap<String, CardUse>,
+    /// The card to bring in sight, until its message is held.
+    wanted_card: Option<String>,
+    /// The card just brought in sight, and since when.
+    highlighted: Option<(String, f64)>,
     thinking_since: Option<Instant>,
     _clock: Option<Task<()>>,
 }
@@ -200,6 +210,8 @@ impl Thread {
             copied_id: None,
             open_files: HashSet::new(),
             cards: HashMap::new(),
+            wanted_card: None,
+            highlighted: None,
             thinking_since: None,
             _clock: None,
         };
@@ -244,6 +256,7 @@ impl Thread {
                     self.unseen += came;
                 }
             }
+            self.seek_card(cx);
         }
         if is_busy && self.thinking_since.is_none() {
             self.thinking_since = Some(Instant::now());
@@ -274,6 +287,82 @@ impl Thread {
     fn show_end(&mut self) {
         self.unseen = 0;
         self.list.set_follow_mode(FollowMode::Tail);
+    }
+
+    /// Brings a card in sight and lights it up for a moment.
+    pub fn show_card(&mut self, card_id: &str, cx: &mut Context<Self>) {
+        self.wanted_card = Some(card_id.to_owned());
+        self.seek_card(cx);
+        cx.notify();
+    }
+
+    /// Goes to the wanted card, reading the older messages until the one that holds it is there.
+    fn seek_card(&mut self, cx: &mut Context<Self>) {
+        let Some(wanted) = self.wanted_card.clone() else { return };
+        let Some(thread) = self.store.read(cx).factory.thread(&self.key) else {
+            return;
+        };
+        let holds = |message: &&Arc<ChatMessage>| message.card_id.as_ref() == Some(&wanted);
+        let row = thread
+            .messages
+            .iter()
+            .find(holds)
+            .map(|message| Row::Message(message.id.clone()));
+        let place = row.and_then(|row| self.rows.iter().position(|held| *held == row));
+        let Some(place) = place else {
+            if thread.has_more {
+                // Not from inside the update of the store that brought these rows.
+                let store = self.store.clone();
+                cx.defer(move |cx| store.update(cx, |store, cx| store.read_thread(true, cx)));
+            } else {
+                self.wanted_card = None;
+            }
+            return;
+        };
+        self.wanted_card = None;
+        self.list.pause_following_tail();
+        self.list.scroll_to_reveal_item(place);
+        let since = animation_now();
+        self.highlighted = Some((wanted, since));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HIGHLIGHT).await;
+            let _ = this.update(cx, |this, cx| {
+                // Another card shown since keeps its own light.
+                if this.highlighted.as_ref().is_some_and(|(_, at)| *at == since) {
+                    this.highlighted = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The light around the card just brought in sight: whole at first, then it fades away.
+    fn highlight(&self, card_id: &str, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
+        let (_, since) = self.highlighted.as_ref().filter(|(id, _)| id == card_id)?;
+        let left = HIGHLIGHT.as_secs_f64() * 1000.0 - (animation_now() - since);
+        let light = if cx.reduce_motion() {
+            1.0
+        } else {
+            (left / HIGHLIGHT_FADE_MS).clamp(0.0, 1.0) as f32
+        };
+        Some(
+            div()
+                .absolute()
+                .top(px(-5.0))
+                .bottom(px(-5.0))
+                .left(px(-5.0))
+                .right(px(-5.0))
+                .rounded(FRAME_INNER_RADIUS + px(6.0))
+                .border(px(3.0))
+                .border_color(palette.accent.opacity(0.65 * light)),
+        )
+    }
+
+    /// Whether the master has the last message under his eyes. A thread that fits has no end to
+    /// scroll to: nothing of it can be out of sight.
+    fn is_end_read(&self) -> bool {
+        self.is_at_end() || (self.list.is_scrolled_to_end().is_none() && self.unseen == 0)
     }
 
     /// The messages that came under what the master reads, and the way back to them.
@@ -326,16 +415,50 @@ impl Thread {
         cx.notify();
     }
 
-    fn copy(&mut self, message: &ChatMessage, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(message.text.clone()));
-        self.copied_id = Some(message.id.clone());
+    /// Opens, on the card of a plan, the field where the master writes what to change of it.
+    pub fn ask_changes(&mut self, card_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let label = tr!("Ce qu'il faut changer", "What to change");
+        let field = cx.new(|cx| TextInput::new(label.clone(), cx).placeholder(label).submit_on_enter());
+        let asked = card_id.to_owned();
+        cx.subscribe(&field, move |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Submitted) {
+                this.send_changes(&asked, cx);
+            }
+        })
+        .detach();
+        field.focus_handle(cx).focus(window, cx);
+        self.cards.entry(card_id.to_owned()).or_default().changes = Some(field);
         cx.notify();
-        let message_id = message.id.clone();
+    }
+
+    pub fn drop_changes(&mut self, card_id: &str, cx: &mut Context<Self>) {
+        self.cards.entry(card_id.to_owned()).or_default().changes = None;
+        cx.notify();
+    }
+
+    pub fn send_changes(&mut self, card_id: &str, cx: &mut Context<Self>) {
+        let field = self.cards.get(card_id).and_then(|held| held.changes.clone());
+        let text = field.map_or_else(String::new, |field| field.read(cx).text().trim().to_owned());
+        if text.is_empty() {
+            return;
+        }
+        let (id, answer) = (card_id.to_owned(), CardAnswer::Reply { text });
+        self.store.update(cx, |store, cx| {
+            store.act(answer_key(card_id), cx, move |client| client.answer_card(&id, &answer));
+        });
+    }
+
+    /// Puts a text in the clipboard and says so for a moment under `id`, its message or its card.
+    pub fn copy(&mut self, id: &str, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.copied_id = Some(id.to_owned());
+        cx.notify();
+        let copied = id.to_owned();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED_NOTICE).await;
             let _ = this.update(cx, |this, cx| {
-                // Another message copied since keeps its own notice.
-                if this.copied_id.as_ref() == Some(&message_id) {
+                // Another text copied since keeps its own notice.
+                if this.copied_id.as_ref() == Some(&copied) {
                     this.copied_id = None;
                     cx.notify();
                 }
@@ -359,7 +482,7 @@ impl Thread {
             label,
             32.0,
             palette,
-            cx.listener(move |this, _, _, cx| this.copy(&copied, cx)),
+            cx.listener(move |this, _, _, cx| this.copy(&copied.id, copied.text.clone(), cx)),
         )
         .opacity(if is_copied { 1.0 } else { 0.0 })
         .group_hover("message", |style| style.opacity(1.0))
@@ -413,14 +536,35 @@ impl Thread {
     fn said(&self, message: &Arc<ChatMessage>, palette: &Palette, cx: &Context<Self>) -> Div {
         let factory = &self.store.read(cx).factory;
         let id = format!("message:{}", message.id);
-        let text = markdown(id, &message.text, &factory.agents, &factory.projects, &self.store);
-        let channel = linked_channel(message).map(|channel_id| {
+        // Each channel the message leads to is a link where the text names it, else under the text.
+        let mut words = message.text.clone();
+        let mut unnamed = Vec::new();
+        for channel_id in linked_channels(message) {
+            let title = factory.channel(channel_id).map(|channel| channel_text::title(channel));
+            match title.as_ref().and_then(|title| link_channel(&words, title, channel_id)) {
+                Some(linked) => words = linked,
+                None => unnamed.push((channel_id.clone(), title)),
+            }
+        }
+        let text = markdown(id, &words, &factory.agents, &factory.projects, &self.store);
+        let channels = unnamed.into_iter().map(|(channel_id, title)| {
             let store = self.store.clone();
-            let label = tr!("Ouvrir le channel", "Open the channel");
-            div().flex().pl_4().text_size(text::LABEL).child(
-                link(format!("channel-of:{}", message.id), label, palette)
-                    .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_channel(&channel_id, cx))),
-            )
+            let label = title.unwrap_or_else(|| tr!("Ouvrir le channel", "Open the channel"));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .pl_4()
+                .text_size(text::LABEL)
+                .child(
+                    Icon::new(IconName::ArrowRight)
+                        .size(px(14.0))
+                        .color(palette.accent_text),
+                )
+                .child(
+                    link(format!("channel-of:{}:{channel_id}", message.id), label, palette)
+                        .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_channel(&channel_id, cx))),
+                )
         });
         div()
             .flex()
@@ -436,7 +580,7 @@ impl Thread {
                     .child(bubble(palette.bubble, text).max_w(px(592.0)).rounded_bl(px(6.0)))
                     .child(self.copy_button(message, palette, cx)),
             )
-            .children(channel)
+            .children(channels)
     }
 
     /// Something Atlas did, told in a line, that the master can undo.
@@ -445,8 +589,18 @@ impl Thread {
             MessageAction::Undo { is_undone } => Some(*is_undone),
             _ => None,
         });
-        let channel = linked_channel(message);
         let is_undone = undo == Some(true);
+        let channel = linked_channels(message).next().filter(|_| !is_undone).cloned();
+        let factory = &self.store.read(cx).factory;
+        let linked = channel.as_ref().and_then(|channel_id| {
+            let title = channel_text::title(factory.channel(channel_id)?);
+            let words = link_channel(&words, &title, channel_id)?;
+            let id = format!("notice-text:{}", message.id);
+            Some(markdown(id, &words, &[], &[], &self.store))
+        });
+        // A line that does not name its channel leads to it whole.
+        let channel = channel.filter(|_| linked.is_none());
+        let words = linked.unwrap_or_else(|| div().child(words));
         let key = format!("undo:{}", message.id);
         let failure = self
             .store
@@ -458,7 +612,7 @@ impl Thread {
             .min_w_0()
             .when(is_undone, |text| text.line_through())
             .child(words)
-            .when_some(channel.filter(|_| !is_undone), |text, channel_id| {
+            .when_some(channel, |text, channel_id| {
                 let store = self.store.clone();
                 text.cursor_pointer()
                     .hover(|style| style.underline())
@@ -528,8 +682,17 @@ impl Thread {
         let card = message.card_id.as_ref().and_then(|id| factory.cards.get(id));
         let weak = cx.weak_entity();
         let shown = if let Some(card) = card {
-            let held = self.cards.get(&card.id).copied().unwrap_or_default();
-            thread_card(card, held, &self.store, &weak, palette, cx)
+            let held = CardUse {
+                is_copied: self.copied_id.as_ref() == Some(&card.id),
+                ..self.cards.get(&card.id).cloned().unwrap_or_default()
+            };
+            div()
+                .relative()
+                .w_full()
+                .max_w(px(CARD_WIDTH))
+                .child(thread_card(card, held, &self.store, &weak, palette, cx))
+                .children(self.highlight(&card.id, palette, cx))
+                .into_any_element()
         } else if is_plain_text(message) || message.kind == MessageKind::Card {
             return self.said(message, palette, cx);
         } else {
@@ -650,10 +813,10 @@ impl Thread {
     }
 }
 
-/// The channel a message is about, when it leads to one.
-fn linked_channel(message: &ChatMessage) -> Option<String> {
-    message.actions.iter().find_map(|action| match action {
-        MessageAction::Channel { channel_id } => Some(channel_id.clone()),
+/// The channels a message leads to.
+fn linked_channels(message: &ChatMessage) -> impl Iterator<Item = &String> {
+    message.actions.iter().filter_map(|action| match action {
+        MessageAction::Channel { channel_id } => Some(channel_id),
         _ => None,
     })
 }
@@ -701,8 +864,12 @@ impl Render for Thread {
         let palette = Palette::of(cx);
         let now = animation_now();
         self.arrivals.retain(|_, came_at| now - *came_at < ARRIVAL_MS);
-        if !self.arrivals.is_empty() {
+        if !self.arrivals.is_empty() || (self.highlighted.is_some() && !cx.reduce_motion()) {
             frames::request(window, cx);
+        }
+        if self.key.is_none() && window.is_window_active() && self.is_end_read() {
+            let store = self.store.clone();
+            cx.defer(move |cx| store.update(cx, Store::read_main_thread));
         }
         if self.rows.is_empty() {
             let is_loaded = self

@@ -233,7 +233,7 @@ impl TasksView {
         .detach();
         Self {
             store,
-            tab: Tab::Active,
+            tab: Tab::All,
             shown_id: None,
             search,
             draft: None,
