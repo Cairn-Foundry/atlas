@@ -88,6 +88,7 @@ impl Folder {
             Some(
                 TreeNode::new(SharedString::from(file.path.clone()), name.clone())
                     .icon(IconName::File)
+                    .content(div().truncate().text_color(color).child(name.clone()))
                     .note(note.join(" ")),
             )
         });
@@ -155,6 +156,8 @@ impl DeliveriesView {
             .flex_col()
             .w(px(TREE_WIDTH))
             .gap(px(MARGIN))
+            // The wheel moves the tree, never the sheet under it.
+            .occlude()
             .child(
                 search_field(&self.file_search, palette)
                     .h(px(SEARCH_HEIGHT))
