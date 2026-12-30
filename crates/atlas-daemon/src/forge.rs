@@ -596,7 +596,7 @@ fn is_before(created_at: Option<&str>, pushed_at: Option<DateTime<Utc>>) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::ForgeAccountInput;
+    use crate::contract::{FileStatus, ForgeAccountInput};
     use crate::store::{MergeRequestRecord, ThreadAnswer};
     use crate::testing::FakeServer;
 
@@ -770,7 +770,10 @@ mod tests {
     fn reads_the_changes_of_both_forges() {
         let github = json!([
             { "filename": "src/a.rs", "additions": 2, "deletions": 1, "patch": "@@ -1 +1,2 @@\n-a\n+b\n+c" },
-            { "filename": "logo.png", "previous_filename": "old.png", "additions": 0, "deletions": 0 }
+            { "filename": "logo.png", "previous_filename": "old.png", "additions": 0, "deletions": 0,
+              "status": "renamed" },
+            { "filename": "new.rs", "status": "added" },
+            { "filename": "gone.rs", "status": "removed" }
         ]);
         let changes = github::parse_changes(&github).expect("github");
         assert!(changes.is_whole);
@@ -779,7 +782,9 @@ mod tests {
         assert_eq!(changes.files[1].patch, None);
         let gitlab = json!([
             { "old_path": "src/a.rs", "new_path": "src/a.rs", "diff": "@@ -1 +1,2 @@\n-a\n+b\n+c\n" },
-            { "old_path": "big.json", "new_path": "big.json", "diff": "", "too_large": true }
+            { "old_path": "big.json", "new_path": "big.json", "diff": "", "too_large": true },
+            { "old_path": "new.rs", "new_path": "new.rs", "diff": "", "new_file": true, "deleted_file": false },
+            { "old_path": "gone.rs", "new_path": "gone.rs", "diff": "", "new_file": false, "deleted_file": true }
         ]);
         let changes = gitlab::parse_changes(&gitlab).expect("gitlab");
         assert_eq!((changes.files[0].added, changes.files[0].removed), (2, 1));
@@ -861,11 +866,14 @@ mod tests {
             [ForgeThread {
                 id: "T1".to_owned(),
                 url: "https://github.com/c/s/pull/1#r1".to_owned(),
+        let [added, removed, changed] = [FileStatus::Added, FileStatus::Removed, FileStatus::Changed];
+        assert_eq!(statuses(&changes), [changed, changed, added, removed]);
                 author: "coderabbitai".to_owned(),
                 excerpt: "Rename this.".to_owned(),
                 path: Some("src/a.rs".to_owned()),
                 line: Some(3),
                 last_note_id: "C2".to_owned(),
+        assert_eq!(statuses(&changes), [changed, changed, added, removed]);
                 last_note_at: "2026-01-01T10:00:00Z".to_owned(),
                 notes: vec![
                     ThreadNote {

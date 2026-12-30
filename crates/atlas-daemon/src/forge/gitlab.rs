@@ -10,7 +10,8 @@ use super::{
     text_at,
 };
 use crate::clock::parse_iso;
-use crate::contract::{FileChange, MergeRequestState, PipelineState};
+use crate::contract::{FileChange, FileStatus, MergeRequestState, PipelineState};
+use crate::language::tr;
 use crate::risk::is_test;
 
 /// A project as the API names it: its path, encoded.
@@ -124,6 +125,13 @@ pub(super) fn is_bot_username(username: &str) -> bool {
         || username.starts_with("coderabbit")
 }
 
+            status: if file["new_file"] == true {
+                FileStatus::Added
+            } else if file["deleted_file"] == true {
+                FileStatus::Removed
+            } else {
+                FileStatus::Changed
+            },
 pub(super) fn parse(
     details: &Value,
     discussions: &Value,

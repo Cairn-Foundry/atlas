@@ -96,6 +96,18 @@ pub enum ReviewProgress {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FileStatus {
+    /// The file did not exist before.
+    Added,
+    Removed,
+    /// Edited, moved, or both.
+    #[default]
+    Changed,
+}
+
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
     pub path: String,
@@ -103,6 +115,7 @@ pub struct FileChange {
     pub previous_path: Option<String>,
     pub added: u32,
     pub removed: u32,
+    pub status: FileStatus,
     /// Its hunks in unified format, none for a file that is binary or too large to show.
     pub patch: Option<String>,
     pub is_test: bool,

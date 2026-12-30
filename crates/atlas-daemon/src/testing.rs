@@ -16,7 +16,7 @@ use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::clock::tests::TestClock;
 use crate::config::{AtlasConfig, parse_config};
 use crate::contract::{
-    ChatMessage, CreateAgentInput, FileChange, JobView, MergeRequestState, PipelineState, PlanDecision,
+    ChatMessage, CreateAgentInput, FileChange, FileStatus, JobView, MergeRequestState, PipelineState, PlanDecision,
     PlanDecisionInput, PlannedStep, StepState, TriageField, TriageView,
 };
 use crate::contract::{MessageCard, MessageKind};
@@ -474,6 +474,7 @@ impl Changes {
 }
 
 /// An open merge request with a green pipeline and no thread: a test changes what it is about.
+            status: FileStatus::Changed,
 pub(crate) fn reading() -> ForgeReading {
     ForgeReading {
         title: "feat: relances".to_owned(),

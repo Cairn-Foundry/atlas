@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use super::DeliveriesView;
-use crate::model::FileChange;
+use crate::model::{FileChange, FileStatus};
 use crate::navigation::search_field;
 use crate::sticky::{StickyColumn, sticky_column};
 use crate::theme::Palette;
@@ -64,13 +64,13 @@ impl Folder {
         }
     }
 
-    fn nodes(&self, parent: &str, files: &[&FileChange], folded: &HashSet<String>) -> Vec<TreeNode> {
+    fn nodes(&self, parent: &str, files: &[&FileChange], folded: &HashSet<String>, palette: &Palette) -> Vec<TreeNode> {
         let folders = self.folders.iter().map(|(name, folder)| {
             let path = format!("{parent}{name}/");
             let is_open = !folded.contains(&path);
             TreeNode::new(SharedString::from(path.clone()), name.clone())
                 .icon(IconName::Folder)
-                .children(is_open, folder.nodes(&path, files, folded))
+                .children(is_open, folder.nodes(&path, files, folded, palette))
         });
         let files = self.files.iter().filter_map(|(name, index)| {
             let file = files.get(*index)?;
@@ -80,6 +80,11 @@ impl Folder {
                 .filter(|(count, _)| *count > 0)
                 .map(|(count, sign)| format!("{sign}{count}"))
                 .collect();
+            let color = match file.status {
+                FileStatus::Added => palette.success_text,
+                FileStatus::Removed => palette.blocked_text,
+                FileStatus::Changed => palette.subtle,
+            };
             Some(
                 TreeNode::new(SharedString::from(file.path.clone()), name.clone())
                     .icon(IconName::File)
@@ -94,7 +99,7 @@ impl DeliveriesView {
     pub(super) fn tree(&self, files: &[&FileChange], palette: &Palette, cx: &Context<Self>) -> StickyColumn {
         let nodes = Folder::of(files.iter().map(|file| file.path.as_str()))
             .shortened()
-            .nodes("", files, &self.folded);
+            .nodes("", files, &self.folded, palette);
         let (picker, toggler) = (cx.entity(), cx.entity());
         let toggle = |this: &mut Self, path: &SharedString| {
             if !this.folded.remove(path.as_ref()) {

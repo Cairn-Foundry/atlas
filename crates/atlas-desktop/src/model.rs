@@ -732,11 +732,21 @@ pub enum ReviewProgress {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FileStatus {
+    Added,
+    Removed,
+    /// Edited, moved, or both.
+    Changed,
+}
+
 pub struct FileChange {
     pub path: String,
     pub previous_path: Option<String>,
     pub added: u32,
     pub removed: u32,
+    pub status: FileStatus,
     /// None for a file that is binary or too large to show.
     pub patch: Option<String>,
     pub is_test: bool,
@@ -1166,3 +1176,4 @@ mod tests {
         read::<Vec<ReviewProgress>>(&names["reviewProgress"]);
     }
 }
+        read::<Vec<FileStatus>>(&names["fileStatus"]);

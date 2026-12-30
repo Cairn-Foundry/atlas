@@ -182,6 +182,11 @@
       "failed",
       "canceled",
       "skipped"
+    ],
+    "fileStatus": [
+      "added",
+      "removed",
+      "changed"
     ]
   },
   "thread": {
@@ -670,6 +675,7 @@
       {
         "path": "src/export.rs",
         "previousPath": "src/csv.rs",
+        "status": "changed",
         "added": 2,
         "removed": 1,
         "patch": "@@ -1 +1,2 @@",

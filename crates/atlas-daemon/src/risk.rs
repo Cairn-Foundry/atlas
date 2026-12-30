@@ -254,11 +254,13 @@ pub fn read_level(text: &str) -> Option<RiskLevel> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::contract::FileStatus;
 
     fn file(path: &str, added: u32) -> FileChange {
         FileChange {
             path: path.to_owned(),
             previous_path: None,
+            status: FileStatus::Changed,
             added,
             removed: 0,
             patch: Some("@@ -1 +1 @@".to_owned()),

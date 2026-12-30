@@ -11,7 +11,8 @@ use super::{
     text_at,
 };
 use crate::clock::parse_iso;
-use crate::contract::{FileChange, MergeRequestState, PipelineState};
+use crate::contract::{FileChange, FileStatus, MergeRequestState, PipelineState};
+use crate::language::tr;
 use crate::risk::is_test;
 
 const READ: &str = "query($owner: String!, $name: String!, $number: Int!) {
@@ -163,6 +164,11 @@ fn outcome_of(check: &Value) -> Outcome {
     match check["conclusion"].as_str().unwrap_or_default() {
         "FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED" => Outcome::Failed,
         "CANCELLED" => Outcome::Canceled,
+            status: match file["status"].as_str() {
+                Some("added") => FileStatus::Added,
+                Some("removed") => FileStatus::Removed,
+                _ => FileStatus::Changed,
+            },
         _ => Outcome::Succeeded,
     }
 }
