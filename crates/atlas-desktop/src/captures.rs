@@ -96,7 +96,7 @@ fn read_delivery() -> ReadDelivery {
         "riskNote": "Le changement est isolé et facile à annuler.",
         "captures": [{ "screen": "Liste des factures",
             "before": { "caption": "Aucun moyen d'exporter", "path": picture("atlas-23-chat-cards-light.png") },
-            "after": { "caption": "Un bouton exporte la liste", "path": picture("atlas-23-chat-cards-dark.png") } }],
+            "after": { "caption": "Un bouton exporte la liste", "path": picture("atlas-22-plan-approval.png") } }],
         "environment": { "type": "local" },
         "files": [
             { "path": "src/invoices/invoice-list.tsx", "previousPath": null, "added": 2, "removed": 1, "isTest": false,
@@ -462,8 +462,8 @@ struct Scene {
     onboarding: &'static str,
     section: Section,
     thread: Option<&'static str>,
-    /// What the pointer does before the picture is taken.
-    gesture: Option<Gesture>,
+    /// What the pointer does before the picture is taken, one frame after the other.
+    gestures: [Option<Gesture>; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -481,15 +481,16 @@ const fn scene(name: &'static str, onboarding: &'static str, section: Section, t
         onboarding,
         section,
         thread,
-        gesture: None,
+        gestures: [None, None],
     }
 }
 
 const fn after(scene: Scene, gesture: Gesture) -> Scene {
-    Scene {
-        gesture: Some(gesture),
-        ..scene
-    }
+    let gestures = match scene.gestures {
+        [None, _] => [Some(gesture), None],
+        [first, _] => [first, Some(gesture)],
+    };
+    Scene { gestures, ..scene }
 }
 
 fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
@@ -548,7 +549,7 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 34] = [
+const SCENES: [Scene; 35] = [
     after(
         scene("archives", "done", Section::Channels, None),
         Gesture::Click(MouseButton::Left, 200.0, 850.0),
@@ -569,6 +570,14 @@ const SCENES: [Scene; 34] = [
     after(
         scene("scrolled", "done", Section::Deliveries, None),
         Gesture::Scroll((900.0, 300.0), 1720.0),
+    ),
+    // A long file folded while it is read: the sheet goes back up to its header.
+    after(
+        after(
+            scene("folded", "done", Section::Deliveries, None),
+            Gesture::Scroll((900.0, 300.0), 3000.0),
+        ),
+        Gesture::Click(MouseButton::Left, 1100.0, 140.0),
     ),
     // To see with ATLAS_CAPTURES_HEIGHT=2700: the wheel over the tree leaves the sheet where it is.
     after(
@@ -672,7 +681,7 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
         }
     };
     settle(&mut cx);
-    if let Some(gesture) = scene.gesture {
+    for gesture in scene.gestures.into_iter().flatten() {
         // What is under the pointer is only known once a frame was drawn.
         cx.capture_screenshot(window.into()).expect("a first picture");
         cx.update_window(window.into(), |_, window, cx| play(gesture, window, cx))

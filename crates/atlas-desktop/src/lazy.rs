@@ -46,6 +46,11 @@ impl Place {
         Some(spot.is_near(-scroll.offset().y, screen))
     }
 
+    /// Where the block starts, from the start of what scrolls; none until it was drawn or held once.
+    pub fn top(&self) -> Option<Pixels> {
+        self.0.get().map(|spot| spot.top)
+    }
+
     /// Draws the block, or keeps its room: the height it had, else `estimate`.
     pub fn hold(&self, scroll: &ScrollHandle, content: Option<AnyElement>, estimate: Pixels) -> Held {
         let is_drawn = content.is_some();

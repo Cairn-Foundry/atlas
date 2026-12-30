@@ -17,7 +17,7 @@ use gpui_kit::component::input::Copy;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Div, FontWeight, HighlightStyle, Image, ImageFormat,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, ScrollAnchor,
-    SharedString, StatefulInteractiveElement, Styled, StyledText, TextLayout, Window, combine_highlights, div,
+    SharedString, StatefulInteractiveElement, Styled, StyledText, TextLayout, Window, combine_highlights, div, point,
     prelude::FluentBuilder, px,
 };
 
@@ -25,6 +25,7 @@ use super::evidence::changed_picture;
 use super::hunks::{Gap, Line, LineKind, Revealed, Row, STEP, rows};
 use super::review::{chip, is_about, severity_colors};
 use super::selection::{CONTEXT, Selection};
+use super::tree::status_color;
 use super::{DeliveriesView, heading};
 use crate::lazy::Place;
 use crate::model::{DeliveryDetail, FileChange, FilePictures, FileText, FindingView};
@@ -44,6 +45,7 @@ const MAX_FILE_LINES: usize = 600;
 /// Narrower beside their tree, the files go under it.
 const FILES_MIN_WIDTH: f32 = 460.0;
 const FILE_RADIUS: f32 = 18.0;
+const HEAD_HEIGHT: f32 = 44.0;
 
 /// What the sheet keeps of the files it shows, for one commit.
 #[derive(Default)]
@@ -138,10 +140,10 @@ fn counts(added: u32, removed: u32, palette: &Palette) -> Div {
         .text_size(text::LABEL)
         .font_weight(FontWeight::SEMIBOLD)
         .when(added > 0, |row| {
-            row.child(div().text_color(palette.success_text).child(format!("+{added}")))
+            row.child(div().text_color(palette.added).child(format!("+{added}")))
         })
         .when(removed > 0, |row| {
-            row.child(div().text_color(palette.blocked_text).child(format!("-{removed}")))
+            row.child(div().text_color(palette.removed).child(format!("-{removed}")))
         })
 }
 
@@ -231,10 +233,9 @@ impl DeliveriesView {
         }
     }
 
-    /// Opens a file and brings it to the top of the sheet.
+    /// Brings a file to the top of the sheet, folded if the master folded it.
     pub(super) fn go_to_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.picked_file = Some(path.to_owned());
-        self.folded_files.remove(path);
         if let Some(anchor) = self.files.anchors.get(path) {
             anchor.scroll_to(window, cx);
         }
@@ -242,8 +243,16 @@ impl DeliveriesView {
     }
 
     fn toggle_file(&mut self, path: &str) {
-        if !self.folded_files.remove(path) {
-            self.folded_files.insert(path.to_owned());
+        if self.folded_files.remove(path) {
+            return;
+        }
+        self.folded_files.insert(path.to_owned());
+        // Folded while its lines are read, its header is above them: the sheet goes back up to it.
+        let lines = self.files.places.get(path).and_then(Place::top);
+        let head = lines.map(|top| top - px(HEAD_HEIGHT));
+        if let Some(head) = head.filter(|head| *head < -self.scroll.offset().y) {
+            let offset = self.scroll.offset();
+            self.scroll.set_offset(point(offset.x, -head));
         }
     }
 
@@ -376,7 +385,7 @@ impl DeliveriesView {
             .flex()
             .items_center()
             .gap_3()
-            .h(px(44.0))
+            .h(px(HEAD_HEIGHT))
             .px_4()
             .map(|head| {
                 if is_open {
@@ -408,6 +417,7 @@ impl DeliveriesView {
                     .min_w_0()
                     .truncate()
                     .text_size(text::LABEL)
+                    .when_some(status_color(file.status, palette), gpui_kit::Styled::text_color)
                     .child(match &file.previous_path {
                         Some(previous) => format!("{previous} -> {}", file.path),
                         None => file.path.clone(),
