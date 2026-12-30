@@ -65,13 +65,20 @@ fn paths(merge_request: &MergeRequestRef) -> [String; 3] {
 
 pub(super) async fn read(api: &Api, merge_request: &MergeRequestRef) -> Result<TriageView, String> {
     let [request, people, labels] = paths(merge_request);
-    let (request, people, labels, branches) = tokio::try_join!(
+    // A token may be refused its own account: the rest is worth reading without it.
+    let viewer = async { Ok(api.get("user").await.ok()) };
+    let (request, people, labels, branches, viewer) = tokio::try_join!(
         api.get(&request),
         api.get(&people),
         api.get(&labels),
-        read_branches(api, merge_request)
+        read_branches(api, merge_request),
+        viewer
     )?;
-    parse(merge_request.forge, &request, &people, &labels, branches).ok_or_else(|| api.unexpected_answer())
+    let triage = parse(merge_request.forge, &request, &people, &labels, branches);
+    Ok(TriageView {
+        viewer: viewer.and_then(|user| text_at(&user, merge_request.forge.login_pointer())),
+        ..triage.ok_or_else(|| api.unexpected_answer())?
+    })
 }
 
 async fn read_branches(api: &Api, merge_request: &MergeRequestRef) -> Result<Vec<String>, String> {
@@ -144,6 +151,7 @@ fn parse(
         chosen_labels: chosen.collect::<Option<_>>()?,
         branches,
         target,
+        viewer: None,
     })
 }
 
@@ -296,6 +304,7 @@ mod tests {
             .expect("triage");
         let logins: Vec<_> = triage.people.iter().map(|person| person.login.as_str()).collect();
         assert_eq!(logins, ["jane", "john"]);
+        assert_eq!(triage.viewer.as_deref(), Some("jane"));
         assert_eq!(triage.labels[0].color, "d9534f");
         // Its own branch is no target, and the current one comes first.
         assert_eq!((triage.target.as_str(), triage.branches[0].as_str()), ("main", "main"));

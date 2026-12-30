@@ -848,6 +848,7 @@ mod tests {
             target_branch: Some("main".into()),
             has_conflicts: true,
             has_feedback: true,
+            findings_state: FindingsState::Fixable,
         }];
         let approval_record = ApprovalRecord {
             agreed: 11,
@@ -982,6 +983,7 @@ mod tests {
                 "deliveryKind": names_of::<DeliveryKind>(),
                 "deliveryApproval": names_of::<DeliveryApproval>(),
                 "reviewProgress": names_of::<ReviewProgress>(),
+                "findingsState": names_of::<FindingsState>(),
                 "findingSeverity": names_of::<FindingSeverity>(),
                 "jobState": names_of::<JobState>(),
                 "fileStatus": names_of::<FileStatus>(),
@@ -1015,6 +1017,7 @@ mod tests {
                 chosen_labels: vec!["bug".into()],
                 branches: vec!["main".into(), "release".into()],
                 target: "main".into(),
+                viewer: Some("jane".into()),
             },
             "deliveryPictures": FilePictures { before: Some("iVA=".into()), after: Some("iVA=".into()) },
             "localEnvironment": EnvironmentView::Local,

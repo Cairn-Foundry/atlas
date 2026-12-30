@@ -35,6 +35,16 @@ pub struct DeliveryContent {
     pub handed_over: BTreeSet<String>,
     /// Someone else's, given to the master: none for one an agent opened.
     pub assignment: Option<Assignment>,
+    pub settled: Option<SettledCommit>,
+}
+
+/// The commit a merge request was at once a step of its agent ended: another one was pushed outside
+/// of any step, and its review did not read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettledCommit {
+    pub step_id: String,
+    pub sha: String,
 }
 
 /// Where Atlas stands in the review of a merge request given to the master.

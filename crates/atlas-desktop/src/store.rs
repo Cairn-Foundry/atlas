@@ -18,8 +18,8 @@ use crate::client::{ApiError, DaemonClient};
 use crate::connection;
 use crate::factory::{Factory, ThreadKey, is_waiting};
 use crate::model::{
-    AgentView, ChannelView, DeliveryDetail, DeliveryView, JobView, OnboardingStep, PipelineState, ReviewProgress,
-    ServerEvent, ThreadView, TriageField, TriageView,
+    AgentView, ChannelView, DeliveryDetail, DeliveryView, FindingsState, JobView, OnboardingStep, PipelineState,
+    ReviewProgress, ServerEvent, ThreadView, TriageField, TriageView,
 };
 use crate::preferences::Preferences;
 use crate::settings::Tab;
@@ -85,6 +85,8 @@ pub struct ReadDelivery {
     pub head_sha: Option<String>,
     /// Where its review stood: the report comes with its end, on the same commit.
     pub review: Option<ReviewProgress>,
+    /// The same for a merge request of an agent.
+    pub findings_state: FindingsState,
     /// Where its pipeline stood: an environment is deployed by its end.
     pub pipeline: PipelineState,
     /// None while it is being read, else what was read or why it could not be.
@@ -682,10 +684,12 @@ impl Store {
     pub fn read_delivery(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
         let review = delivery.assigned.as_ref().map(|assigned| assigned.review);
         let (url, head_sha) = (delivery.url.clone(), delivery.head_sha.clone());
-        let pipeline = delivery.pipeline;
+        let (pipeline, findings_state) = (delivery.pipeline, delivery.findings_state);
         let is_same_commit = move |read: &ReadDelivery| read.url == url && read.head_sha == head_sha;
-        let is_same =
-            move |read: &ReadDelivery| is_same_commit(read) && read.review == review && read.pipeline == pipeline;
+        let is_same = move |read: &ReadDelivery| {
+            is_same_commit(read)
+                && (read.review, read.findings_state, read.pipeline) == (review, findings_state, pipeline)
+        };
         if self.delivery.as_ref().is_some_and(&is_same) {
             return;
         }
@@ -698,6 +702,7 @@ impl Store {
             url: delivery.url.clone(),
             head_sha: delivery.head_sha.clone(),
             review,
+            findings_state,
             pipeline,
             detail: known.and_then(|read| read.detail),
         });

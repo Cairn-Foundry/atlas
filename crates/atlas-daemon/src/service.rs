@@ -60,6 +60,7 @@ mod launch;
 mod launches;
 mod merge_requests;
 mod news;
+mod own_reviews;
 mod permissions;
 mod plan_reviews;
 mod previews;

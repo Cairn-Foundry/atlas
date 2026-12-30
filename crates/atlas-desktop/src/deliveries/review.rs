@@ -11,11 +11,11 @@ use gpui_kit::{
 };
 
 use super::labels::{risk_color, risk_label};
-use super::{DeliveriesView, heading};
+use super::{DeliveriesView, call_key, heading};
 use crate::markdown::markdown;
-use crate::model::{DeliveryDetail, DeliveryView, FindingSeverity, FindingView, RiskLevel};
+use crate::model::{DeliveryDetail, DeliveryView, FindingSeverity, FindingView, FindingsState, RiskLevel};
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
-use crate::ui::{KeyboardStop as _, disc, link, tag, tip};
+use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, link, tag, tip};
 
 const CARD_RADIUS: f32 = 18.0;
 const SEVERITIES: [FindingSeverity; 5] = [
@@ -301,11 +301,63 @@ impl DeliveriesView {
             )
     }
 
+    /// Why the findings of the last review are not shown: they are of another commit.
+    fn stale_findings(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
+        let store = self.store.read(cx);
+        let (why, again) = match delivery.findings_state {
+            FindingsState::Current | FindingsState::Fixable => return None,
+            FindingsState::Renewing => (
+                tr!(
+                    "L'agent relit la dernière version, ses retours s'afficheront ici.",
+                    "The agent is reviewing the last version, its findings will show here."
+                ),
+                None,
+            ),
+            FindingsState::Outdated => {
+                let picked = delivery.clone();
+                let again = call_pill(
+                    &call_key(delivery),
+                    tr!("Relire maintenant", "Review now"),
+                    Pill::Quiet,
+                    store,
+                    palette,
+                    cx.listener(move |this, _, _, cx| this.review_again(&picked, cx)),
+                );
+                (
+                    tr!(
+                        "Le code a changé depuis la dernière review. Il sera relu dès que la pipeline sera passée.",
+                        "The code changed since the last review. It will be reviewed once the pipeline has passed."
+                    ),
+                    Some(again),
+                )
+            }
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .text_size(text::BODY)
+                .text_color(palette.muted_foreground)
+                .child(div().flex_1().min_w_0().child(why))
+                .children(again),
+        )
+    }
+
     /// A card per finding, the counts of each severity above them.
-    pub(super) fn findings(&self, detail: &DeliveryDetail, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
-        let findings = detail.findings.as_ref()?;
+    pub(super) fn findings(
+        &self,
+        delivery: &DeliveryView,
+        detail: &DeliveryDetail,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
         let column = div().flex().flex_col().gap_3();
         let title = heading(tr!("Review de l'agent", "Review of the agent"));
+        if let Some(stale) = self.stale_findings(delivery, palette, cx) {
+            return Some(column.child(title).child(stale));
+        }
+        let findings = detail.findings.as_ref()?;
         if findings.is_empty() {
             return Some(
                 column.child(title).child(
@@ -337,6 +389,17 @@ impl DeliveriesView {
             .iter()
             .enumerate()
             .map(|(index, finding)| self.finding(index, finding, detail, palette, cx));
+        let fix = (delivery.findings_state == FindingsState::Fixable).then(|| {
+            let picked = delivery.clone();
+            call_pill(
+                &call_key(delivery),
+                tr!("Corriger ces retours", "Fix these findings"),
+                Pill::Quiet,
+                self.store.read(cx),
+                palette,
+                cx.listener(move |this, _, _, cx| this.fix_findings(&picked, cx)),
+            )
+        });
         Some(
             column
                 .child(
@@ -346,8 +409,9 @@ impl DeliveriesView {
                         .items_center()
                         .gap_2()
                         .child(title)
+                        .children(counts)
                         .child(div().flex_1())
-                        .children(counts),
+                        .children(fix),
                 )
                 .children(cards),
         )

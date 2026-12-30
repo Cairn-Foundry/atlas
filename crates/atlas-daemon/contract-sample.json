@@ -169,6 +169,12 @@
       "up-to-date",
       "outdated"
     ],
+    "findingsState": [
+      "current",
+      "fixable",
+      "outdated",
+      "renewing"
+    ],
     "findingSeverity": [
       "critical",
       "high",
@@ -725,7 +731,8 @@
       "main",
       "release"
     ],
-    "target": "main"
+    "target": "main",
+    "viewer": "jane"
   },
   "deliveryPictures": {
     "before": "iVA=",
@@ -1359,7 +1366,8 @@
             },
             "targetBranch": "main",
             "hasConflicts": true,
-            "hasFeedback": true
+            "hasFeedback": true,
+            "findingsState": "fixable"
           }
         ],
         "approvalRecord": {
@@ -2198,7 +2206,8 @@
           },
           "targetBranch": "main",
           "hasConflicts": true,
-          "hasFeedback": true
+          "hasFeedback": true,
+          "findingsState": "fixable"
         }
       ],
       "approvalRecord": {

@@ -64,7 +64,7 @@ impl AgentService {
     }
 
     /// Whether the agent wrote the merge requests it follows and is done with them.
-    fn is_author_at_rest(&self, agent: &AgentRecord) -> Result<bool> {
+    pub(super) fn is_author_at_rest(&self, agent: &AgentRecord) -> Result<bool> {
         let has_opened = agent
             .steps
             .iter()

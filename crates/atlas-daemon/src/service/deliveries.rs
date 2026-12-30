@@ -11,7 +11,7 @@ use chrono::Duration;
 use crate::clock::parse_iso;
 use crate::contract::{
     AgentStatus, ApprovalRecord, CreateAgentInput, DeliveryApproval, DeliveryDetail, DeliveryFileQuery, DeliveryKind,
-    DeliveryPicturesQuery, DeliveryRef, DeliverySection, DeliveryView, FilePictures, FileText, JobView,
+    DeliveryPicturesQuery, DeliveryRef, DeliverySection, DeliveryView, FilePictures, FileText, FindingsState, JobView,
     MergeRequestState, PipelineState, PlannedStep, ReviewProgress, RiskLevel, StepState, TriageField, TriageInput,
     TriageView,
 };
@@ -62,7 +62,7 @@ fn spoke_at(agent: &AgentRecord) -> Option<&str> {
 }
 
 /// What the last finished step that has `field` wrote in it, word for word.
-fn last_written<'a>(agent: &'a AgentRecord, field: &str) -> Option<&'a str> {
+pub(super) fn last_written<'a>(agent: &'a AgentRecord, field: &str) -> Option<&'a str> {
     let mut finished = agent.steps.iter().rev().filter(|step| step.is_finished());
     finished
         .find_map(|step| step.output.as_ref()?.get(field))
@@ -83,7 +83,7 @@ fn last_review(agent: &AgentRecord) -> Option<&StepRecord> {
 }
 
 /// What must end before a merge request, whose agent is done with it, is merged without a look.
-fn blocker(merge_request: &MergeRequestRecord, risk: Option<RiskLevel>) -> Option<String> {
+pub(super) fn blocker(merge_request: &MergeRequestRecord, risk: Option<RiskLevel>) -> Option<String> {
     if risk.is_none() {
         return Some(tr!("pas encore lue", "not read yet"));
     }
@@ -108,7 +108,11 @@ fn blocker(merge_request: &MergeRequestRecord, risk: Option<RiskLevel>) -> Optio
 }
 
 /// The level that holds: the floor of the rules, raised by the reviewer when it saw worse.
-fn risk_of(agent: &AgentRecord, merge_request: &MergeRequestRecord, content: &DeliveryContent) -> Option<RiskLevel> {
+pub(super) fn risk_of(
+    agent: &AgentRecord,
+    merge_request: &MergeRequestRecord,
+    content: &DeliveryContent,
+) -> Option<RiskLevel> {
     if content.assessed_sha != merge_request.head_sha {
         return None;
     }
@@ -185,6 +189,8 @@ impl AgentService {
             reasons.push(tr!("relevé par la review", "raised by the review"));
         }
         let assigned = assigned_view(agent, merge_request, &content);
+        let findings_state = self.findings_state(agent, merge_request)?;
+        let changed = || tr!("modifiée depuis la dernière review", "changed since the last review");
         Ok(DeliveryView {
             agent_id: agent.id.clone(),
             url: merge_request.url.clone(),
@@ -201,16 +207,16 @@ impl AgentService {
             removed: assessment.map_or(0, |assessment| assessment.removed),
             blocker: match assigned.as_ref().map(|assigned| assigned.review) {
                 Some(ReviewProgress::UnderWay) => Some(tr!("review en cours", "review under way")),
-                Some(ReviewProgress::Outdated) => Some(tr!(
-                    "modifiée depuis la dernière review",
-                    "changed since the last review"
-                )),
+                Some(ReviewProgress::Outdated) => Some(changed()),
                 None if is_changing => Some(tr!(
                     "un agent travaille encore dessus",
                     "an agent is still working on it"
                 )),
-                Some(ReviewProgress::UpToDate) | None => blocker(merge_request, risk),
+                Some(ReviewProgress::UpToDate) | None => {
+                    blocker(merge_request, risk).or_else(|| (findings_state == FindingsState::Outdated).then(changed))
+                }
             },
+            findings_state,
             approval: approval_of(merge_request, &content),
             is_approved_on_forge: content.approved_sha.is_some()
                 && content.approved_sha == content.forge_approved_sha
@@ -333,13 +339,15 @@ impl AgentService {
     /// What the master reads before he decides: what the agent said of its work, and the changes.
     pub async fn delivery_detail(&self, delivery: &DeliveryRef) -> Result<DeliveryDetail> {
         let (agent, merge_request, reference) = self.require_delivery(delivery)?;
+        let is_stale = self.findings_state(&agent, &merge_request)?.is_stale();
         let findings = last_written(&agent, "findings").and_then(read_findings);
+        let findings = findings.filter(|_| !is_stale);
         let report = tr!("Rapport de la review", "Report of the review");
         let sections = [
             ("done", tr!("Ce qui change", "What changes"), true),
             ("summary", tr!("Ce qui change", "What changes"), true),
             // Whole among the details as well: nothing of it is lost by telling the findings apart.
-            ("findings", report, findings.is_none()),
+            ("findings", report, findings.is_none() && !is_stale),
             ("result", tr!("Résultat", "Result"), false),
             ("criteria", tr!("Critères", "Criteria"), false),
             ("checks", tr!("Vérifié", "Checked"), false),
@@ -700,7 +708,7 @@ impl AgentService {
 }
 
 /// Notes whether the master decided as Atlas would have on what it would have approved.
-fn decide(content: &mut DeliveryContent, is_accepted: bool) {
+pub(super) fn decide(content: &mut DeliveryContent, is_accepted: bool) {
     if content.suggested_sha == content.assessed_sha
         && let Some(sha) = content.suggested_sha.clone()
     {
@@ -789,6 +797,15 @@ pub(super) mod tests {
             ..reading()
         };
         env.forge.set(MR, Ok(pushed));
+        env.clock.advance_minutes(6);
+        env.service.poll_merge_requests().await.expect("poll");
+        assert_eq!(view(&env).approval, None, "nobody reviewed that commit yet");
+        env.walk_to(&delivery.agent_id, "ship").await;
+        let input = env.fields_for("ship", &[("mrUrl", MR), ("otherMrs", "none")]);
+        env.service
+            .complete_step(&delivery.agent_id, input)
+            .await
+            .expect("ship");
         env.clock.advance_minutes(6);
         env.service.poll_merge_requests().await.expect("poll");
         assert_eq!(view(&env).approval, Some(DeliveryApproval::Atlas));

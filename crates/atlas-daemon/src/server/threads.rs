@@ -234,6 +234,14 @@ pub(super) async fn change_delivery(State(state): State<AppState>, body: Bytes) 
     }
 }
 
+pub(super) async fn fix_findings(State(state): State<AppState>, body: Bytes) -> Response {
+    let delivery: DeliveryRef = match parse_body(&body, Ok) {
+        Ok(delivery) => delivery,
+        Err(response) => return *response,
+    };
+    done(state.service.fix_findings(&delivery))
+}
+
 pub(super) async fn review_delivery(State(state): State<AppState>, body: Bytes) -> Response {
     let delivery: DeliveryRef = match parse_body(&body, Ok) {
         Ok(delivery) => delivery,

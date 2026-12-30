@@ -19,6 +19,7 @@ use crate::store::{
     AgentRecord, Assignment, ChannelPatch, DeliveryContent, MergeRequestRecord, MessageExtras, StepRecord,
 };
 
+use super::own_reviews::is_review_outdated;
 use super::{AgentService, Event};
 
 const REVIEW_BRICK: &str = "review-assigned";
@@ -107,7 +108,7 @@ impl AgentService {
         Ok(())
     }
 
-    fn may_review(&self) -> Result<bool> {
+    pub(super) fn may_review(&self) -> Result<bool> {
         Ok(self.has_quota()? && self.has_room()?)
     }
 
@@ -203,6 +204,7 @@ impl AgentService {
             for merge_request in &agent.merge_requests {
                 self.renew_review(&agent, merge_request)?;
             }
+            self.renew_own_review(&agent)?;
         }
         Ok(())
     }
@@ -260,6 +262,9 @@ impl AgentService {
         let (agent, merge_request, _) = self.require_delivery(delivery)?;
         let content = self.store().delivery(&agent.id, &merge_request.url)?;
         let Some(assigned) = assigned_view(&agent, &merge_request, &content) else {
+            if agent.status == AgentStatus::Done && is_review_outdated(&agent, &merge_request, &content) {
+                return self.review_own_again(&agent);
+            }
             refuse!(
                 "cette MR est celle d'un agent : demandez-lui un changement",
                 "this MR is the work of an agent: ask it for a change"

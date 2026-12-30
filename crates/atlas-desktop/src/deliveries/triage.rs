@@ -103,8 +103,15 @@ fn choices(triage: &TriageView, field: TriageField, query: &str) -> Vec<Choice> 
     }
     let holds = |text: &str| text.to_lowercase().contains(query);
     offered.retain(|choice| holds(&choice.name) || choice.about.as_deref().is_some_and(holds));
-    offered.sort_by_key(|choice| !picked.contains(&choice.name));
+    offered.sort_by_key(|choice| (!is_oneself(triage, field, &choice.name), !picked.contains(&choice.name)));
     offered
+}
+
+/// Whether picking this name is the master taking the merge request on.
+fn is_oneself(triage: &TriageView, field: TriageField, name: &str) -> bool {
+    field == TriageField::Assignees
+        && triage.viewer.as_deref() == Some(name)
+        && triage.assignees.iter().all(|assignee| assignee != name)
 }
 
 /// The names once this one was clicked: taken off when it was there, else added. A merge request goes
@@ -138,6 +145,11 @@ impl DeliveriesView {
         let is_picked = picked.contains(&choice.name);
         let is_pending = self.store.read(cx).is_pending(&triage_key(&delivery.url));
         let names = toggled(field, picked, &choice.name);
+        let (label, about) = if is_oneself(triage, field, &choice.name) {
+            (tr!("Me l'assigner", "Assign to me"), Some(choice.name.clone()))
+        } else {
+            (choice.name.clone(), choice.about)
+        };
         let (delivery, hover) = (delivery.clone(), palette.bubble);
         div()
             .id(SharedString::from(format!("choice:{}", choice.name)))
@@ -149,7 +161,7 @@ impl DeliveriesView {
             .px_3()
             .rounded(px(12.0))
             .text_size(text::BODY)
-            .aria_label(choice.name.clone())
+            .aria_label(label.clone())
             .aria_selected(is_picked)
             .keyboard_stop(palette)
             .map(|row| {
@@ -174,13 +186,7 @@ impl DeliveriesView {
             .when(field == TriageField::Labels, |row| {
                 row.child(color_dot(choice.color, palette))
             })
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(choice.name),
-            )
+            .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(label))
             .child(
                 div()
                     .flex_1()
@@ -188,7 +194,7 @@ impl DeliveriesView {
                     .truncate()
                     .text_size(text::LABEL)
                     .text_color(palette.subtle)
-                    .children(choice.about),
+                    .children(about),
             )
             .when(is_picked, |row| {
                 row.child(Icon::new(IconName::Check).color(palette.accent_text))
@@ -375,6 +381,23 @@ mod tests {
         assert_eq!(names(TriageField::Labels, ""), ["export", "bug"]);
         assert_eq!(names(TriageField::Assignees, "roe"), ["sam"]);
         assert_eq!(names(TriageField::Target, ""), ["main", "develop"]);
+    }
+
+    #[test]
+    fn offers_the_master_to_take_it_first_until_it_is_his() {
+        let mut triage = TriageView {
+            viewer: Some("sam".to_owned()),
+            ..triage()
+        };
+        let names = |triage: &TriageView, field| -> Vec<String> {
+            let found = choices(triage, field, "").into_iter();
+            found.map(|choice| choice.name).collect()
+        };
+        assert_eq!(names(&triage, TriageField::Assignees), ["sam", "gone", "jane"]);
+        assert!(is_oneself(&triage, TriageField::Assignees, "sam"));
+        assert!(!is_oneself(&triage, TriageField::Reviewers, "sam"));
+        triage.assignees = vec!["sam".to_owned()];
+        assert!(!is_oneself(&triage, TriageField::Assignees, "sam"));
     }
 
     #[test]

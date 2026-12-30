@@ -539,6 +539,9 @@ impl AgentService {
             self.withdraw_plan(agent_id)?;
             agent = self.update(agent_id, self.back_to_work_patch(&agent))?;
         }
+        if agent.status == AgentStatus::Done {
+            self.note_settled_commits(&agent, true)?;
+        }
         let Some(live) = self.live(agent_id) else {
             return self.resume(agent_id, Some(text));
         };

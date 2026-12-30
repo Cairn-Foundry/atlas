@@ -719,6 +719,20 @@ pub struct DeliveryView {
     pub is_environment_open: bool,
     /// Someone else's, given to the master: none for the work of an agent.
     pub assigned: Option<AssignedView>,
+    pub findings_state: FindingsState,
+}
+
+/// What the findings of a merge request of an agent are worth now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FindingsState {
+    Current,
+    /// Its agent can be asked to fix them.
+    Fixable,
+    /// Something was pushed since.
+    Outdated,
+    /// Its agent is reviewing again.
+    Renewing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -846,6 +860,8 @@ pub struct TriageView {
     /// Those it could be merged into.
     pub branches: Vec<String>,
     pub target: String,
+    /// The account of the master on the forge.
+    pub viewer: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1167,6 +1183,7 @@ mod tests {
         read::<Vec<ChannelState>>(&names["channelState"]);
         read::<Vec<CardKind>>(&names["cardKind"]);
         read::<Vec<CardState>>(&names["cardState"]);
+        read::<Vec<FindingsState>>(&names["findingsState"]);
         read::<Vec<DecisionAuthor>>(&names["decisionAuthor"]);
         read::<Vec<OnboardingStep>>(&names["onboardingStep"]);
         read::<Vec<TaskState>>(&names["taskState"]);

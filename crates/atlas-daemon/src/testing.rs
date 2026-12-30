@@ -452,6 +452,7 @@ impl ForgeClient for FakeForge {
             chosen_labels: labels,
             branches: Vec::new(),
             target: "main".to_owned(),
+            viewer: None,
         }))
     }
     fn set_triage(&self, merge_request: MergeRequestRef, field: TriageField, names: Vec<String>) -> ForgeFuture<()> {

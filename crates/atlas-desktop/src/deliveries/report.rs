@@ -522,7 +522,7 @@ impl DeliveriesView {
             .children(awaited)
             .children(detail.map_or_else(Vec::new, |detail| self.main_sections(detail, palette, cx)))
             .children(detail.and_then(|detail| captures(&detail.captures, palette)))
-            .children(detail.and_then(|detail| self.findings(detail, palette, cx)))
+            .children(detail.and_then(|detail| self.findings(delivery, detail, palette, cx)))
             .children(jobs.and_then(|jobs| pipeline_card(jobs, store.now, palette)))
             .children(detail.and_then(|detail| self.environment(delivery, detail, palette, cx)))
             .children(detail.and_then(|detail| self.details(detail, palette, cx)));

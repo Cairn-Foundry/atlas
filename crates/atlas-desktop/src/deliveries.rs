@@ -418,6 +418,15 @@ impl DeliveriesView {
             store.act(call_key(delivery), cx, move |client| {
                 client.post(routes::DELIVERY_CHANGE, Some(&body))
             });
+    fn fix_findings(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
+        let body = delivery_ref(delivery);
+        self.store.update(cx, |store, cx| {
+            store.act(call_key(delivery), cx, move |client| {
+                client.post(routes::DELIVERY_FIX, Some(&body))
+            });
+        });
+    }
+
         });
         self.change = None;
         cx.notify();

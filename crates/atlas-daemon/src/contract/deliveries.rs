@@ -78,6 +78,27 @@ pub struct DeliveryView {
     pub has_conflicts: bool,
     /// Its agent is done and can be sent back on a failed pipeline or on comments.
     pub has_feedback: bool,
+    pub findings_state: FindingsState,
+}
+
+/// What the findings of a merge request of an agent are worth now.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FindingsState {
+    Current,
+    /// Its agent is at rest and can be asked to fix them.
+    Fixable,
+    /// Something was pushed since: they are of another commit, and no longer shown.
+    Outdated,
+    /// The agent is about to review again, or is doing it.
+    Renewing,
+}
+
+impl FindingsState {
+    pub fn is_stale(self) -> bool {
+        matches!(self, Self::Outdated | Self::Renewing)
+    }
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -234,7 +255,8 @@ pub struct FilePictures {
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryDetail {
     pub sections: Vec<DeliverySection>,
-    /// None without a review, or when its report could not be told apart: it is then a section.
+    /// None without a review of the last commit, or when its report could not be told apart: it is
+    /// then a section.
     pub findings: Option<Vec<FindingView>>,
     /// Why the review gave its level of risk.
     pub risk_note: Option<String>,
@@ -372,6 +394,8 @@ pub struct TriageView {
     pub chosen_labels: Vec<String>,
     pub branches: Vec<String>,
     pub target: String,
+    /// The account of the master on the forge, none when it does not say it.
+    pub viewer: Option<String>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
