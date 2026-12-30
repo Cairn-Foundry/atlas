@@ -11,7 +11,7 @@ use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement,
     Styled, Window, div, prelude::FluentBuilder, px,
 };
@@ -170,6 +170,11 @@ impl ConversationView {
         }
     }
 
+    /// Whether leaving this thread loses nothing the master was doing there.
+    pub fn is_untouched(&self, cx: &App) -> bool {
+        self.renaming.is_none() && self.composer.read(cx).is_untouched(cx)
+    }
+
     fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.panel = (self.panel != Some(panel)).then_some(panel);
         cx.notify();
@@ -230,6 +235,7 @@ impl ConversationView {
         if !title.is_empty() {
             let path = self.channel_path(routes::CHANNEL_TITLE);
             self.store.update(cx, |store, cx| {
+                store.keep_channel(&self.key);
                 store.act("rename", cx, move |client| {
                     client.post(&path, Some(&json!({ "title": title })))
                 });

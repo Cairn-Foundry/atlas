@@ -54,6 +54,8 @@ pub struct Shell {
     list: Entity<ChannelList>,
     /// The threads that were opened: what is typed in one is still there on the way back.
     conversations: HashMap<ThreadKey, Entity<ConversationView>>,
+    /// The channel in sight, to know when the master leaves it.
+    shown_channel: Option<String>,
     session: Option<Entity<SessionView>>,
     settings: Option<Entity<SettingsView>>,
     tasks: Entity<TasksView>,
@@ -82,6 +84,7 @@ impl Shell {
             store,
             updater,
             conversations: HashMap::new(),
+            shown_channel: None,
             session: None,
             settings: None,
         };
@@ -99,6 +102,17 @@ impl Shell {
             Section::Settings(tab) => Some(tab),
             _ => None,
         };
+        let shown = key.clone().filter(|_| store.section == Section::Channels);
+        let left = std::mem::replace(&mut self.shown_channel, shown.clone()).filter(|id| shown.as_ref() != Some(id));
+        if let Some(id) = left.filter(|id| store.is_blank_channel(id))
+            && let Some(view) = self.conversations.get(&Some(id.clone()))
+            && view.read(cx).is_untouched(cx)
+        {
+            // Its store is telling what changed: the call waits for the end of that.
+            let store = self.store.clone();
+            cx.defer(move |cx| store.update(cx, |store, cx| store.discard_channel(&id, cx)));
+        }
+        let store = self.store.read(cx);
         self.conversations
             .retain(|held, _| held.as_ref().is_none_or(|id| store.factory.channel(id).is_some()));
         if opened.as_deref() != self.session.as_ref().map(|session| session.read(cx).agent_id()) {

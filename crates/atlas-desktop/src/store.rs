@@ -3,7 +3,7 @@
 
 //! The state every view reads: the factory as the daemon tells it, the connection, and the calls in flight.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use crate::client::{ApiError, DaemonClient};
 use crate::connection;
-use crate::factory::{Factory, ThreadKey, is_waiting};
+use crate::factory::{Factory, ThreadData, ThreadKey, is_waiting};
 use crate::model::{
     AgentView, ChannelView, DeliveryDetail, DeliveryView, FindingsState, JobView, OnboardingStep, PipelineState,
     ReviewProgress, ServerEvent, ThreadView, TriageField, TriageView,
@@ -168,6 +168,11 @@ pub struct Store {
 impl EventEmitter<LanguageChanged> for Store {}
 
 /// Waits before the next attempt, longer after each failure.
+    /// What was read of the deliveries that left the sheet, by address: it is shown at once when
+    /// they come back, while it is read again.
+    aside: HashMap<String, Aside>,
+    /// The channels the master opened himself and did nothing with yet.
+    begun: HashSet<String>,
 pub fn retry_delay(attempt: u32) -> Duration {
     FIRST_RETRY_DELAY
         .saturating_mul(2_u32.saturating_pow(attempt))
@@ -256,6 +261,8 @@ impl Store {
         store
     }
 
+            aside: HashMap::new(),
+            begun: HashSet::new(),
     /// A store that shows this factory, and never looks for a daemon.
     #[cfg(test)]
     pub fn showing(factory: Factory, section: Section, thread: ThreadKey) -> Self {
@@ -283,6 +290,8 @@ impl Store {
 
     /// Looks for the daemon, then follows it; called again when the master retries after a failure.
     pub fn start(&mut self, cx: &mut Context<Self>) {
+            aside: HashMap::new(),
+            begun: HashSet::new(),
         self.gate = Gate::Connecting;
         cx.notify();
         let (sender, receiver) = async_channel::unbounded();
@@ -647,6 +656,7 @@ impl Store {
 
     fn lose_connection(&mut self, cx: &mut Context<Self>) {
         if !self.factory.is_connected {
+                        this.begun.insert(created.id.clone());
             return;
         }
         self.factory.is_connected = false;
@@ -659,6 +669,31 @@ impl Store {
                 }
             });
         })
+    /// Keeps a channel the master opened, now that he did something with it.
+    pub fn keep_channel(&mut self, key: &ThreadKey) {
+        if let Some(id) = key {
+            self.begun.remove(id);
+        }
+    }
+
+    /// Whether the master opened that channel for nothing: no word, no agent, no name given.
+    pub fn is_blank_channel(&self, id: &str) -> bool {
+        // What is said in a thread that was never read is not known here.
+        let is_silent =
+            |thread: &ThreadData| thread.is_loaded && thread.messages.is_empty() && thread.launches.is_empty();
+        self.begun.contains(id)
+            && self.factory.channel(id).is_some_and(|channel| channel.agent_count == 0)
+            && self.factory.thread(&Some(id.to_owned())).is_some_and(is_silent)
+            && self.factory.open_cards(id).next().is_none()
+    }
+
+    /// Deletes a channel that holds nothing, without a word.
+    pub fn discard_channel(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.begun.remove(id);
+        let path = routes::path(routes::CHANNEL, &[id]);
+        self.act(format!("discard:{id}"), cx, move |client| client.delete(&path));
+    }
+
         .detach();
     }
 
@@ -892,3 +927,23 @@ mod tests {
         assert_eq!(retry_delay(40), MAX_RETRY_DELAY);
     }
 }
+    use serde_json::json;
+
+
+    #[test]
+    fn only_a_channel_opened_for_nothing_may_go_without_asking() {
+        let key = Some("c2".to_owned());
+        let mut store = Store::showing(loaded(), Section::Channels, None);
+        store.begun.insert("c2".to_owned());
+        assert!(!store.is_blank_channel("c2"), "its thread was not read");
+        store.factory.read_thread(&key, page_json(&[], &[]), false);
+        assert!(store.is_blank_channel("c2"));
+        store.keep_channel(&key);
+        assert!(!store.is_blank_channel("c2"), "a message is on its way");
+
+        store.begun.insert("c2".to_owned());
+        store.factory.apply(event(
+            json!({ "type": "message", "message": message_json("m", "Bonjour", Some("c2")) }),
+        ));
+        assert!(!store.is_blank_channel("c2"), "something was said in it");
+    }

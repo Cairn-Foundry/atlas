@@ -25,7 +25,7 @@ use crate::message_history::{Browse, recall_next, recall_previous};
 use crate::model::{MessageRole, OnboardingStep};
 use crate::store::{LanguageChanged, Store};
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
-use crate::ui::{KeyboardStop as _, send_button, tip};
+use crate::ui::{KeyboardStop as _, link, send_button, tip};
 
 const TEXT_SIZE: Pixels = px(15.0);
 const LINE_HEIGHT: Pixels = px(22.0);
@@ -53,6 +53,8 @@ pub struct Composer {
     is_broadcast: bool,
     is_sending: bool,
     error: Option<String>,
+    /// What was typed when a withdrawn message took its place, the last one first to come back.
+    set_aside: Vec<String>,
     browse: Option<Browse>,
     highlighted: usize,
     list_scroll: ScrollHandle,
@@ -128,6 +130,7 @@ impl Composer {
             is_broadcast: false,
             is_sending: false,
             error: None,
+            set_aside: Vec::new(),
             browse: None,
             highlighted: 0,
             list_scroll: ScrollHandle::new(),
@@ -176,12 +179,29 @@ impl Composer {
         });
     }
 
-    /// Puts a withdrawn message back in the field, unless something is already typed there.
+    /// Puts a withdrawn message back in the field. What was typed there waits aside until this one
+    /// is sent or dropped.
     pub fn recall(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.text(cx).trim().is_empty() {
-            self.put(text, text.len(), window, cx);
-            self.field.update(cx, |field, cx| field.focus(window, cx));
+        let typed = self.text(cx);
+        if !typed.trim().is_empty() && typed != text {
+            self.set_aside.push(typed);
         }
+        self.browse = None;
+        self.put(text, text.len(), window, cx);
+        self.field.update(cx, |field, cx| field.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Empties the field, which gets back what was typed before a message came back in it.
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.set_aside.pop().unwrap_or_default();
+        self.put(&typed, typed.len(), window, cx);
+        cx.notify();
+    }
+
+    /// Whether leaving loses nothing: no word typed, kept aside or on its way.
+    pub fn is_untouched(&self, cx: &App) -> bool {
+        !self.is_sending && self.set_aside.is_empty() && self.text(cx).trim().is_empty()
     }
 
     /// Writes what the master wants to talk about, after what he already typed.
@@ -316,6 +336,7 @@ impl Composer {
         self.is_sending = true;
         self.error = None;
         cx.notify();
+        self.store.update(cx, |store, _| store.keep_channel(&self.key));
         let store = self.store.read(cx);
         let (agents, projects) = mentions::mentioned(&text, &store.factory.agents, &store.factory.projects);
         let body = json!({ "text": text, "channelId": self.key, "broadcast": self.is_broadcast, "mentions": agents,
@@ -329,7 +350,7 @@ impl Composer {
                     Ok(()) => {
                         // What was typed while the message was leaving stays in the field.
                         if this.text(cx).trim() == text {
-                            this.put("", 0, window, cx);
+                            this.clear(window, cx);
                         }
                         this.browse = None;
                         this.is_broadcast = false;
@@ -353,19 +374,34 @@ impl Composer {
         .detach();
     }
 
-    fn stop(&mut self, run_id: &str, cx: &mut Context<Self>) {
+    /// The message the running request answers: the last one that does not wait for its turn.
+    fn message_under_way(&self, cx: &App) -> Option<String> {
+        let factory = &self.store.read(cx).factory;
+        let queued = factory.activity(&self.key).map(|activity| &activity.queued_message_ids);
+        let mut sent = factory.thread(&self.key)?.messages.iter().rev();
+        let message = sent.find(|message| {
+            message.role == MessageRole::User && queued.is_none_or(|queued| !queued.contains(&message.id))
+        })?;
+        Some(message.text.clone())
+    }
+
+    fn stop(&mut self, run_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
         cx.notify();
+        let stopped = self.message_under_way(cx);
         let path = routes::path(routes::ORCHESTRATOR_RUN_STOP, &[run_id]);
         let answer = self.store.read(cx).request(cx, move |client| client.post(&path, None));
-        cx.spawn(async move |this, cx| {
-            if let Err(error) = answer.await {
-                let _ = this.update(cx, |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| match (answer, stopped) {
+                (Ok(()), Some(text)) => this.recall(&text, window, cx),
+                (Ok(()), None) => {}
+                (Err(error), _) => {
                     this.error =
                         Some(error.message_or(tr!("Impossible d'arrêter la requête.", "Could not stop the request.")));
                     cx.notify();
-                });
-            }
+                }
+            });
         })
         .detach();
     }
@@ -484,10 +520,10 @@ impl Composer {
                 .aria_label(label.clone())
                 .tooltip(tip(label))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
+                .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
                     // The second click of a double click on Send lands here once the field empties.
                     if event.click_count() <= 1 {
-                        this.stop(&run_id, cx);
+                        this.stop(&run_id, window, cx);
                     }
                 }))
                 .child(div().size(px(12.0)).rounded(px(3.0)).bg(gpui_kit::white()));
@@ -580,6 +616,28 @@ impl Render for Composer {
                     .child(field)
                     .child(self.main_button(is_empty, &palette, cx)),
             )
+            .when(!self.set_aside.is_empty(), |column| {
+                column.child(
+                    div()
+                        .mt_2()
+                        .flex()
+                        .gap_2()
+                        .text_size(text::SMALL)
+                        .text_color(palette.muted_foreground)
+                        .child(tr!(
+                            "Votre brouillon revient après l'envoi.",
+                            "Your draft comes back once this is sent."
+                        ))
+                        .child(
+                            link(
+                                "drop-recalled".to_owned(),
+                                tr!("Abandonner ce message", "Drop this message"),
+                                &palette,
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
+                        ),
+                )
+            })
             .children(self.error.clone().map(|error| {
                 div()
                     .mt_2()
@@ -588,5 +646,51 @@ impl Render for Composer {
                     .child(error)
             }))
             .children(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::factory::tests::loaded;
+    use crate::store::Section;
+
+    #[gpui_kit::test]
+    fn a_withdrawn_message_takes_the_place_of_a_draft_that_comes_back(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            crate::theme::show(false, cx);
+        });
+        let store = cx.new(|_| Store::showing(loaded(), Section::Channels, None));
+        let window = cx.add_window(|window, cx| Composer::new(store, None, window, cx));
+        let texts = window.update(cx, |composer, window, cx| {
+            composer.put("a draft", 7, window, cx);
+            composer.recall("sent too soon", window, cx);
+            let recalled = composer.text(cx);
+            composer.put("", 0, window, cx);
+            assert!(!composer.is_untouched(cx), "the draft still waits aside");
+            composer.clear(window, cx);
+            let restored = composer.text(cx);
+            composer.clear(window, cx);
+            (recalled, restored, composer.is_untouched(cx))
+        });
+        let (recalled, restored, is_untouched) = texts.expect("a window");
+        assert_eq!((recalled.as_str(), restored.as_str()), ("sent too soon", "a draft"));
+        assert!(is_untouched);
+    }
+
+    #[gpui_kit::test]
+    fn the_message_under_way_is_not_one_that_waits(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            crate::theme::show(false, cx);
+        });
+        // The second message of that factory is queued behind the first.
+        let store = cx.new(|_| Store::showing(loaded(), Section::Channels, None));
+        let window = cx.add_window(|window, cx| Composer::new(store, None, window, cx));
+        let text = window.update(cx, |composer, _, cx| composer.message_under_way(cx));
+        assert_eq!(text.expect("a window").as_deref(), Some("one"));
     }
 }
