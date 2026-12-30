@@ -68,13 +68,14 @@ impl AgentService {
     pub fn on_stop(&self, agent_id: &str, payload: &Value) -> Result<Option<&'static str>> {
         self.unpause(agent_id);
         let agent = self.store().require_agent(agent_id)?;
-        // Woken again by its background tasks, the agent stays as it is until they are done.
-        if has_background_work(payload) {
-            return Ok(None);
-        }
-        // A reopened agent has no step to go back to: the turn it ends was all it was asked.
+        // A reopened agent has no step to go back to: the turn it ends was all it was asked. What it
+        // left running may never end, such as a server: it does not keep it at work.
         if agent.is_reopened() {
             self.delivered_again(agent_id)?;
+            return Ok(None);
+        }
+        // Woken again by its background tasks, the agent stays as it is until they are done.
+        if has_background_work(payload) {
             return Ok(None);
         }
         if agent.status != AgentStatus::Working || agent.stop_blocks >= MAX_STOP_BLOCKS {
@@ -144,11 +145,16 @@ impl AgentService {
     /// without closing the step), and nobody would notice: the orchestrator is woken.
     pub fn on_idle(&self, agent_id: &str) -> Result<()> {
         let agent = self.store().require_agent(agent_id)?;
+        // A turn the master interrupts ends without the Stop hook.
+        if agent.is_reopened() {
+            self.delivered_again(agent_id)?;
+            return Ok(());
+        }
         self.emit(Event::Agent(Box::new(agent.clone())));
         let Some(live) = self.live(agent_id) else {
             return Ok(());
         };
-        if agent.status != AgentStatus::Working || agent.current_step().is_none() || self.is_paused(agent_id) {
+        if agent.status != AgentStatus::Working || self.is_paused(agent_id) {
             return Ok(());
         }
         if std::mem::replace(&mut live.state().is_idle_reported, true) {

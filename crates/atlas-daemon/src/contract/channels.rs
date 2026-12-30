@@ -48,6 +48,8 @@ pub enum ChannelState {
     Planned,
     /// The work is done and waits for the review of the master.
     Ready,
+    /// The work is done and leaves nothing to review.
+    Done,
     /// Every merge request is merged.
     Merged,
 }
@@ -73,6 +75,7 @@ pub struct ChannelView {
     pub state_detail: Option<String>,
     /// Cards that wait for the master.
     pub waiting_count: u32,
+    /// Agents whose work is not over.
     pub agent_count: u32,
     pub active_at: String,
     /// ISO date it was archived, none while it is open.

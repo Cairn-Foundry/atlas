@@ -86,7 +86,8 @@ fn group_of(task: &TaskView, channel: Option<&ChannelView>) -> Group {
     match task.state {
         TaskState::Due => Group::Decide,
         TaskState::Running => match channel {
-            Some(channel) if channel.state == ChannelState::Ready => Group::Ready,
+            // Closing the task is up to the master, even when nothing of it waits for a review.
+            Some(channel) if matches!(channel.state, ChannelState::Ready | ChannelState::Done) => Group::Ready,
             Some(channel) if is_waiting(channel) => Group::Decide,
             _ => Group::Running,
         },

@@ -20,7 +20,8 @@ use crate::contract::{
 use crate::error::{Result, refuse};
 use crate::language::tr;
 use crate::store::{
-    AgentRecord, CONVERTED_KEY, ChannelPatch, ChannelRecord, MessageExtras, NewCard, NewChannel, to_agent_view,
+    AgentRecord, CONVERTED_KEY, ChannelPatch, ChannelRecord, MergeRequestRecord, MessageExtras, NewCard, NewChannel,
+    to_agent_view,
 };
 
 use super::{AgentService, Event};
@@ -140,7 +141,13 @@ impl AgentService {
         {
             (ChannelState::Merged, None)
         } else if on_board().any(|agent| agent.status == AgentStatus::Done) {
-            (ChannelState::Ready, None)
+            let is_final =
+                |merge_request: &MergeRequestRecord| merge_request.state.is_some_and(|state| state.is_final());
+            if merge_requests().all(is_final) {
+                (ChannelState::Done, None)
+            } else {
+                (ChannelState::Ready, None)
+            }
         } else {
             (ChannelState::Quiet, None)
         };
@@ -155,7 +162,8 @@ impl AgentService {
             state,
             state_detail,
             waiting_count: u32::try_from(waiting.len()).unwrap_or(u32::MAX),
-            agent_count: u32::try_from(on_board().count()).unwrap_or(u32::MAX),
+            agent_count: u32::try_from(on_board().filter(|agent| agent.status != AgentStatus::Done).count())
+                .unwrap_or(u32::MAX),
             active_at: channel.active_at.clone(),
             archived_at: channel.archived_at.clone(),
         })
@@ -534,7 +542,7 @@ impl AgentService {
             }
             match self.channel_view(&channel)?.state {
                 ChannelState::Merged if idle >= merged_for => self.archive_channel_aloud(&channel.id, None)?,
-                ChannelState::Quiet | ChannelState::Ready if idle >= quiet_for => {
+                ChannelState::Quiet | ChannelState::Ready | ChannelState::Done if idle >= quiet_for => {
                     let agents = self.store().channel_agents(&channel.id)?;
                     // What is pushed on an assigned merge request next is reviewed here.
                     if self.is_following_assigned(&agents)? {

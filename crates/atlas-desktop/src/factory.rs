@@ -504,7 +504,7 @@ pub mod tests {
             (factory.is_unseen(channel, seen), factory.wait_of(channel))
         };
         let nothing = HashMap::new();
-        for state in ["working", "planned", "merged", "quiet"] {
+        for state in ["working", "planned", "done", "merged", "quiet"] {
             assert_eq!(send(state, &nothing), (false, None), "{state}");
         }
         let (is_unseen, wait) = send("ready", &nothing);

@@ -138,6 +138,7 @@ pub enum ChannelState {
     Blocked,
     Planned,
     Ready,
+    Done,
     Merged,
 }
 

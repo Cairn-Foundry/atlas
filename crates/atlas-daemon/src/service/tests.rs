@@ -1441,6 +1441,12 @@ mod review_passes {
         assert_eq!(env.card_of(MessageKind::Delivered).report.as_deref(), Some(report));
         let expected = format!("**{}** : c'est fait. Trois requêtes sont lentes.", agent.title);
         assert_eq!(told_in_main(&env), [expected]);
+        // Nothing of it waits for a review, and nobody is at work there any more.
+        let channel = env.service.channel_views(false).expect("channels").remove(0);
+        assert_eq!(
+            (channel.state, channel.agent_count),
+            (crate::contract::ChannelState::Done, 0)
+        );
     }
 
     #[tokio::test]
@@ -2862,6 +2868,17 @@ mod sessions {
 
         env.service.resume(&agent.id, None).expect("resume");
         assert_eq!(env.agent(&agent.id).status, AgentStatus::Working);
+        // A server left running, then a turn the master interrupted, which no Stop hook ends.
+        let server = json!({ "background_tasks": [{ "id": "t1", "type": "shell", "status": "running" }] });
+        assert_eq!(env.service.on_stop(&agent.id, &server).expect("stop"), None);
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Done);
+        env.service.on_user_prompt(&agent.id, Some("Attends.")).expect("prompt");
+        env.service.on_idle(&agent.id).expect("idle");
+        assert_eq!(env.agent(&agent.id).status, AgentStatus::Done);
+
+        env.service
+            .on_user_prompt(&agent.id, Some("Reprends."))
+            .expect("prompt");
         env.service.stop(&agent.id, "assez").expect("stop");
         let stopped = env.agent(&agent.id);
         assert_eq!((stopped.status, stopped.status_reason), (AgentStatus::Done, None));

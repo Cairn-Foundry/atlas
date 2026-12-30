@@ -275,7 +275,7 @@ fn describe_channel_line(channel: &ChannelView) -> String {
     };
     let state = serde_json::to_value(channel.state).unwrap_or_default();
     format!(
-        "{}{}{} | {}{} | {} agent(s), {} card(s) waiting for the master | last activity {}{} | channelId {}",
+        "{}{}{} | {}{} | {} agent(s) at work, {} card(s) waiting for the master | last activity {}{} | channelId {}",
         channel.title,
         optional("project", &channel.project),
         optional("ticket", &channel.ticket_ref),
