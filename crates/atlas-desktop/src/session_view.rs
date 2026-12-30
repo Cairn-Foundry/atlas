@@ -409,7 +409,8 @@ impl SessionView {
 impl Render for SessionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
-        let root = div().flex().flex_col().size_full().min_w_0().bg(palette.background);
+        // Without a ground of its own: it would square the rounded corners of the sheet it lies on.
+        let root = div().flex().flex_col().size_full().min_w_0();
         // Archived while it was open: the shell is about to go back to the thread.
         let Some(agent) = self.agent(cx) else { return root };
         let header = self.header(&agent, &palette, window, cx).into_any_element();

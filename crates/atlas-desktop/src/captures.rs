@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::factory::tests::{agent_json, event};
 use crate::factory::{Factory, ThreadKey};
-use crate::model::{PipelineState, ReviewProgress, TriageView};
+use crate::model::{FindingsState, PipelineState, ReviewProgress, ToolView, TriageView};
 use crate::preferences::Preferences;
 use crate::settings::Tab;
 use crate::shell::Shell;
@@ -57,7 +57,8 @@ fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, 
         "added": 4, "removed": 1, "blocker": blocker, "isEnvironmentOpen": true, "targetBranch": "main",
         "hasConflicts": blocker.is_some_and(|blocker| blocker.contains("conflit")),
         "hasFeedback": blocker.is_some_and(|blocker| blocker.contains("commentaire")),
-        "isApprovedOnForge": false, "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested"), "assigned": null })
+        "isApprovedOnForge": false, "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested"), "assigned": null,
+        "findingsState": "current" })
 }
 
 /// A merge request of someone else, given to the master.
@@ -119,6 +120,7 @@ fn read_delivery() -> ReadDelivery {
         url: format!("{DELIVERY_URL}feat: exporter la liste des factures"),
         head_sha: Some("abc".to_owned()),
         review: Some(ReviewProgress::UpToDate),
+        findings_state: FindingsState::Current,
         pipeline: PipelineState::Success,
         detail: Some(Ok(Arc::new(serde_json::from_value(detail).expect("a delivery")))),
     }
@@ -130,7 +132,7 @@ fn read_triage() -> TriageView {
             { "login": "robin", "name": null }],
         "labels": [{ "name": "bug", "color": "d73a4a" }, { "name": "export", "color": "0e8a16" }],
         "assignees": ["jane"], "reviewers": ["sam", "robin"], "chosenLabels": ["export"],
-        "branches": ["main", "develop", "release"], "target": "main" });
+        "branches": ["main", "develop", "release"], "target": "main", "viewer": "sam" });
     serde_json::from_value(triage).expect("a triage")
 }
 
@@ -237,9 +239,9 @@ fn factory(onboarding: &str) -> Factory {
     let mut ended = message(
         "m5",
         "assistant",
-        "J'ai fini d'analyser les lenteurs de la recherche, mon rapport est dans **Guide de démarrage** : trois requêtes \
-         prennent l'essentiel du temps. J'ai écarté le cache, il aurait masqué le problème. Au passage, j'ai vu que le \
-         compteur relit toute la table, je l'ai noté dans une tâche.",
+        "**Guide de démarrage** est terminé, le rapport est à lire.\n\
+         - **Choix** : pas de cache, il aurait masqué le problème.\n\
+         - **Noté** : le compteur relit toute la table.",
         None,
         None,
         6,
@@ -565,7 +567,19 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 43] = [
+const SCENES: [Scene; 48] = [
+    after(
+        scene("assign", "done", Section::Deliveries, None),
+        Gesture::Click(MouseButton::Left, 600.0, 85.0),
+    ),
+    scene("own-fixable", "done", Section::Deliveries, None),
+    scene("own-outdated", "done", Section::Deliveries, None),
+    scene("update-offered", "done", Section::Channels, None),
+    // From another tab: the button leads to the update itself.
+    after(
+        scene("update-opened", "done", Section::Settings(Tab::Tone), None),
+        Gesture::Click(MouseButton::Left, 40.0, 696.0),
+    ),
     after(
         scene("archives", "done", Section::Channels, None),
         Gesture::Click(MouseButton::Left, 200.0, 850.0),
@@ -671,6 +685,16 @@ const SCENES: [Scene; 43] = [
     scene("welcome-5", "projects", Section::Channels, None),
 ];
 
+fn machine_tools() -> Vec<ToolView> {
+    let tools = json!([
+        { "id": "claude", "state": "ready", "detail": "/usr/local/bin/claude" },
+        { "id": "gh", "state": "ready", "detail": "jane" },
+        { "id": "glab", "state": "signed-out", "detail": null },
+        { "id": "caffeinate", "state": "unavailable", "detail": null },
+    ]);
+    serde_json::from_value(tools).expect("the tools")
+}
+
 fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
     // Taller, a sheet that scrolls is seen whole.
     let height = std::env::var("ATLAS_CAPTURES_HEIGHT").ok();
@@ -685,10 +709,9 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
         gpui_kit::init(cx);
         terminal::init(cx);
         theme::init(cx);
-        let folded = ["tasks:Running", "tasks:Done", "deliveries:Some(VeryLow)"];
+        let folded = ["tasks:All:Running", "tasks:All:Done", "deliveries:Some(VeryLow)"];
         let folded = folded.iter().filter(|_| scene.name.starts_with("folded-"));
         cx.set_global(Preferences {
-            is_code_highlighted: true,
             channels_read_at: [("payment".to_owned(), ago(20))].into(),
             folded_groups: folded.map(|group| (*group).to_owned()).collect(),
             ..Preferences::default()
@@ -708,6 +731,19 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
                     triage: is_read.then(|| Ok(read_triage())),
                 });
                 delivery.detail = delivery.detail.filter(|_| is_read);
+                let own = match scene.name {
+                    "own-fixable" => Some(FindingsState::Fixable),
+                    "own-outdated" => Some(FindingsState::Outdated),
+                    _ => None,
+                };
+                if let Some(state) = own {
+                    // Alone, it is the one the view opens.
+                    store.factory.deliveries.retain(|shown| shown.url == delivery.url);
+                    let shown = store.factory.deliveries.first_mut();
+                    let shown = shown.expect("the delivery that is read");
+                    (shown.assigned, shown.findings_state) = (None, state);
+                    (delivery.review, delivery.findings_state) = (None, state);
+                }
                 store.delivery = Some(delivery);
                 store.opened_agent_id = match scene.name {
                     "session-live" => Some("a".to_owned()),
@@ -725,6 +761,15 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
             cx.advance_clock(Duration::from_millis(400));
         }
     };
+    settle(&mut cx);
+    // What the daemon and the forge of Atlas would have answered.
+    window
+        .update(&mut cx, |shell, _, cx| match scene.name {
+            "settings-tools" => shell.show_tools(machine_tools(), cx),
+            name if name.starts_with("update-") => shell.offer_update("2.1.0", cx),
+            _ => {}
+        })
+        .expect("a window");
     settle(&mut cx);
     for gesture in scene.gestures.into_iter().flatten() {
         // What is under the pointer is only known once a frame was drawn.

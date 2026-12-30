@@ -15,11 +15,12 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 use super::brick_form::{BrickForm, Closed};
-use super::rows::{hint, measure_description, muted_line};
-use super::{DESCRIPTION_LINES, SettingsView};
+use super::rows::{measure_description, muted_line};
+use super::{DESCRIPTION_LINES, DESCRIPTION_SIZE, SettingsView};
 use crate::model::BrickSummary;
 use crate::navigation::search_field;
-use crate::theme::{MONO_FONT, Palette, text};
+use crate::theme::{Palette, text};
+use crate::thread_card::frame;
 use crate::ui::{KeyboardStop as _, Pill, nothing_found, pill, segments, tag};
 
 const CACHE_TTLS: [&str; 2] = ["5m", "1h"];
@@ -66,7 +67,11 @@ impl SettingsView {
             .flex_col()
             .items_start()
             .child(
-                muted_line(brick.description.clone(), palette)
+                div()
+                    .text_size(DESCRIPTION_SIZE)
+                    .line_height(px(18.0))
+                    .text_color(palette.subtle)
+                    .child(brick.description.clone())
                     .relative()
                     .w_full()
                     .when(!is_expanded, |text| text.line_clamp(DESCRIPTION_LINES))
@@ -81,8 +86,9 @@ impl SettingsView {
                 column.child(
                     div()
                         .id(SharedString::from(format!("more:{}", brick.id)))
-                        .text_size(text::SMALL)
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(text::LABEL)
+                        .line_height(px(18.0))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette.subtle)
                         .cursor_pointer()
                         .keyboard_stop(palette)
@@ -116,12 +122,7 @@ impl SettingsView {
                 .flex_none()
                 .items_center()
                 .gap_2()
-                .child(
-                    div()
-                        .text_size(text::TINY)
-                        .text_color(palette.muted_foreground)
-                        .child("Cache"),
-                )
+                .child(div().text_size(text::LABEL).text_color(palette.subtle).child("Cache"))
                 .child(segments(
                     SharedString::from(format!("cache:{}", brick.id)),
                     tr!("Durée du cache", "Cache lifetime"),
@@ -136,8 +137,9 @@ impl SettingsView {
         let (brick_id, settings) = (brick.id.clone(), cx.entity());
         div()
             .flex()
-            .items_start()
+            .items_center()
             .gap_4()
+            .px_5()
             .py_3()
             .when(!is_first, |row| row.border_t_1().border_color(palette.line))
             .child(
@@ -146,25 +148,15 @@ impl SettingsView {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.0))
                     .when(brick.is_disabled, |text| text.opacity(0.6))
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
-                            .items_baseline()
+                            .items_center()
                             .gap_x_2()
-                            .text_size(text::LABEL)
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .child(brick.name.clone())
-                            .child(
-                                div()
-                                    .font_family(MONO_FONT)
-                                    .font_weight(FontWeight::NORMAL)
-                                    .text_size(text::TINY)
-                                    .text_color(palette.muted_foreground)
-                                    .child(brick.id.clone()),
-                            )
                             .children(effort)
                             .children(watch),
                     )
@@ -202,10 +194,11 @@ impl SettingsView {
         bricks.sort_by_cached_key(|brick| brick.name.to_lowercase());
         let nothing = (bricks.is_empty() && !query.is_empty())
             .then(|| nothing_found(self.brick_search.read(cx).text().trim(), palette));
-        let rows = bricks
-            .into_iter()
-            .enumerate()
-            .map(|(index, brick)| self.brick_row(brick, index == 0, palette, cx));
+        let list = (!bricks.is_empty()).then(|| {
+            let rows = bricks.iter().enumerate();
+            let rows = rows.map(|(index, brick)| self.brick_row(brick, index == 0, palette, cx));
+            frame(palette).max_w_full().children(rows)
+        });
         let create = pill(
             "new-brick",
             tr!("Nouvelle brique", "New brick"),
@@ -215,20 +208,26 @@ impl SettingsView {
             cx.listener(|this, _, _, cx| this.describe_brick(cx)),
         );
         div()
-            .child(hint(
-                tr!(
-                    "Une brique désactivée n'entre plus dans aucun nouveau parcours ; les agents qui l'ont déjà la gardent. Le cache est la durée de vie du cache de prompt des prochaines sessions de la brique.",
-                    "A disabled brick joins no new workflow; the agents that already have it keep it. The cache is how long the prompt cache of the next sessions of the brick lives."
-                ),
-                palette,
-            ))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .px_6()
+            .py_4()
+            .child(
+                div()
+                    .text_size(text::LABEL)
+                    .line_height(px(18.0))
+                    .text_color(palette.subtle)
+                    .child(tr!(
+                        "Une brique éteinte n'entre plus dans les nouveaux parcours. Le cache est la durée de vie du cache de prompt de ses sessions.",
+                        "A brick turned off joins no new workflow. The cache is how long the prompt cache of its sessions lives."
+                    )),
+            )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .px_6()
-                    .pt_4()
                     .child(
                         search_field(&self.brick_search, palette)
                             .flex_1()
@@ -237,8 +236,9 @@ impl SettingsView {
                     )
                     .child(create),
             )
-            .children(self.brick_form.clone().map(|form| div().px_6().pt_4().child(form)))
-            .child(div().px_6().pb_4().children(rows).children(nothing))
+            .children(self.brick_form.clone())
+            .children(list)
+            .children(nothing)
     }
 
     fn describe_brick(&mut self, cx: &mut Context<Self>) {

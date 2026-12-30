@@ -13,7 +13,7 @@ use gpui_kit::{
     TextRun, Window, canvas, div, font, prelude::FluentBuilder, px,
 };
 
-use super::DESCRIPTION_LINES;
+use super::{DESCRIPTION_LINES, DESCRIPTION_SIZE};
 use crate::theme::{Palette, SANS_FONT, text};
 use crate::ui::{ButtonVariant, button};
 
@@ -130,9 +130,10 @@ pub(super) fn measure_description(
                 underline: None,
                 strikethrough: None,
             };
-            let lines = window
-                .text_system()
-                .shape_text(text.into(), px(12.0), &[run], Some(bounds.size.width), None);
+            let lines =
+                window
+                    .text_system()
+                    .shape_text(text.into(), DESCRIPTION_SIZE, &[run], Some(bounds.size.width), None);
             let count: usize = lines.map_or(0, |lines| {
                 lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum()
             });

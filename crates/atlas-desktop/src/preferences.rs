@@ -36,9 +36,9 @@ pub struct Preferences {
     pub channels_read_at: HashMap<String, String>,
     /// The groups folded in the lists of tasks and of merge requests.
     pub folded_groups: BTreeSet<String>,
-}
     /// The sections of each list the master put in another order, by the name of the list.
     pub section_order: HashMap<String, Vec<String>>,
+}
 
 impl Default for Preferences {
     fn default() -> Self {
@@ -55,8 +55,8 @@ impl Default for Preferences {
             seen_waits: HashMap::new(),
             channels_read_at: HashMap::new(),
             folded_groups: BTreeSet::new(),
-        }
             section_order: HashMap::new(),
+        }
     }
 }
 

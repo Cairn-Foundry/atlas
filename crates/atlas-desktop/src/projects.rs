@@ -98,7 +98,7 @@ impl ProjectPicker {
     }
 
     /// What the master looks for, in lower case.
-    pub fn query(&self, cx: &App) -> String {
+    fn query(&self, cx: &App) -> String {
         self.search.read(cx).text().trim().to_lowercase()
     }
 
@@ -300,6 +300,7 @@ impl Render for ProjectPicker {
             lists
         };
         frame(&palette)
+            .max_w_full()
             .child(head)
             .child(
                 div()

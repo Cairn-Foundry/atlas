@@ -20,7 +20,7 @@ use crate::model::{HabitState, HabitView};
 use crate::store::Store;
 use crate::theme::{Palette, text};
 use crate::thread_card::frame;
-use crate::ui::{Pill, pill, round_button};
+use crate::ui::{Pill, field_frame, pill, round_button};
 
 /// Under which the store remembers the last change of a habit.
 const CALL: &str = "habits";
@@ -109,6 +109,7 @@ impl HabitsView {
                 "Quand un ticket reste sans réponse deux jours, prépare-moi un message",
                 "When a ticket gets no answer for two days, prepare a message for me"
             ))
+            .bare()
         });
         Self {
             store,
@@ -141,7 +142,7 @@ impl HabitsView {
         cx.notify();
     }
 
-    fn form(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+    fn form(&self, palette: &Palette, window: &Window, cx: &Context<Self>) -> Div {
         let examples = examples().into_iter().enumerate().map(|(index, (name, words))| {
             pill(
                 ("habit-example", index),
@@ -177,7 +178,7 @@ impl HabitsView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(tr!("Ce que vous voulez, et dans quel cas", "What you want, and when")),
             )
-            .child(self.field.clone())
+            .child(field_frame(&self.field, palette, window, cx))
             .child(
                 div()
                     .flex()
@@ -277,7 +278,7 @@ impl HabitsView {
 }
 
 impl Render for HabitsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
         let store = self.store.read(cx);
         let fallback = tr!("L'habitude n'a pas été enregistrée.", "The habit was not saved.");
@@ -294,7 +295,7 @@ impl Render for HabitsView {
             .flex_col()
             .w_full()
             .gap_5()
-            .child(self.form(&palette, cx))
+            .child(self.form(&palette, window, cx))
             .children(failure.map(|failure| {
                 div().text_size(text::LABEL)
                     .text_color(palette.blocked_text)

@@ -9,6 +9,7 @@ pub use adret::components::button::ButtonVariant;
 
 use adret::components::button::Button;
 use adret::components::choice::SegmentedControl;
+use adret::components::text_input::TextInput;
 use adret::components::tooltip::Tooltip;
 use adret::icon::IconName;
 use adret::metrics::{radius, size};
@@ -18,10 +19,10 @@ use atlas_i18n::tr;
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::component::scroll::{Scrollable, ScrollableElement as _};
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, FocusHandle,
-    FontWeight, Hsla, InteractiveElement, IntoElement, Length, ParentElement, Pixels, Point, Role, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, WindowControlArea, anchored, deferred, div, point,
-    prelude::FluentBuilder, pulsating_between, px,
+    Animation, AnimationExt as _, AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    Focusable as _, FontWeight, Hsla, InteractiveElement, IntoElement, Length, ParentElement, Pixels, Point, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, WindowControlArea, anchored, deferred, div,
+    point, prelude::FluentBuilder, pulsating_between, px,
 };
 
 use crate::icons::{self, Icon};
@@ -214,6 +215,19 @@ pub fn link(id: String, label: String, palette: &Palette) -> Stateful<Div> {
         .keyboard_stop(palette)
         .hover(|style| style.underline())
         .child(label)
+}
+
+/// The frame of a bare field of a form, whose outline tells that it is typed in.
+pub fn field_frame(field: &Entity<TextInput>, palette: &Palette, window: &Window, cx: &App) -> Div {
+    let is_focused = field.focus_handle(cx).is_focused(window);
+    div()
+        .rounded(px(14.0))
+        .border_1()
+        .border_color(if is_focused { palette.accent } else { palette.border })
+        .bg(palette.background)
+        .px(px(14.0))
+        .py(px(5.0))
+        .child(field.clone())
 }
 
 /// An icon in the middle of a disc.
@@ -518,6 +532,7 @@ pub fn group_header(
     } else {
         IconName::CaretDown
     };
+    let group = SharedString::from(id);
     div()
         .id(group.clone())
         .group(group.clone())
@@ -533,12 +548,18 @@ pub fn group_header(
         .cursor_pointer()
         .keyboard_stop(palette)
         .aria_label(title.clone())
-    let group = SharedString::from(id);
         .aria_expanded(!is_folded)
         .hover(move |style| style.bg(hover))
         .on_click(on_click)
         .child(mark)
         .child(div().flex_1().min_w_0().truncate().child(title))
+        .child(
+            div()
+                .flex_none()
+                .opacity(0.0)
+                .group_hover(group, |style| style.opacity(1.0))
+                .child(adret::icon::Icon::new(IconName::Grip).color(palette.muted_foreground)),
+        )
         .child(adret::icon::Icon::new(caret).color(palette.muted_foreground))
 }
 
@@ -553,13 +574,6 @@ pub fn recap_row(term: String, value: String, palette: &Palette) -> Div {
 }
 
 /// A list of rows under a thin line.
-        .child(
-            div()
-                .flex_none()
-                .opacity(0.0)
-                .group_hover(group, |style| style.opacity(1.0))
-                .child(adret::icon::Icon::new(IconName::Grip).color(palette.muted_foreground)),
-        )
 pub fn ruled(palette: &Palette) -> Div {
     div()
         .flex()

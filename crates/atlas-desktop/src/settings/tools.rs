@@ -5,15 +5,16 @@
 
 use atlas_i18n::tr;
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
+    Context, Div, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
     prelude::FluentBuilder, px,
 };
 
-use super::rows::{hint, muted_line};
-use super::{Loaded, SettingsView};
+use super::SettingsView;
+use crate::behaviour::{card_row, card_title};
 use crate::model::{ToolId, ToolState, ToolView};
-use crate::theme::{MONO_FONT, Palette, text};
-use crate::ui::{ButtonVariant, button, dot, tip};
+use crate::theme::{Palette, text};
+use crate::thread_card::frame;
+use crate::ui::{Pill, dot, pill, tip};
 
 struct ToolText {
     name: String,
@@ -107,44 +108,22 @@ fn tool_row(tool: &ToolView, index: usize, palette: &Palette) -> Div {
         )),
         _ => Some(text.install),
     };
-    div()
+    let about = match advice {
+        Some(advice) => format!("{} {advice}", text.purpose),
+        None => text.purpose,
+    };
+    let state = div()
+        .id(("tool-state", index))
         .flex()
-        .flex_col()
-        .gap_1()
-        .py_3()
-        .when(index > 0, |row| row.border_t_1().border_color(palette.line))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_4()
-                .font_weight(FontWeight::MEDIUM)
-                .child(div().text_size(text::LABEL).child(text.name))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.0))
-                        .text_size(text::SMALL)
-                        .text_color(palette.subtle)
-                        .child(mark)
-                        .child(state),
-                ),
-        )
-        .child(muted_line(text.purpose, palette))
-        .children(tool.detail.clone().map(|detail| {
-            div()
-                .id(("tool-detail", index))
-                .truncate()
-                .font_family(MONO_FONT)
-                .text_size(text::TINY)
-                .text_color(palette.muted_foreground)
-                .tooltip(tip(detail.clone()))
-                .child(detail)
-        }))
-        .children(advice.map(|advice| muted_line(advice, palette).text_color(palette.subtle)))
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .text_size(text::LABEL)
+        .text_color(palette.subtle)
+        .when_some(tool.detail.clone(), |state, detail| state.tooltip(tip(detail)))
+        .child(mark)
+        .child(state);
+    card_row(text.name, Some(about), Some(state.into_any_element()), palette)
 }
 
 impl SettingsView {
@@ -157,56 +136,50 @@ impl SettingsView {
             .flatten()
             .enumerate()
             .map(|(index, tool)| tool_row(tool, index, palette));
-        let checking = tr!("Vérification...", "Checking...");
-        div()
-            .child(
-                hint(
-                    div().flex_1().min_w_0().child(tr!(
-                        "Ce dont Atlas se sert sur cette machine, vérifié à l'ouverture des paramètres.",
-                        "What Atlas uses on this machine, checked when the settings open."
-                    )),
-                    palette,
-                )
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_4()
-                .child(button(
-                    "check-tools",
-                    if is_checking {
-                        checking.clone()
-                    } else {
-                        tr!("Vérifier à nouveau", "Check again")
-                    },
-                    ButtonVariant::Outline,
-                    is_checking,
-                    cx.listener(|this, _, _, cx| this.check_tools(cx)),
-                )),
-            )
-            .children(
-                match (&self.tools, is_checking) {
-                    (_, false) if self.has_tools_failed => Some(
-                        muted_line(
-                            tr!(
-                                "La vérification n'a pas abouti. Le daemon répond-il ?",
-                                "The check did not go through. Is the daemon answering?"
-                            ),
-                            palette,
-                        )
-                        .text_color(palette.blocked_text),
-                    ),
-                    (Loaded::Loading | Loaded::Failed, true) => Some(muted_line(checking, palette)),
-                    _ => None,
-                }
-                .map(|line| line.px_6().py_3()),
-            )
+        let check = pill(
+            "check-tools",
+            if is_checking {
+                tr!("Vérification...", "Checking...")
+            } else {
+                tr!("Vérifier à nouveau", "Check again")
+            },
+            Pill::Quiet,
+            is_checking,
+            palette,
+            cx.listener(|this, _, _, cx| this.check_tools(cx)),
+        );
+        let failure = (self.has_tools_failed && !is_checking).then(|| {
+            div()
+                .px_5()
+                .pb_4()
+                .text_size(text::LABEL)
+                .text_color(palette.blocked_text)
+                .child(tr!(
+                    "La vérification n'a pas abouti. Le daemon répond-il ?",
+                    "The check did not go through. Is the daemon answering?"
+                ))
+        });
+        let machine = frame(palette)
+            .max_w_full()
             .child(
                 div()
-                    .px_6()
-                    .pb_4()
-                    .when(is_checking, |list| list.opacity(0.6))
-                    .children(rows),
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pt_1()
+                    .pr_4()
+                    .child(card_title(tr!("Sur cette machine", "On this machine")))
+                    .child(check),
             )
-            .child(div().px_6().pb_4().child(self.accounts.clone()))
+            .children(failure)
+            .child(div().when(is_checking, |list| list.opacity(0.6)).children(rows));
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .px_6()
+            .py_4()
+            .child(machine)
+            .child(self.accounts.clone())
     }
 }

@@ -24,7 +24,7 @@ use atlas_link::settings::{
 };
 
 use gpui_kit::{
-    App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Render,
+    AppContext as _, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Pixels, Render,
     SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 use serde::de::DeserializeOwned;
@@ -33,7 +33,7 @@ use self::brick_form::BrickForm;
 use crate::accounts::AccountCards;
 use crate::behaviour;
 use crate::habits::HabitsView;
-use crate::model::{DaemonHealth, ProjectView, ToolView};
+use crate::model::{DaemonHealth, ToolView};
 use crate::navigation::{ListRow, list_row, search_field, search_input};
 use crate::projects::ProjectPicker;
 use crate::settings_usage::UsageView;
@@ -45,6 +45,7 @@ use crate::updater::Updater;
 pub use rows::{failed_line, muted_line};
 
 const DESCRIPTION_LINES: usize = 2;
+const DESCRIPTION_SIZE: Pixels = text::LABEL;
 
 /// What the daemon was asked for when a tab opened.
 pub enum Loaded<T> {
@@ -202,10 +203,6 @@ pub struct SettingsView {
     tools: Loaded<Vec<ToolView>>,
     is_checking_tools: bool,
     has_tools_failed: bool,
-    projects: Loaded<Vec<ProjectView>>,
-    has_projects_failed: bool,
-    /// What of the factory the list of projects depends on, as it was when last read.
-    projects_key: Vec<String>,
     notes: Loaded<Vec<String>>,
     usage: Option<Entity<UsageView>>,
     habits: Entity<HabitsView>,
@@ -217,20 +214,13 @@ pub struct SettingsView {
     expanded_brick: Option<String>,
     /// The bricks whose description does not fit in the lines it is given, as last measured.
     clamped_bricks: Rc<RefCell<HashSet<String>>>,
-    reading_projects: Task<()>,
     reading_notes: Task<()>,
     reading_tools: Task<()>,
 }
 
 impl SettingsView {
     pub fn new(store: Entity<Store>, updater: Entity<Updater>, tab: Tab, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |this, _, cx| {
-            if this.tab == Tab::Projects && this.projects_key != this.current_projects_key(cx) {
-                this.read_projects(cx);
-            }
-            cx.notify();
-        })
-        .detach();
+        cx.observe(&store, |_, _, cx| cx.notify()).detach();
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&store, |this, _, _: &LanguageChanged, cx| {
             this.search
@@ -239,16 +229,13 @@ impl SettingsView {
                 .update(cx, |field, cx| field.set_placeholder(Self::brick_search_text(), cx));
         })
         .detach();
-        let picker = cx.new(|cx| ProjectPicker::new(store.clone(), cx));
-        // What is searched in it filters the details of the projects below it.
-        cx.observe(&picker, |_, _, cx| cx.notify()).detach();
         let mut view = Self {
             search: search_input(Self::search_text(), cx),
             brick_search: search_input(Self::brick_search_text(), cx),
             brick_form: None,
             habits: cx.new(|cx| HabitsView::new(store.clone(), cx)),
             accounts: cx.new(|cx| AccountCards::new(store.clone(), cx)),
-            picker,
+            picker: cx.new(|cx| ProjectPicker::new(store.clone(), cx)),
             store,
             updater,
             tab: Tab::General,
@@ -256,16 +243,12 @@ impl SettingsView {
             tools: Loaded::Loading,
             is_checking_tools: false,
             has_tools_failed: false,
-            projects: Loaded::Loading,
-            has_projects_failed: false,
-            projects_key: Vec::new(),
             notes: Loaded::Loading,
             usage: None,
             brick_failure: None,
             pending_brick: None,
             expanded_brick: None,
             clamped_bricks: Rc::default(),
-            reading_projects: Task::ready(()),
             reading_notes: Task::ready(()),
             reading_tools: Task::ready(()),
         };
@@ -313,25 +296,11 @@ impl SettingsView {
         });
     }
 
-    /// Who is on the board and in which projects, with the projects themselves: what changes the
-    /// list. The other updates of the agents are frequent, and change nothing here.
-    fn current_projects_key(&self, cx: &App) -> Vec<String> {
-        let factory = &self.store.read(cx).factory;
-        let projects = factory.projects.iter().map(|project| project.name.clone());
-        let agents = factory
-            .agents
-            .iter()
-            .map(|agent| format!("{} {} {:?}", agent.id, agent.repo_name, agent.extra_repos));
-        projects.chain(agents).collect()
-    }
-
-    fn read_projects(&mut self, cx: &mut Context<Self>) {
-        self.projects_key = self.current_projects_key(cx);
-        self.has_projects_failed = false;
-        self.reading_projects = self.read(routes::REPOS, cx, |this, answer| {
-            this.has_projects_failed = answer.is_none();
-            this.projects.receive(answer);
-        });
+    #[cfg(test)]
+    pub fn show_tools(&mut self, tools: Vec<ToolView>, cx: &mut Context<Self>) {
+        self.tools = Loaded::Read(tools);
+        self.has_tools_failed = false;
+        cx.notify();
     }
 
     fn read_notes(&mut self, cx: &mut Context<Self>) {
@@ -340,12 +309,11 @@ impl SettingsView {
         });
     }
 
-    fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+    pub fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
         self.usage = None;
         match tab {
-            Tab::General | Tab::Tone | Tab::Autonomy | Tab::Habits | Tab::Bricks | Tab::Tools => {}
-            Tab::Projects => self.read_projects(cx),
+            Tab::General | Tab::Tone | Tab::Autonomy | Tab::Habits | Tab::Projects | Tab::Bricks | Tab::Tools => {}
             Tab::Memory => self.read_notes(cx),
             Tab::Usage => self.usage = Some(cx.new(|cx| UsageView::new(self.store.clone(), cx))),
         }
@@ -449,7 +417,7 @@ impl Render for SettingsView {
             Tab::Tone => self.tone(&palette, cx),
             Tab::Autonomy => self.autonomy(&palette, cx),
             Tab::Habits => self.habits(&palette),
-            Tab::Projects => self.projects(&palette, cx),
+            Tab::Projects => self.projects(&palette),
             Tab::Memory => self.memory(&palette, cx),
             Tab::Bricks => self.bricks(&palette, cx),
             Tab::Tools => self.tools(&palette, cx),

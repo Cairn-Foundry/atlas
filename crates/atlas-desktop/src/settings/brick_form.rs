@@ -18,7 +18,7 @@ use crate::behaviour::{MODEL_LABELS, MODELS, card_row, card_title};
 use crate::store::Store;
 use crate::theme::{Palette, text};
 use crate::thread_card::frame;
-use crate::ui::{Pill, pill, segments};
+use crate::ui::{Pill, field_frame, pill, segments};
 
 const CALL: &str = "create-brick";
 
@@ -37,7 +37,7 @@ pub struct BrickForm {
 
 impl EventEmitter<Closed> for BrickForm {}
 
-fn field(label: String, about: String, input: &Entity<TextInput>, palette: &Palette) -> Div {
+fn field(label: String, about: String, input: Div, palette: &Palette) -> Div {
     div()
         .flex()
         .flex_col()
@@ -49,7 +49,7 @@ fn field(label: String, about: String, input: &Entity<TextInput>, palette: &Pale
                 .child(label),
         )
         .child(muted_line(about, palette))
-        .child(div().pt_1().child(input.clone()))
+        .child(div().pt_1().child(input))
 }
 
 impl BrickForm {
@@ -58,24 +58,31 @@ impl BrickForm {
         let name = cx.new(|cx| {
             TextInput::new(tr!("Nom", "Name"), cx)
                 .placeholder(tr!("Vérifier l'accessibilité", "Check the accessibility"))
+                .bare()
         });
         let description = cx.new(|cx| {
-            TextInput::area(tr!("Quand l'utiliser", "When to use it"), 2, cx).placeholder(tr!(
-                "Après l'implémentation, quand un écran a changé",
-                "After the implementation, when a screen changed"
-            ))
+            TextInput::area(tr!("Quand l'utiliser", "When to use it"), 2, cx)
+                .placeholder(tr!(
+                    "Après l'implémentation, quand un écran a changé",
+                    "After the implementation, when a screen changed"
+                ))
+                .bare()
         });
         let instructions = cx.new(|cx| {
-            TextInput::area(tr!("Ce que l'agent doit faire", "What the agent must do"), 5, cx).placeholder(tr!(
-                "Ouvre chaque écran modifié et vérifie le contraste et le clavier",
-                "Open each changed screen and check the contrast and the keyboard"
-            ))
+            TextInput::area(tr!("Ce que l'agent doit faire", "What the agent must do"), 5, cx)
+                .placeholder(tr!(
+                    "Ouvre chaque écran modifié et vérifie le contraste et le clavier",
+                    "Open each changed screen and check the contrast and the keyboard"
+                ))
+                .bare()
         });
         let result = cx.new(|cx| {
-            TextInput::new(tr!("Ce qu'il doit rendre", "What it must hand back"), cx).placeholder(tr!(
-                "La liste des problèmes, avec l'écran",
-                "The list of the problems, with the screen"
-            ))
+            TextInput::new(tr!("Ce qu'il doit rendre", "What it must hand back"), cx)
+                .placeholder(tr!(
+                    "La liste des problèmes, avec l'écran",
+                    "The list of the problems, with the screen"
+                ))
+                .bare()
         });
         for field in [&name, &description, &instructions, &result] {
             // What is missing decides whether the brick can be created.
@@ -113,8 +120,11 @@ impl BrickForm {
 }
 
 impl Render for BrickForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
+        let [name, description, instructions, result] =
+            [&self.name, &self.description, &self.instructions, &self.result]
+                .map(|field| field_frame(field, &palette, window, cx));
         let store = self.store.read(cx);
         let is_sending = store.is_pending(CALL);
         let failure = store.failure(CALL, tr!("La brique n'a pas été créée.", "The brick was not created."));
@@ -169,7 +179,7 @@ impl Render for BrickForm {
                     "Ce que vous lirez dans les parcours.",
                     "What you read in the workflows."
                 ),
-                &self.name,
+                name,
                 &palette,
             ))
             .child(field(
@@ -178,7 +188,7 @@ impl Render for BrickForm {
                     "Atlas s'appuie dessus pour la placer dans un parcours.",
                     "Atlas relies on it to put the brick in a workflow."
                 ),
-                &self.description,
+                description,
                 &palette,
             ))
             .child(field(
@@ -187,13 +197,13 @@ impl Render for BrickForm {
                     "Ses consignes, avec ce qui dit qu'il a fini.",
                     "Its instructions, with what tells it is done."
                 ),
-                &self.instructions,
+                instructions,
                 &palette,
             ))
             .child(field(
                 tr!("Ce qu'il doit rendre", "What it must hand back"),
                 tr!("Transmis aux briques suivantes.", "Handed to the next bricks."),
-                &self.result,
+                result,
                 &palette,
             ));
         frame(&palette)

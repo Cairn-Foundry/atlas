@@ -20,7 +20,7 @@ use crate::model::{Forge, ForgeAccountView, JiraView};
 use crate::store::Store;
 use crate::theme::{Palette, text};
 use crate::thread_card::frame;
-use crate::ui::{Pill, pill};
+use crate::ui::{Pill, field_frame, pill};
 
 /// Where Atlassian gives the tokens of an account.
 const JIRA_TOKENS: &str = "https://id.atlassian.com/manage-profile/security/api-tokens";
@@ -59,7 +59,7 @@ fn tokens_page(address: &str) -> Option<String> {
     })
 }
 
-fn field(label: String, input: &Entity<TextInput>) -> Div {
+fn field(label: String, input: Div) -> Div {
     div()
         .flex()
         .flex_col()
@@ -70,7 +70,7 @@ fn field(label: String, input: &Entity<TextInput>) -> Div {
                 .font_weight(FontWeight::MEDIUM)
                 .child(label),
         )
-        .child(input.clone())
+        .child(input)
 }
 
 fn small_text(text: String) -> Div {
@@ -83,15 +83,16 @@ fn failure_line(text: String, palette: &Palette) -> Div {
 
 impl AccountCards {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
-        let mut input =
-            |label: String, placeholder: &'static str| cx.new(|cx| TextInput::new(label, cx).placeholder(placeholder));
+        let mut input = |label: String, placeholder: &'static str| {
+            cx.new(|cx| TextInput::new(label, cx).placeholder(placeholder).bare())
+        };
         let forge_address = input(tr!("Adresse de la forge", "Address of the forge"), "https://gitlab.com");
         let jira_site = input(
             tr!("Adresse de Jira", "Address of Jira"),
             "https://example.atlassian.net",
         );
         let jira_email = input(tr!("E-mail du compte", "Email of the account"), "jane@example.com");
-        let mut token = || cx.new(|cx| TextInput::password(tr!("Jeton d'API", "API token"), cx));
+        let mut token = || cx.new(|cx| TextInput::password(tr!("Jeton d'API", "API token"), cx).bare());
         let (forge_token, jira_token) = (token(), token());
         let cards = Self {
             store,
@@ -308,7 +309,8 @@ impl AccountCards {
         div().flex().justify_end().px_5().pb_4().child(add)
     }
 
-    fn forges(&self, palette: &Palette, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn forges(&self, palette: &Palette, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
+        let typed = |field| field_frame(field, palette, window, cx);
         let mut content: Vec<AnyElement> = Vec::new();
         for forge in &self.forges {
             let kind = match forge.forge {
@@ -336,8 +338,8 @@ impl AccountCards {
             "As many instances as you want, one account for each address: gitlab.com and the one of your company live side by side, each project takes the one of its repository. Without a token, Atlas goes through gh and glab. The agents get the token of their project, it stays on this machine."
         );
         let fields = vec![
-            field(tr!("Adresse", "Address"), &self.forge_address),
-            field(tr!("Jeton d'accès", "Access token"), &self.forge_token),
+            field(tr!("Adresse", "Address"), typed(&self.forge_address)),
+            field(tr!("Jeton d'accès", "Access token"), typed(&self.forge_token)),
         ];
         let tokens = tokens_page(&Self::text(&self.forge_address, cx));
         let form = self.form(Card::Forges, purpose, fields, tokens, palette, cx);
@@ -345,7 +347,8 @@ impl AccountCards {
         content
     }
 
-    fn jira(&self, palette: &Palette, cx: &Context<Self>) -> Vec<Div> {
+    fn jira(&self, palette: &Palette, window: &Window, cx: &Context<Self>) -> Vec<Div> {
+        let typed = |field| field_frame(field, palette, window, cx);
         let connected = self.jira.iter().map(|jira| {
             let shown = (jira.site.clone(), jira.account.as_str(), jira.problem.as_ref());
             let route = routes::path(routes::JIRA_SITE, &[&jira.site]);
@@ -362,15 +365,15 @@ impl AccountCards {
             "As many Jira sites as you want, one account for each address. The issues assigned to you enter your tasks. The token stays on this machine."
         );
         let fields = vec![
-            field(tr!("Adresse", "Address"), &self.jira_site),
+            field(tr!("Adresse", "Address"), typed(&self.jira_site)),
             field(
                 tr!(
                     "E-mail, vide pour un Jira Data Center",
                     "Email, empty for a Jira Data Center"
                 ),
-                &self.jira_email,
+                typed(&self.jira_email),
             ),
-            field(tr!("Jeton d'API", "API token"), &self.jira_token),
+            field(tr!("Jeton d'API", "API token"), typed(&self.jira_token)),
         ];
         content.push(self.form(Card::Jira, purpose, fields, Some(JIRA_TOKENS.to_owned()), palette, cx));
         content
@@ -383,7 +386,7 @@ impl AccountCards {
 }
 
 impl Render for AccountCards {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
         div()
             .flex()
@@ -393,14 +396,14 @@ impl Render for AccountCards {
                 frame(&palette)
                     .max_w_full()
                     .child(card_title("GitHub, GitLab".to_owned()))
-                    .children(self.forges(&palette, cx))
+                    .children(self.forges(&palette, window, cx))
                     .children(self.failure_of(Card::Forges, &palette)),
             )
             .child(
                 frame(&palette)
                     .max_w_full()
                     .child(card_title("Jira".to_owned()))
-                    .children(self.jira(&palette, cx))
+                    .children(self.jira(&palette, window, cx))
                     .children(self.failure_of(Card::Jira, &palette)),
             )
     }

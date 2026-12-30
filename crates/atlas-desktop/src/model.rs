@@ -1077,17 +1077,6 @@ pub struct JiraView {
     pub problem: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectView {
-    pub name: String,
-    pub path: String,
-    pub remote_url: Option<String>,
-    pub base_branch: Option<String>,
-    pub agent_count: u32,
-    pub notes: Vec<String>,
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -1135,7 +1124,6 @@ mod tests {
         // The second one holds a plan to decide on.
         assert_eq!(read::<AgentView>(&events[2]["agent"]), left_aside(&agent));
         assert_eq!(read::<Vec<UsageReport>>(&sample["usage"]), left_aside(&["id", "since"]));
-        assert_eq!(read::<Vec<ProjectView>>(&sample["projects"]), left_aside(&[]));
         assert_eq!(read::<Vec<ToolView>>(&sample["tools"]), left_aside(&[]));
         assert_eq!(read::<Vec<JiraView>>(&sample["jira"]), left_aside(&[]));
         assert_eq!(read::<Vec<ForgeAccountView>>(&sample["forges"]), left_aside(&[]));
@@ -1183,7 +1171,6 @@ mod tests {
         read::<Vec<ChannelState>>(&names["channelState"]);
         read::<Vec<CardKind>>(&names["cardKind"]);
         read::<Vec<CardState>>(&names["cardState"]);
-        read::<Vec<FindingsState>>(&names["findingsState"]);
         read::<Vec<DecisionAuthor>>(&names["decisionAuthor"]);
         read::<Vec<OnboardingStep>>(&names["onboardingStep"]);
         read::<Vec<TaskState>>(&names["taskState"]);
@@ -1196,6 +1183,7 @@ mod tests {
         read::<Vec<DeliveryKind>>(&names["deliveryKind"]);
         read::<Vec<DeliveryApproval>>(&names["deliveryApproval"]);
         read::<Vec<ReviewProgress>>(&names["reviewProgress"]);
+        read::<Vec<FindingsState>>(&names["findingsState"]);
         read::<Vec<FileStatus>>(&names["fileStatus"]);
     }
 }
