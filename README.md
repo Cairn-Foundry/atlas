@@ -6,8 +6,8 @@
 </p>
 
 You hand a piece of work to the orchestrator (a ticket, a merge request to review, a free task); it
-assembles a workflow for the agent from a catalogue of bricks (Qualification, Plan validated by
-you, Implementation, Tests, Review by a fresh agent, Correction, Ship...) and launches it in a
+assembles a workflow for the agent from a catalogue of bricks (Implementation, Review by a fresh
+agent, Correction, Ship, a Plan you validate when one is worth it...) and launches it in a
 dedicated worktree, on an existing branch or in the folder you name. The agent pulls its work from
 a local MCP server. The orchestrator does not do the work: it assembles, follows, restarts, and
 warns you when an agent needs you.
@@ -27,7 +27,8 @@ warns you when an agent needs you.
 You talk to Atlas in one main thread; each subject gets a channel of its own, where its agents work.
 What a channel answers or finishes is told in the main thread too.
 
-- **Cards** ask for your decisions: a plan, a choice, a sensitive action to confirm.
+- **Cards** ask for your decisions: a plan, a choice, a sensitive action to confirm. What Atlas
+  writes for you (code, a mail, a message) comes on a card too, with a button that copies it.
 - **Tasks** hold what waits: what you write down, what the agents find, and, once you turn it on,
   the GitHub, GitLab and Jira issues assigned to you. A session without any tool digests their
   text first: the agents never take their orders from a ticket.
@@ -38,8 +39,10 @@ What a channel answers or finishes is told in the main thread too.
   change. The report stays in Atlas, nothing is posted on the forge: a card for the risk and why, one
   for each finding, the jobs of the pipeline as they run, then the changes beside the tree of their
   files, each finding under the line it is about, where the lines around a hunk open and the code can
-  be coloured (Settings, General). Its assignees, its reviewers and its labels are picked under its
-  title and set on the forge. When
+  be coloured (Settings, General) and copied, and where a changed picture shows before and after. A
+  finding is discussed in the channel of its merge request. Its assignees, its reviewers, its target
+  branch and its labels are picked under its title and set on the forge. One of an agent that
+  conflicts with its target branch says so, with a button that has Atlas resolve the conflicts. When
   the work shows on a screen, the agent hands its pictures before and after; a button opens the
   environment your pipeline deployed, or runs the project from the folder of the agent.
 - **Tickets** follow the work: in progress, in review, closed once merged, on GitHub, GitLab and
@@ -111,7 +114,9 @@ The shipped catalogue holds thirteen bricks: `qualification`, `plan`, `implement
 `review-assigned` (the same for one assigned to you, its report kept in Atlas), `tache` (free
 task), `rapport` (report), `mr-watch` (run by Atlas after each ship: waits for the pipelines and the
 feedback of the merge requests) and `address-threads` (fixes that feedback and answers each
-thread). The feedback loop stops after five passes: an agent that still has feedback is blocked,
+thread). `qualification` and `tests` ship disabled: what to build is settled in the channel, and the
+implementation tests its own work. The review of a work runs again until it finds nothing left to
+fix. The feedback loop of the merge requests stops after five passes: an agent that still has feedback is blocked,
 even when nothing else remains in its workflow, and hands the master the pending threads, the
 failed jobs and what each pass tried. Resuming it grants one more pass; to stop there, ask the
 orchestrator to remove the remaining steps. A file hit by threads in two passes in a row is not
@@ -192,7 +197,7 @@ The other settings of `config.yml`:
 | `orchestratorModel` | `sonnet` | Model of the orchestrator (`claude -p`) |
 | `claudeCommand` | `claude` | Command that starts Claude Code |
 | `agentArgs` | `[]` | Arguments added to every agent session; the `effort` of a brick replaces their `--effort` |
-| `defaultSteps` | the seven bricks from qualification to ship | Workflow of an agent launched without a specific one |
+| `defaultSteps` | `implementation`, `review`, `correction`, `ship` | Workflow of an agent launched without a specific one |
 | `branchPattern` | `{type}/{ticket}/{name}` | Name of a new branch |
 | `supervisorIntervalSeconds` | `30` | Delay between two supervisor passes |
 | `approvalTimeoutSeconds` | `180` | Wait for a validation by the orchestrator before the step is approved as it stands |
