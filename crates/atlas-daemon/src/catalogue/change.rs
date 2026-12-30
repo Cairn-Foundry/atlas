@@ -363,6 +363,7 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().expect("home");
+            crate::catalogue::tests::keep_retired_bricks(dir.path());
             let live = LiveCatalogue::load(dir.path()).expect("catalogue");
             Self { dir, live }
         }

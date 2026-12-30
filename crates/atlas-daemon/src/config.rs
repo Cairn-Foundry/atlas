@@ -28,7 +28,7 @@ repos: []
 #    preview: pnpm dev --port $PORT          # lance l'application pour essayer une livraison
 supervisorIntervalSeconds: 30
 # Parcours d'un agent lancé sans parcours précis (briques de {home}/bricks)
-defaultSteps: [qualification, plan, implementation, tests, review, correction, ship]
+defaultSteps: [implementation, review, correction, ship]
 # Nom d'une branche neuve
 branchPattern: "{type}/{ticket}/{name}"
 "#;
@@ -49,7 +49,7 @@ repos: []
 #    preview: pnpm dev --port $PORT          # runs the application to try a delivery
 supervisorIntervalSeconds: 30
 # Workflow of an agent launched without a precise one (bricks of {home}/bricks)
-defaultSteps: [qualification, plan, implementation, tests, review, correction, ship]
+defaultSteps: [implementation, review, correction, ship]
 # Name of a new branch
 branchPattern: "{type}/{ticket}/{name}"
 "#;
@@ -96,18 +96,21 @@ fn default_orchestrator_timeout() -> u64 {
     600
 }
 fn default_steps() -> Vec<String> {
-    [
-        "qualification",
-        "plan",
-        "implementation",
-        "tests",
-        "review",
-        "correction",
-        "ship",
-    ]
-    .map(str::to_owned)
-    .to_vec()
+    ["implementation", "review", "correction", "ship"]
+        .map(str::to_owned)
+        .to_vec()
 }
+/// The default workflow earlier versions wrote in the file on first run: found as it was, nobody
+/// chose it, and the current default takes its place.
+const EARLIER_DEFAULT_STEPS: [&str; 7] = [
+    "qualification",
+    "plan",
+    "implementation",
+    "tests",
+    "review",
+    "correction",
+    "ship",
+];
 fn default_branch_pattern() -> String {
     "{type}/{ticket}/{name}".to_owned()
 }
@@ -277,7 +280,11 @@ pub fn load_config(home: &Path) -> Result<AtlasConfig, ConfigError> {
             .map_err(|error| unreadable(&path, error))?;
     }
     let source = std::fs::read_to_string(&path).map_err(|error| unreadable(&path, error))?;
-    parse_config(&source, &path.to_string_lossy())
+    let mut config = parse_config(&source, &path.to_string_lossy())?;
+    if config.default_steps == EARLIER_DEFAULT_STEPS {
+        config.default_steps = default_steps();
+    }
+    Ok(config)
 }
 
 #[cfg(test)]
@@ -293,6 +300,20 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(home.path().join("config.yml")).expect("file"),
             default_config_yaml(Channel::Stable, language::current())
+        );
+    }
+
+    #[test]
+    fn replaces_the_default_workflow_of_an_earlier_version_but_not_one_the_master_chose() {
+        let home = tempfile::tempdir().expect("home");
+        let steps_of = |steps: &str| {
+            std::fs::write(home.path().join("config.yml"), format!("defaultSteps: [{steps}]\n")).expect("file");
+            load_config(home.path()).expect("config").default_steps
+        };
+        assert_eq!(steps_of(&EARLIER_DEFAULT_STEPS.join(", ")), default_steps());
+        assert_eq!(
+            steps_of("plan, implementation, ship"),
+            ["plan", "implementation", "ship"]
         );
     }
 

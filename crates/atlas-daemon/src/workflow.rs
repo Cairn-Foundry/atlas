@@ -76,7 +76,8 @@ pub fn default_workflow_issues(catalogue: &Catalogue, default_steps: &[String]) 
 pub struct LoopingReview<'a> {
     /// Severities an agent's review counts; none for the feedback of a merge request, which all counts.
     pub fail_on: &'a [Severity],
-    pub max_passes: u32,
+    /// Passes before the master is asked; none to go on until nothing is left.
+    pub max_passes: Option<u32>,
     /// The bricks that fix the findings, in order, before the next pass.
     pub fixed_by: &'a [String],
     /// The pass is the feedback of the merge requests: it is there to be fixed.
@@ -89,7 +90,7 @@ pub fn looping_review(brick: &Brick) -> Option<LoopingReview<'_>> {
     }
     Some(LoopingReview {
         fail_on: brick.fail_on.as_deref().unwrap_or_default(),
-        max_passes: brick.max_passes?,
+        max_passes: brick.max_passes,
         fixed_by: &brick.fixed_by,
         is_watch: brick.watch.is_some(),
     })
@@ -108,8 +109,7 @@ pub fn loop_pass_count(steps: &[StepRecord], catalogue: &Catalogue) -> u32 {
                 let next = steps.get(index + 1).map(|next| &next.brick_id);
                 open = catalogue.get(&step.brick_id).filter(|brick| {
                     // A watch always runs again; a review alone merely reports its findings.
-                    brick.max_passes.is_some()
-                        && !brick.fixed_by.is_empty()
+                    !brick.fixed_by.is_empty()
                         && (brick.watch.is_some()
                             || next.is_some_and(|next| *next == brick.id || brick.fixed_by.contains(next)))
                 });
@@ -155,7 +155,7 @@ pub fn evaluate_review_pass(
         ReviewOutcome::Converged
     } else if !is_fix_expected && !review.is_watch {
         ReviewOutcome::ReportOnly
-    } else if pass >= review.max_passes {
+    } else if review.max_passes.is_some_and(|max_passes| pass >= max_passes) {
         ReviewOutcome::Exhausted
     } else {
         ReviewOutcome::FixAndReview
@@ -190,6 +190,7 @@ pub fn can_share_session(
         && current.effort == next_effort
         && current.cache_ttl == next.effective_cache_ttl()
         && next.command.is_none()
+        && next.fail_on.is_none()
         && next.max_passes.is_none()
         && next.watch.is_none()
         && !next.fresh_session
@@ -325,15 +326,7 @@ mod tests {
     #[test]
     fn accepts_the_default_workflow_and_names_what_breaks_another() {
         let catalogue = shipped_catalogue();
-        let default_steps = ids(&[
-            "qualification",
-            "plan",
-            "implementation",
-            "tests",
-            "review",
-            "correction",
-            "ship",
-        ]);
+        let default_steps = ids(&["implementation", "review", "correction", "ship"]);
         assert!(workflow_issues(&catalogue, &default_steps, &[]).is_empty());
         let issues = workflow_issues(&catalogue, &ids(&["correction", "ghost"]), &[]);
         assert_eq!(
@@ -383,11 +376,16 @@ mod tests {
         let review = looping_review(&catalogue["review"]).expect("looping review");
         assert_eq!(evaluate_review_pass(review, 1, 0, true), ReviewOutcome::Converged);
         assert_eq!(evaluate_review_pass(review, 1, 2, false), ReviewOutcome::ReportOnly);
-        assert_eq!(evaluate_review_pass(review, 1, 2, true), ReviewOutcome::FixAndReview);
-        assert_eq!(
-            evaluate_review_pass(review, review.max_passes, 2, true),
-            ReviewOutcome::Exhausted
-        );
+        // The shipped review has no limit: it goes on until nothing is left.
+        for pass in [1, 3, 12] {
+            assert_eq!(evaluate_review_pass(review, pass, 2, true), ReviewOutcome::FixAndReview);
+        }
+        let limited = LoopingReview {
+            max_passes: Some(2),
+            ..review
+        };
+        assert_eq!(evaluate_review_pass(limited, 1, 2, true), ReviewOutcome::FixAndReview);
+        assert_eq!(evaluate_review_pass(limited, 2, 2, true), ReviewOutcome::Exhausted);
         assert!(looping_review(&catalogue["plan"]).is_none());
     }
 

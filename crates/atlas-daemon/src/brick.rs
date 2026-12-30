@@ -191,7 +191,8 @@ pub struct Brick {
     #[serde(default)]
     #[schemars(length(min = 1))]
     pub command: Option<String>,
-    /// Review bricks: passes allowed before the master is asked.
+    /// Review bricks: passes allowed before the master is asked; without it, a review goes on until
+    /// nothing is left at the threshold.
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub max_passes: Option<u32>,
@@ -469,14 +470,9 @@ impl Brick {
             ),
         );
         require(
-            self.fail_on.is_none() || self.max_passes.is_some(),
-            "maxPasses",
-            &tr!("failOn demande maxPasses", "failOn requires maxPasses"),
-        );
-        require(
-            self.later_pass_model.is_none() || self.max_passes.is_some(),
+            self.later_pass_model.is_none() || self.fail_on.is_some(),
             "laterPassModel",
-            &tr!("laterPassModel demande maxPasses", "laterPassModel requires maxPasses"),
+            &tr!("laterPassModel demande failOn", "laterPassModel requires failOn"),
         );
         require(
             self.fixed_by.is_empty() || self.fail_on.is_some() || is_watch,
@@ -669,14 +665,14 @@ pub(crate) mod tests {
         ))
         .expect_err("issues");
         let paths: Vec<&str> = issues.iter().map(|issue| issue.path.as_str()).collect();
-        assert_eq!(paths, ["id", "thresholdMinutes", "requires", "requires", "maxPasses"]);
+        assert_eq!(paths, ["id", "thresholdMinutes", "requires", "requires"]);
     }
 
     #[test]
     fn refuses_review_options_without_what_they_depend_on() {
         let issues = brick(&format!("{MINIMAL}laterPassModel: sonnet\nfixedBy: correction\n")).expect_err("issues");
         let messages: Vec<&str> = issues.iter().map(|issue| issue.message.as_str()).collect();
-        assert_eq!(messages, ["laterPassModel demande maxPasses", "fixedBy demande failOn"]);
+        assert_eq!(messages, ["laterPassModel demande failOn", "fixedBy demande failOn"]);
     }
 
     #[test]

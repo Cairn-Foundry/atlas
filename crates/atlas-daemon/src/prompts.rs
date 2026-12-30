@@ -302,10 +302,13 @@ pub fn step_brief(agent: &AgentRecord, step: &StepRecord, brick: &Brick, held: &
     }
     if let Some(review) = review {
         let fail_on: Vec<&str> = review.fail_on.iter().map(|severity| severity.as_str()).collect();
+        let limit = review
+            .max_passes
+            .map(|limit| format!(" of {limit}"))
+            .unwrap_or_default();
         lines.push(format!(
-            "Review pass {} of {}, threshold: {}",
+            "Review pass {}{limit}, threshold: {}",
             step.pass,
-            review.max_passes,
             fail_on.join(", ")
         ));
     }

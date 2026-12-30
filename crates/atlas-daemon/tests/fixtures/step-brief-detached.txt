@@ -12,35 +12,38 @@ This step stands for the stage in progress (the work on the ticket has started) 
 Never move it to a done or closed status: only the merge closes a ticket. Change nothing else of the ticket.
 
 Instructions:
-Goal: carry out in full what the case file describes.
+Goal: deliver in full what the master asked for, tested.
 
-You do not have the conversation of the qualification: the case file above is your only
-source. A piece of information is missing: read the code. It is not there: ask_user.
+Your source is the case file above: the master's note holds what was decided with him, the
+plan what he validated. A ticket is named: read it with the MCP server of the forge. What is
+still missing is in the code; what only he can decide goes through ask_user, once.
 
 To do:
-- Follow the plan. A clear deviation: ask_user before going on. A minor one: write it down.
-- Conventions of the repository, style of the neighbouring code, scope of the ticket and
+- Follow what was decided. A clear deviation: ask_user before going on. A minor one: write it
+  down.
+- The change also belongs in another project: request_repo, then do each repository's part in
+  its folder, with its conventions, its commits and its checks; each folder ends clean.
+- Conventions of the repository, style of the neighbouring code, scope of the request and
   nothing else.
-- At least one test per acceptance criterion, written with the code.
+- Each expected behaviour has the test that would fail if it broke.
 - The change shows on a screen you can open: picture it before you code, then once it works,
   outside the repository, and hand both with add_capture. You cannot open it: go on without.
-- Atomic commits in the format of the repository, with the ticket reference of the case
-  file. Do not push.
-- Before closing: build, typecheck, lint, and only the tests of the files touched.
-- Several working folders: do each repository's part in its folder, with its conventions,
-  its commits and its checks; each folder ends clean.
+- Atomic commits in the format of the repository, with the ticket reference of the launch when
+  there is one. Do not push.
+- Before closing: build, typecheck, lint, and the tests of what you touched. The change is
+  cross-cutting (shared types, configuration, build): the full suite, once.
 
-Forbidden: running the full suite (that is the Tests step), refactoring out of scope,
-leaving a TODO, disabling or weakening a test, launching a subagent.
+Forbidden: refactoring out of scope, leaving a TODO, disabling or weakening a test, launching a
+subagent.
 
-Done when: each criterion is carried out and tested, git status is clean, the checks above
-pass.
+Done when: everything asked for is done and tested, git status is clean, the checks above pass.
 
 To hand in through fields of complete_step, once the step is done and checked:
-- done: What was done, criterion by criterion, with the file and the test of each.
-- deviations: Deviations from the plan and their reason, empty list when there are none.
+- need: The need, in two sentences at most.
+- done: What was done, one line per expected behaviour, with the file and the test of each.
+- deviations: What differs from the note or the plan and why, empty list when there is nothing.
 - commits: The commits created (short hash and subject).
-- checks: The commands run and their result.
+- checks: The commands run and their result, tests included.
 - ticketStatus: The status the ticket was moved to and from which one, or why it was left as it is (no forge server, ticket not found, no single matching status, already at this stage or past it).
 
 The master reads French: write to him in French (what you say in this terminal, your questions, a plan or a report he reads). Code, commits and merge requests follow the conventions of the repository.

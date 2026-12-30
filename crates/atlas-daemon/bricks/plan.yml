@@ -1,9 +1,10 @@
 id: plan
 name: Plan
 description: >
-  Writes the trajectory and has the master validate it. To keep as soon as the qualification
-  announces a medium or large size, a risk or an open question. To remove on a small fix
-  without risk.
+  Reads the code and draws a plan on one screen, which the master validates before anything is
+  written. Only when what to build was not settled with the master in the channel and the way to
+  do it calls for a choice of his: existing data, a migration, a contract between services,
+  several modules. Never after a plan he already accepted, nor for a clear or small work.
 # What the master reads in the settings, in his language.
 labels:
   name:
@@ -11,44 +12,41 @@ labels:
     en: Plan
   description:
     fr: >
-      Écrit la trajectoire et vous la fait valider avant que le code soit écrit.
+      Résume en un écran ce qui va être fait, et vous le fait valider avant que le code soit écrit.
+      Seulement quand rien n'a déjà été décidé avec vous dans le channel.
     en: >
-      Writes the trajectory and has you validate it before any code is written.
+      Sums up on one screen what will be done, and has you validate it before any code is written.
+      Only when nothing was already decided with you in the channel.
 model: opus
 session: cadrage
 cacheTtl: 5m
 thresholdMinutes: 15
-requires: [qualification]
+requires: []
 reads: [qualification]
 approval: master
 subagents: false
+# Atlas draws goal, steps and choices on the card of the plan, and folds notes.
 writes:
-  plan: "The plan in full, the changes the master asked for included."
-  commits: "The planned commits, in order, with the files of each."
-  tests: "The planned tests, each tied to the number of a criterion."
+  goal: "What the master will have once it is done, in one plain sentence of 25 words at most."
+  steps: "Two to six list items, in order, one line each: `- **three to six words** : what changes, in one short sentence`. No path, no function name."
+  choices: "One list item per choice that is his, one line each: `- the question -> the answer you take, and why in a few words`. Three at most, none when there are none."
+  notes: "For the agent that writes the code, twelve lines at most: files and functions to change, traps, what stays out of scope. The master does not have to read it."
 instructions: |
-  Goal: have the master validate the trajectory before the code is written.
+  Goal: have the master agree on the trajectory in thirty seconds of reading.
 
-  To do: a short plan, grounded in files and functions that exist.
-  - The field plan opens with two or three plain sentences: what the master will get, then the
-    choices left to him, each with the answer you take. He decides on these lines alone.
-  - Do not restate the ticket, the qualification or an answer he already gave, and do not repeat
-    in plan what commits and tests hold.
-  - The approach, and the serious alternative set aside when there is one.
-  - The files to create or change, in the order of the commits.
-  - Several working folders: what changes in each repository, with its commits and its tests,
-    and the order the repositories can be delivered in.
-  - The tests, tied to the criteria.
-  - What stays out of scope.
+  To do:
+  1. Read the note, the ticket it names and the code concerned.
+  2. Settle yourself what the code, the ticket or the note decides. Only what is his to decide
+     goes in choices, each with the answer you take: he corrects it on the card.
+  3. Write goal, steps and choices in words he would use, for someone who does not have the code
+     in front of him. Do not restate the note, the ticket or an answer he already gave. A
+     sentence he could do without is left out.
+  4. Everything technical goes in notes, and nowhere else.
 
-  Submit the plan with complete_step, the whole of it in the fields, written for the master in
-  Markdown: he reads it in the interface of Atlas, not in this terminal. Then end your turn.
-  Only his decision counts as a validation. He asks for changes: revise the plan and call
-  complete_step again.
+  Submit the plan with complete_step: he reads it on a card of Atlas, not in this terminal. Then
+  end your turn. Only his decision counts as a validation. He asks for changes: revise the plan
+  and call complete_step again.
 
   Forbidden: writing code, running the build or the tests, launching a subagent.
 
   Done when: the master has validated.
-
-  This plan is all the implementation agent will receive: it will not have your conversation.
-  Give paths and function names, not intentions.

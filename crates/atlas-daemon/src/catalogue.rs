@@ -45,6 +45,11 @@ const DISABLED_FILE: &str = ".disabled.json";
 /// folder: it goes over the one of the brick's file, which is not rewritten and so keeps following
 /// the updates.
 const CACHE_TTL_FILE: &str = ".cache-ttl.json";
+/// The shipped bricks a workflow no longer needs: what they imposed, the other steps do by
+/// themselves. Each is put out of service once, and stays in service if the master puts it back.
+const RETIRED_BRICKS: [&str; 2] = ["qualification", "tests"];
+/// The retired bricks already put out of service, in the bricks folder.
+const RETIRED_FILE: &str = ".retired.json";
 const BRICK_EXTENSION: &str = ".yml";
 const BRICKS_DIR: &str = "bricks";
 /// One folder per skill, holding its `SKILL.md`, as Claude Code lays them out.
@@ -118,8 +123,11 @@ fn missing_resources(home: &Path, bricks: &[Brick]) -> Vec<String> {
 
 /// The ids listed in the disabled file of `dir`, none when it is absent.
 fn read_disabled(dir: &Path) -> Result<Vec<String>, ConfigError> {
-    let path = dir.join(DISABLED_FILE);
-    match std::fs::read_to_string(&path) {
+    read_ids(&dir.join(DISABLED_FILE))
+}
+
+fn read_ids(path: &Path) -> Result<Vec<String>, ConfigError> {
+    match std::fs::read_to_string(path) {
         Ok(source) => serde_json::from_str(&source).map_err(|error| {
             ConfigError(tr!(
                 "{} : liste d'ids de briques attendue ({error})",
@@ -128,8 +136,42 @@ fn read_disabled(dir: &Path) -> Result<Vec<String>, ConfigError> {
             ))
         }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(io_error(&path, error)),
+        Err(error) => Err(io_error(path, error)),
     }
+}
+
+fn write_ids(path: &Path, ids: &[String]) -> Result<(), ConfigError> {
+    let listing = serde_json::to_string_pretty(ids).map_err(|error| ConfigError(error.to_string()))?;
+    write_whole(path, format!("{listing}\n")).map_err(|error| io_error(path, error))
+}
+
+/// Puts out of service the retired bricks that never were. One a brick of the master cannot do
+/// without stays, and is tried again at the next start.
+fn retire_bricks(home: &Path) -> Result<(), ConfigError> {
+    let dir = home.join(BRICKS_DIR);
+    let (retired_path, disabled_path) = (dir.join(RETIRED_FILE), dir.join(DISABLED_FILE));
+    let mut retired = read_ids(&retired_path)?;
+    for id in RETIRED_BRICKS {
+        if retired.iter().any(|known| known == id) {
+            continue;
+        }
+        let disabled = read_ids(&disabled_path)?;
+        if !disabled.iter().any(|known| known == id) {
+            // A catalogue that does not hold already is told by the reading that follows.
+            if read_catalogue(home).is_err() {
+                return Ok(());
+            }
+            let with_retired: Vec<String> = disabled.iter().cloned().chain([id.to_owned()]).collect();
+            write_ids(&disabled_path, &with_retired)?;
+            if read_catalogue(home).is_err() {
+                write_ids(&disabled_path, &disabled)?;
+                continue;
+            }
+        }
+        retired.push(id.to_owned());
+        write_ids(&retired_path, &retired)?;
+    }
+    Ok(())
 }
 
 /// The TTLs of the cache TTL file of `dir` by brick id, none when it is absent.
@@ -287,6 +329,7 @@ pub fn load_catalogue(home: &Path) -> Result<Catalogue, ConfigError> {
     }
     let schema_path = home.join(BRICKS_DIR).join(SCHEMA_FILE);
     std::fs::write(&schema_path, brick_schema()).map_err(|error| io_error(&schema_path, error))?;
+    retire_bricks(home)?;
     read_catalogue(home)
 }
 
@@ -469,6 +512,47 @@ pub(crate) mod tests {
         assert_eq!(schema["properties"]["thresholdMinutes"]["minimum"], 1);
     }
 
+    /// A folder where the retired bricks are still in service, as the master may put them back.
+    pub(crate) fn keep_retired_bricks(home: &Path) {
+        std::fs::create_dir_all(home.join(BRICKS_DIR)).expect("folder");
+        write_ids(
+            &home.join(BRICKS_DIR).join(RETIRED_FILE),
+            &RETIRED_BRICKS.map(str::to_owned),
+        )
+        .expect("retired");
+    }
+
+    fn disabled(catalogue: &Catalogue) -> Vec<&str> {
+        let bricks = catalogue.values().filter(|brick| brick.is_disabled);
+        bricks.map(|brick| brick.id.as_str()).collect()
+    }
+
+    #[test]
+    fn retires_a_brick_once_and_leaves_it_to_the_master_afterwards() {
+        let home = tempfile::tempdir().expect("home");
+        let catalogue = load_catalogue(home.path()).expect("catalogue");
+        assert_eq!(disabled(&catalogue), RETIRED_BRICKS);
+        let enable = crate::contract::CatalogueChange::Enable { id: "tests".to_owned() };
+        apply_change(home.path(), &catalogue, &["tache".to_owned()], &enable).expect("enable");
+        let restarted = load_catalogue(home.path()).expect("restart");
+        assert_eq!(disabled(&restarted), ["qualification"]);
+    }
+
+    #[test]
+    fn keeps_in_service_a_retired_brick_another_one_of_the_master_needs() {
+        let home = tempfile::tempdir().expect("home");
+        keep_retired_bricks(home.path());
+        load_catalogue(home.path()).expect("before");
+        std::fs::remove_file(home.path().join("bricks").join(RETIRED_FILE)).expect("not retired yet");
+        edit(
+            &home.path().join("bricks/plan.yml"),
+            "requires: []",
+            "requires: [qualification]",
+        );
+        let catalogue = load_catalogue(home.path()).expect("catalogue");
+        assert_eq!(disabled(&catalogue), ["tests"]);
+    }
+
     #[test]
     fn ships_each_session_brick_with_its_cache_ttl() {
         let ttls: Vec<(String, Option<CacheTtl>)> = shipped_catalogue()
@@ -568,8 +652,8 @@ pub(crate) mod tests {
         edit(&plan, "subagents: false", "subagents: true");
         edit(
             &plan,
-            "requires: [qualification]",
-            "requires: [qualification]\nskills: [house-style]\nsubagentTypes: [scribe]",
+            "requires: []",
+            "requires: []\nskills: [house-style]\nsubagentTypes: [scribe]",
         );
         let Refresh::Rejected(reason) = live.refresh() else {
             panic!("a brick naming a missing skill was taken");
