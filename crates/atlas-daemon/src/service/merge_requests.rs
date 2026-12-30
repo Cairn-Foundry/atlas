@@ -120,8 +120,20 @@ impl AgentService {
                 && merge_request.state != read.state
                 && has_all_merged(&fresh)
                 && fresh.status == AgentStatus::Done;
-            if is_just_merged && !self.is_reviewing(&fresh)? {
-                self.announce(&fresh, NewsEvent::Merged)?;
+            if is_just_merged {
+                let text = if fresh.merge_requests.len() > 1 {
+                    tr!("Les MR sont mergées.", "The MRs are merged.")
+                } else {
+                    tr!("La MR est mergée.", "The MR is merged.")
+                };
+                let extras = MessageExtras {
+                    kind: Some(MessageKind::Notice),
+                    ..MessageExtras::default()
+                };
+                self.post_message(&text, Some(&fresh.id), extras)?;
+                if !self.is_reviewing(&fresh)? {
+                    self.announce(&fresh, NewsEvent::Merged)?;
+                }
             }
             // An agent archived during the reading stays off the board.
             if fresh.archived_at.is_none() {

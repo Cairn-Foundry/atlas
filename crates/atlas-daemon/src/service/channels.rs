@@ -137,6 +137,8 @@ impl AgentService {
                 .first()
                 .map(|condition| self.describe_condition(condition));
             (ChannelState::Planned, waits)
+        } else if has(&[CardKind::Report]) {
+            (ChannelState::Report, None)
         } else if merge_requests().next().is_some()
             && merge_requests().all(|merge_request| merge_request.state == Some(MergeRequestState::Merged))
         {
@@ -447,6 +449,12 @@ impl AgentService {
         };
         self.post_message(&tr!("{title} archivé", "{title} archived"), None, extras)?;
         Ok(())
+    }
+
+    /// The master writes in a channel: it is back on the board, and its reports have his answer.
+    pub fn take_up_channel(&self, channel_id: &str) -> Result<()> {
+        self.reopen_channel(channel_id)?;
+        self.settle_reports(channel_id)
     }
 
     pub fn reopen_channel(&self, channel_id: &str) -> Result<()> {

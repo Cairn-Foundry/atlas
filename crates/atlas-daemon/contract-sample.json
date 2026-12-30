@@ -87,6 +87,7 @@
       "plan",
       "blocked",
       "planned",
+      "report",
       "ready",
       "done",
       "merged"
@@ -100,7 +101,8 @@
       "exploration",
       "confirmation",
       "setting",
-      "content"
+      "content",
+      "report"
     ],
     "cardState": [
       "open",
@@ -385,7 +387,26 @@
               "name": "shop"
             }
           },
-          "launchId": "launch-1"
+          "launchId": "launch-1",
+          "board": {
+            "level": "watch",
+            "figures": [
+              {
+                "value": "3",
+                "label": "prestataires comparés",
+                "level": "neutral"
+              }
+            ],
+            "topics": [
+              {
+                "title": "Frais",
+                "level": "problem",
+                "text": "Ils doublent au-delà de 100 euros.",
+                "action": "Négocier avant de signer."
+              }
+            ],
+            "text": "## Frais\n\nDétail."
+          }
         },
         "answer": "Le premier",
         "createdAt": "2026-01-01T10:00:00.000Z",
@@ -1254,7 +1275,26 @@
                   "name": "shop"
                 }
               },
-              "launchId": "launch-1"
+              "launchId": "launch-1",
+              "board": {
+                "level": "watch",
+                "figures": [
+                  {
+                    "value": "3",
+                    "label": "prestataires comparés",
+                    "level": "neutral"
+                  }
+                ],
+                "topics": [
+                  {
+                    "title": "Frais",
+                    "level": "problem",
+                    "text": "Ils doublent au-delà de 100 euros.",
+                    "action": "Négocier avant de signer."
+                  }
+                ],
+                "text": "## Frais\n\nDétail."
+              }
             },
             "answer": "Le premier",
             "createdAt": "2026-01-01T10:00:00.000Z",
@@ -2053,7 +2093,26 @@
               "name": "shop"
             }
           },
-          "launchId": "launch-1"
+          "launchId": "launch-1",
+          "board": {
+            "level": "watch",
+            "figures": [
+              {
+                "value": "3",
+                "label": "prestataires comparés",
+                "level": "neutral"
+              }
+            ],
+            "topics": [
+              {
+                "title": "Frais",
+                "level": "problem",
+                "text": "Ils doublent au-delà de 100 euros.",
+                "action": "Négocier avant de signer."
+              }
+            ],
+            "text": "## Frais\n\nDétail."
+          }
         },
         "answer": "Le premier",
         "createdAt": "2026-01-01T10:00:00.000Z",

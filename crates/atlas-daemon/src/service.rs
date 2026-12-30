@@ -66,6 +66,7 @@ mod plan_reviews;
 mod previews;
 mod quota;
 mod reviews;
+mod reports;
 mod sessions;
 mod settings;
 mod steps;
@@ -86,6 +87,7 @@ pub use news::News;
 pub use permissions::{Permission, Requester};
 pub use steps::CompleteStepInput;
 #[cfg(test)]
+pub use reports::tidy_board;
 pub use steps::FieldValue;
 pub use tasks::Errand;
 

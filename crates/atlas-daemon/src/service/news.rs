@@ -31,6 +31,8 @@ pub enum NewsEvent {
     Done {
         report: Option<String>,
     },
+    /// An audit or an analysis is over: its board waits for what the master makes of it.
+    Reported,
     /// The work is over, but for this reason the master must decide.
     Held {
         reason: String,
@@ -67,6 +69,10 @@ impl NewsEvent {
                     .to_owned()
             }
             Self::Done { .. } => "you finished the work; it opens no merge request".to_owned(),
+            Self::Reported => {
+                "you finished the report he needed; it is drawn as a board in the subject, and you wait for his decision and his remarks before going on"
+                    .to_owned()
+            }
             Self::Held { reason } => {
                 format!("you finished, but something is left that he must decide about: {reason}")
             }
@@ -117,6 +123,10 @@ impl NewsEvent {
                     None => done,
                 }
             }
+            Self::Reported => tr!(
+                "Le rapport de **{subject}** est prêt : j'attends vos retours pour la suite.",
+                "The report of **{subject}** is ready: I wait for your remarks before going on."
+            ),
             Self::Held { reason } => tr!(
                 "**{subject}** est terminé.\n- **À décider** : {reason}",
                 "**{subject}** is done.\n- **To decide**: {reason}"

@@ -30,6 +30,12 @@ instructions: |
   Goal: hand the master a rendering he reads on its own, without opening the terminal or the
   case file.
 
+  First, draw the board with show_report: it is what he sees and what he decides on. The
+  conclusion answers what he asked. One topic for each subject that matters to him, with its
+  level, what it changes and what you would do. The figures come from the case file, never from
+  you; none is better than a made up one. The options are what he can decide next. Write it for
+  someone who has not read the code. Then write the full report, which opens behind the board.
+
   Your material is the case file above. It falls short on a point: read the file or the merge
   request it cites, without redoing the work.
 

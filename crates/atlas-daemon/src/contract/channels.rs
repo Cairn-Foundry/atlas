@@ -46,6 +46,8 @@ pub enum ChannelState {
     Blocked,
     /// A launch waits for its conditions.
     Planned,
+    /// A report waits for what the master makes of it.
+    Report,
     /// The work is done and waits for the review of the master.
     Ready,
     /// The work is done and leaves nothing to review.
@@ -99,10 +101,13 @@ pub enum CardKind {
     Setting,
     /// A text written for the master to use elsewhere, copied in one click.
     Content,
+    /// What an audit or an analysis found, drawn as a board, which waits for what he makes of it.
+    Report,
 }
 
 named!(CardKind {
     Content => "content",
+    Report => "report",
     Question => "question",
     Plan => "plan",
     Progress => "progress",
@@ -118,7 +123,7 @@ impl CardKind {
     pub fn is_awaiting(self) -> bool {
         matches!(
             self,
-            Self::Question | Self::Plan | Self::Block | Self::Confirmation | Self::Setting
+            Self::Question | Self::Plan | Self::Block | Self::Confirmation | Self::Setting | Self::Report
         )
     }
 }
@@ -146,6 +151,58 @@ pub struct CardOption {
     /// The option its author advises.
     #[serde(default)]
     pub is_advised: bool,
+}
+
+/// How a part of a report stands.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReportLevel {
+    Good,
+    /// To keep an eye on, or to improve.
+    Watch,
+    Problem,
+    /// A fact, neither good nor bad.
+    #[default]
+    Neutral,
+}
+
+/// A figure worth reading at a glance: `12` `routes without a test`.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportFigure {
+    pub value: String,
+    pub label: String,
+    #[serde(default)]
+    pub level: ReportLevel,
+}
+
+/// One subject of a report.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportTopic {
+    pub title: String,
+    #[serde(default)]
+    pub level: ReportLevel,
+    /// What was found, in one or two sentences.
+    pub text: String,
+    /// What to do about it, in one sentence.
+    #[serde(default)]
+    pub action: Option<String>,
+}
+
+/// The board of a report; its conclusion is the body of the card, the choices it leaves its options.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReportBoard {
+    pub level: ReportLevel,
+    pub figures: Vec<ReportFigure>,
+    pub topics: Vec<ReportTopic>,
+    /// The whole report, in Markdown.
+    pub text: Option<String>,
 }
 
 /// What a card says; what changes with its life is beside it, in `CardView`.
@@ -176,6 +233,8 @@ pub struct CardContent {
     pub setting: Option<SettingInput>,
     /// The launch a confirmation holds.
     pub launch_id: Option<String>,
+    /// What a report found.
+    pub board: Option<ReportBoard>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]

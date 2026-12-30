@@ -862,11 +862,8 @@ mod moving_through_the_workflow {
         assert_eq!(urls, ["https://gitlab.example/mr/1"]);
         let message = env.last_message();
         assert_eq!(message.text, "La MR de PROJ-224 est ouverte et attend votre relecture.");
-        let open_mr = MessageAction::Link {
-            label: "Ouvrir la MR".to_owned(),
-            url: "https://gitlab.example/mr/1".to_owned(),
-        };
-        assert_eq!(message.actions, [open_mr, MessageAction::Archive]);
+        assert_eq!(message.actions, [MessageAction::Session, MessageAction::Archive]);
+        assert_eq!(message.card.expect("card").merge_requests, urls);
         assert_eq!(env.notifier.sent().last(), Some(&message.text));
         assert!(
             env.service
@@ -1438,17 +1435,18 @@ mod review_passes {
             .await
             .expect("report");
         settle().await;
-        assert_eq!(env.card_of(MessageKind::Delivered).report.as_deref(), Some(report));
+        let card = env.store.open_cards().expect("cards").remove(0);
+        assert_eq!(card.content.board.expect("board").text.as_deref(), Some(report));
         let expected = format!(
-            "**{}** est terminé.\n- **Résultat** : Trois requêtes sont lentes.",
+            "Le rapport de **{}** est prêt : j'attends vos retours pour la suite.",
             agent.title
         );
         assert_eq!(told_in_main(&env), [expected]);
-        // Nothing of it waits for a review, and nobody is at work there any more.
+        // Nobody is at work there any more, but what comes next is the master's.
         let channel = env.service.channel_views(false).expect("channels").remove(0);
         assert_eq!(
             (channel.state, channel.agent_count),
-            (crate::contract::ChannelState::Done, 0)
+            (crate::contract::ChannelState::Report, 0)
         );
     }
 
@@ -1486,6 +1484,8 @@ mod review_passes {
                 format!("**{title}** est mergé."),
             ]
         );
+        let there: Vec<_> = env.messages().into_iter().map(|message| message.text).collect();
+        assert_eq!(there.iter().filter(|text| *text == "La MR est mergée.").count(), 1);
     }
 
     #[tokio::test]

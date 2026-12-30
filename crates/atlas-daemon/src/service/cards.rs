@@ -18,8 +18,9 @@ use super::{AgentService, Event};
 
 /// Replies offered at once.
 pub const SUGGESTION_LIMIT: usize = 3;
-/// Cards an agent waits on: they mean nothing once it works again.
-const AGENT_CARDS: [CardKind; 3] = [CardKind::Question, CardKind::Block, CardKind::Plan];
+/// Cards of an agent, closed once they mean nothing any more. The others than its report are what
+/// it waits on.
+const AGENT_CARDS: [CardKind; 4] = [CardKind::Question, CardKind::Block, CardKind::Plan, CardKind::Report];
 
 /// Words of the master for the session of a thread: his answer to a card that is no agent's.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +89,7 @@ impl AgentService {
         for kind in AGENT_CARDS {
             let is_current = !is_off
                 && match kind {
+                    CardKind::Report => true,
                     CardKind::Plan => has_plan,
                     CardKind::Question => agent.status == AgentStatus::Waiting,
                     _ => agent.status == AgentStatus::Blocked,
@@ -184,9 +186,17 @@ impl AgentService {
                 self.settle_card(&card, &answer)?;
                 return Ok(None);
             }
+            // Read, with nothing to do about it.
+            CardKind::Report if !matches!(input, CardAnswerInput::Reply { .. }) => {
+                let card = self.store().set_card_state(&card.id, CardState::Answered, None)?;
+                self.emit_card(&card)?;
+                return Ok(None);
+            }
             _ => {}
         }
-        let Some(agent_id) = card.agent_id.clone() else {
+        // The agent of a report is done: what comes next is for the channel.
+        let answered_by = card.agent_id.clone().filter(|_| card.kind != CardKind::Report);
+        let Some(agent_id) = answered_by else {
             self.settle_card(&card, &answer)?;
             return Ok(Some(ThreadMessage {
                 channel_id: card.channel_id,

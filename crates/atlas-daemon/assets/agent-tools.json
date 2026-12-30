@@ -272,6 +272,144 @@
     }
   },
   {
+    "name": "show_report",
+    "description": "Shows the master what an audit or an analysis found as a board of cards, in the discussion of the subject: he reads it at a glance and decides what comes next. Everything in it is in his language, in plain words, without a path nor a line number. Calling it again replaces the board.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "What was looked at, in a few words."
+        },
+        "conclusion": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The answer to what he asked, in one or two sentences."
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "good",
+            "watch",
+            "problem",
+            "neutral"
+          ],
+          "description": "How the whole stands. neutral: a fact, neither good nor bad."
+        },
+        "figures": {
+          "type": "array",
+          "maxItems": 4,
+          "description": "The figures worth reading at a glance, only ones you have from the work.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "maxLength": 12,
+                "description": "The figure with its unit, such as 12 or 340 ms."
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 40,
+                "description": "What it counts, in two to four words."
+              },
+              "level": {
+                "type": "string",
+                "enum": [
+                  "good",
+                  "watch",
+                  "problem",
+                  "neutral"
+                ]
+              }
+            },
+            "required": [
+              "value",
+              "label"
+            ]
+          }
+        },
+        "topics": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "description": "One card for each subject of the report, the one that matters most first.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "description": "The subject, in two to six words."
+              },
+              "level": {
+                "type": "string",
+                "enum": [
+                  "good",
+                  "watch",
+                  "problem",
+                  "neutral"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "description": "What was found and what it changes for him, in one or two short sentences."
+              },
+              "action": {
+                "type": "string",
+                "description": "What you would do about it, in one short sentence. Absent when nothing is to be done."
+              }
+            },
+            "required": [
+              "title",
+              "level",
+              "text"
+            ]
+          }
+        },
+        "advice": {
+          "type": "string",
+          "description": "What you advise next and why, in one sentence."
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 4,
+          "description": "What he can decide next, the one you advise first.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The decision, in a few words."
+              },
+              "detail": {
+                "type": "string",
+                "description": "What it implies, in one sentence."
+              },
+              "isAdvised": {
+                "type": "boolean",
+                "description": "True on the one you advise."
+              }
+            },
+            "required": [
+              "label"
+            ]
+          }
+        }
+      },
+      "required": [
+        "title",
+        "conclusion",
+        "level",
+        "topics"
+      ]
+    }
+  },
+  {
     "name": "add_capture",
     "description": "Hands the master a picture of a screen your work changes, shown with the merge request: once before the change, once after, with the same screen name so that both stand side by side. Handing the same screen and moment again replaces the picture. Take it with the tools of the project or a browser, on example data, with no secret nor personal data in sight.",
     "inputSchema": {

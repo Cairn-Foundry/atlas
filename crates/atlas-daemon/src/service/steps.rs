@@ -461,14 +461,17 @@ impl AgentService {
             },
         )?;
         let added = self.store().add_merge_requests(agent_id, &opened_mrs)?;
+        self.add_followers(agent_id, &step)?;
         if !added.is_empty() {
             let text = match added.len() {
                 1 => tr!("{} a ouvert sa MR.", "{} opened its MR.", before.ticket_ref),
                 count => tr!("{} a ouvert {count} MRs.", "{} opened {count} MRs.", before.ticket_ref),
             };
-            self.post_merge_request_card(&before, added, &text)?;
+            // At the end of the workflow, the delivery shows them.
+            if step_after(&self.store().require_agent(agent_id)?, &step.id).is_some() {
+                self.post_merge_request_card(&before, added, &text)?;
+            }
         }
-        self.add_followers(agent_id, &step)?;
 
         let hold = match (looping_review(brick), findings) {
             (Some(review), Some(findings)) => self.apply_review_outcome(agent_id, &step, brick, review, findings)?,
@@ -685,14 +688,11 @@ impl AgentService {
                 self.alert_master(&text, Some(&done), alert)?;
                 return Ok("Report filed. This session is about to close.".to_owned());
             }
+            if !has_opened_mr && self.close_report(&done)? && hold.is_none() {
+                self.announce(&done, NewsEvent::Reported)?;
+                return Ok("Report shown. This session is about to close; its id is kept for a resume.".to_owned());
+            }
             let is_merged = has_opened_mr && has_all_merged(&done);
-            let has_handled_feedback = has_opened_mr
-                && done.steps.iter().any(|step| {
-                    step.findings.is_some_and(|findings| findings > 0)
-                        && self.brick(&step.brick_id).is_ok_and(|brick| brick.watch.is_some())
-                });
-            // The merge request was already delivered once: this round only brought it up to date.
-            let is_delivered_again = has_opened_mr
             if has_opened_mr && !is_merged && hold.is_none() && has_unread_fixes(&done) {
                 // Neither delivered nor worth a news yet: the review of the fixes says it.
                 let text = tr!(
@@ -703,6 +703,13 @@ impl AgentService {
                 self.emit(Event::Deliveries);
                 return Ok("Fixes pushed. This session is about to close; its id is kept for a resume.".to_owned());
             }
+            let has_handled_feedback = has_opened_mr
+                && done.steps.iter().any(|step| {
+                    step.findings.is_some_and(|findings| findings > 0)
+                        && self.brick(&step.brick_id).is_ok_and(|brick| brick.watch.is_some())
+                });
+            // The merge request was already delivered once: this round only brought it up to date.
+            let is_delivered_again = has_opened_mr
                 && done
                     .steps
                     .iter()
@@ -728,13 +735,6 @@ impl AgentService {
             } else {
                 tr!("{} est terminé", "{} is done", agent.ticket_ref)
             };
-            let open = match done.merge_requests.as_slice() {
-                [only] => MessageAction::Link {
-                    label: tr!("Ouvrir la MR", "Open the MR"),
-                    url: only.url.clone(),
-                },
-                _ => MessageAction::Session,
-            };
             let text = match &hold {
                 Some(reason) => tr!("{what}, mais {reason}.", "{what}, but {reason}."),
                 None if is_merged => format!("{what}."),
@@ -745,7 +745,10 @@ impl AgentService {
             } else {
                 Vec::new()
             };
-            let mut alert = Alert::new(MessageKind::Delivered, vec![open, MessageAction::Archive]);
+            let mut alert = Alert::new(
+                MessageKind::Delivered,
+                vec![MessageAction::Session, MessageAction::Archive],
+            );
             alert.merge_requests = opened;
             if !has_opened_mr {
                 alert.report = work_report(&done);

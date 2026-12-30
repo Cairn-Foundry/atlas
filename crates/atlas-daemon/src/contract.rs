@@ -726,6 +726,21 @@ mod tests {
                 merge_requests: vec!["https://github.test/team/shop/pull/4".into()],
                 setting: Some(setting.clone()),
                 launch_id: Some("launch-1".into()),
+                board: Some(ReportBoard {
+                    level: ReportLevel::Watch,
+                    figures: vec![ReportFigure {
+                        value: "3".into(),
+                        label: "prestataires comparés".into(),
+                        level: ReportLevel::Neutral,
+                    }],
+                    topics: vec![ReportTopic {
+                        title: "Frais".into(),
+                        level: ReportLevel::Problem,
+                        text: "Ils doublent au-delà de 100 euros.".into(),
+                        action: Some("Négocier avant de signer.".into()),
+                    }],
+                    text: Some("## Frais\n\nDétail.".into()),
+                }),
             },
             answer: Some("Le premier".into()),
             created_at: "2026-01-01T10:00:00.000Z".into(),
@@ -844,6 +859,8 @@ mod tests {
             assigned: Some(AssignedView {
                 author: "jane".into(),
                 review: ReviewProgress::UpToDate,
+                verdict: Some(Verdict::RequestChanges),
+                is_published: true,
             }),
             target_branch: Some("main".into()),
             has_conflicts: true,
@@ -859,8 +876,6 @@ mod tests {
                 title: "Tests".into(),
                 text: "12 passent".into(),
                 is_main: true,
-                verdict: Some(Verdict::RequestChanges),
-                is_published: true,
             }],
             findings: Some(vec![FindingView {
                 severity: Some(FindingSeverity::High),
