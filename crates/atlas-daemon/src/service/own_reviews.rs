@@ -27,6 +27,13 @@ fn has_review(agent: &AgentRecord) -> bool {
     steps.any(|step| step.brick_id == REVIEW_BRICK && step.state == StepState::Done && step.findings.is_some())
 }
 
+/// Whether the agent fixed the findings of its last review and no review read the fixes since.
+pub(super) fn has_unread_fixes(agent: &AgentRecord) -> bool {
+    let mut done = agent.steps.iter().rev().filter(|step| step.state == StepState::Done);
+    let last = done.find(|step| step.brick_id == CORRECTION_BRICK || step.brick_id == REVIEW_BRICK);
+    has_review(agent) && last.is_some_and(|step| step.brick_id == CORRECTION_BRICK)
+}
+
 /// Whether something was pushed on the merge request since the last step of an agent that had its
 /// work reviewed.
 pub(super) fn is_review_outdated(
@@ -34,10 +41,15 @@ pub(super) fn is_review_outdated(
     merge_request: &MergeRequestRecord,
     content: &DeliveryContent,
 ) -> bool {
-    let (Some(settled), Some(last), Some(head)) = (&content.settled, last_done(agent), &merge_request.head_sha) else {
+    let (Some(last), Some(head)) = (last_done(agent), &merge_request.head_sha) else {
         return false;
     };
-    has_review(agent) && settled.step_id == last.id && settled.sha != *head
+    let settled = content.settled.as_ref();
+    if has_unread_fixes(agent) {
+        // Until the forge is read again, the commit it gave is the one from before the fixes.
+        return merge_request.checked_at > last.ended_at && settled.is_none_or(|settled| settled.sha != *head);
+    }
+    has_review(agent) && settled.is_some_and(|settled| settled.step_id == last.id && settled.sha != *head)
 }
 
 impl AgentService {
@@ -45,7 +57,8 @@ impl AgentService {
     /// forge said before that step ended is about an older one: when the agent is about to go back
     /// to work, the commit of its folder stands for it.
     pub(super) fn note_settled_commits(&self, agent: &AgentRecord, is_leaving: bool) -> Result<()> {
-        let Some(last) = last_done(agent).filter(|_| has_review(agent)) else {
+        // Fixes no review read leave the commit of the last review as the one that was read.
+        let Some(last) = last_done(agent).filter(|_| has_review(agent) && !has_unread_fixes(agent)) else {
             return Ok(());
         };
         let open = open_merge_requests(agent);
@@ -140,7 +153,10 @@ impl AgentService {
         if agent.steps.iter().any(is_planned) {
             return Ok(FindingsState::Renewing);
         }
-        if is_review_outdated(agent, merge_request, &content) {
+        let is_unread = has_unread_fixes(agent)
+            && agent.current_step().is_none()
+            && last_done(agent).is_some_and(|last| merge_request.checked_at <= last.ended_at);
+        if is_unread || is_review_outdated(agent, merge_request, &content) {
             return Ok(FindingsState::Outdated);
         }
         let has_findings = last_written(agent, "findings")
@@ -158,7 +174,8 @@ impl AgentService {
         })
     }
 
-    /// The master has the agent fix what its review left open, then review and push the fixes.
+    /// The master has the agent fix what its review left open and push it. The review of the fixes
+    /// is `renew_own_review`, once they are on the forge and their pipeline passed.
     pub fn fix_findings(&self, delivery: &DeliveryRef) -> Result<()> {
         let (agent, merge_request, _) = self.require_delivery(delivery)?;
         if agent.status == AgentStatus::Working {
@@ -171,10 +188,10 @@ impl AgentService {
             );
         }
         let reason = tr!(
-            "Je corrige les retours de la review, puis je relis et je pousse.",
-            "I am fixing the findings of the review, then I review and push."
+            "Je corrige les retours et je pousse, puis je relis ce qui a changé.",
+            "I am fixing the findings and pushing, then I review what changed."
         );
-        self.start_own_round(&agent, &[CORRECTION_BRICK, REVIEW_BRICK, SHIP_BRICK], &reason)?;
+        self.start_own_round(&agent, &[CORRECTION_BRICK, SHIP_BRICK], &reason)?;
         let mut content = self.store().delivery(&agent.id, &merge_request.url)?;
         decide(&mut content, false);
         self.store().save_delivery(&agent.id, &merge_request.url, &content)
@@ -294,17 +311,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fixes_the_findings_then_reviews_and_pushes_when_the_master_asks() {
+    async fn reviews_the_fixes_only_once_they_are_pushed_and_their_pipeline_passed() {
         let env = Env::new();
         let delivery = delivered_with_a_finding(&env).await;
         let steps = env.agent(&delivery.agent_id).steps.len();
         env.service.fix_findings(&delivery).expect("fix");
         let path = env.path(&delivery.agent_id);
-        assert_eq!(
-            path[steps..],
-            ["correction:current", "review#2:upcoming", "ship:upcoming"]
-        );
+        assert_eq!(path[steps..], ["correction:current", "ship:upcoming"]);
         assert!(refusal(env.service.fix_findings(&delivery)).contains("travaille encore"));
+
+        ship(&env, &delivery.agent_id).await;
+        assert_eq!(state(&env, &delivery).await, (FindingsState::Outdated, None));
+        let last = env.last_message();
+        assert!(last.text.contains("corrections"), "{}", last.text);
+
+        let running = ForgeReading {
+            head_sha: "def456".to_owned(),
+            pipeline: crate::contract::PipelineState::Running,
+            ..reading()
+        };
+        env.forge.set(MR, Ok(running));
+        poll(&env).await;
+        assert_eq!(env.agent(&delivery.agent_id).steps.len(), steps + 2);
+        assert_eq!(state(&env, &delivery).await, (FindingsState::Outdated, None));
+
+        push(&env, "def456");
+        poll(&env).await;
+        let path = env.path(&delivery.agent_id);
+        assert_eq!(path[steps + 2..], ["review#2:current", "ship:upcoming"]);
+        review(&env, &delivery.agent_id, "None.", 0).await;
+        ship(&env, &delivery.agent_id).await;
+        poll(&env).await;
+        assert_eq!(state(&env, &delivery).await, (FindingsState::Current, Some(0)));
+        assert_eq!(env.agent(&delivery.agent_id).steps.len(), steps + 4);
+    }
+
+    #[tokio::test]
+    async fn offers_the_findings_again_when_the_agent_pushed_no_fix() {
+        let env = Env::new();
+        let delivery = delivered_with_a_finding(&env).await;
+        let steps = env.agent(&delivery.agent_id).steps.len();
+        env.service.fix_findings(&delivery).expect("fix");
+        ship(&env, &delivery.agent_id).await;
+        poll(&env).await;
+        assert_eq!(env.agent(&delivery.agent_id).steps.len(), steps + 2);
+        assert_eq!(state(&env, &delivery).await, (FindingsState::Fixable, Some(1)));
     }
 
     #[tokio::test]

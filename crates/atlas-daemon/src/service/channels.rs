@@ -19,6 +19,7 @@ use crate::contract::{
 };
 use crate::error::{Result, refuse};
 use crate::language::tr;
+use crate::report::says_nothing;
 use crate::store::{
     AgentRecord, CONVERTED_KEY, ChannelPatch, ChannelRecord, MergeRequestRecord, MessageExtras, NewCard, NewChannel,
     to_agent_view,
@@ -708,7 +709,7 @@ pub(super) fn plan_card(agent: &AgentRecord, step: &crate::store::StepRecord) ->
             .find(|(name, _)| name.as_str() == PLAN_GOAL)
             .map(|(_, text)| text.clone()),
         sections: fields()
-            .filter(|(name, text)| name.as_str() != PLAN_GOAL && !matches!(text.trim(), "" | "none" | "none."))
+            .filter(|(name, text)| name.as_str() != PLAN_GOAL && !says_nothing(text))
             .map(|(name, text)| StepField {
                 name: name.clone(),
                 text: text.clone(),

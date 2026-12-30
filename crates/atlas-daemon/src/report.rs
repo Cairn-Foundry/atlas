@@ -124,9 +124,27 @@ fn read_finding(head: &str, body: &str, inherited: Option<FindingSeverity>) -> F
     finding
 }
 
+/// Whether a field holds nothing: an agent asked to write `none` there often says it its own way.
+pub fn says_nothing(text: &str) -> bool {
+    let is_edge = |character: char| !character.is_alphanumeric();
+    let said = text.trim_matches(is_edge).to_lowercase();
+    let mut words = said.split_whitespace();
+    let is_nothing = matches!(
+        words.next(),
+        None | Some("none" | "nothing" | "n/a" | "aucun" | "aucune" | "rien" | "néant")
+    );
+    // `None found` still says nothing, `none of the callers checks it` does.
+    let rest: Vec<&str> = words.collect();
+    is_nothing
+        && matches!(
+            rest[..],
+            [] | ["found"] | ["to", "report"] | ["finding" | "findings" | "retour" | "problème"] | ["à", "signaler"]
+        )
+}
+
 /// The findings a review wrote, none when its text is not a list of them.
 pub fn read_findings(text: &str) -> Option<Vec<FindingView>> {
-    if matches!(text.trim(), "" | "none") {
+    if says_nothing(text) {
         return Some(Vec::new());
     }
     let mut items: Vec<(&str, String, Option<FindingSeverity>)> = Vec::new();
@@ -229,6 +247,32 @@ mod tests {
         assert_eq!(read_findings("none"), Some(Vec::new()));
         assert_eq!(read_findings("Tout est bon, voir le commit."), None);
         assert_eq!(read_findings("- le parser\n- la vue"), None);
+    }
+
+    #[test]
+    fn knows_a_field_that_says_nothing_however_it_is_written() {
+        for text in [
+            "",
+            "none",
+            "None.",
+            "**None**",
+            "- none",
+            "Aucun retour.",
+            "Rien à signaler",
+            "N/A",
+            "-",
+        ] {
+            assert!(says_nothing(text), "{text}");
+            assert_eq!(read_findings(text), Some(Vec::new()), "{text}");
+        }
+        for text in [
+            "None of the callers checks it",
+            "Aucun test ne couvre l'export",
+            "0",
+            "ok",
+        ] {
+            assert!(!says_nothing(text), "{text}");
+        }
     }
 
     #[test]

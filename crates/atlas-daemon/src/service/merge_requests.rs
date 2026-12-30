@@ -15,7 +15,8 @@ use crate::contract::{AgentStatus, MessageAction, MessageKind, PipelineState, St
 use crate::error::{Result, refuse};
 use crate::forge::{ForgeThread, parse_merge_request_url};
 use crate::language::tr;
-use crate::store::{AgentPatch, AgentRecord, MergeRequestRecord, StepRecord};
+use crate::report::says_nothing;
+use crate::store::{AgentPatch, AgentRecord, MergeRequestRecord, MessageExtras, StepRecord};
 use crate::workflow::is_over_threshold;
 
 use super::news::NewsEvent;
@@ -279,10 +280,9 @@ impl AgentService {
                 && let Some(pass) = watch_pass
                 && let Some(output) = &step.output
             {
-                // "none" is what the daemon asks for an empty field, not words of the agent.
-                let field = |name: &str| match output.get(name).map(String::as_str) {
-                    None | Some("none") => tr!("aucun", "none"),
-                    Some(text) => text.to_owned(),
+                let field = |name: &str| match output.get(name) {
+                    Some(text) if !says_nothing(text) => text.to_owned(),
+                    _ => tr!("aucun", "none"),
                 };
                 attempts.push(tr!("Passe {pass}", "Pass {pass}"));
                 attempts.push(tr!("Corrigé : {}", "Fixed: {}", field("fixed")));

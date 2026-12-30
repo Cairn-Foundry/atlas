@@ -20,7 +20,7 @@ use crate::error::{Error, Result, refuse};
 use crate::forge::merge_request_urls;
 use crate::language::tr;
 use crate::prompts::{NO_BRANCH_NOTICE, step_brief};
-use crate::store::{AgentPatch, AgentRecord, NewStep, StepPatch, StepRecord};
+use crate::store::{AgentPatch, AgentRecord, MessageExtras, NewStep, StepPatch, StepRecord};
 use crate::workflow::{
     LoopingReview, ReviewOutcome, SessionTraits, can_share_session, evaluate_review_pass, looping_review, pass_model,
     workflow_issues,
@@ -28,6 +28,7 @@ use crate::workflow::{
 
 use super::channels::{block_card, cut_at_word};
 use super::news::NewsEvent;
+use super::own_reviews::has_unread_fixes;
 use super::plan_reviews::require_no_pending_plan;
 use super::{AgentService, Alert, ApprovalDecision, Event, SetupRun, blocking};
 
@@ -692,6 +693,16 @@ impl AgentService {
                 });
             // The merge request was already delivered once: this round only brought it up to date.
             let is_delivered_again = has_opened_mr
+            if has_opened_mr && !is_merged && hold.is_none() && has_unread_fixes(&done) {
+                // Neither delivered nor worth a news yet: the review of the fixes says it.
+                let text = tr!(
+                    "Les corrections sont poussées. Je les relis dès que la pipeline est passée.",
+                    "The fixes are pushed. I review them as soon as the pipeline has passed."
+                );
+                self.post_message(&text, Some(&done.id), MessageExtras::default())?;
+                self.emit(Event::Deliveries);
+                return Ok("Fixes pushed. This session is about to close; its id is kept for a resume.".to_owned());
+            }
                 && done
                     .steps
                     .iter()
