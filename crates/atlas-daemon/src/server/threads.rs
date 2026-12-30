@@ -13,7 +13,7 @@ use crate::contract::{
     ApproveDeliveryInput, CardAnswerInput, CatalogueDecisionInput, ChangeHabitInput, ChannelTitleInput,
     CreateChannelInput, CreateHabitInput, CreateTaskInput, DeliveryChangeInput, DeliveryFileQuery,
     DeliveryPicturesQuery, DeliveryRef, MergeDeliveriesInput, MessageKind, MessageRole, OnboardingInput,
-    PostMessageInput, SettingInput, TaskCommentInput, TaskDecision, TriageInput,
+    PostMessageInput, SettingInput, TaskCommentInput, TaskDecision, TriageInput, VerdictInput,
 };
 use crate::error::{Error, Result};
 use crate::language::tr;
@@ -234,6 +234,19 @@ pub(super) async fn change_delivery(State(state): State<AppState>, body: Bytes) 
     }
 }
 
+pub(super) async fn give_verdict(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: VerdictInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    // Apart from the request: a client that hangs up must not have it posted twice.
+    let service = state.service.clone();
+    match tokio::spawn(async move { service.give_verdict(input).await }).await {
+        Ok(outcome) => done(outcome),
+        Err(error) => internal(Error::internal(error.to_string())),
+    }
+}
+
 pub(super) async fn fix_findings(State(state): State<AppState>, body: Bytes) -> Response {
     let delivery: DeliveryRef = match parse_body(&body, Ok) {
         Ok(delivery) => delivery,
@@ -424,7 +437,7 @@ fn say(state: &ServerDeps, thread: &ThreadId, role: MessageRole, kind: MessageKi
 fn post_message_to_factory(state: &ServerDeps, input: PostMessageInput) -> Result<()> {
     let thread = input.channel_id;
     if let Some(id) = &thread {
-        state.service.reopen_channel(id)?;
+        state.service.take_up_channel(id)?;
     }
     say(state, &thread, MessageRole::User, MessageKind::Text, &input.text)?;
     if input.broadcast && state.service.active_agent_count()? > 0 {

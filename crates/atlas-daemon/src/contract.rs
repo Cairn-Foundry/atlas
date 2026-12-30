@@ -859,6 +859,8 @@ mod tests {
                 title: "Tests".into(),
                 text: "12 passent".into(),
                 is_main: true,
+                verdict: Some(Verdict::RequestChanges),
+                is_published: true,
             }],
             findings: Some(vec![FindingView {
                 severity: Some(FindingSeverity::High),

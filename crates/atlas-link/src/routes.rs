@@ -76,6 +76,7 @@ pub const DELIVERY_RESOLVE: &str = "/api/deliveries/resolve";
 pub const DELIVERY_FEEDBACK: &str = "/api/deliveries/feedback";
 pub const DELIVERY_FIX: &str = "/api/deliveries/fix";
 pub const DELIVERY_REVIEW: &str = "/api/deliveries/review";
+pub const DELIVERY_VERDICT: &str = "/api/deliveries/verdict";
 pub const DELIVERY_TRIAGE: &str = "/api/deliveries/triage";
 pub const DELIVERIES_REFRESH: &str = "/api/deliveries/refresh";
 pub const DELIVERY_ENVIRONMENT: &str = "/api/deliveries/environment";

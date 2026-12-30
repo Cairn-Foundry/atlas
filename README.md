@@ -37,7 +37,8 @@ What a channel answers or finishes is told in the main thread too.
   correction, approve, merge one or several, of every project or of one. Your approval goes to the
   forge too; the ones Atlas gives by itself stay in Atlas. The ones assigned to you, or that wait for
   your review, are there too: Atlas reviews them as they come, and again when they change. The
-  report stays in Atlas, nothing is posted on the forge: a card for the risk and why, one
+  report stays in Atlas until you publish its findings on the forge, or ask for changes or comment
+  with your own words; the merge request then waits for its author. It holds a card for the risk and why, one
   for each finding, the jobs of the pipeline as they run, then the changes beside the tree of their
   files, each finding under the line it is about, where the lines around a hunk open and the code can
   be coloured (Settings, General) and copied, and where a changed picture shows before and after. A

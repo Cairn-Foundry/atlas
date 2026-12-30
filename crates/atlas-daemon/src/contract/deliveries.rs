@@ -103,9 +103,23 @@ impl FindingsState {
 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AssignedView {
     pub author: String,
     pub review: ReviewProgress,
+    /// What the master said on the forge of the last commit: it is for the author to go on.
+    pub verdict: Option<Verdict>,
+    /// Whether the findings of the report were posted on the forge for the last commit.
+    pub is_published: bool,
+}
+
+/// What a reviewer says of a merge request on its forge, apart from approving it.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Verdict {
+    Comment,
+    RequestChanges,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -350,6 +364,21 @@ pub struct ApproveDeliveryInput {
     #[serde(flatten)]
     pub delivery: DeliveryRef,
     pub is_approved: bool,
+}
+
+/// Body of `POST /api/deliveries/verdict`.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerdictInput {
+    #[serde(flatten)]
+    pub delivery: DeliveryRef,
+    pub verdict: Verdict,
+    #[serde(default)]
+    pub text: String,
+    /// Whether the findings of the report go with it, each on its line.
+    #[serde(default)]
+    pub has_findings: bool,
 }
 
 /// Body of `POST /api/deliveries/change`.

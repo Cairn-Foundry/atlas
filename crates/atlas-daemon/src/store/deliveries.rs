@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::contract::DeliveryKind;
+use crate::contract::{DeliveryKind, Verdict};
 use crate::error::Result;
 use crate::risk::Assessment;
 
@@ -36,6 +36,10 @@ pub struct DeliveryContent {
     /// Someone else's, given to the master: none for one an agent opened.
     pub assignment: Option<Assignment>,
     pub settled: Option<SettledCommit>,
+    /// What the master last said on the forge of someone else's, and the commit it was about.
+    pub answered: Option<(String, Verdict)>,
+    /// The commit whose findings were posted on the forge.
+    pub published_sha: Option<String>,
 }
 
 /// The commit a merge request was at once a step of its agent ended: another one was pushed outside

@@ -142,7 +142,7 @@ pub(super) fn parse_changes(answer: &Value) -> Option<Changes> {
 }
 
 /// An id, a number for most objects and a text for some, read as text.
-fn id_at(value: &Value, pointer: &str) -> Option<String> {
+pub(super) fn id_at(value: &Value, pointer: &str) -> Option<String> {
     match value.pointer(pointer)? {
         Value::String(text) => Some(text.clone()),
         Value::Number(number) => Some(number.to_string()),

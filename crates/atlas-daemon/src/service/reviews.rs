@@ -66,9 +66,13 @@ pub(super) fn assigned_view(
     } else {
         ReviewProgress::UpToDate
     };
+    let answered = content.answered.as_ref();
+    let is_last = |sha: &str| merge_request.head_sha.as_deref() == Some(sha);
     Some(AssignedView {
         author: assignment.author.clone(),
         review,
+        verdict: answered.filter(|(sha, _)| is_last(sha)).map(|(_, verdict)| *verdict),
+        is_published: content.published_sha.as_deref().is_some_and(is_last),
     })
 }
 
@@ -318,7 +322,7 @@ impl AgentService {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::contract::{DeliveryView, RepoInput, SettingInput, SettingScope};
+    use crate::contract::{DeliveryView, RepoInput, SettingInput, SettingScope, Verdict, VerdictInput};
     use crate::forge::{Changes, ForgeReading};
     use crate::testing::{Env, git, reading, refusal, settle};
     use atlas_link::settings::OFF;
@@ -560,6 +564,46 @@ pub(super) mod tests {
         env.forge.set_assigned(vec![asked]);
         env.service.poll_project_merge_requests().await.expect("reviews");
         assert_eq!(env.terminals.count(), 1);
+    }
+
+    #[tokio::test]
+    async fn publishes_the_findings_once_and_waits_for_the_author_until_he_pushes() {
+        let env = factory().await;
+        env.service.poll_project_merge_requests().await.expect("reviews");
+        env.service.poll_merge_requests().await.expect("poll");
+        let view = shown(&env);
+        let findings = "- high | src/export.rs:1 | Double envoi | Vu deux fois.";
+        let report = env.fields_for(REVIEW_BRICK, &[("findings", findings)]);
+        env.service.complete_step(&view.agent_id, report).await.expect("report");
+        assert_eq!(shown(&env).blocker, None);
+
+        let input = |text: &str, has_findings| VerdictInput {
+            delivery: DeliveryRef {
+                agent_id: view.agent_id.clone(),
+                url: view.url.clone(),
+                head_sha: view.head_sha.clone(),
+            },
+            verdict: Verdict::Comment,
+            text: text.to_owned(),
+            has_findings,
+        };
+        assert!(refusal(env.service.give_verdict(input(" ", false)).await).contains("rien à publier"));
+        env.service.give_verdict(input("", true)).await.expect("published");
+        let (sha, said) = env.forge.verdicts().remove(0);
+        assert_eq!((Some(sha), said.remarks.len()), (view.head_sha.clone(), 1));
+        assert!(refusal(env.service.give_verdict(input("", true)).await).contains("déjà publiés"));
+
+        let answered = shown(&env);
+        assert_eq!(answered.blocker.as_deref(), Some("attend son auteur"));
+        let assigned = answered.assigned.expect("assigned");
+        assert_eq!(
+            (assigned.verdict, assigned.is_published),
+            (Some(Verdict::Comment), true)
+        );
+
+        push(&env, "def456").await;
+        let assigned = shown(&env).assigned.expect("assigned");
+        assert_eq!((assigned.verdict, assigned.is_published), (None, false));
     }
 
     #[tokio::test]

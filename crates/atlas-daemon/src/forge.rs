@@ -27,9 +27,11 @@ mod gitlab;
 mod issues;
 mod jobs;
 mod triage;
+mod verdicts;
 
 pub use accounts::{ForgeAccount, ForgeAccounts, UNAUTHORIZED, accounts_path};
 pub use issues::{IssueRef, parse_issue_url};
+pub use verdicts::{ForgeVerdict, LineRemark};
 
 /// A forge tool that has not answered by then waits for something it will never get, such as a login.
 const CLI_TIMEOUT: Duration = Duration::from_secs(60);
@@ -181,6 +183,8 @@ pub trait ForgeClient: Send + Sync {
     fn merge(&self, merge_request: MergeRequestRef, head_sha: String, is_draft: bool) -> ForgeFuture<()>;
     /// Approves the commit `head_sha` in the name of the master, or takes his approval back.
     fn approve(&self, merge_request: MergeRequestRef, head_sha: String, is_approved: bool) -> ForgeFuture<()>;
+    /// Posts what the master says of the commit `head_sha`, as one review.
+    fn post_verdict(&self, merge_request: MergeRequestRef, head_sha: String, verdict: ForgeVerdict) -> ForgeFuture<()>;
     /// The open issues of a project assigned to the master.
     fn issues(&self, project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>>;
     /// The open merge requests of a project, drafts apart, assigned to the master, that wait for
@@ -507,6 +511,17 @@ impl ForgeClient for RealForge {
         })
     }
 
+    fn post_verdict(&self, merge_request: MergeRequestRef, head_sha: String, verdict: ForgeVerdict) -> ForgeFuture<()> {
+        let api = self.api(merge_request.forge, &merge_request.host);
+        Box::pin(async move {
+            let api = api?;
+            match merge_request.forge {
+                Forge::Github => verdicts::post_on_github(&api, &merge_request, &head_sha, &verdict).await,
+                Forge::Gitlab => verdicts::post_on_gitlab(&api, &merge_request, &head_sha, &verdict).await,
+            }
+        })
+    }
+
     fn issues(&self, project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>> {
         let api = self.api(project.forge, &project.host);
         Box::pin(async move {
@@ -615,7 +630,7 @@ fn is_before(created_at: Option<&str>, pushed_at: Option<DateTime<Utc>>) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::{FileStatus, ForgeAccountInput};
+    use crate::contract::{FileStatus, ForgeAccountInput, Verdict};
     use crate::store::{MergeRequestRecord, ThreadAnswer};
     use crate::testing::FakeServer;
 
@@ -737,6 +752,85 @@ mod tests {
         outcome.expect("taken back");
         assert_eq!(asked.len(), 1);
         assert_eq!(asked[0][1], format!("{path}/3/dismissals"));
+    }
+
+    async fn say_at(server: &FakeServer, link: &str) -> (Result<(), String>, Vec<Value>) {
+        let home = tempfile::tempdir().expect("home");
+        let forge = connected(server, home.path());
+        let merge_request = parse_merge_request_url(&format!("{}{link}", server.address)).expect("link");
+        let verdict = ForgeVerdict {
+            verdict: Verdict::RequestChanges,
+            text: "Deux points.".to_owned(),
+            remarks: vec![LineRemark {
+                path: "src/a.rs".to_owned(),
+                previous_path: Some("src/old.rs".to_owned()),
+                line: 4,
+                text: "Lent.".to_owned(),
+            }],
+        };
+        let outcome = forge.post_verdict(merge_request, "abc".to_owned(), verdict).await;
+        let changes = server.requests().into_iter().filter(|request| request.method != "GET");
+        let changes = changes.map(|request| json!([request.method, request.path, request.body]));
+        (outcome, changes.collect())
+    }
+
+    #[tokio::test]
+    async fn posts_a_verdict_as_one_review_on_github() {
+        let server = FakeServer::start(|request| match request.path.as_str() {
+            "/api/v3/user" => (200, json!({ "login": "jane" })),
+            path if path.starts_with("/api/v4") => (404, json!({ "message": "Not Found" })),
+            _ => (200, json!({})),
+        });
+        let (outcome, asked) = say_at(&server, "/team/shop/pull/7").await;
+        outcome.expect("posted");
+        let remark = json!({ "path": "src/a.rs", "line": 4, "side": "RIGHT", "body": "Lent." });
+        let review = json!({ "commit_id": "abc", "event": "REQUEST_CHANGES", "body": "Deux points.",
+            "comments": [remark] });
+        assert_eq!(
+            asked,
+            [json!(["POST", "/api/v3/repos/team/shop/pulls/7/reviews", review])]
+        );
+    }
+
+    #[tokio::test]
+    async fn publishes_only_its_own_drafts_on_gitlab_and_takes_them_back_when_one_is_refused() {
+        let gitlab = |head: &'static str, is_position_refused: bool| {
+            FakeServer::start(move |request| {
+                let refs = json!({ "diff_refs": { "base_sha": "b", "start_sha": "s", "head_sha": head } });
+                match (request.method.as_str(), request.path.as_str()) {
+                    ("GET", path) if path.ends_with("/merge_requests/7") => (200, refs),
+                    ("POST", path) if path.ends_with("/draft_notes") => {
+                        let is_on_line = !request.body["position"].is_null();
+                        if is_on_line && is_position_refused {
+                            (400, json!({ "message": "invalid position" }))
+                        } else {
+                            (201, json!({ "id": if is_on_line { 12 } else { 11 } }))
+                        }
+                    }
+                    ("GET", _) => (200, json!({ "username": "jane" })),
+                    _ => (200, json!({})),
+                }
+            })
+        };
+        let link = "/team/shop/-/merge_requests/7";
+        let drafts = "/api/v4/projects/team%2Fshop/merge_requests/7/draft_notes";
+        let (outcome, asked) = say_at(&gitlab("abc", false), link).await;
+        outcome.expect("posted");
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[1][2]["position"]["old_path"], "src/old.rs");
+        assert_eq!(
+            asked[2],
+            json!(["POST", format!("{drafts}/bulk_publish"),
+                { "ids": [11, 12], "reviewer_state": "requested_changes" }])
+        );
+
+        let (outcome, asked) = say_at(&gitlab("abc", true), link).await;
+        assert!(outcome.is_err());
+        let last = asked.last().expect("a request");
+        assert_eq!((&last[0], &last[1]), (&json!("DELETE"), &json!(format!("{drafts}/11"))));
+
+        let (outcome, asked) = say_at(&gitlab("def", false), link).await;
+        assert!(outcome.unwrap_err().contains("vient de changer") && asked.is_empty());
     }
 
     #[test]

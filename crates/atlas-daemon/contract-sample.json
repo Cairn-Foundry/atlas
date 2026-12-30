@@ -1362,7 +1362,9 @@
             "isEnvironmentOpen": true,
             "assigned": {
               "author": "jane",
-              "review": "up-to-date"
+              "review": "up-to-date",
+              "verdict": "request-changes",
+              "isPublished": true
             },
             "targetBranch": "main",
             "hasConflicts": true,
@@ -2202,7 +2204,9 @@
           "isEnvironmentOpen": true,
           "assigned": {
             "author": "jane",
-            "review": "up-to-date"
+            "review": "up-to-date",
+            "verdict": "request-changes",
+            "isPublished": true
           },
           "targetBranch": "main",
           "hasConflicts": true,

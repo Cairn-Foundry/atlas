@@ -78,6 +78,7 @@ mod thread_tests;
 mod tickets;
 mod workspaces;
 
+mod verdicts;
 pub use cards::{SUGGESTION_LIMIT, ThreadMessage};
 pub use habits::DueHabit;
 pub use launches::ConditionInput;

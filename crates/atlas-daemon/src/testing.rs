@@ -22,7 +22,7 @@ use crate::contract::{
 use crate::contract::{MessageCard, MessageKind};
 use crate::forge::{
     AssignedMergeRequest, ChangedFile, Changes, FileSides, ForgeClient, ForgeFuture, ForgeIssue, ForgeProject,
-    ForgeReading, ForgeThread, IssueRef, MergeRequestRef, parse_merge_request_url,
+    ForgeReading, ForgeThread, ForgeVerdict, IssueRef, MergeRequestRef, parse_merge_request_url,
 };
 use crate::mcp::{Hands, McpServer};
 use crate::notifier::Notifier;
@@ -289,6 +289,7 @@ pub(crate) struct FakeForge {
     changes: Mutex<std::collections::HashMap<String, Changes>>,
     merged: Mutex<Vec<(String, String)>>,
     approvals: Mutex<Vec<(String, String, bool)>>,
+    verdicts: Mutex<Vec<(String, ForgeVerdict)>>,
     issues: Mutex<Vec<ForgeIssue>>,
     assigned: Mutex<Vec<AssignedMergeRequest>>,
     advanced: Mutex<Vec<(String, Stage)>>,
@@ -345,6 +346,11 @@ impl FakeForge {
     /// Each approval given or taken back: the merge request, its commit and whether it was given.
     pub(crate) fn approvals(&self) -> Vec<(String, String, bool)> {
         self.approvals.lock().expect("approvals").clone()
+    }
+
+    /// What was posted of each merge request: the commit it is about, and the words.
+    pub(crate) fn verdicts(&self) -> Vec<(String, ForgeVerdict)> {
+        self.verdicts.lock().expect("verdicts").clone()
     }
 
     fn key(merge_request: &MergeRequestRef) -> String {
@@ -412,6 +418,17 @@ impl ForgeClient for FakeForge {
         if self.failure.lock().expect("failure").is_none() {
             let approval = (Self::key(&merge_request), head_sha, is_approved);
             self.approvals.lock().expect("approvals").push(approval);
+        }
+        self.answer(&Mutex::new(()))
+    }
+    fn post_verdict(
+        &self,
+        _merge_request: MergeRequestRef,
+        head_sha: String,
+        verdict: ForgeVerdict,
+    ) -> ForgeFuture<()> {
+        if self.failure.lock().expect("failure").is_none() {
+            self.verdicts.lock().expect("verdicts").push((head_sha, verdict));
         }
         self.answer(&Mutex::new(()))
     }

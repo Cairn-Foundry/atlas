@@ -18,7 +18,7 @@ use crate::contract::{
 use crate::error::{Result, refuse};
 use crate::forge::{ChangedFile, MergeRequestRef, parse_merge_request_url};
 use crate::language::tr;
-use crate::report::{read_findings, risk_note};
+use crate::report::{read_findings, risk_note, says_nothing};
 use crate::risk::{assess, kind_of, read_level};
 use crate::store::{AgentRecord, DeliveryContent, MergeRequestRecord, StepRecord};
 
@@ -71,7 +71,7 @@ pub(super) fn last_written<'a>(agent: &'a AgentRecord, field: &str) -> Option<&'
 
 /// What the last finished step that wrote `field` said in it.
 fn last_output<'a>(agent: &'a AgentRecord, field: &str) -> Option<&'a str> {
-    last_written(agent, field).filter(|text| !matches!(text.trim(), "" | "none"))
+    last_written(agent, field).filter(|text| !says_nothing(text))
 }
 
 fn last_review(agent: &AgentRecord) -> Option<&StepRecord> {
@@ -190,6 +190,9 @@ impl AgentService {
         }
         let assigned = assigned_view(agent, merge_request, &content);
         let findings_state = self.findings_state(agent, merge_request)?;
+        let approval = approval_of(merge_request, &content);
+        let is_answered = approval == Some(DeliveryApproval::Master)
+            || assigned.as_ref().is_some_and(|assigned| assigned.verdict.is_some());
         let changed = || tr!("modifiée depuis la dernière review", "changed since the last review");
         Ok(DeliveryView {
             agent_id: agent.id.clone(),
@@ -208,6 +211,8 @@ impl AgentService {
             blocker: match assigned.as_ref().map(|assigned| assigned.review) {
                 Some(ReviewProgress::UnderWay) => Some(tr!("review en cours", "review under way")),
                 Some(ReviewProgress::Outdated) => Some(changed()),
+                // It counts again once its author pushes something.
+                Some(ReviewProgress::UpToDate) if is_answered => Some(tr!("attend son auteur", "waits for its author")),
                 None if is_changing => Some(tr!(
                     "un agent travaille encore dessus",
                     "an agent is still working on it"
@@ -217,7 +222,7 @@ impl AgentService {
                 }
             },
             findings_state,
-            approval: approval_of(merge_request, &content),
+            approval,
             is_approved_on_forge: content.approved_sha.is_some()
                 && content.approved_sha == content.forge_approved_sha
                 && content.approved_sha == merge_request.head_sha,
