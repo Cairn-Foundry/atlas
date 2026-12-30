@@ -19,8 +19,8 @@ use adret::icon::IconName;
 use atlas_i18n::tr;
 use atlas_link::routes;
 use atlas_link::settings::{
-    FREEDOMS, KEEP_AWAKE, NEWS_MODEL, PERMISSIONS, QUOTA_FIVE_HOUR, QUOTA_WEEK_MAX, QUOTA_WEEK_START, SESSIONS,
-    TONE_ADDRESS, TONE_STYLE, label,
+    CHANNEL_MODEL, FREEDOMS, KEEP_AWAKE, MAIN_MODEL, NEWS_MODEL, PERMISSIONS, QUOTA_FIVE_HOUR, QUOTA_WEEK_MAX,
+    QUOTA_WEEK_START, SESSIONS, TONE_ADDRESS, TONE_STYLE, label,
 };
 
 use gpui_kit::{
@@ -168,7 +168,14 @@ impl Tab {
                 tr!("Comptes Jira", "Jira accounts"),
                 tr!("Jeton d'accès", "Access token"),
             ],
-            Self::Usage => named(&[QUOTA_FIVE_HOUR, QUOTA_WEEK_START, QUOTA_WEEK_MAX, NEWS_MODEL]),
+            Self::Usage => named(&[
+                QUOTA_FIVE_HOUR,
+                QUOTA_WEEK_START,
+                QUOTA_WEEK_MAX,
+                MAIN_MODEL,
+                CHANNEL_MODEL,
+                NEWS_MODEL,
+            ]),
         }
     }
 
@@ -455,7 +462,7 @@ impl Render for SettingsView {
                         .px_6()
                         .py_4()
                         .child(behaviour::limits_card(&self.store, &palette, cx).max_w_full())
-                        .child(behaviour::news_model_card(&self.store, &palette, cx).max_w_full()),
+                        .child(behaviour::models_card(&self.store, &palette, cx).max_w_full()),
                 )
                 .children(self.usage.clone()),
         };

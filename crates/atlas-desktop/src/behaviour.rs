@@ -9,8 +9,8 @@ use adret::components::choice::{SegmentedControl, Switch};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::settings::{
-    self, ADDRESSES, AWAKE_MODES, FREEDOMS, KEEP_AWAKE, NEWS_MODEL, PERMISSIONS, QUOTA_BOUNDS, SESSION_BOUNDS,
-    SESSIONS, STYLES, label,
+    self, ADDRESSES, AWAKE_MODES, CHANNEL_MODEL, FREEDOMS, KEEP_AWAKE, MAIN_MODEL, NEWS_MODEL, PERMISSIONS,
+    QUOTA_BOUNDS, SESSION_BOUNDS, SESSIONS, STYLES, label,
 };
 use gpui_kit::{
     AnyElement, App, Div, Entity, FontWeight, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
@@ -322,27 +322,45 @@ pub fn limits_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
         }))
 }
 
-/// Which model words what Atlas tells by itself; none is picked when the master named another one.
-pub fn news_model_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
-    let model = value(store, NEWS_MODEL, cx);
-    let store = store.clone();
-    let control = segments(
-        NEWS_MODEL,
-        label(NEWS_MODEL),
-        MODEL_LABELS.map(str::to_owned),
-        MODELS.iter().position(|name| *name == model),
-        move |picked, _, cx| store.update(cx, |store, cx| store.set_setting(NEWS_MODEL, MODELS[*picked], cx)),
-    );
-    let row = card_row(
-        label(NEWS_MODEL),
-        Some(tr!(
-            "Ce qu'Atlas raconte de lui-même dans le fil principal, et le nom des channels",
-            "What Atlas tells by itself in the main thread, and the names of the channels"
-        )),
-        Some(control.into_any_element()),
-        palette,
-    );
-    frame(palette).child(row.border_t_0())
+/// Which model answers where; none is picked when the master named another one.
+pub fn models_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
+    let rows = [
+        (
+            MAIN_MODEL,
+            tr!(
+                "Vos échanges dans le fil principal, et le tri des tickets",
+                "What you say in the main thread, and the sorting of the tickets"
+            ),
+        ),
+        (
+            CHANNEL_MODEL,
+            tr!(
+                "Vos échanges dans les channels. Les agents gardent le modèle de leurs étapes",
+                "What you say in the channels. The agents keep the model of their steps"
+            ),
+        ),
+        (
+            NEWS_MODEL,
+            tr!(
+                "Ce qu'Atlas raconte de lui-même dans le fil principal, et le nom des channels",
+                "What Atlas tells by itself in the main thread, and the names of the channels"
+            ),
+        ),
+    ];
+    frame(palette)
+        .child(card_title(tr!("Modèles", "Models")))
+        .children(rows.map(|(key, detail)| {
+            let model = value(store, key, cx);
+            let store = store.clone();
+            let control = segments(
+                key,
+                label(key),
+                MODEL_LABELS.map(str::to_owned),
+                MODELS.iter().position(|name| *name == model),
+                move |picked, _, cx| store.update(cx, |store, cx| store.set_setting(key, MODELS[*picked], cx)),
+            );
+            card_row(label(key), Some(detail), Some(control.into_any_element()), palette)
+        }))
 }
 
 pub fn sessions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
