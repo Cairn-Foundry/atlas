@@ -17,7 +17,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::clock::{Clock, iso};
 use crate::config::AtlasConfig;
-use crate::contract::{ChatMessage, MessageAction, MessageKind, MessageRole, ThreadActivity, ThreadView, UndoTarget};
+use crate::contract::{
+    CardContent, ChatMessage, MessageAction, MessageKind, MessageRole, ThreadActivity, ThreadView, UndoTarget,
+};
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
 use crate::orchestrator_prompt::{ERRAND_ROLE, digest_role, naming_role, news_role, thread_role};
@@ -40,8 +42,8 @@ const MAX_TOLD_MESSAGES: usize = 20;
 const MS_PER_MINUTE: f64 = 60_000.0;
 /// What a session answers when Atlas already showed the master everything there was to say.
 const NOTHING_TO_ADD: &str = "-";
-/// How much of the answer of a channel the main thread shows: the rest is read in the channel.
-const RELAY_MAX_CHARS: usize = 600;
+/// Past this, the answer of a channel is told again in the main thread rather than shown there.
+const RELAY_MAX_CHARS: usize = 500;
 /// Name of the main thread for the hook of its session, where a channel gives its id.
 pub const MAIN_THREAD: &str = "main";
 
@@ -92,6 +94,19 @@ fn failure(result: ClaudeResult, unexplained: impl FnOnce() -> String) -> Option
         "" => Some(Error::Internal(unexplained())),
         reason => Some(Error::Internal(reason.to_owned())),
     }
+}
+
+/// What a card says, as a session reads it.
+fn describe_card(card: &CardContent) -> String {
+    let mut lines = vec![card.title.clone()];
+    lines.extend(card.body.clone());
+    let topics = card.board.iter().flat_map(|board| &board.topics);
+    lines.extend(topics.map(|topic| format!("  - {}: {}", topic.title, topic.text)));
+    if !card.options.is_empty() {
+        let options: Vec<_> = card.options.iter().map(|option| option.label.as_str()).collect();
+        lines.push(format!("  Choices offered: {}", options.join(" / ")));
+    }
+    lines.join("\n")
 }
 
 fn current_step_name(agent: &AgentRecord) -> &str {
@@ -338,7 +353,7 @@ impl Orchestrator {
             if orchestrator.stop_waiting(&thread, &posted) {
                 return;
             }
-            let (run_id, actions, mut stopped) = orchestrator.start_run(&thread, posted);
+            let (run_id, actions, mut stopped) = orchestrator.start_run(&thread, posted.clone());
             let outcome = tokio::select! {
                 // First: a stop that was accepted wins over a run that ends at the same moment.
                 biased;
@@ -350,7 +365,7 @@ impl Orchestrator {
             match outcome {
                 Some(outcome) => orchestrator.report(&thread, outcome),
                 None => {
-                    let closed = orchestrator.close_stopped_run(&thread, &queued, &actions);
+                    let closed = orchestrator.close_stopped_run(&thread, &queued, &posted, &actions);
                     orchestrator.report(&thread, closed);
                 }
             }
@@ -406,8 +421,15 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// Tells the master his stop took effect, and what the run had done by then, which is kept.
-    fn close_stopped_run(&self, thread: &ThreadId, queued: &QueuedRun, actions: &RunActions) -> Result<()> {
+    /// Takes the message a stopped run answered out of the thread, as if it had never been sent, and
+    /// tells the master what the run had done by then, which is kept.
+    fn close_stopped_run(
+        &self,
+        thread: &ThreadId,
+        queued: &QueuedRun,
+        posted: &[String],
+        actions: &RunActions,
+    ) -> Result<()> {
         let done: Vec<String> = actions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -422,14 +444,20 @@ impl Orchestrator {
                 // message opens a fresh one, which reads the thread again. The size is kept even
                 // without a session, so a first message stopped is recapped too.
                 self.keep_context_tokens(thread, u64::MAX)?;
+                if !posted.is_empty() {
+                    self.0.store.delete_messages(posted)?;
+                    self.0.service.emit(Event::Withdrawn(posted.to_vec()));
+                }
                 let text = match done {
+                    // The message is back in his hands: nothing is left to say.
+                    None if !posted.is_empty() => return Ok(()),
                     None => tr!(
                         "Requête arrêtée avant toute action.",
                         "Request stopped before any action."
                     ),
                     Some(done) => tr!(
-                        "Requête arrêtée. Déjà fait :\n\n{done}",
-                        "Request stopped. Already done:\n\n{done}"
+                        "Déjà fait avant l'arrêt :\n\n{done}",
+                        "Already done before the stop:\n\n{done}"
                     ),
                 };
                 self.reply(thread, &text, Vec::new(), Vec::new()).map(drop)
@@ -755,7 +783,7 @@ impl Orchestrator {
     /// answer to a card, the correction of a choice.
     pub fn say(&self, message: ThreadMessage) -> Result<ChatMessage> {
         if let Some(id) = &message.channel_id {
-            self.0.service.reopen_channel(id)?;
+            self.0.service.take_up_channel(id)?;
         }
         let extras = MessageExtras {
             channel_id: message.channel_id.clone(),
@@ -816,12 +844,19 @@ impl Orchestrator {
         let lines: Vec<String> = conversation
             .iter()
             .filter(|message| {
-                message.role == MessageRole::Assistant
-                    && !message.text.is_empty()
-                    && !known.contains(&message.id)
-                    && !posted.contains(&message.id)
+                message.role == MessageRole::Assistant && !known.contains(&message.id) && !posted.contains(&message.id)
             })
-            .map(|message| format!("- {}", message.text))
+            .filter_map(|message| {
+                if !message.text.is_empty() {
+                    return Some(format!("- {}", message.text));
+                }
+                let card = self.0.store.get_card(message.card_id.as_deref()?).ok()??;
+                Some(format!(
+                    "- A {} card. {}",
+                    card.kind.as_str(),
+                    describe_card(&card.content)
+                ))
+            })
             .collect();
         if lines.is_empty() {
             return String::new();
@@ -838,18 +873,28 @@ impl Orchestrator {
 
     /// Brings what a channel made of a message handed to it back to the main thread, where the
     /// master wrote it. `answer` is none when its session let its actions or its cards speak.
-    fn bring_back(&self, channel_id: &str, answer: Option<&str>, actions: &[String]) -> Result<()> {
+    /// A long answer is told again shorter, and shown whole when nobody could word it.
+    async fn bring_back(&self, channel_id: &str, asked: &str, answer: Option<&str>, actions: &[String]) -> Result<()> {
         // Deleted while its session was answering.
         let Some(channel) = self.0.store.get_channel(channel_id)? else {
             return Ok(());
         };
         let title = &channel.title;
-        let text = match answer {
-            Some(answer) => {
-                let is_long = answer.chars().count() > RELAY_MAX_CHARS;
-                let shown: String = answer.chars().take(RELAY_MAX_CHARS).collect();
-                format!("**{title}**\n\n{shown}{}", if is_long { "..." } else { "" })
+        let told = match answer {
+            Some(answer) if answer.chars().count() > RELAY_MAX_CHARS => {
+                self.word_answer(title, asked, answer).await.unwrap_or_else(|error| {
+                    tracing::warn!(
+                        "{}",
+                        tr!("réponse non reformulée : {error}", "answer not worded: {error}")
+                    );
+                    None
+                })
             }
+            _ => None,
+        };
+        let text = match answer {
+            _ if told.is_some() => told.unwrap_or_default(),
+            Some(answer) => format!("**{title}**\n\n{answer}"),
             None if actions.is_empty() => tr!(
                 "**{title}** : c'est noté, je continue et je vous dis dès que ça avance.",
                 "**{title}**: noted, I carry on and tell you as soon as it moves."
@@ -920,7 +965,13 @@ impl Orchestrator {
                     Ok(answer) => answer.clone(),
                     Err(error) => Some(error.to_string()),
                 };
-                orchestrator.bring_back(channel_id, answer.as_deref(), &actions)?;
+                let (orchestrator, channel_id) = (orchestrator.clone(), channel_id.clone());
+                // Apart from the run: the channel answered, and takes the next message.
+                tokio::spawn(async move {
+                    let brought = orchestrator.bring_back(&channel_id, &text, answer.as_deref(), &actions);
+                    let brought = brought.await;
+                    orchestrator.report(&None, brought);
+                });
             }
             outcome.map(drop)
         })

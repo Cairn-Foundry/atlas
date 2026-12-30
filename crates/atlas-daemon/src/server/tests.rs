@@ -1166,7 +1166,7 @@ mod rest_api {
 
         assert_eq!(
             factory.env.last_message().text,
-            "Requête arrêtée. Déjà fait :\n\n- Avertissement posté dans le fil"
+            "Déjà fait avant l'arrêt :\n\n- Avertissement posté dans le fil"
         );
         let state = factory.get("/api/state").await.json();
         assert_eq!(state["activities"], json!([]));
@@ -1646,6 +1646,7 @@ mod mcp_servers {
                 "record_decision",
                 "propose_task",
                 "reply_to_thread",
+                "show_report",
                 "add_capture",
                 "block"
             ]

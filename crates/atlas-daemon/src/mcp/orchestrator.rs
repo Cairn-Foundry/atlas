@@ -15,7 +15,7 @@ use crate::contract::{
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
 use crate::orchestrator::RunActions;
-use crate::service::{AgentService, ConditionInput, SUGGESTION_LIMIT};
+use crate::service::{AgentService, ConditionInput, SUGGESTION_LIMIT, tidy_board};
 use crate::store::{AgentRecord, NewCard, Store, to_agent_view};
 
 use super::{
@@ -219,6 +219,12 @@ struct MergeTasks {
 #[serde(rename_all = "camelCase")]
 struct HabitOnly {
     habit_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FollowUpOnly {
+    follow_up_id: String,
 }
 
 #[derive(Deserialize)]
@@ -509,11 +515,23 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
             // The others stand for something Atlas holds itself: an agent, an action, a setting.
             if !matches!(
                 input.kind,
-                CardKind::Question | CardKind::Plan | CardKind::Result | CardKind::Exploration | CardKind::Content
+                CardKind::Question
+                    | CardKind::Plan
+                    | CardKind::Result
+                    | CardKind::Exploration
+                    | CardKind::Content
+                    | CardKind::Report
             ) {
                 refuse!(
-                    "kind : question, plan, result, exploration ou content",
-                    "kind: question, plan, result, exploration or content"
+                    "kind : question, plan, result, exploration, content ou report",
+                    "kind: question, plan, result, exploration, content or report"
+                );
+            }
+            let board = input.content.board.map(tidy_board);
+            if (input.kind == CardKind::Report) != board.as_ref().is_some_and(|board| !board.topics.is_empty()) {
+                refuse!(
+                    "board : au moins un sujet, pour un report seulement",
+                    "board: at least one topic, for a report only"
                 );
             }
             let is_content = input.kind == CardKind::Content;
@@ -526,6 +544,7 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
                 version: None,
                 setting: None,
                 launch_id: None,
+                board,
                 ..input.content
             };
             service.post_card_message(
@@ -622,6 +641,14 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
             // An errand has no conversation: the settings show what it understood.
             let is_in_conversation = hands.actions.is_some();
             service.save_habit(id.as_deref(), arguments(tool, input)?, thread, is_in_conversation)?
+        }
+        "follow_up" => service.add_follow_up(arguments(tool, input)?, thread)?,
+        "stop_follow_up" => {
+            let input: FollowUpOnly = arguments(tool, input)?;
+            if !service.end_follow_up(&input.follow_up_id)? {
+                refuse!("ce suivi est déjà terminé", "this follow-up has already ended");
+            }
+            "No longer followed.".to_owned()
         }
         "remove_habit" => {
             let input: HabitOnly = arguments(tool, input)?;
@@ -882,6 +909,8 @@ pub(super) fn describe_action(tool: &str, input: &Value, store: &Store) -> Resul
         "merge_tasks" => tr!("Deux tâches réunies", "Two tasks merged"),
         "decide_task" => tr!("Tâche mise à jour", "Task updated"),
         "save_habit" => tr!("Habitude notée", "Habit kept"),
+        "follow_up" => tr!("Suivi mis en place : {}", "Followed: {}", text("about")),
+        "stop_follow_up" => tr!("Suivi arrêté", "No longer followed"),
         "remove_habit" => tr!("Habitude retirée", "Habit removed"),
         "create_channel" => tr!("Channel {} ouvert", "Channel {} opened", text("title")),
         "route_message" => tr!("Message transmis à un channel", "Message handed to a channel"),

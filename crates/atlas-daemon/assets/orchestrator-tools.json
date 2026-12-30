@@ -475,6 +475,58 @@
     }
   },
   {
+    "name": "follow_up",
+    "description": "Follows something under way outside Atlas that ends by itself, such as a deployment, a pipeline of another repository or an import: Atlas has it looked at now and then, and tells the master when it ends, fails or gets stuck. Call it before you promise to tell him. Not for the agents nor for the merge requests of Atlas, which already tell their own end.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "about": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What is followed, in a few words, in the language of the master."
+        },
+        "check": {
+          "type": "string",
+          "minLength": 1,
+          "description": "How to know where it stands, for someone who has none of this conversation: the exact command, address or tool, what it answers while it runs and what it answers once it is over. No secret in it."
+        },
+        "everyMinutes": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 240,
+          "description": "How often to look, according to how long it usually takes."
+        },
+        "forHours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 48,
+          "description": "When to stop looking if it never ends: the master is then told where it stands."
+        }
+      },
+      "required": [
+        "about",
+        "check",
+        "everyMinutes",
+        "forHours"
+      ]
+    }
+  },
+  {
+    "name": "stop_follow_up",
+    "description": "Stops following what follow_up follows, once the master no longer cares or already knows how it ended.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "followUpId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "followUpId"
+      ]
+    }
+  },
+  {
     "name": "remove_habit",
     "description": "Removes a habit the master no longer wants. To pause it, save_habit with isOn false.",
     "inputSchema": {
@@ -803,7 +855,7 @@
   },
   {
     "name": "show_card",
-    "description": "Shows the master a card in this thread. question: a choice that is his, with its options. plan: what you propose to do, with why do it, why not do it and what you are not sure of in sections. result: what was found or delivered. exploration: the conclusion of a reading of the code. content: a text you wrote for him to use elsewhere (code, command, mail, message, ticket), shown whole with a button that copies it. Use one when it reads better than a paragraph, always for a content, and do not repeat it in your answer.",
+    "description": "Shows the master a card in this thread. question: a choice that is his, with its options. plan: what you propose to do, with why do it, why not do it and what you are not sure of in sections. result: what was found or delivered. exploration: the conclusion of a reading of the code. content: a text you wrote for him to use elsewhere (code, command, mail, message, ticket), shown whole with a button that copies it. report: what an audit, a comparison or an analysis found, drawn as a board of cards (its conclusion in body, the board in board), which waits for his decision. Use one when it reads better than a paragraph, always for a content, and do not repeat it in your answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -814,7 +866,96 @@
             "plan",
             "result",
             "exploration",
-            "content"
+            "content",
+            "report"
+          ]
+        },
+        "board": {
+          "type": "object",
+          "description": "report only: the figures and the subjects of the report, in plain words, without a path nor a line number.",
+          "properties": {
+            "level": {
+              "type": "string",
+              "enum": [
+                "good",
+                "watch",
+                "problem",
+                "neutral"
+              ],
+              "description": "How the whole stands."
+            },
+            "figures": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "maxLength": 12
+                  },
+                  "label": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "good",
+                      "watch",
+                      "problem",
+                      "neutral"
+                    ]
+                  }
+                },
+                "required": [
+                  "value",
+                  "label"
+                ]
+              }
+            },
+            "topics": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "description": "One card for each subject, the one that matters most first.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50
+                  },
+                  "level": {
+                    "type": "string",
+                    "enum": [
+                      "good",
+                      "watch",
+                      "problem",
+                      "neutral"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "What was found and what it changes for him, in one or two short sentences."
+                  },
+                  "action": {
+                    "type": "string",
+                    "description": "What you would do about it, in one short sentence."
+                  }
+                },
+                "required": [
+                  "title",
+                  "level",
+                  "text"
+                ]
+              }
+            }
+          },
+          "required": [
+            "level",
+            "topics"
           ]
         },
         "title": {

@@ -307,6 +307,11 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
                 Ok(due) => drop(tokio::spawn(speaker.handle_habits(due))),
                 Err(error) => tracing::error!("{}", tr!("habitudes : {error}", "habits: {error}")),
             }
+            match watcher.take_due_follow_ups() {
+                Ok(due) if due.is_empty() => {}
+                Ok(due) => drop(tokio::spawn(speaker.handle_follow_ups(due))),
+                Err(error) => tracing::error!("{}", tr!("suivis : {error}", "follow-ups: {error}")),
+            }
         }
     });
     tracing::info!(

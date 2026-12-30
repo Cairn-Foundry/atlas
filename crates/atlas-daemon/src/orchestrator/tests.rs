@@ -978,22 +978,18 @@ async fn stops_the_current_run_then_starts_the_next_message_and_stays_usable() {
     first.await.expect("first");
     settle().await;
     assert_eq!(script.dropped(), ["un"]);
-    assert!(texts(&env).contains(&"Requête arrêtée avant toute action.".to_owned()));
+    // As if it had never been sent.
+    assert_eq!(texts(&env), ["deux"]);
     assert!(
         env.messages()
             .iter()
             .all(|message| message.kind != MessageKind::OrchestratorError)
     );
-    // The next message runs in a fresh session that reads the stopped request again.
+    // The next message runs in a fresh session that knows nothing of the stopped request.
     let next = script.runs().remove(1);
     assert_eq!(next.resume_id, None);
-    assert!(
-        next.prompt
-            .contains("Master: un\nYou: Requête arrêtée avant toute action.\n"),
-        "{}",
-        next.prompt
-    );
-    assert!(next.prompt.ends_with("Message of the master:\ndeux"), "{}", next.prompt);
+    assert!(next.prompt.ends_with("deux"), "{}", next.prompt);
+    assert!(!next.prompt.contains("un\n"), "{}", next.prompt);
     assert_ne!(orchestrator.stoppable_run_id(), Some(first_run));
 
     script.release(2);
@@ -1280,11 +1276,11 @@ async fn says_what_a_stopped_run_had_already_done_and_keeps_it() {
     for (language, expected) in [
         (
             Language::Fr,
-            "Requête arrêtée. Déjà fait :\n\n- Avertissement posté dans le fil\n- Agent PROJ-224 arrêté",
+            "Déjà fait avant l'arrêt :\n\n- Avertissement posté dans le fil\n- Agent PROJ-224 arrêté",
         ),
         (
             Language::En,
-            "Request stopped. Already done:\n\n- Warning posted in the thread\n- Agent PROJ-224 stopped",
+            "Already done before the stop:\n\n- Warning posted in the thread\n- Agent PROJ-224 stopped",
         ),
     ] {
         crate::language::speak(language);
@@ -1329,6 +1325,7 @@ async fn says_what_a_stopped_run_had_already_done_and_keeps_it() {
         run.await.expect("run");
         assert_eq!(env.last_message().text, expected);
         assert!(texts(&env).contains(&"Attention.".to_owned()));
+        assert!(!texts(&env).contains(&"un".to_owned()));
         assert!(
             env.messages()
                 .iter()
@@ -1497,6 +1494,59 @@ async fn brings_the_answer_of_a_channel_back_to_the_main_thread() {
     let told = orchestrator.conversation(&None).expect("main").pop().expect("answer");
     assert_eq!(told.text, "**Panier**\n\nLe total est corrigé.");
     assert_eq!(told.actions, [MessageAction::Channel { channel_id }]);
+}
+
+#[tokio::test]
+async fn tells_a_long_answer_of_a_channel_again_and_never_cuts_it() {
+    let long = format!("{} Fin.", "Le déploiement avance. ".repeat(40));
+    for (worded, expected) in [
+        (
+            said("Le déploiement est en cours, je vous avertis.", "news-1"),
+            "Le déploiement est en cours, je vous avertis.".to_owned(),
+        ),
+        (said("", "news-1"), format!("**Panier**\n\n{long}")),
+    ] {
+        let (env, script) = (Env::new(), Script::default());
+        let orchestrator = orchestrator(&env, &script);
+        let channel_id = open_channel(&env, "Panier");
+        script.answer(said(&long, "there-1"));
+        script.answer(worded);
+        orchestrator.route(&channel_id, "Où en est-on ?").expect("route");
+        settle().await;
+        let told = orchestrator.conversation(&None).expect("main").pop().expect("answer");
+        assert_eq!(told.text, expected);
+        let asked = &script.runs()[1].prompt;
+        assert!(asked.contains("Où en est-on ?") && asked.contains(&long), "{asked}");
+    }
+}
+
+#[tokio::test]
+async fn keeps_its_word_on_what_it_follows() {
+    let (env, script) = (Env::new(), Script::default());
+    script.answer(said("-", "look-1"));
+    script.answer(said("Le déploiement est passé.", "look-2"));
+    let orchestrator = orchestrator(&env, &script);
+    let input = serde_json::json!({ "about": "le déploiement", "check": "curl", "everyMinutes": 5, "forHours": 2 });
+    let input = serde_json::from_value(input).expect("input");
+    let channel_id = open_channel(&env, "Panier");
+    env.service.add_follow_up(input, Some(&channel_id)).expect("followed");
+    for _ in 0..3 {
+        env.clock.advance_minutes(6);
+        let due = env.service.take_due_follow_ups().expect("due");
+        orchestrator.handle_follow_ups(due).await;
+    }
+    // Nothing while it runs, once when it ends, and never looked at again.
+    assert_eq!(script.runs().len(), 2);
+    let last = |thread| {
+        orchestrator
+            .conversation(&thread)
+            .expect("thread")
+            .pop()
+            .expect("message")
+            .text
+    };
+    assert_eq!(last(Some(channel_id)), "Le déploiement est passé.");
+    assert_eq!(last(None), "**Panier**\n\nLe déploiement est passé.");
 }
 
 #[tokio::test]
@@ -1850,7 +1900,8 @@ async fn says_in_english_that_a_stopped_run_had_done_nothing() {
     crate::language::speak(Language::En);
     let (env, script) = (Env::new(), Script::gated());
     let orchestrator = orchestrator(&env, &script);
-    let run = post(&env, &orchestrator, "one");
+    // No message of the master to give back: the stop is told.
+    let run = tokio::spawn(orchestrator.handle_habits(Vec::new()));
     settle().await;
     stop_current(&orchestrator);
     run.await.expect("run");

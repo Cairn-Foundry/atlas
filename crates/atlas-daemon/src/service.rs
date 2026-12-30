@@ -51,6 +51,7 @@ mod channels;
 mod connections;
 mod deliveries;
 mod feedback;
+mod follow_ups;
 mod habits;
 mod hooks;
 mod installs;
@@ -65,8 +66,8 @@ mod permissions;
 mod plan_reviews;
 mod previews;
 mod quota;
-mod reviews;
 mod reports;
+mod reviews;
 mod sessions;
 mod settings;
 mod steps;
@@ -77,17 +78,18 @@ mod tests;
 #[cfg(test)]
 mod thread_tests;
 mod tickets;
+mod verdicts;
 mod workspaces;
 
-mod verdicts;
 pub use cards::{SUGGESTION_LIMIT, ThreadMessage};
+pub use follow_ups::FollowUp;
 pub use habits::DueHabit;
 pub use launches::ConditionInput;
 pub use news::News;
 pub use permissions::{Permission, Requester};
+pub use reports::tidy_board;
 pub use steps::CompleteStepInput;
 #[cfg(test)]
-pub use reports::tidy_board;
 pub use steps::FieldValue;
 pub use tasks::Errand;
 
