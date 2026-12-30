@@ -3,6 +3,7 @@
 
 //! The messages of a thread, from the first one held to what Atlas is thinking of.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,8 +14,9 @@ use atlas_i18n::tr;
 use atlas_link::routes;
 use chrono::TimeDelta;
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::{
-    AnyElement, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, Focusable as _, FollowMode,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, Focusable as _, FollowMode,
     FontWeight, HighlightStyle, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Pixels,
     Render, SharedString, StatefulInteractiveElement, Styled, StyledText, Task, Window, div, list,
     prelude::FluentBuilder, px,
@@ -25,7 +27,7 @@ use crate::chat_card::{chat_card, is_plain_text};
 use crate::factory::ThreadKey;
 use crate::format;
 use crate::frames;
-use crate::markdown::{ChannelLink, link_channel, markdown, plain_text};
+use crate::markdown::{link_channel, long_texts, markdown, plain_text};
 use crate::model::{AgentView, CardAnswer, ChatMessage, MessageAction, MessageKind, MessageRole, OnboardingStep};
 use crate::points::{PointCloud, SharedCloud, point_cloud};
 use crate::settings::Tab;
@@ -145,6 +147,8 @@ pub struct Thread {
     /// The card just brought in sight, and since when.
     highlighted: Option<(String, f64)>,
     thinking_since: Option<Instant>,
+    /// The long texts of the rows, held so that a row keeps its height while it is out of sight.
+    texts: RefCell<HashSet<Entity<TextViewState>>>,
     _clock: Option<Task<()>>,
 }
 
@@ -213,8 +217,14 @@ impl Thread {
             wanted_card: None,
             highlighted: None,
             thinking_since: None,
+            texts: RefCell::default(),
             _clock: None,
         };
+        let weak = cx.weak_entity();
+        thread.list.set_item_measurement_readiness(move |index, cx| {
+            let thread = weak.upgrade();
+            thread.is_none_or(|thread| thread.read(cx).has_final_height(index, cx))
+        });
         thread.show_end();
         thread.follow(cx);
         thread
@@ -272,6 +282,27 @@ impl Thread {
             self.thinking_since = None;
             self._clock = None;
         }
+    }
+
+    /// Whether the row that was just laid out has the height it will keep: a long text has none until
+    /// it is read.
+    fn has_final_height(&self, index: usize, cx: &App) -> bool {
+        let Some(Row::Message(id)) = self.rows.get(index) else {
+            return true;
+        };
+        let thread = self.store.read(cx).factory.thread(&self.key);
+        let message = thread.and_then(|thread| thread.messages.iter().find(|message| message.id == *id));
+        let card = message
+            .and_then(|message| message.card_id.as_ref())
+            .map(|card_id| format!("card:{card_id}:"));
+        let (words, report) = (format!("message:{id}"), format!("report:{id}"));
+        let is_of_row = |text: &str| {
+            text == words || text == report || card.as_ref().is_some_and(|card| text.starts_with(card.as_str()))
+        };
+        let texts = long_texts(is_of_row, cx);
+        let is_final = texts.iter().all(|text| !text.read(cx).is_parsing());
+        self.texts.borrow_mut().extend(texts);
+        is_final
     }
 
     fn last_message<'a>(&self, cx: &'a Context<Self>) -> Option<&'a Arc<ChatMessage>> {
@@ -541,10 +572,7 @@ impl Thread {
         let mut unnamed = Vec::new();
         for channel_id in linked_channels(message) {
             let title = factory.channel(channel_id).map(|channel| channel_text::title(channel));
-            match title
-                .as_ref()
-                .and_then(|title| link_channel(&words, title, channel_id, ChannelLink::Chip))
-            {
+            match title.as_ref().and_then(|title| link_channel(&words, title, channel_id)) {
                 Some(linked) => words = linked,
                 None => unnamed.push((channel_id.clone(), title)),
             }
@@ -553,21 +581,11 @@ impl Thread {
         let channels = unnamed.into_iter().map(|(channel_id, title)| {
             let store = self.store.clone();
             let label = title.unwrap_or_else(|| tr!("Ouvrir le channel", "Open the channel"));
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .pl_4()
-                .text_size(text::LABEL)
-                .child(
-                    Icon::new(IconName::ArrowRight)
-                        .size(px(14.0))
-                        .color(palette.accent_text),
-                )
-                .child(
-                    link(format!("channel-of:{}:{channel_id}", message.id), label, palette)
-                        .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_channel(&channel_id, cx))),
-                )
+            div().flex().pl_4().text_size(text::LABEL).child(
+                link(format!("channel-of:{}:{channel_id}", message.id), label, palette)
+                    .font_weight(FontWeight::NORMAL)
+                    .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_channel(&channel_id, cx))),
+            )
         });
         div()
             .flex()
@@ -597,7 +615,7 @@ impl Thread {
         let factory = &self.store.read(cx).factory;
         let linked = channel.as_ref().and_then(|channel_id| {
             let title = channel_text::title(factory.channel(channel_id)?);
-            let words = link_channel(&words, &title, channel_id, ChannelLink::Word)?;
+            let words = link_channel(&words, &title, channel_id)?;
             let id = format!("notice-text:{}", message.id);
             Some(markdown(id, &words, &[], &[], &self.store))
         });
@@ -973,6 +991,64 @@ mod tests {
         ] {
             assert_eq!(delivered(card), None);
         }
+    }
+
+    /// The room of the window in these tests.
+    const SHEET: gpui_kit::Size<Pixels> = gpui_kit::Size {
+        width: px(900.0),
+        height: px(600.0),
+    };
+
+    #[gpui_kit::test]
+    fn a_long_text_keeps_its_height_out_of_sight(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            crate::theme::show(false, cx);
+        });
+        let said = |id: &str| ChatMessage::clone(&message(id, "assistant"));
+        let mut long = said("long");
+        long.text = "A paragraph of a long report.\n\n".repeat(300);
+        let mut messages = vec![long];
+        messages.extend((0..60).map(|index| said(&format!("m{index}"))));
+        let page = crate::model::ThreadView {
+            messages,
+            cards: Vec::new(),
+            agents: Vec::new(),
+            decisions: Vec::new(),
+            launches: Vec::new(),
+            has_more: false,
+        };
+        let key = Some("c".to_owned());
+        let mut factory = crate::factory::Factory::default();
+        factory.read_thread(&key, page, false);
+        let store = cx.new(|_| Store::showing(factory, Section::Channels, key.clone()));
+        let window = cx.open_window(SHEET, |_, cx| Thread::new(store, key, cx));
+        cx.run_until_parked();
+        let height = |cx: &mut gpui_kit::TestAppContext| {
+            let measured = window.read_with(cx, |thread, _| thread.list.max_offset_for_scrollbar().y);
+            measured.expect("a window")
+        };
+        let whole = height(cx);
+        assert!(whole > px(300.0 * 22.0), "the long text is measured: {whole:?}");
+        let draw = |cx: &mut gpui_kit::TestAppContext| {
+            window.update(cx, |_, _, cx| cx.notify()).expect("a window");
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .expect("a window");
+        };
+        // Enough frames without the row for the window to forget what it kept of it.
+        for _ in 0..3 {
+            draw(cx);
+        }
+        window
+            .update(cx, |thread, _, _| {
+                thread.list.pause_following_tail();
+                thread.list.scroll_to(gpui_kit::ListOffset::default());
+            })
+            .expect("a window");
+        // The very first frame that shows it again, before anything has time to be read.
+        draw(cx);
+        assert_eq!(height(cx), whole);
     }
 
     #[test]
