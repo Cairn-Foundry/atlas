@@ -16,12 +16,14 @@ use super::{AgentService, Wakeup};
 /// How much of a field of a step the session that words the news reads.
 const FIELD_MAX_CHARS: usize = 900;
 /// Longer, an answer is no message to read at a glance.
-const NEWS_MAX_CHARS: usize = 900;
+const NEWS_MAX_CHARS: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewsEvent {
     Opened,
     FeedbackHandled,
+    /// A merge request already delivered was reviewed and pushed once more.
+    Updated,
     Merged,
     /// Merge requests someone else opened were read.
     Reviewed,
@@ -55,6 +57,10 @@ impl NewsEvent {
             Self::FeedbackHandled => {
                 "you handled the feedback left on the merge request; it waits for his review again".to_owned()
             }
+            Self::Updated => {
+                "you reviewed the last changes of the merge request, already open, and brought it up to date; it waits for his review"
+                    .to_owned()
+            }
             Self::Merged => "the merge request was just merged".to_owned(),
             Self::Reviewed => {
                 "you finished reviewing merge requests; the report waits for him under Deliveries (Livraison in French)"
@@ -78,38 +84,42 @@ impl NewsEvent {
                 let target = target.map_or_else(String::new, |target| tr!(", vers {target}", ", to {target}"));
                 if agent.merge_requests.len() > 1 {
                     tr!(
-                        "Je viens d'ouvrir les MR de **{subject}** : vous pouvez les relire.",
-                        "I just opened the MRs of **{subject}**: you can review them."
+                        "Les MR de **{subject}** sont ouvertes, à relire.",
+                        "The MRs of **{subject}** are open, ready for your review."
                     )
                 } else {
                     tr!(
-                        "Je viens d'ouvrir la MR de **{subject}**{target} : vous pouvez la relire.",
-                        "I just opened the MR of **{subject}**{target}: you can review it."
+                        "La MR de **{subject}** est ouverte{target}, à relire.",
+                        "The MR of **{subject}** is open{target}, ready for your review."
                     )
                 }
             }
             Self::FeedbackHandled => tr!(
-                "J'ai traité les retours sur **{subject}**, la MR attend de nouveau votre relecture.",
-                "I handled the feedback on **{subject}**, the MR waits for your review again."
+                "Les retours sur **{subject}** sont traités, la MR est à relire.",
+                "The feedback on **{subject}** is handled, the MR is ready for your review."
             ),
-            Self::Merged => tr!(
-                "**{subject}** vient d'être mergé, je considère le sujet bouclé.",
-                "**{subject}** was just merged, I take the subject as closed."
+            Self::Updated => tr!(
+                "La MR de **{subject}** est à jour et relue de mon côté.",
+                "The MR of **{subject}** is up to date and reviewed on my side."
             ),
+            Self::Merged => tr!("**{subject}** est mergé.", "**{subject}** is merged."),
             Self::Reviewed => tr!(
-                "J'ai fini de relire **{subject}**, mon rapport vous attend dans Livraison.",
-                "I finished reviewing **{subject}**, my report waits for you under Deliveries."
+                "La review de **{subject}** est faite, le rapport est dans Livraison.",
+                "The review of **{subject}** is done, the report is under Deliveries."
             ),
             Self::Done { report } => {
-                let done = tr!("J'ai terminé **{subject}**.", "I finished **{subject}**.");
+                let done = tr!("**{subject}** est terminé.", "**{subject}** is done.");
                 match report {
-                    Some(report) => format!("{done} {}", first_words(report)),
+                    Some(report) => {
+                        let report = first_words(report);
+                        done + &tr!("\n- **Résultat** : {report}", "\n- **Result**: {report}")
+                    }
                     None => done,
                 }
             }
             Self::Held { reason } => tr!(
-                "J'ai terminé **{subject}**, mais {reason}. Dites-moi comment vous voulez avancer.",
-                "I finished **{subject}**, but {reason}. Tell me how you want to go on."
+                "**{subject}** est terminé.\n- **À décider** : {reason}",
+                "**{subject}** is done.\n- **To decide**: {reason}"
             ),
         }
     }
@@ -143,10 +153,7 @@ impl AgentService {
                 let found = self.tasks_found_by(&agent)?;
                 if !found.is_empty() && news.event != NewsEvent::Merged {
                     let found = found.join(", ");
-                    text.push_str(&tr!(
-                        " En chemin, j'ai noté pour plus tard : {found}.",
-                        " On the way, I wrote down for later: {found}."
-                    ));
+                    text.push_str(&tr!("\n- **Noté** : {found}", "\n- **Noted**: {found}"));
                 }
                 text
             }
@@ -302,9 +309,6 @@ mod tests {
         );
         assert!(!facts.contains("Une idée du maître"), "{facts}");
         let told = env.service.tell_news(&news, None).expect("news");
-        assert!(
-            told.ends_with("j'ai noté pour plus tard : Accents perdus dans les devis."),
-            "{told}"
-        );
+        assert!(told.ends_with("\n- **Noté** : Accents perdus dans les devis"), "{told}");
     }
 }

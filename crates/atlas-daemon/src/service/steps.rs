@@ -690,6 +690,14 @@ impl AgentService {
                     step.findings.is_some_and(|findings| findings > 0)
                         && self.brick(&step.brick_id).is_ok_and(|brick| brick.watch.is_some())
                 });
+            // The merge request was already delivered once: this round only brought it up to date.
+            let is_delivered_again = has_opened_mr
+                && done
+                    .steps
+                    .iter()
+                    .filter(|step| step.brick_id == closed.brick_id && step.state == StepState::Done)
+                    .count()
+                    > 1;
             let what = if is_merged {
                 tr!(
                     "Le travail de {} est mergé",
@@ -702,6 +710,8 @@ impl AgentService {
                     "The MR of {} has its feedback handled",
                     agent.ticket_ref
                 )
+            } else if is_delivered_again {
+                tr!("La MR de {} est à jour", "The MR of {} is up to date", agent.ticket_ref)
             } else if has_opened_mr {
                 tr!("La MR de {} est ouverte", "The MR of {} is open", agent.ticket_ref)
             } else {
@@ -737,6 +747,7 @@ impl AgentService {
                 Some(reason) => NewsEvent::Held { reason: reason.clone() },
                 None if is_merged => NewsEvent::Merged,
                 None if has_handled_feedback => NewsEvent::FeedbackHandled,
+                None if is_delivered_again => NewsEvent::Updated,
                 None if has_opened_mr => NewsEvent::Opened,
                 None => NewsEvent::Done {
                     report: alert.report.clone(),

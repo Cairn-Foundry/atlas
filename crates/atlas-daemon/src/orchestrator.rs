@@ -541,7 +541,10 @@ impl Orchestrator {
         let role = match scope {
             RunScope::Digest => Some((MAIN_MODEL, digest_role())),
             RunScope::Naming => Some((NEWS_MODEL, naming_role())),
-            RunScope::News => Some((NEWS_MODEL, news_role())),
+            RunScope::News => {
+                let role = format!("{}\n\n{}", news_role().trim_end(), self.0.service.preferences(None)?);
+                Some((NEWS_MODEL, role))
+            }
             _ => None,
         };
         if let Some((key, role)) = role {

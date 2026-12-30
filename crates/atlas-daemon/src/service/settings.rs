@@ -386,7 +386,9 @@ impl AgentService {
         let style = match self.setting(settings::TONE_STYLE, channel)?.as_str() {
             settings::DETAILED => "Give the reasons and what was checked, still without filler.",
             settings::WARM => "Same content as a direct answer, in a relaxed and friendly tone.",
-            _ => "Direct: the essential, in one or two sentences.",
+            _ => {
+                "Direct: the answer in the first sentence, short sentences of one idea, a list of one-line points beyond two of them. No preamble, no recap, nothing he already knows."
+            }
         };
         let address = match self.setting(settings::TONE_ADDRESS, channel)?.as_str() {
             settings::INFORMAL => "In French, say \"tu\" to the master.",
