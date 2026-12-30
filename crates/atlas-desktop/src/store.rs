@@ -112,6 +112,14 @@ pub struct ReadTriage {
     pub triage: Option<Result<TriageView, String>>,
 }
 
+/// What was read of a delivery, each part with the commit it is about.
+#[derive(Default)]
+struct Aside {
+    detail: Option<(Option<String>, Arc<DeliveryDetail>)>,
+    jobs: Option<(Option<String>, Vec<JobView>)>,
+    triage: Option<TriageView>,
+}
+
 /// The jobs of the merge request on the sheet, read again for as long as it stays there.
 pub struct ReadJobs {
     pub url: String,
@@ -160,6 +168,11 @@ pub struct Store {
     pub wanted_words: Option<(String, String)>,
     /// Who the delivery on the sheet is given to and its labels.
     pub triage: Option<ReadTriage>,
+    /// What was read of the deliveries that left the sheet, by address: it is shown at once when
+    /// they come back, while it is read again.
+    aside: HashMap<String, Aside>,
+    /// The channels the master opened himself and did nothing with yet.
+    begun: HashSet<String>,
     client: Option<DaemonClient>,
     calls: HashMap<String, Call>,
     _clock: Task<()>,
@@ -168,11 +181,6 @@ pub struct Store {
 impl EventEmitter<LanguageChanged> for Store {}
 
 /// Waits before the next attempt, longer after each failure.
-    /// What was read of the deliveries that left the sheet, by address: it is shown at once when
-    /// they come back, while it is read again.
-    aside: HashMap<String, Aside>,
-    /// The channels the master opened himself and did nothing with yet.
-    begun: HashSet<String>,
 pub fn retry_delay(attempt: u32) -> Duration {
     FIRST_RETRY_DELAY
         .saturating_mul(2_u32.saturating_pow(attempt))
@@ -253,6 +261,8 @@ impl Store {
             wanted_act: None,
             wanted_words: None,
             triage: None,
+            aside: HashMap::new(),
+            begun: HashSet::new(),
             client: None,
             calls: HashMap::new(),
             _clock: clock,
@@ -261,8 +271,6 @@ impl Store {
         store
     }
 
-            aside: HashMap::new(),
-            begun: HashSet::new(),
     /// A store that shows this factory, and never looks for a daemon.
     #[cfg(test)]
     pub fn showing(factory: Factory, section: Section, thread: ThreadKey) -> Self {
@@ -282,6 +290,8 @@ impl Store {
             wanted_act: None,
             wanted_words: None,
             triage: None,
+            aside: HashMap::new(),
+            begun: HashSet::new(),
             client: None,
             calls: HashMap::new(),
             _clock: Task::ready(()),
@@ -290,8 +300,6 @@ impl Store {
 
     /// Looks for the daemon, then follows it; called again when the master retries after a failure.
     pub fn start(&mut self, cx: &mut Context<Self>) {
-            aside: HashMap::new(),
-            begun: HashSet::new(),
         self.gate = Gate::Connecting;
         cx.notify();
         let (sender, receiver) = async_channel::unbounded();
@@ -481,6 +489,17 @@ impl Store {
         self.show_section(Section::Deliveries, cx);
     }
 
+    /// Opens an address: a merge request Atlas follows is read here, everything else in the browser.
+    pub fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        match self.factory.delivery_of(url) {
+            Some(delivery) => {
+                let url = delivery.url.clone();
+                self.open_delivery(Some(url), cx);
+            }
+            None => cx.open_url(url),
+        }
+    }
+
     pub fn open_task(&mut self, id: String, cx: &mut Context<Self>) {
         self.wanted_task = Some(id);
         self.show_section(Section::Tasks, cx);
@@ -498,17 +517,6 @@ impl Store {
         self.open_channel(channel_id, cx);
     }
 
-    /// Opens an address: a merge request Atlas follows is read here, everything else in the browser.
-    pub fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
-        match self.factory.delivery_of(url) {
-            Some(delivery) => {
-                let url = delivery.url.clone();
-                self.open_delivery(Some(url), cx);
-            }
-            None => cx.open_url(url),
-        }
-    }
-
     /// Posts to a channel one of the calls that take no argument, under the key its view looks at.
     pub fn post_to_channel(&mut self, name: &str, route: &str, channel_id: &str, cx: &mut Context<Self>) {
         let path = routes::path(route, &[channel_id]);
@@ -518,14 +526,43 @@ impl Store {
     }
 
     /// Reads who a delivery is given to and its labels, unless they are already there.
+    /// Where what is read of a delivery is put aside; those that are merged by now are dropped.
+    fn aside(&mut self, url: &str) -> &mut Aside {
+        let deliveries = &self.factory.deliveries;
+        self.aside
+            .retain(|url, _| deliveries.iter().any(|delivery| delivery.url == *url));
+        self.aside.entry(url.to_owned()).or_default()
+    }
+
+    /// Has the people and the labels read again, those that are known staying in sight.
+    pub fn forget_triage(&mut self) {
+        if let Some(ReadTriage {
+            url,
+            triage: Some(Ok(triage)),
+        }) = self.triage.take()
+        {
+            self.aside(&url).triage = Some(triage);
+        }
+    }
+
+    fn put_jobs_aside(&mut self) {
+        if let Some(read) = self.jobs.take()
+            && let Some(Ok(jobs)) = read.jobs
+        {
+            self.aside(&read.url).jobs = Some((read.head_sha, jobs));
+        }
+    }
+
     pub fn read_triage(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
         if self.triage.as_ref().is_some_and(|read| read.url == delivery.url) {
             return;
         }
+        self.forget_triage();
         let url = delivery.url.clone();
+        let known = self.aside.get(&url).and_then(|aside| aside.triage.clone());
         self.triage = Some(ReadTriage {
             url: url.clone(),
-            triage: None,
+            triage: known.map(Ok),
         });
         let path = format!(
             "{}?agentId={}&url={}",
@@ -619,6 +656,7 @@ impl Store {
                 match answer {
                     Ok(created) => {
                         this.calls.insert(KEY.to_owned(), Call::Done);
+                        this.begun.insert(created.id.clone());
                         this.open_channel(&created.id, cx);
                     }
                     Err(error) => {
@@ -629,6 +667,31 @@ impl Store {
             });
         })
         .detach();
+    }
+
+    /// Keeps a channel the master opened, now that he did something with it.
+    pub fn keep_channel(&mut self, key: &ThreadKey) {
+        if let Some(id) = key {
+            self.begun.remove(id);
+        }
+    }
+
+    /// Whether the master opened that channel for nothing: no word, no agent, no name given.
+    pub fn is_blank_channel(&self, id: &str) -> bool {
+        // What is said in a thread that was never read is not known here.
+        let is_silent =
+            |thread: &ThreadData| thread.is_loaded && thread.messages.is_empty() && thread.launches.is_empty();
+        self.begun.contains(id)
+            && self.factory.channel(id).is_some_and(|channel| channel.agent_count == 0)
+            && self.factory.thread(&Some(id.to_owned())).is_some_and(is_silent)
+            && self.factory.open_cards(id).next().is_none()
+    }
+
+    /// Deletes a channel that holds nothing, without a word.
+    pub fn discard_channel(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.begun.remove(id);
+        let path = routes::path(routes::CHANNEL, &[id]);
+        self.act(format!("discard:{id}"), cx, move |client| client.delete(&path));
     }
 
     /// Changes a setting for everywhere. The daemon sends the settings back once it is kept.
@@ -656,7 +719,6 @@ impl Store {
 
     fn lose_connection(&mut self, cx: &mut Context<Self>) {
         if !self.factory.is_connected {
-                        this.begun.insert(created.id.clone());
             return;
         }
         self.factory.is_connected = false;
@@ -669,31 +731,6 @@ impl Store {
                 }
             });
         })
-    /// Keeps a channel the master opened, now that he did something with it.
-    pub fn keep_channel(&mut self, key: &ThreadKey) {
-        if let Some(id) = key {
-            self.begun.remove(id);
-        }
-    }
-
-    /// Whether the master opened that channel for nothing: no word, no agent, no name given.
-    pub fn is_blank_channel(&self, id: &str) -> bool {
-        // What is said in a thread that was never read is not known here.
-        let is_silent =
-            |thread: &ThreadData| thread.is_loaded && thread.messages.is_empty() && thread.launches.is_empty();
-        self.begun.contains(id)
-            && self.factory.channel(id).is_some_and(|channel| channel.agent_count == 0)
-            && self.factory.thread(&Some(id.to_owned())).is_some_and(is_silent)
-            && self.factory.open_cards(id).next().is_none()
-    }
-
-    /// Deletes a channel that holds nothing, without a word.
-    pub fn discard_channel(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.begun.remove(id);
-        let path = routes::path(routes::CHANNEL, &[id]);
-        self.act(format!("discard:{id}"), cx, move |client| client.delete(&path));
-    }
-
         .detach();
     }
 
@@ -740,17 +777,20 @@ impl Store {
             return;
         }
         // The same changes stay on the sheet while what goes with them is read again.
-        let known = self
-            .delivery
-            .take()
-            .filter(|read| read.url == delivery.url && read.head_sha == delivery.head_sha);
+        if let Some(read) = self.delivery.take()
+            && let Some(Ok(detail)) = read.detail
+        {
+            self.aside(&read.url).detail = Some((read.head_sha, detail));
+        }
+        let known = self.aside.get(&delivery.url).and_then(|aside| aside.detail.clone());
+        let known = known.filter(|(head_sha, _)| *head_sha == delivery.head_sha);
         self.delivery = Some(ReadDelivery {
             url: delivery.url.clone(),
             head_sha: delivery.head_sha.clone(),
             review,
             findings_state,
             pipeline,
-            detail: known.and_then(|read| read.detail),
+            detail: known.map(|(_, detail)| Ok(detail)),
         });
         let path = format!(
             "{}?agentId={}&url={}",
@@ -769,7 +809,10 @@ impl Store {
             let _ = this.update(cx, |this, cx| {
                 // Another one may be shown by now.
                 if let Some(read) = this.delivery.as_mut().filter(|read| is_same(read)) {
-                    read.detail = Some(detail);
+                    // What was read before is worth more than a forge that does not answer.
+                    if detail.is_ok() || !matches!(read.detail, Some(Ok(_))) {
+                        read.detail = Some(detail);
+                    }
                     cx.notify();
                 }
             });
@@ -779,12 +822,15 @@ impl Store {
 
     /// Follows the jobs of the delivery on the sheet, until it leaves it.
     pub fn follow_jobs(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
-        let is_same_commit = |read: &ReadJobs| read.url == delivery.url && read.head_sha == delivery.head_sha;
-        let known = self.jobs.take().filter(is_same_commit);
-        if known.as_ref().is_some_and(|read| read.pipeline == delivery.pipeline) {
-            self.jobs = known;
+        let is_same = |read: &ReadJobs| {
+            read.url == delivery.url && read.head_sha == delivery.head_sha && read.pipeline == delivery.pipeline
+        };
+        if self.jobs.as_ref().is_some_and(is_same) {
             return;
         }
+        self.put_jobs_aside();
+        let known = self.aside.get(&delivery.url).and_then(|aside| aside.jobs.clone());
+        let known = known.filter(|(head_sha, _)| *head_sha == delivery.head_sha);
         let path = format!(
             "{}?agentId={}&url={}",
             routes::DELIVERY_PIPELINE,
@@ -801,7 +847,8 @@ impl Store {
                 let Ok(asked) = asked else { return };
                 let answer = asked.await;
                 let wait = match &answer {
-                    Ok(jobs) if jobs.iter().any(|job| job.state.is_going()) => RUNNING_JOBS_INTERVAL,
+                    // A forge takes a moment to start the pipeline of what was just pushed.
+                    Ok(jobs) if jobs.is_empty() || jobs.iter().any(|job| job.state.is_going()) => RUNNING_JOBS_INTERVAL,
                     _ => ENDED_JOBS_INTERVAL,
                 };
                 let jobs = answer.map_err(|error| {
@@ -811,7 +858,9 @@ impl Store {
                     ))
                 });
                 let shown = this.update(cx, |this, cx| {
-                    if let Some(read) = &mut this.jobs {
+                    if let Some(read) = &mut this.jobs
+                        && (jobs.is_ok() || !matches!(read.jobs, Some(Ok(_))))
+                    {
                         read.jobs = Some(jobs);
                         cx.notify();
                     }
@@ -824,7 +873,7 @@ impl Store {
                     let is_shown = this.section == Section::Deliveries;
                     if !is_shown {
                         // Read afresh when the master comes back.
-                        this.jobs = None;
+                        this.put_jobs_aside();
                     }
                     is_shown
                 });
@@ -837,7 +886,7 @@ impl Store {
             url: delivery.url.clone(),
             head_sha: delivery.head_sha.clone(),
             pipeline: delivery.pipeline,
-            jobs: known.and_then(|read| read.jobs),
+            jobs: known.map(|(_, jobs)| Ok(jobs)),
             _reading: reading,
         });
     }
@@ -918,7 +967,10 @@ pub fn animation_now() -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::factory::tests::{event, loaded, message_json, page_json};
 
     #[test]
     fn retries_are_further_and_further_apart_up_to_a_limit() {
@@ -926,9 +978,6 @@ mod tests {
         assert_eq!(retry_delay(2), Duration::from_secs(2));
         assert_eq!(retry_delay(40), MAX_RETRY_DELAY);
     }
-}
-    use serde_json::json;
-
 
     #[test]
     fn only_a_channel_opened_for_nothing_may_go_without_asking() {
@@ -947,3 +996,4 @@ mod tests {
         ));
         assert!(!store.is_blank_channel("c2"), "something was said in it");
     }
+}

@@ -64,7 +64,7 @@ fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, 
 /// A merge request of someone else, given to the master.
 fn assigned(title: &str, risk: Option<&str>, review: &str, blocker: Option<&str>) -> Value {
     let mut given = delivery(title, Some("export"), "feature", risk, blocker);
-    given["assigned"] = json!({ "author": "jane", "review": review });
+    given["assigned"] = json!({ "author": "jane", "review": review, "verdict": null, "isPublished": false });
     given["approval"] = Value::Null;
     given
 }
@@ -313,6 +313,28 @@ fn factory(onboarding: &str) -> Factory {
                 "body": "Bonjour,\n\nVotre commande est prête. Vous pouvez venir la chercher dès demain, de 9 h à 18 h.\n\nBonne journée,\nLa boutique" })),
             card("code", Some("guide"), "content", json!({ "title": "Script de sauvegarde", "language": "sh",
                 "body": "#!/bin/sh\nset -eu\npg_dump shop > \"backup-$(date +%F).sql\"" })),
+            card("audit", Some("guide"), "report", json!({ "title": "Pourquoi la recherche est lente",
+                "body": "La recherche tient aujourd'hui, mais ralentira dès que le catalogue doublera. Deux index suffisent.",
+                "board": { "level": "watch",
+                    "figures": [
+                        { "value": "1,8 s", "label": "pour afficher la liste", "level": "problem" },
+                        { "value": "3", "label": "requêtes à reprendre", "level": "watch" },
+                        { "value": "0", "label": "donnée à changer", "level": "good" },
+                    ],
+                    "topics": [
+                        { "title": "Le tri lit toute la table", "level": "problem",
+                          "text": "Chaque page affichée relit tous les produits.", "action": "Ajouter un index sur le nom" },
+                        { "title": "Le filtre par catégorie", "level": "watch",
+                          "text": "Rapide pour l'instant, lent au-delà de 50 000 produits.", "action": "Ajouter un index sur la catégorie" },
+                        { "title": "Les fiches produit", "level": "good",
+                          "text": "Elles s'ouvrent en 0,1 s, rien à faire.", "action": null },
+                    ],
+                    "text": "Trois requêtes prennent 90 % du temps." },
+                "options": [
+                    { "label": "Ajouter les deux index", "detail": "Une petite MR, sans coupure.", "isAdvised": true },
+                    { "label": "Revoir aussi le compteur", "detail": "Plus long, et le gain est faible.", "isAdvised": false },
+                ],
+                "advice": "Elle règle ce qui se voit, et le reste peut attendre." })),
         ],
         "tasks": [
             task("t1", "due", "external", "Dire au client pourquoi son paiement est refusé", None),
@@ -409,11 +431,15 @@ fn factory(onboarding: &str) -> Factory {
                     "r4",
                     "delivered",
                     "",
-                    json!({ "ticketRef": null, "steps": [], "mergeRequests": ["https://example.com/shop/pull/1"] }),
+                    json!({ "ticketRef": null, "steps": [], "mergeRequests": [
+                        "https://example.com/shop/pull/feat: un bouton pour exporter les factures",
+                        "https://example.com/shop/pull/11",
+                    ] }),
                     10,
                 ),
                 message("r5", "assistant", "", Some("guide"), Some("content"), 8),
                 message("r6", "assistant", "", Some("guide"), Some("code"), 7),
+                message("r7", "assistant", "", Some("guide"), Some("audit"), 6),
             ],
         ),
         (
@@ -567,7 +593,18 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 48] = [
+const SCENES: [Scene; 50] = [
+    after(
+        scene("verdict-menu", "done", Section::Deliveries, None),
+        Gesture::Click(MouseButton::Left, 1259.0, 44.0),
+    ),
+    after(
+        after(
+            scene("verdict-changes", "done", Section::Deliveries, None),
+            Gesture::Click(MouseButton::Left, 1259.0, 44.0),
+        ),
+        Gesture::Click(MouseButton::Left, 1300.0, 95.0),
+    ),
     after(
         scene("assign", "done", Section::Deliveries, None),
         Gesture::Click(MouseButton::Left, 600.0, 85.0),

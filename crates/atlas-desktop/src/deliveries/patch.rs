@@ -25,12 +25,12 @@ use super::evidence::changed_picture;
 use super::hunks::{Gap, Line, LineKind, Revealed, Row, STEP, rows};
 use super::review::{chip, is_about, severity_colors};
 use super::selection::{CONTEXT, Selection};
-use super::tree::status_color;
+use super::tree::{MARGIN, status_color};
 use super::{DeliveriesView, heading};
 use crate::lazy::Place;
 use crate::model::{DeliveryDetail, FileChange, FilePictures, FileText, FindingView};
 use crate::preferences::Preferences;
-use crate::sticky::sticky_section;
+use crate::sticky::{StickyRoom, sticky_section};
 use crate::syntax::{Reader, Spans};
 use crate::theme::{MONO_FONT, Palette, text};
 use crate::ui::{KeyboardStop as _, tip};
@@ -249,11 +249,29 @@ impl DeliveriesView {
         self.folded_files.insert(path.to_owned());
         // Folded while its lines are read, its header is above them: the sheet goes back up to it.
         let lines = self.files.places.get(path).and_then(Place::top);
-        let head = lines.map(|top| top - px(HEAD_HEIGHT));
+        let head = lines.map(|top| top - px(HEAD_HEIGHT + MARGIN));
         if let Some(head) = head.filter(|head| *head < -self.scroll.offset().y) {
             let offset = self.scroll.offset();
             self.scroll.set_offset(point(offset.x, -head));
         }
+    }
+
+    /// Folds the files `paths`, or opens them all when none is left to fold. The sheet goes back to
+    /// their top: what was read is no longer where it was.
+    pub(super) fn toggle_files(&mut self, paths: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let is_folding = paths.iter().any(|path| !self.folded_files.contains(path));
+        for path in paths {
+            if is_folding {
+                self.folded_files.insert(path.clone());
+            } else {
+                self.folded_files.remove(path);
+            }
+        }
+        let first = paths.first().and_then(|path| self.files.anchors.get(path));
+        if let Some(anchor) = first.filter(|_| is_folding) {
+            anchor.scroll_to(window, cx);
+        }
+        cx.notify();
     }
 
     /// Shows more lines of a gap, from the hunk above it or from the one below.
@@ -429,7 +447,15 @@ impl DeliveriesView {
         let head = div()
             .block_mouse_except_scroll()
             .bg(palette.background)
-            .when(is_open, |ground| ground.border_b_1().border_color(palette.line))
+            .border_1()
+            .border_color(palette.line)
+            .map(|ground| {
+                if is_open {
+                    ground.rounded_t(px(FILE_RADIUS))
+                } else {
+                    ground.rounded(px(FILE_RADIUS))
+                }
+            })
             .child(head);
         let place = self.files.places.get(&file.path).cloned().unwrap_or_default();
         let is_drawn = is_open && place.is_near(&self.scroll).unwrap_or(is_first);
@@ -510,16 +536,26 @@ impl DeliveriesView {
         });
         let body = is_open.then(|| {
             let body = body.map(IntoElement::into_any_element);
-            place.hold(&self.scroll, body, self.estimated_height(&file.path))
+            div()
+                .overflow_hidden()
+                .rounded_b(px(FILE_RADIUS))
+                .border_1()
+                .border_t_0()
+                .border_color(palette.line)
+                .child(place.hold(&self.scroll, body, self.estimated_height(&file.path)))
         });
+        let room = StickyRoom {
+            margin: px(MARGIN),
+            radius: px(FILE_RADIUS),
+            ground: palette.background,
+        };
         div()
             .id(SharedString::from(format!("changes:{}", file.path)))
             .anchor_scroll(self.files.anchors.get(&file.path).cloned())
-            .overflow_hidden()
-            .rounded(px(FILE_RADIUS))
-            .border_1()
-            .border_color(palette.line)
-            .child(sticky_section(head, body))
+            // Part of the anchor: brought to the top, a file keeps the room its header keeps there.
+            .mt(px(-MARGIN))
+            .pt(px(MARGIN))
+            .child(sticky_section(head, body, room))
             .into_any_element()
     }
 

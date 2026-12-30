@@ -11,14 +11,14 @@ use gpui_kit::{
 };
 
 use super::evidence::captures;
-use super::labels::{by_author, is_approved, kind_label, risk_color, risk_label, subject};
+use super::labels::{by_author, is_approved, is_mergeable, kind_label, risk_color, risk_label, subject, verdict_label};
 use super::pipeline::pipeline_card;
 use super::review::risk_card;
 use super::{DeliveriesView, call_key, heading};
 use crate::markdown::is_external_link;
 use crate::model::{DeliveryApproval, DeliveryView, ReviewProgress};
 use crate::theme::{Palette, text};
-use crate::ui::{Pill, call_pill, context_menu, disc, drag_area, menu, menu_row, pill, round_button, skeleton};
+use crate::ui::{Pill, call_pill, context_menu, disc, drag_area, menu, menu_row, round_button, skeleton};
 
 const COLUMN_WIDTH: f32 = 760.0;
 /// Code is wider than prose, and its tree is beside it.
@@ -125,7 +125,7 @@ impl DeliveriesView {
                 label,
                 Box::new(move |this, delivery, _, cx| this.approve(delivery, !is_approved, cx)),
             );
-            if delivery.blocker.is_none() && !delivery.has_conflicts {
+            if is_mergeable(delivery) && !delivery.has_conflicts {
                 row(
                     "delivery-merge",
                     IconName::Merge,
@@ -142,7 +142,7 @@ impl DeliveriesView {
                     tr!("Demander un changement", "Ask for a change"),
                     Box::new(|this, delivery, window, cx| {
                         this.show(delivery.url.clone(), cx);
-                        this.start_change(window, cx);
+                        this.start_change(None, window, cx);
                     }),
                 ),
                 Some(assigned) if assigned.review == ReviewProgress::UnderWay => {}
@@ -168,6 +168,7 @@ impl DeliveriesView {
         let store = self.store.read(cx);
         let key = call_key(delivery);
         let (icon, kind) = kind_label(delivery.kind);
+        let verdict = delivery.assigned.as_ref().and_then(|assigned| assigned.verdict);
         let change = match &delivery.assigned {
             None => Some(call_pill(
                 &key,
@@ -175,7 +176,7 @@ impl DeliveriesView {
                 Pill::Quiet,
                 store,
                 palette,
-                cx.listener(|this, _, window, cx| this.start_change(window, cx)),
+                cx.listener(|this, _, window, cx| this.start_change(None, window, cx)),
             )),
             Some(assigned) if assigned.review == ReviewProgress::UnderWay => None,
             Some(_) => {
@@ -201,20 +202,7 @@ impl DeliveriesView {
                 cx.listener(move |this, _, _, cx| this.handle_feedback(&picked, cx)),
             )
         });
-        let approved = is_approved(delivery);
-        let picked = delivery.clone();
-        let approve = call_pill(
-            &key,
-            if approved {
-                tr!("Retirer l'approbation", "Take the approval back")
-            } else {
-                tr!("Approuver", "Approve")
-            },
-            Pill::Quiet,
-            store,
-            palette,
-            cx.listener(move |this, _, _, cx| this.approve(&picked, !approved, cx)),
-        );
+        let approve = self.approve_button(delivery, palette, cx);
         let picked = delivery.clone();
         let advance = if delivery.has_conflicts && delivery.assigned.is_none() {
             // No forge merges it before that.
@@ -228,10 +216,10 @@ impl DeliveriesView {
             )
         } else {
             // What still waits for something may be merged, but not by a habit of the hand.
-            let (label, look) = if delivery.blocker.is_some() {
-                (tr!("Merger quand même", "Merge anyway"), Pill::Danger)
-            } else {
+            let (label, look) = if is_mergeable(delivery) {
                 (tr!("Merger", "Merge"), Pill::Accent)
+            } else {
+                (tr!("Merger quand même", "Merge anyway"), Pill::Danger)
             };
             call_pill(
                 &key,
@@ -295,7 +283,13 @@ impl DeliveriesView {
                                     .text_color(risk_color(delivery.risk, palette))
                                     .child(risk_label(delivery.risk)),
                             )
-                            .child(div().min_w_0().truncate().text_color(palette.subtle).child(kind)),
+                            .child(div().min_w_0().truncate().text_color(palette.subtle).child(kind))
+                            .children(verdict.map(|verdict| {
+                                div()
+                                    .flex_none()
+                                    .text_color(palette.subtle)
+                                    .child(verdict_label(verdict))
+                            })),
                     ),
             )
             .children(feedback)
@@ -434,46 +428,6 @@ impl DeliveriesView {
             .children(approval)
     }
 
-    fn change_card(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
-        let field = self.change.as_ref()?;
-        let picked = delivery.clone();
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .rounded(px(22.0))
-                .bg(palette.bubble)
-                .p_4()
-                .child(heading(tr!("Ce qui doit changer", "What must change")))
-                .child(field.clone())
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(pill(
-                            "send-change",
-                            tr!("Envoyer à l'agent", "Send to the agent"),
-                            Pill::Accent,
-                            false,
-                            palette,
-                            cx.listener(move |this, _, _, cx| this.send_change(&picked, cx)),
-                        ))
-                        .child(pill(
-                            "cancel-change",
-                            tr!("Annuler", "Cancel"),
-                            Pill::Outline,
-                            false,
-                            palette,
-                            cx.listener(|this, _, _, cx| {
-                                this.change = None;
-                                cx.notify();
-                            }),
-                        )),
-                ),
-        )
-    }
-
     pub(super) fn sheet(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Div {
         let store = self.store.read(cx);
         let read = store
@@ -523,7 +477,7 @@ impl DeliveriesView {
             .children(detail.map_or_else(Vec::new, |detail| self.main_sections(detail, palette, cx)))
             .children(detail.and_then(|detail| captures(&detail.captures, palette)))
             .children(detail.and_then(|detail| self.findings(delivery, detail, palette, cx)))
-            .children(jobs.and_then(|jobs| pipeline_card(jobs, store.now, palette)))
+            .child(pipeline_card(jobs, delivery.pipeline, store.now, palette))
             .children(detail.and_then(|detail| self.environment(delivery, detail, palette, cx)))
             .children(detail.and_then(|detail| self.details(detail, palette, cx)));
         div()

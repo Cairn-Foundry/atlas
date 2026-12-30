@@ -13,6 +13,7 @@ mod review;
 mod selection;
 mod tree;
 mod triage;
+mod verdict;
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
@@ -29,10 +30,11 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use self::labels::{LEVELS, by_author, is_approved, kind_label, risk_bars, risk_label, subject};
+use self::labels::{LEVELS, by_author, is_approved, is_mergeable, kind_label, risk_bars, risk_label, subject};
 use self::patch::Files;
 pub use self::selection::init;
 use self::triage::CHOICES_HEIGHT;
+use self::verdict::Writing;
 use crate::channel_text;
 use crate::groups::{self, Sections};
 use crate::model::{DeliveryDetail, DeliveryView, RiskLevel, TriageField};
@@ -118,8 +120,8 @@ pub struct DeliveriesView {
     is_project_menu_open: bool,
     project_search: Entity<TextInput>,
     file_search: Entity<TextInput>,
-    /// The change the master asks for, while he writes it.
-    change: Option<Entity<TextInput>>,
+    /// What the master is writing about the merge request on the sheet.
+    change: Option<Writing>,
     /// The merge requests picked one by one, while they are.
     picked: Option<HashSet<String>>,
     /// The files folded by hand.
@@ -136,6 +138,7 @@ pub struct DeliveriesView {
     scroll: ScrollHandle,
     is_hiding_tests: bool,
     is_merge_menu_open: bool,
+    is_verdict_menu_open: bool,
     is_menu_open: bool,
     /// The merge request that was right clicked in the list, and where.
     row_menu: Option<(String, Point<Pixels>)>,
@@ -203,6 +206,7 @@ impl DeliveriesView {
             scroll: ScrollHandle::new(),
             is_hiding_tests: false,
             is_merge_menu_open: false,
+            is_verdict_menu_open: false,
             is_menu_open: false,
             row_menu: None,
             focus: cx.focus_handle(),
@@ -230,7 +234,7 @@ impl DeliveriesView {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| {
             // Read again at once: nothing tells when they change on the forge.
-            store.triage = None;
+            store.forget_triage();
             store.act(REFRESH, cx, |client| client.post(routes::DELIVERIES_REFRESH, None));
         });
     }
@@ -362,6 +366,7 @@ impl DeliveriesView {
             self.scroll = ScrollHandle::new();
             self.file_search.update(cx, |field, cx| field.set_text("", cx));
         }
+        self.is_verdict_menu_open = false;
         self.shown_url = Some(url);
         self.read_shown(cx);
         cx.notify();
@@ -427,43 +432,12 @@ impl DeliveriesView {
         });
     }
 
-    fn start_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let field = cx.new(|cx| {
-            TextInput::area(tr!("Ce qui doit changer", "What must change"), 3, cx).placeholder(tr!(
-                "Par exemple : le bouton doit rester visible quand la liste est vide",
-                "For example: the button must stay visible when the list is empty"
-            ))
-        });
-        field.focus_handle(cx).focus(window, cx);
-        self.change = Some(field);
-        cx.notify();
-    }
-
-    fn send_change(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
-        let text = self
-            .change
-            .as_ref()
-            .map(|field| field.read(cx).text().trim().to_owned());
-        let Some(text) = text.filter(|text| !text.is_empty()) else {
-            return;
-        };
-        let mut body = delivery_ref(delivery);
-        body["text"] = text.into();
-        self.store.update(cx, |store, cx| {
-            store.act(call_key(delivery), cx, move |client| {
-                client.post(routes::DELIVERY_CHANGE, Some(&body))
-            });
-        });
-        self.change = None;
-        cx.notify();
-    }
-
     /// The button that merges several at once, and the menu that picks which.
     fn merge_bar(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
         let store = self.store.read(cx);
         let ready = |is_wanted: &dyn Fn(&DeliveryView) -> bool| -> Vec<DeliveryView> {
             self.in_project(&store.factory.deliveries)
-                .filter(|delivery| delivery.blocker.is_none() && is_wanted(delivery))
+                .filter(|delivery| is_mergeable(delivery) && is_wanted(delivery))
                 .cloned()
                 .collect()
         };

@@ -4,20 +4,33 @@
 //! A section whose header stays at the top of the scrolled area as long as some of its body shows.
 
 use gpui_kit::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels,
-    Style, Window, point, px, relative,
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId,
+    Pixels, Style, Window, fill, point, px, relative, size,
 };
 
 pub struct StickySection {
     header: AnyElement,
     body: Option<AnyElement>,
+    room: StickyRoom,
+}
+
+/// What a header keeps around itself once it follows the scroll.
+#[derive(Debug, Clone, Copy)]
+pub struct StickyRoom {
+    /// From the top of the scrolled area.
+    pub margin: Pixels,
+    /// Its own corners, which the end of the section keeps below it.
+    pub radius: Pixels,
+    /// The ground of the area, which hides what scrolls in the margin and behind the corners.
+    pub ground: Hsla,
 }
 
 /// The header passes over the body: it needs an opaque ground, and to keep the pointer from what it covers.
-pub fn sticky_section(header: impl IntoElement, body: Option<impl IntoElement>) -> StickySection {
+pub fn sticky_section(header: impl IntoElement, body: Option<impl IntoElement>, room: StickyRoom) -> StickySection {
     StickySection {
         header: header.into_any_element(),
         body: body.map(IntoElement::into_any_element),
+        room,
     }
 }
 
@@ -29,7 +42,8 @@ fn header_offset(area_top: Pixels, section: Bounds<Pixels>, header_height: Pixel
 
 impl Element for StickySection {
     type RequestLayoutState = LayoutId;
-    type PrepaintState = ();
+    /// What the ground hides of the body, once the header left its place.
+    type PrepaintState = Option<Bounds<Pixels>>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -67,14 +81,20 @@ impl Element for StickySection {
         header: &mut LayoutId,
         window: &mut Window,
         cx: &mut App,
-    ) {
-        let header_height = window.layout_bounds(*header).size.height;
-        let offset = header_offset(window.content_mask().bounds.top(), bounds, header_height);
+    ) -> Option<Bounds<Pixels>> {
+        let kept = window.layout_bounds(*header).size.height + self.room.radius;
+        let top = window.content_mask().bounds.top() + self.room.margin;
+        let offset = header_offset(top, bounds, kept);
+        let covered = Bounds::new(
+            point(bounds.left(), bounds.top() + offset - self.room.margin),
+            size(bounds.size.width, self.room.margin + self.room.radius),
+        );
         if let Some(body) = &mut self.body {
             body.prepaint(window, cx);
         }
         // After the body: what comes last is what the pointer meets first.
         window.with_element_offset(point(px(0.0), offset), |window| self.header.prepaint(window, cx));
+        (offset > px(0.0)).then_some(covered)
     }
 
     fn paint(
@@ -83,12 +103,15 @@ impl Element for StickySection {
         _: Option<&InspectorElementId>,
         _: Bounds<Pixels>,
         _: &mut LayoutId,
-        (): &mut (),
+        mask: &mut Option<Bounds<Pixels>>,
         window: &mut Window,
         cx: &mut App,
     ) {
         if let Some(body) = &mut self.body {
             body.paint(window, cx);
+        }
+        if let Some(mask) = *mask {
+            window.paint_quad(fill(mask, self.room.ground));
         }
         self.header.paint(window, cx);
     }

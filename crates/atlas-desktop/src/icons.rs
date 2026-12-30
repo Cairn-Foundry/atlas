@@ -63,6 +63,8 @@ pub const MERGE_REQUEST: Icon = icon_16(
 );
 pub const CHEVRON_RIGHT: Icon = icon_16("M6 4l4 4-4 4");
 pub const CHEVRON_DOWN: Icon = icon_16("M4 6l4 4 4-4");
+pub const FOLD_ALL: Icon = icon_16("M4.5 2.5L8 6l3.5-3.5M4.5 13.5L8 10l3.5 3.5");
+pub const UNFOLD_ALL: Icon = icon_16("M4.5 6L8 2.5 11.5 6M4.5 10L8 13.5l3.5-3.5");
 pub const COPY: Icon = icon_16("M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3");
 pub const COFFEE: Icon = icon_16(
     "M3 6.5h8v3.5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM11 7.5h0.75a1.75 1.75 0 0 1 0 3.5H10.6M5.5 2.25c-.5.6.5 1.15 0 1.75M8.5 2.25c-.5.6.5 1.15 0 1.75",

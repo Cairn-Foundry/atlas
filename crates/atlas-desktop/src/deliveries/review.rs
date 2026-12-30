@@ -411,7 +411,8 @@ impl DeliveriesView {
                         .child(title)
                         .children(counts)
                         .child(div().flex_1())
-                        .children(fix),
+                        .children(fix)
+                        .children(self.publish_button(delivery, palette, cx)),
                 )
                 .children(cards),
         )

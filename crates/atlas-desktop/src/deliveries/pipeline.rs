@@ -14,7 +14,7 @@ use gpui_kit::{
 use super::heading;
 use crate::format::{elapsed, parse_date};
 use crate::markdown::is_external_link;
-use crate::model::{JobState, JobView};
+use crate::model::{JobState, JobView, PipelineState};
 use crate::theme::{Palette, text};
 use crate::ui::{KeyboardStop as _, tip};
 
@@ -94,23 +94,35 @@ fn stages(jobs: &[JobView]) -> Vec<(Option<&str>, Vec<&JobView>)> {
     stages
 }
 
-pub(super) fn pipeline_card(jobs: &Result<Vec<JobView>, String>, now: DateTime<Utc>, palette: &Palette) -> Option<Div> {
+/// Always there, whatever is known of the jobs: `None` while they are read for the first time.
+pub(super) fn pipeline_card(
+    jobs: Option<&Result<Vec<JobView>, String>>,
+    pipeline: PipelineState,
+    now: DateTime<Utc>,
+    palette: &Palette,
+) -> Div {
     let column = div().flex().flex_col().gap_3();
     let title = heading(tr!("Pipeline", "Pipeline"));
-    let jobs = match jobs {
-        Ok(jobs) if jobs.is_empty() => return None,
-        Ok(jobs) => jobs,
-        Err(reason) => {
-            return Some(
-                column.child(title).child(
-                    div()
-                        .text_size(text::BODY)
-                        .text_color(palette.subtle)
-                        .child(reason.clone()),
-                ),
-            );
-        }
+    let nothing = match jobs {
+        None => Some(tr!("Lecture des jobs...", "Reading the jobs...")),
+        Some(Err(reason)) => Some(reason.clone()),
+        Some(Ok(jobs)) if jobs.is_empty() => Some(match pipeline {
+            PipelineState::Running => tr!(
+                "La pipeline du dernier commit démarre.",
+                "The pipeline of the last commit is starting."
+            ),
+            _ => tr!(
+                "Aucune pipeline sur le dernier commit.",
+                "No pipeline on the last commit."
+            ),
+        }),
+        Some(Ok(_)) => None,
     };
+    if let Some(nothing) = nothing {
+        let note = div().text_size(text::BODY).text_color(palette.subtle).child(nothing);
+        return column.child(title).child(note);
+    }
+    let jobs = jobs.and_then(|jobs| jobs.as_ref().ok()).map_or(&[][..], Vec::as_slice);
     let (label, color) = summary(jobs, palette);
     let has_stages = jobs.iter().any(|job| job.stage.is_some());
     let mut index = 0;
@@ -160,27 +172,25 @@ pub(super) fn pipeline_card(jobs: &Result<Vec<JobView>, String>, now: DateTime<U
             .child(div().flex().flex_wrap().flex_1().min_w_0().gap_2().children(chips))
     });
     let rows: Vec<_> = rows.collect();
-    Some(
-        column
-            .child(
-                div().flex().items_center().gap_3().child(title).child(
-                    div()
-                        .text_size(text::LABEL)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color)
-                        .child(label),
-                ),
-            )
-            .child(
+    column
+        .child(
+            div().flex().items_center().gap_3().child(title).child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .p_4()
-                    .rounded(px(18.0))
-                    .border_1()
-                    .border_color(palette.line)
-                    .children(rows),
+                    .text_size(text::LABEL)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .child(label),
             ),
-    )
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_4()
+                .rounded(px(18.0))
+                .border_1()
+                .border_color(palette.line)
+                .children(rows),
+        )
 }

@@ -15,17 +15,19 @@ use gpui_kit::{
 
 use super::DeliveriesView;
 use crate::file_icons::icon_of;
-use crate::icons::icon;
+use crate::icons::{FOLD_ALL, UNFOLD_ALL, icon};
 use crate::model::{FileChange, FileStatus};
 use crate::navigation::search_field;
 use crate::sticky::{StickyColumn, sticky_column};
 use crate::theme::Palette;
+use crate::ui::icon_button;
 
 pub(super) const TREE_WIDTH: f32 = 260.0;
 /// The height of the header of a file, which it stands beside.
 const SEARCH_HEIGHT: f32 = 44.0;
-/// Above the search once it follows the scroll, between it and the tree, then under the tree.
-const MARGIN: f32 = 12.0;
+/// Above the search and the header of a file once they follow the scroll, between the search and the
+/// tree, then under the tree.
+pub(super) const MARGIN: f32 = 12.0;
 
 /// The colour that tells a new file or a removed one from those that only change.
 pub(super) fn status_color(status: FileStatus, palette: &Palette) -> Option<Hsla> {
@@ -167,6 +169,25 @@ impl DeliveriesView {
             .border_1()
             .border_color(palette.line)
             .child(list);
+        let paths: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
+        let is_all_folded = paths.iter().all(|path| self.folded_files.contains(path));
+        let (fold_icon, fold_label) = if is_all_folded {
+            (UNFOLD_ALL, tr!("Déplier tous les fichiers", "Expand all the files"))
+        } else {
+            (FOLD_ALL, tr!("Replier tous les fichiers", "Collapse all the files"))
+        };
+        let fold = icon_button(
+            "fold-files",
+            fold_icon,
+            fold_label,
+            palette,
+            cx.listener(move |this, _, window, cx| this.toggle_files(&paths, window, cx)),
+        );
+        let search = search_field(&self.file_search, palette)
+            .flex_1()
+            .min_w_0()
+            .h(px(SEARCH_HEIGHT))
+            .bg(palette.bubble);
         let column = div()
             .flex()
             .flex_none()
@@ -176,9 +197,12 @@ impl DeliveriesView {
             // The wheel moves the tree, never the sheet under it.
             .occlude()
             .child(
-                search_field(&self.file_search, palette)
-                    .h(px(SEARCH_HEIGHT))
-                    .bg(palette.bubble),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(search)
+                    .when(!files.is_empty(), |row| row.child(fold)),
             )
             .child(frame);
         sticky_column(column, px(MARGIN))
