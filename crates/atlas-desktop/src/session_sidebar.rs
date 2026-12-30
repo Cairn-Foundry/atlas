@@ -295,7 +295,7 @@ impl SessionView {
         let bricks = &self.store.read(cx).factory.bricks;
         let lines = merge_requests::by_attention(&agent.merge_requests)
             .into_iter()
-            .map(|request| merge_request_line(request, palette));
+            .map(|request| merge_request_line(request, &self.store, palette));
         div()
             .flex()
             .flex_col()

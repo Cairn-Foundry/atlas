@@ -15,15 +15,13 @@ use crate::icons::{self, Icon, icon};
 use crate::markdown::{is_external_link, markdown};
 use crate::merge_requests;
 use crate::model::{
-    AgentView, CatalogueChange, CatalogueDecision, ChatMessage, MergeRequestState, MergeRequestView, MessageAction,
-    MessageKind, PipelineState,
+    CatalogueChange, CatalogueDecision, ChatMessage, MergeRequestState, MergeRequestView, MessageAction, MessageKind,
 };
-use crate::recap::{feedback_loop_line, pipeline_dot};
 use crate::store::{Call, Section, Store};
 use crate::theme::{MONO_FONT, Palette, text};
 use crate::thread::Thread;
 use crate::thread_card::{FOLDED_HEIGHT, LONG_TEXT};
-use crate::ui::{ButtonVariant, KeyboardStop as _, button, call_button, link, pulsing_dot};
+use crate::ui::{ButtonVariant, KeyboardStop as _, button, call_button, link};
 
 /// The corners of a row under the pointer, set in from the edge of its card.
 const ROW_RADIUS: Pixels = px(12.0);
@@ -453,7 +451,7 @@ fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: 
                 MessageAction::Link { label, url } => {
                     let url = url.clone();
                     button(id, label.clone(), look, !is_external_link(&url), move |_, _, cx| {
-                        cx.open_url(&url);
+                        handle.update(cx, |store, cx| store.open_link(&url, cx));
                     })
                 }
                 MessageAction::SaveNote { repo, note } => {
@@ -611,108 +609,6 @@ pub fn describe(request: &MergeRequestView) -> String {
     .flatten()
     .collect::<Vec<_>>()
     .join(", ")
-}
-
-fn merge_request_row(message_id: &str, url: &str, request: Option<&MergeRequestView>, palette: &Palette) -> AnyElement {
-    let (opened, hover) = (url.to_owned(), palette.card_foot);
-    let row = div()
-        .id(SharedString::from(format!("row:{message_id}:{url}")))
-        .flex()
-        .w_full()
-        .min_w_0()
-        .items_center()
-        .gap_2()
-        .rounded(ROW_RADIUS)
-        .px_2()
-        .py_1()
-        .hover(move |style| style.bg(hover))
-        .when(is_external_link(url), |row| {
-            row.cursor_pointer()
-                .keyboard_stop(palette)
-                .on_click(move |_, _, cx| cx.open_url(&opened))
-        });
-    let line = div().border_t_1().border_color(palette.line).p_1();
-    let Some(request) = request else {
-        let row = row
-            .text_size(text::SMALL)
-            .child(div().min_w_0().truncate().child(url.to_owned()));
-        return line.child(row).into_any_element();
-    };
-    let row = row
-        .children(request.pipeline.map(|pipeline| match pipeline {
-            // Amber here: nothing else in the thread tells it apart from one without a result.
-            PipelineState::Running => pulsing_dot(7.0, palette.waiting),
-            _ => pipeline_dot(pipeline, 7.0, palette),
-        }))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .children(request.title.clone().map(|title| {
-                    div()
-                        .truncate()
-                        .text_size(px(12.5))
-                        .line_height(px(19.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title)
-                }))
-                .child(
-                    div()
-                        .font_family(MONO_FONT)
-                        .text_size(px(11.5))
-                        .line_height(px(18.0))
-                        .text_color(palette.muted_foreground)
-                        .child(describe(request)),
-                )
-                .children(request.read_error.clone().map(|error| {
-                    div()
-                        .text_size(text::SMALL)
-                        .text_color(palette.blocked_text)
-                        .child(tr!("Lecture impossible : {error}", "Cannot be read: {error}"))
-                })),
-        )
-        .child(
-            div()
-                .text_color(palette.muted_foreground)
-                .child(icon(icons::CHEVRON_RIGHT, 12.0)),
-        );
-    line.child(row).into_any_element()
-}
-
-/// The merge requests an agent opened, followed live: pipeline, threads, loop.
-fn merge_requests_card(message: &ChatMessage, agent: Option<&AgentView>, store: &Store, palette: &Palette) -> Card {
-    let card = message.card.as_ref();
-    let urls = card.map(|card| card.merge_requests.as_slice()).unwrap_or_default();
-    let rows = urls.iter().map(|url| {
-        // Once the agent is archived only the links stay.
-        let request = agent.and_then(|agent| agent.merge_requests.iter().find(|request| request.url == *url));
-        merge_request_row(&message.id, url, request, palette)
-    });
-    let following = agent
-        .and_then(|agent| merge_requests::feedback_loop(agent, &store.factory.bricks))
-        .map(|found| {
-            div()
-                .border_t_1()
-                .border_color(palette.line)
-                .px_3()
-                .py_2()
-                .child(feedback_loop_line(&found, palette))
-                .into_any_element()
-        });
-    // The header has no padding under it of its own.
-    let space = div().h(px(10.0)).into_any_element();
-    Card {
-        icon: icons::MERGE_REQUEST,
-        tone: Tone::Neutral,
-        state: state_label(MessageKind::MergeRequest),
-        ticket_ref: card.and_then(|card| card.ticket_ref.clone()),
-        agent_id: message.agent_id.clone(),
-        body: Vec::new(),
-        rows: std::iter::once(space).chain(rows).chain(following).collect(),
-        footer: Vec::new(),
-    }
 }
 
 fn change_title(change: &CatalogueChange) -> String {
@@ -917,10 +813,6 @@ pub fn chat_card(
     });
     let card = if let Some((change, decision)) = proposal {
         catalogue_card(message, change, decision, is_file_open, thread, store, cx)
-    } else if message.kind == MessageKind::MergeRequest && message.card.is_some() {
-        let found = store.read(cx);
-        let agent = message.agent_id.as_deref().and_then(|id| found.factory.agent(id));
-        merge_requests_card(message, agent.map(AsRef::as_ref), found, &palette)
     } else {
         plain_card(message, is_file_open, thread, store, &palette, cx)
     };

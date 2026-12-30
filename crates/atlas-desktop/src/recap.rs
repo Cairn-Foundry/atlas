@@ -222,7 +222,7 @@ pub fn feedback_loop_line(found: &FeedbackLoop, palette: &Palette) -> Div {
 }
 
 /// One merge request in two lines, which open it: where it is with its pipeline, then its threads.
-pub fn merge_request_line(request: &MergeRequestView, palette: &Palette) -> Stateful<Div> {
+pub fn merge_request_line(request: &MergeRequestView, store: &Entity<Store>, palette: &Palette) -> Stateful<Div> {
     let url = request.url.clone();
     let state = request.state.filter(|state| *state != MergeRequestState::Open);
     let standing = div()
@@ -279,7 +279,9 @@ pub fn merge_request_line(request: &MergeRequestView, palette: &Palette) -> Stat
         }));
     let id = format!("merge-request:{}", request.url);
     let line = if is_external_link(&request.url) {
-        pressable(standing, id, palette).on_click(move |_, _, cx| cx.open_url(&url))
+        let store = store.clone();
+        pressable(standing, id, palette)
+            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_link(&url, cx)))
     } else {
         standing.id(SharedString::from(id))
     };

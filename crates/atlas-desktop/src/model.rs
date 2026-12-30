@@ -137,6 +137,8 @@ pub enum ChannelState {
     Plan,
     Blocked,
     Planned,
+    /// A report waits for what the master makes of it.
+    Report,
     Ready,
     Done,
     Merged,
@@ -174,6 +176,43 @@ pub enum CardKind {
     Setting,
     /// Something written to be taken elsewhere: code, a mail, a message.
     Content,
+    /// What an audit or an analysis found.
+    Report,
+}
+
+/// How a part of a report stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReportLevel {
+    Good,
+    Watch,
+    Problem,
+    Neutral,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReportFigure {
+    pub value: String,
+    pub label: String,
+    pub level: ReportLevel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReportTopic {
+    pub title: String,
+    pub level: ReportLevel,
+    pub text: String,
+    pub action: Option<String>,
+}
+
+/// Its conclusion is the body of the card, the choices it leaves its options.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReportBoard {
+    pub level: ReportLevel,
+    pub figures: Vec<ReportFigure>,
+    pub topics: Vec<ReportTopic>,
+    /// The whole report, in Markdown.
+    pub text: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -206,6 +245,7 @@ pub struct CardContent {
     pub launch_id: Option<String>,
     /// What the body of a content card is written in, none for prose.
     pub language: Option<String>,
+    pub board: Option<ReportBoard>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -736,9 +776,22 @@ pub enum FindingsState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AssignedView {
     pub author: String,
     pub review: ReviewProgress,
+    /// What the master said on the forge of the last commit.
+    pub verdict: Option<Verdict>,
+    /// Whether the findings of its report were posted there.
+    pub is_published: bool,
+}
+
+/// What a reviewer says of a merge request, apart from approving it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Verdict {
+    Comment,
+    RequestChanges,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

@@ -15,7 +15,7 @@ use crate::theme::Palette;
 pub fn icon(channel: &ChannelView) -> IconName {
     match channel.state {
         ChannelState::Blocked => IconName::Warning,
-        ChannelState::Plan => IconName::File,
+        ChannelState::Plan | ChannelState::Report => IconName::File,
         ChannelState::Planned => IconName::Clock,
         ChannelState::Ready => IconName::Merge,
         ChannelState::Done | ChannelState::Merged => IconName::Check,
@@ -67,6 +67,7 @@ pub fn state(channel: &ChannelView) -> String {
         ChannelState::Question => tr!("Réponse attendue", "Waiting for your answer"),
         ChannelState::Plan => tr!("Dossier à valider", "Plan to approve"),
         ChannelState::Blocked => tr!("Bloqué", "Blocked"),
+        ChannelState::Report => tr!("Attend votre retour", "Waits for your feedback"),
         ChannelState::Ready => tr!("Prêt à relire", "Ready to review"),
         ChannelState::Done => tr!("Terminé", "Done"),
         ChannelState::Merged => tr!("Mergé", "Merged"),
@@ -85,7 +86,7 @@ pub fn state(channel: &ChannelView) -> String {
 
 pub fn tone(state: ChannelState, palette: &Palette) -> Hsla {
     match state {
-        ChannelState::Question | ChannelState::Plan => palette.waiting_text,
+        ChannelState::Question | ChannelState::Plan | ChannelState::Report => palette.waiting_text,
         ChannelState::Blocked => palette.blocked_text,
         ChannelState::Ready => palette.success_text,
         ChannelState::Working

@@ -881,7 +881,7 @@ impl ConversationView {
                 agent
                     .merge_requests
                     .iter()
-                    .map(|request| merge_request_line(request, palette)),
+                    .map(|request| merge_request_line(request, &self.store, palette)),
             )
             .children(is_detailed.then(|| Self::agent_details(agent, elapsed.as_deref(), palette)))
             .child(
@@ -946,7 +946,7 @@ impl ConversationView {
                         agent
                             .merge_requests
                             .iter()
-                            .map(|request| merge_request_line(request, palette)),
+                            .map(|request| merge_request_line(request, &self.store, palette)),
                     )
                     .child(Self::agent_details(agent, None, palette))
                     .children(

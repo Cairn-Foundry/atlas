@@ -79,7 +79,11 @@ pub fn count_with(agents: &[Arc<AgentView>], status: AgentStatus) -> usize {
 pub fn is_waiting(channel: &ChannelView) -> bool {
     matches!(
         channel.state,
-        ChannelState::Question | ChannelState::Plan | ChannelState::Blocked | ChannelState::Ready
+        ChannelState::Question
+            | ChannelState::Plan
+            | ChannelState::Blocked
+            | ChannelState::Report
+            | ChannelState::Ready
     )
 }
 
@@ -183,6 +187,18 @@ impl Factory {
         self.tasks
             .iter()
             .filter(|task| matches!(task.state, TaskState::Due | TaskState::Proposed))
+    }
+
+    /// The merge request an address leads to, whichever tab of its page it names.
+    pub fn delivery_of(&self, url: &str) -> Option<&DeliveryView> {
+        let page = url.split(['?', '#']).next().unwrap_or(url).trim_end_matches('/');
+        self.deliveries.iter().find(|delivery| {
+            let tab = page.strip_prefix(delivery.url.as_str());
+            matches!(
+                tab,
+                Some("" | "/diffs" | "/files" | "/commits" | "/pipelines" | "/checks")
+            )
+        })
     }
 
     /// The merge requests nothing holds back any more: only the master is missing.
@@ -406,7 +422,7 @@ pub mod tests {
         serde_json::from_value(agent_json(id, changes)).expect("an agent")
     }
 
-    fn message_json(id: &str, text: &str, channel: Option<&str>) -> Value {
+    pub fn message_json(id: &str, text: &str, channel: Option<&str>) -> Value {
         json!({ "id": id, "role": "user", "kind": "text", "text": text, "card": null, "actions": [],
             "agentId": null, "channelId": channel, "cardId": null, "suggestions": [],
             "createdAt": "2026-01-01T00:00:00Z" })
@@ -428,7 +444,7 @@ pub mod tests {
         factory
     }
 
-    fn page_json(messages: &[Value], agents: &[Value]) -> ThreadView {
+    pub fn page_json(messages: &[Value], agents: &[Value]) -> ThreadView {
         serde_json::from_value(
             json!({ "messages": messages, "cards": [], "agents": agents, "decisions": [],
             "launches": [], "hasMore": false }),
@@ -453,7 +469,7 @@ pub mod tests {
         }}))
     }
 
-    fn loaded() -> Factory {
+    pub fn loaded() -> Factory {
         let mut factory = Factory::default();
         factory.apply(snapshot());
         factory
@@ -595,6 +611,23 @@ pub mod tests {
         assert_eq!(send(channel_json("c1", "2026-01-03", Some("2026-01-04")), 1), ["c2"]);
         assert_eq!(send(channel_json("c1", "2026-01-05", None), 0), ["c1", "c2"]);
         assert!(factory.archived_channels.is_empty());
+    }
+
+    #[test]
+    fn finds_the_merge_request_of_an_address_and_of_its_tabs() {
+        let mut factory = loaded();
+        let url = "https://example.com/shop/-/merge_requests/1";
+        factory.apply(event(json!({ "type": "deliveries",
+            "approvalRecord": { "agreed": 0, "disagreed": 0 },
+            "deliveries": [{ "agentId": "a", "url": url, "headSha": "abc", "title": "feat: export", "project": "shop",
+                "channelId": null, "state": "open", "pipeline": "success", "kind": "feature", "risk": null,
+                "reasons": [], "added": 1, "removed": 0, "blocker": null, "isEnvironmentOpen": false,
+                "targetBranch": "main", "hasConflicts": false, "hasFeedback": false, "isApprovedOnForge": false,
+                "approval": null, "assigned": null, "findingsState": "current" }] })));
+        let is_found = |suffix: &str| factory.delivery_of(&format!("{url}{suffix}")).is_some();
+        assert!(["", "/", "/diffs", "/diffs?tab=1", "#note_4"].into_iter().all(is_found));
+        assert!(!is_found("2"), "another merge request");
+        assert!(!is_found("/diffs/file"), "a page Atlas does not have");
     }
 
     #[test]

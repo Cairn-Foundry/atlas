@@ -7,11 +7,11 @@ use adret::icon::IconName;
 use atlas_i18n::tr;
 use gpui_kit::{Div, Hsla, ParentElement, Styled, div, px};
 
-use crate::model::{AssignedView, DeliveryApproval, DeliveryKind, DeliveryView, RiskLevel};
+use crate::model::{AssignedView, DeliveryApproval, DeliveryKind, DeliveryView, PipelineState, RiskLevel, Verdict};
 use crate::theme::Palette;
 
 /// The groups of the list; none for what Atlas has not read yet.
-pub(super) const LEVELS: [Option<RiskLevel>; 5] = [
+pub const LEVELS: [Option<RiskLevel>; 5] = [
     Some(RiskLevel::VeryLow),
     Some(RiskLevel::Low),
     Some(RiskLevel::Medium),
@@ -19,7 +19,7 @@ pub(super) const LEVELS: [Option<RiskLevel>; 5] = [
     None,
 ];
 
-pub(super) fn risk_label(risk: Option<RiskLevel>) -> String {
+pub fn risk_label(risk: Option<RiskLevel>) -> String {
     match risk {
         Some(RiskLevel::VeryLow) => tr!("Risque très faible", "Very low risk"),
         Some(RiskLevel::Low) => tr!("Risque faible", "Low risk"),
@@ -29,7 +29,7 @@ pub(super) fn risk_label(risk: Option<RiskLevel>) -> String {
     }
 }
 
-pub(super) fn risk_color(risk: Option<RiskLevel>, palette: &Palette) -> Hsla {
+pub fn risk_color(risk: Option<RiskLevel>, palette: &Palette) -> Hsla {
     match risk {
         Some(RiskLevel::VeryLow | RiskLevel::Low) => palette.success_text,
         Some(RiskLevel::Medium) => palette.waiting_text,
@@ -38,7 +38,7 @@ pub(super) fn risk_color(risk: Option<RiskLevel>, palette: &Palette) -> Hsla {
     }
 }
 
-pub(super) fn kind_label(kind: DeliveryKind) -> (IconName, String) {
+pub fn kind_label(kind: DeliveryKind) -> (IconName, String) {
     match kind {
         DeliveryKind::Feature => (IconName::Plus, tr!("Fonctionnalité", "Feature")),
         DeliveryKind::Fix => (IconName::Bug, tr!("Fix", "Fix")),
@@ -50,7 +50,7 @@ pub(super) fn kind_label(kind: DeliveryKind) -> (IconName, String) {
 }
 
 /// The title of a merge request without what its forge asks for: `feat(shop): export, SHOP-12`.
-pub(super) fn subject(title: &str) -> String {
+pub fn subject(title: &str) -> String {
     let words = match title.split_once(": ") {
         Some((prefix, rest)) if !prefix.contains(' ') => rest,
         _ => title,
@@ -62,19 +62,35 @@ pub(super) fn subject(title: &str) -> String {
         .unwrap_or_default()
 }
 
-pub(super) fn by_author(assigned: &AssignedView) -> String {
+pub fn by_author(assigned: &AssignedView) -> String {
     tr!("de {}", "by {}", assigned.author)
 }
 
-pub(super) fn is_approved(delivery: &DeliveryView) -> bool {
+pub fn is_approved(delivery: &DeliveryView) -> bool {
     matches!(
         delivery.approval,
         Some(DeliveryApproval::Master | DeliveryApproval::Atlas)
     )
 }
 
+/// Whether nothing holds the merge back. One the master approved only waits for its author, who may
+/// also leave the merge to him.
+pub fn is_mergeable(delivery: &DeliveryView) -> bool {
+    let is_held = matches!(delivery.pipeline, PipelineState::Running | PipelineState::Failed);
+    let is_only_answered = delivery.assigned.is_some() && is_approved(delivery);
+    delivery.blocker.is_none() || (is_only_answered && !is_held && !delivery.has_conflicts)
+}
+
+/// What the master answered to the author, on the last commit.
+pub fn verdict_label(verdict: Verdict) -> String {
+    match verdict {
+        Verdict::Comment => tr!("Commentée", "Commented"),
+        Verdict::RequestChanges => tr!("Changements demandés", "Changes requested"),
+    }
+}
+
 /// Bars as those of a signal, more of them lit as the risk grows.
-pub(super) fn risk_bars(risk: Option<RiskLevel>, palette: &Palette) -> Div {
+pub fn risk_bars(risk: Option<RiskLevel>, palette: &Palette) -> Div {
     let lit = risk.map_or(0, |risk| risk as usize + 1);
     let color = risk_color(risk, palette);
     let bars = (0..4_u8).map(|index| {

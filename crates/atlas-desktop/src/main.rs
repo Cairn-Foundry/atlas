@@ -33,6 +33,7 @@ mod lazy;
 mod logger;
 mod markdown;
 mod mentions;
+mod merge_request_card;
 mod merge_requests;
 mod message_history;
 mod model;

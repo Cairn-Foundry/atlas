@@ -274,6 +274,7 @@ impl RenderOnce for Message {
         });
         let state = state.read(cx).clone();
         state.update(cx, |state, cx| state.set_text(&source, cx));
+        let (clicked, picked) = (self.store.clone(), self.store.clone());
         let mentions = MarkdownExtensions::default()
             .plugin(MentionChips { store: self.store })
             // The same at each frame: the text is not read again.
@@ -283,9 +284,9 @@ impl RenderOnce for Message {
             .selectable(true)
             .markdown_extensions(mentions)
             .link(|link, _| is_external_link(&link.url).then(|| link.clone()))
-            .on_link_click(|url, click, _, cx| {
+            .on_link_click(move |url, click, _, cx| {
                 if !click.is_right_click() && is_external_link(url) {
-                    cx.open_url(url);
+                    clicked.update(cx, |store, cx| store.open_link(url, cx));
                 }
             });
         let menu_id = SharedString::from(format!("menu:{}", self.id));
@@ -304,11 +305,11 @@ impl RenderOnce for Message {
                 let Some(link) = link.map(str::to_owned) else {
                     return menu;
                 };
-                let copied = link.clone();
+                let (copied, store) = (link.clone(), picked.clone());
                 menu.separator()
                     .item(
                         PopupMenuItem::new(tr!("Ouvrir le lien", "Open link"))
-                            .on_click(move |_, _, cx| cx.open_url(&link)),
+                            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_link(&link, cx))),
                     )
                     .item(
                         PopupMenuItem::new(tr!("Copier l'adresse du lien", "Copy link address"))

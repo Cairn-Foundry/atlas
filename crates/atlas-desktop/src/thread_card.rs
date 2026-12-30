@@ -3,6 +3,8 @@
 
 //! The cards the master answers in a thread, the progress of an agent, and the channels that wait for him.
 
+mod report;
+
 use std::sync::Arc;
 
 use adret::components::text_input::TextInput;
@@ -604,7 +606,8 @@ impl Drawing<'_> {
                 Some(self.answer(tr!("Valider", "Approve"), Pill::Accent, CardAnswer::Approve)),
                 Some(self.ask_changes()),
             ],
-            CardKind::Content => Vec::new(),
+            // Drawn apart, with their own actions.
+            CardKind::Content | CardKind::Report => Vec::new(),
             CardKind::Block => vec![self.open_session(tr!("Voir la session", "See the session"), Pill::Accent)],
             CardKind::Confirmation => vec![
                 Some(self.answer(tr!("Autoriser", "Allow"), Pill::Accent, CardAnswer::Approve)),
@@ -636,7 +639,7 @@ impl Drawing<'_> {
             .filter(|url| is_external_link(url))
             .enumerate()
             .map(|(index, url)| {
-                let opened = url.clone();
+                let (store, opened) = (self.store.clone(), url.clone());
                 let label = if content.merge_requests.len() == 1 {
                     tr!("Ouvrir la MR", "Open the MR")
                 } else {
@@ -644,11 +647,19 @@ impl Drawing<'_> {
                 };
                 let id = SharedString::from(format!("mr:{}:{index}", self.card.id));
                 pill(id, label, Pill::Quiet, false, self.palette, move |_, _, cx| {
-                    cx.open_url(&opened);
+                    store.update(cx, |store, cx| store.open_link(&opened, cx));
                 })
                 .into_any_element()
             })
             .collect()
+    }
+
+    fn failure(&self) -> Option<String> {
+        let words = tr!(
+            "La réponse n'est pas partie, réessayez.",
+            "The answer was not sent, try again."
+        );
+        self.store.read(self.cx).failure(&answer_key(&self.card.id), words)
     }
 
     /// What the card became: the answer of the master, or that it no longer waits.
@@ -702,13 +713,10 @@ pub fn thread_card(
         return drawing.content(content, &held).into_any_element();
     }
     let picked = held.picked.unwrap_or_else(|| default_option(&content.options));
-    let failure = store.read(cx).failure(
-        &answer_key(&card.id),
-        tr!(
-            "La réponse n'est pas partie, réessayez.",
-            "The answer was not sent, try again."
-        ),
-    );
+    let failure = drawing.failure();
+    if let Some(board) = &content.board {
+        return drawing.report(board, picked, &held, failure);
+    }
     let head = div()
         .flex()
         .flex_col()

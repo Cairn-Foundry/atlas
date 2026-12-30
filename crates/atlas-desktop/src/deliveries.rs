@@ -5,7 +5,7 @@
 
 mod evidence;
 mod hunks;
-mod labels;
+pub mod labels;
 mod patch;
 mod pipeline;
 mod report;

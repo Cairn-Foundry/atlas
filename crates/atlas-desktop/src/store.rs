@@ -489,6 +489,17 @@ impl Store {
         self.open_channel(channel_id, cx);
     }
 
+    /// Opens an address: a merge request Atlas follows is read here, everything else in the browser.
+    pub fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        match self.factory.delivery_of(url) {
+            Some(delivery) => {
+                let url = delivery.url.clone();
+                self.open_delivery(Some(url), cx);
+            }
+            None => cx.open_url(url),
+        }
+    }
+
     /// Posts to a channel one of the calls that take no argument, under the key its view looks at.
     pub fn post_to_channel(&mut self, name: &str, route: &str, channel_id: &str, cx: &mut Context<Self>) {
         let path = routes::path(route, &[channel_id]);

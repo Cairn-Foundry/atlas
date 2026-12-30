@@ -28,6 +28,7 @@ use crate::factory::ThreadKey;
 use crate::format;
 use crate::frames;
 use crate::markdown::{link_channel, long_texts, markdown, plain_text};
+use crate::merge_request_card::merge_request_card;
 use crate::model::{AgentView, CardAnswer, ChatMessage, MessageAction, MessageKind, MessageRole, OnboardingStep};
 use crate::points::{PointCloud, SharedCloud, point_cloud};
 use crate::settings::Tab;
@@ -580,6 +581,18 @@ impl Thread {
         .focus_visible(|style| style.opacity(1.0))
     }
 
+    /// When a message was written, told under the pointer.
+    fn sent_at(&self, message: &ChatMessage, palette: &Palette, cx: &Context<Self>) -> Div {
+        div()
+            .flex_none()
+            .text_size(text::SMALL)
+            .line_height(px(16.0))
+            .text_color(palette.muted_foreground)
+            .opacity(0.0)
+            .group_hover("message", |style| style.opacity(1.0))
+            .child(format::message_time(&message.created_at, self.store.read(cx).now))
+    }
+
     fn sent(&self, message: &Arc<ChatMessage>, palette: &Palette, cx: &Context<Self>) -> Div {
         let factory = &self.store.read(cx).factory;
         let is_queued = factory
@@ -600,6 +613,7 @@ impl Thread {
                     .justify_end()
                     .items_center()
                     .gap(px(6.0))
+                    .child(self.sent_at(message, palette, cx))
                     .child(self.copy_button(message, palette, cx))
                     .child(
                         bubble(palette.accent_wash, text)
@@ -659,7 +673,8 @@ impl Thread {
                     .items_center()
                     .gap(px(6.0))
                     .child(bubble(palette.bubble, text).max_w(px(592.0)).rounded_bl(px(6.0)))
-                    .child(self.copy_button(message, palette, cx)),
+                    .child(self.copy_button(message, palette, cx))
+                    .child(self.sent_at(message, palette, cx)),
             )
             .children(channels)
     }
@@ -739,6 +754,14 @@ impl Thread {
                 )
             })
             .when(is_undone, |line| line.child(tr!("Annulé", "Undone")))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .h(px(20.0))
+                    .items_center()
+                    .child(self.sent_at(message, palette, cx)),
+            )
             .children(failure.map(|failure| div().text_color(palette.blocked_text).child(failure)))
     }
 
@@ -746,19 +769,45 @@ impl Thread {
         let factory = &self.store.read(cx).factory;
         let agent = message.agent_id.as_deref().and_then(|id| factory.known_agent(id));
         if let Some(words) = one_line(message, agent.map(AsRef::as_ref)) {
-            let delivery = message
-                .card
-                .as_ref()
-                .filter(|_| message.kind == MessageKind::Delivered)
-                .and_then(|card| card.merge_requests.first().cloned());
-            let reading = delivery.map(|url| {
-                let store = self.store.clone();
-                link(format!("read:{}", message.id), tr!("Relire", "Review"), palette).on_click(move |_, _, cx| {
-                    let url = Some(url.clone());
-                    store.update(cx, |store, cx| store.open_delivery(url, cx));
-                })
-            });
-            return self.notice(message, words, palette, cx).children(reading);
+            return self.notice(message, words, palette, cx);
+        }
+        // Drawn once, live, where the thread last speaks of it: the messages before it keep a line.
+        let requests = merge_requests_of(message).map(|urls| {
+            let messages = factory.thread(&self.key).map_or(&[][..], |thread| &thread.messages);
+            let later = messages.iter().rev().take_while(|later| later.id != message.id);
+            let is_told_again = later
+                .filter_map(|later| merge_requests_of(later))
+                .any(|told| told == urls);
+            (urls, is_told_again)
+        });
+        if let Some((_, true)) = requests.filter(|_| message.kind == MessageKind::MergeRequest) {
+            return self.notice(message, message.text.clone(), palette, cx);
+        }
+        let requests = requests.filter(|(_, is_told_again)| !is_told_again).map(|(urls, _)| {
+            let agent_id = message.agent_id.as_deref();
+            div().w_full().max_w(px(CARD_WIDTH)).child(merge_request_card(
+                &message.id,
+                urls,
+                agent_id,
+                &self.store,
+                palette,
+                cx,
+            ))
+        });
+        let timed = |shown: Div| {
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .gap(px(6.0))
+                .child(shown.flex_1().min_w_0())
+                .child(self.sent_at(message, palette, cx))
+        };
+        if is_only_ready(message) {
+            return match requests {
+                Some(requests) => timed(requests),
+                None => self.notice(message, message.text.clone(), palette, cx),
+            };
         }
         let card = message.card_id.as_ref().and_then(|id| factory.cards.get(id));
         let weak = cx.weak_entity();
@@ -773,7 +822,6 @@ impl Thread {
                 .max_w(px(CARD_WIDTH))
                 .child(thread_card(card, held, &self.store, &weak, palette, cx))
                 .children(self.highlight(&card.id, palette, cx))
-                .into_any_element()
         } else if is_plain_text(message) || message.kind == MessageKind::Card {
             return self.said(message, palette, cx);
         } else {
@@ -782,7 +830,6 @@ impl Thread {
                 .w_full()
                 .max_w(px(CARD_WIDTH))
                 .child(chat_card(message, &is_open, &weak, &self.store, cx))
-                .into_any_element()
         };
         // The words above a card are those of its author; an alert only says again what its card shows.
         let has_words = message.kind == MessageKind::Card && !message.text.trim().is_empty();
@@ -792,7 +839,8 @@ impl Thread {
             .w_full()
             .gap_4()
             .when(has_words, |column| column.child(self.said(message, palette, cx)))
-            .child(shown)
+            .child(if has_words { shown } else { timed(shown) })
+            .children(requests)
     }
 
     fn thinking(&self, palette: &Palette) -> Div {
@@ -919,8 +967,26 @@ fn linked_channels(message: &ChatMessage) -> impl Iterator<Item = &String> {
     })
 }
 
+/// The merge requests a message brings, which are drawn on their own.
+fn merge_requests_of(message: &ChatMessage) -> Option<&[String]> {
+    let urls = message.card.as_ref()?.merge_requests.as_slice();
+    let is_bringing = matches!(message.kind, MessageKind::MergeRequest | MessageKind::Delivered);
+    (is_bringing && !urls.is_empty()).then_some(urls)
+}
+
+/// Whether the merge requests of a message say all there is to say.
+fn is_only_ready(message: &ChatMessage) -> bool {
+    match (message.kind, &message.card) {
+        (MessageKind::MergeRequest, _) => true,
+        (MessageKind::Delivered, Some(card)) => {
+            !card.merge_requests.is_empty() && card.detail.is_none() && card.report.is_none()
+        }
+        _ => false,
+    }
+}
+
 /// What a message comes down to when it asks nothing and another part of the window already shows the
-/// rest: the progress stands above the field, the merge requests have their own card.
+/// rest: the progress stands above the field.
 fn one_line(message: &ChatMessage, agent: Option<&AgentView>) -> Option<String> {
     match message.kind {
         MessageKind::Notice | MessageKind::Decision | MessageKind::Workflow => Some(message.text.clone()),
@@ -928,21 +994,6 @@ fn one_line(message: &ChatMessage, agent: Option<&AgentView>) -> Option<String> 
             Some(agent) => tr!("Agent lancé : {}", "Agent launched: {}", agent.title),
             None => message.text.clone(),
         }),
-        MessageKind::Delivered => {
-            let card = message.card.as_ref()?;
-            let is_only_ready = card.detail.is_none() && card.report.is_none();
-            let is_review = message.actions.contains(&MessageAction::Deliveries);
-            match card.merge_requests.len() {
-                _ if !is_only_ready => None,
-                0 => None,
-                _ if is_review => Some(tr!("La review est prête.", "The review is ready.")),
-                1 => Some(tr!("La MR attend votre relecture.", "The MR waits for your review.")),
-                _ => Some(tr!(
-                    "Les MR attendent votre relecture.",
-                    "The MRs wait for your review."
-                )),
-            }
-        }
         _ => None,
     }
 }
@@ -1128,23 +1179,21 @@ mod tests {
 
     #[test]
     fn a_delivery_that_leaves_something_to_read_keeps_its_card() {
-        let _english = atlas_i18n::scoped(atlas_i18n::Language::En);
         let delivered = |card: serde_json::Value| {
             let mut message = ChatMessage::clone(&message("a", "assistant"));
             message.kind = MessageKind::Delivered;
             message.card = serde_json::from_value(card).expect("a card");
-            one_line(&message, None)
+            is_only_ready(&message)
         };
         let urls = json!(["https://example.com/1"]);
-        assert_eq!(
-            delivered(json!({ "ticketRef": null, "steps": [], "mergeRequests": urls })).as_deref(),
-            Some("The MR waits for your review.")
-        );
+        assert!(delivered(
+            json!({ "ticketRef": null, "steps": [], "mergeRequests": urls })
+        ));
         for card in [
             json!({ "ticketRef": null, "steps": [], "mergeRequests": urls, "detail": "a test fails" }),
             json!({ "ticketRef": null, "steps": [], "mergeRequests": [], "report": "Three causes." }),
         ] {
-            assert_eq!(delivered(card), None);
+            assert!(!delivered(card));
         }
     }
 
