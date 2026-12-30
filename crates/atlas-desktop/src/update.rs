@@ -45,6 +45,14 @@ impl Source {
             public_key: given(option_env!("ATLAS_UPDATE_PUBKEY"))?,
         })
     }
+
+    #[cfg(test)]
+    pub const fn nowhere() -> Self {
+        Self {
+            endpoint: "",
+            public_key: "",
+        }
+    }
 }
 
 /// The bundler looks for these bytes in the binary and writes the kind of package over them.
@@ -94,6 +102,18 @@ pub struct Available {
     pub release_page: Option<String>,
     url: String,
     signature: String,
+}
+
+#[cfg(test)]
+impl Available {
+    pub fn named(version: &str) -> Self {
+        Self {
+            version: Version::parse(version).expect("a version"),
+            release_page: Some("https://example.com/releases".to_owned()),
+            url: String::new(),
+            signature: String::new(),
+        }
+    }
 }
 
 /// What runs the new version once it is installed.

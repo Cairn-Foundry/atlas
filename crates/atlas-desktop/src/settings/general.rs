@@ -20,7 +20,7 @@ use crate::factory::count_with;
 use crate::model::{AgentStatus, OnboardingStep};
 use crate::preferences::Preferences;
 use crate::theme::{self, MONO_FONT, Palette, text};
-use crate::ui::{ButtonVariant, KeyboardStop as _, button, segments};
+use crate::ui::{ButtonVariant, KeyboardStop as _, Pill, button, pill, segments};
 use crate::updater::{Phase, Updater};
 
 impl SettingsView {
@@ -45,7 +45,7 @@ impl SettingsView {
         .detach();
     }
 
-    fn update_row(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+    fn update_row(&self, is_first: bool, palette: &Palette, cx: &Context<Self>) -> Div {
         let updater = self.updater.read(cx);
         let is_idle = updater.phase == Phase::Idle;
         let status = if !updater.is_enabled() {
@@ -120,13 +120,15 @@ impl SettingsView {
                     .map(|failure| muted_line(failure, palette).text_color(palette.blocked_text)),
             );
         let control = if updater.available.is_some() {
-            button(
+            pill(
                 "install-update",
                 tr!("Installer et redémarrer", "Install and restart"),
-                ButtonVariant::Primary,
+                Pill::Accent,
                 !is_idle,
+                palette,
                 cx.listener(|this, _, _, cx| this.updater.update(cx, Updater::install)),
             )
+            .into_any_element()
         } else {
             button(
                 "check-update",
@@ -135,12 +137,13 @@ impl SettingsView {
                 !is_idle,
                 cx.listener(|this, _, _, cx| this.updater.update(cx, |updater, cx| updater.check(false, cx))),
             )
+            .into_any_element()
         };
         setting_row(
             tr!("Mise à jour", "Update"),
             about,
-            updater.is_enabled().then(|| control.into_any_element()),
-            false,
+            updater.is_enabled().then_some(control),
+            is_first,
             palette,
         )
     }
@@ -205,11 +208,14 @@ impl SettingsView {
             .text_size(text::LABEL)
             .text_color(palette.subtle)
             .child(version);
+        let has_update = self.updater.read(cx).available.is_some();
         div()
             .flex()
             .flex_col()
             .px_6()
             .py_2()
+            // What the button of the rail leads to: in sight without scrolling.
+            .children(has_update.then(|| self.update_row(true, palette, cx)))
             .child(setting_row(
                 tr!("Langue", "Language"),
                 muted_line(
@@ -220,7 +226,7 @@ impl SettingsView {
                     palette,
                 ),
                 Some(languages.into_any_element()),
-                true,
+                !has_update,
                 palette,
             ))
             .child(setting_row(
@@ -281,6 +287,6 @@ impl SettingsView {
                 false,
                 palette,
             ))
-            .child(self.update_row(palette, cx))
+            .children((!has_update).then(|| self.update_row(false, palette, cx)))
     }
 }

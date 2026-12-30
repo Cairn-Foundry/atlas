@@ -30,7 +30,7 @@ use crate::settings::{SettingsView, Tab};
 use crate::store::{Gate, Section, Store};
 use crate::tasks::TasksView;
 use crate::theme::{Palette, text};
-use crate::ui::{ButtonVariant, KeyboardStop as _, Pill, button, count_badge, drag_area, pill, tip, tip_about};
+use crate::ui::{ButtonVariant, KeyboardStop as _, button, count_badge, drag_area, tip, tip_about};
 use crate::updater::Updater;
 use crate::welcome;
 
@@ -120,9 +120,28 @@ impl Shell {
         }
     }
 
+    /// Opens the general settings, where a new version comes first, whatever tab was shown.
     pub fn open_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.store
             .update(cx, |store, cx| store.show_section(Section::Settings(Tab::General), cx));
+        if let Some(settings) = &self.settings {
+            settings.update(cx, |settings, cx| settings.show_tab(Tab::General, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub fn offer_update(&self, version: &str, cx: &mut Context<Self>) {
+        self.updater.update(cx, |updater, cx| {
+            updater.offer(version);
+            cx.notify();
+        });
+    }
+
+    #[cfg(test)]
+    pub fn show_tools(&self, tools: Vec<crate::model::ToolView>, cx: &mut Context<Self>) {
+        if let Some(settings) = &self.settings {
+            settings.update(cx, |settings, cx| settings.show_tools(tools, cx));
+        }
     }
 
     fn gate(&self, reason: Option<&str>, palette: &Palette) -> Div {
@@ -330,19 +349,47 @@ impl Shell {
             .h_full()
             .pt(px(RAIL_TOP))
             .child(group().child(channels).child(tasks).child(deliveries))
-            .child(group().children(awake).child(self.quota.clone()).child(settings));
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(self.update_item(palette, cx).map(|update| group().child(update)))
+                    .child(group().children(awake).child(self.quota.clone()).child(settings)),
+            );
         drag_area(column, "rail", window, cx)
     }
 
     /// The new version, once one is found; a click opens the settings, where it is installed.
-    fn update_pill(&self, palette: &Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
+    fn update_item(&self, palette: &Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let updater = self.updater.read(cx);
         let version = &updater.available.as_ref()?.version;
-        let label = updater
-            .progress()
-            .unwrap_or_else(|| tr!("Mettre à jour vers {version}", "Update to {version}"));
-        let on_click = cx.listener(|shell, _, window, cx| shell.open_settings(window, cx));
-        Some(pill("update", label, Pill::Accent, false, palette, on_click))
+        let title = tr!("Atlas {version} est disponible", "Atlas {version} is available");
+        let about = updater.progress().unwrap_or_else(|| {
+            tr!(
+                "Cliquez pour l'installer depuis les réglages.",
+                "Click to install it from the settings."
+            )
+        });
+        let hover = palette.accent.opacity(0.88);
+        Some(
+            div()
+                .id("rail-update")
+                .flex()
+                .flex_none()
+                .size(px(RAIL_SLOT))
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(palette.accent)
+                .hover(move |style| style.bg(hover))
+                .cursor_pointer()
+                .keyboard_stop(palette)
+                .aria_label(title.clone())
+                .tooltip(tip_about(title, about))
+                .on_click(cx.listener(|shell, _, window, cx| shell.open_settings(window, cx)))
+                .child(Icon::new(IconName::ArrowDown).size(px(18.0)).color(gpui_kit::white())),
+        )
     }
 
     fn list(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {
@@ -380,7 +427,6 @@ impl Shell {
             .p(px(MARGIN))
             .pr(px(MARGIN + COVERED))
             .child(div().flex_1().min_h_0().child(content))
-            .children(self.update_pill(palette, cx))
     }
 
     fn sheet(&self, palette: &Palette, cx: &mut Context<Self>) -> Div {

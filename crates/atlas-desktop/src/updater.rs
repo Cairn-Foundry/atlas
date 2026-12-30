@@ -69,6 +69,12 @@ impl Updater {
         }
     }
 
+    #[cfg(test)]
+    pub fn offer(&mut self, version: &str) {
+        self.source = Some(Source::nowhere());
+        self.available = Some(Available::named(version));
+    }
+
     /// False for a build without a source, which can look for nothing.
     pub fn is_enabled(&self) -> bool {
         self.source.is_some()
