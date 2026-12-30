@@ -445,9 +445,11 @@ async fn interleaves_anomalies_in_arrival_order_and_runs_validations_apart() {
         runs[2].prompt
     );
     assert_eq!(runs[2].resume_id, None);
-    assert_eq!(
-        (runs[3].prompt.as_str(), runs[3].resume_id.as_deref()),
-        ("deux", Some("orch-1"))
+    assert_eq!(runs[3].resume_id.as_deref(), Some("orch-1"));
+    assert!(
+        runs[3].prompt.ends_with("\n- Un avertissement.\n\ndeux"),
+        "{}",
+        runs[3].prompt
     );
     let mine: Vec<String> = env
         .messages()
@@ -1718,6 +1720,57 @@ async fn words_the_end_of_a_work_and_lets_the_main_session_know_what_was_told() 
     };
     assert!(first.contains(words) && first.ends_with("Parfait, continue"), "{first}");
     assert!(!second.contains(words), "{second}");
+}
+
+#[tokio::test]
+async fn the_main_session_is_told_once_of_all_that_atlas_posted_without_it() {
+    let (env, script) = (Env::new(), Script::gated());
+    let orchestrator = orchestrator(&env, &script);
+    let report = |text: &str| {
+        env.service
+            .report_to_master(text, MessageKind::Notice)
+            .expect("a report");
+    };
+    report("Avant tout message.");
+    let first = post(&env, &orchestrator, "Bonjour");
+    settle().await;
+    report("Pendant la réponse.");
+    script.release(3);
+    first.await.expect("run");
+    report("Après la réponse.");
+    post(&env, &orchestrator, "Pourquoi ?").await.expect("run");
+    post(&env, &orchestrator, "Et ensuite ?").await.expect("run");
+    let prompts = prompts(&script);
+    assert!(
+        prompts[0].contains("- Avant tout message.\n\nBonjour"),
+        "{}",
+        prompts[0]
+    );
+    assert!(
+        prompts[1].ends_with(":\n- Pendant la réponse.\n- Après la réponse.\n\nPourquoi ?"),
+        "{}",
+        prompts[1]
+    );
+    assert_eq!(prompts[2], "Et ensuite ?");
+}
+
+#[tokio::test]
+async fn a_restart_loses_nothing_of_what_came_since_the_master_wrote() {
+    let (env, script) = (Env::new(), Script::default());
+    post(&env, &orchestrator(&env, &script), "Bonjour").await.expect("run");
+    for index in 0..10 {
+        env.service
+            .report_to_master(&format!("Nouvelle {index}."), MessageKind::Notice)
+            .expect("a report");
+    }
+    let restarted = orchestrator(&env, &script);
+    restarted.rotate_sessions().expect("rotate");
+    post(&env, &restarted, "La première ?").await.expect("run");
+    let prompt = prompts(&script).remove(1);
+    assert!(
+        prompt.contains("Master: Bonjour\n") && prompt.contains("You: Nouvelle 0."),
+        "{prompt}"
+    );
 }
 
 #[tokio::test]

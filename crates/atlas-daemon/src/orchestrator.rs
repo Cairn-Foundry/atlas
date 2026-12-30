@@ -35,6 +35,8 @@ const CONTEXT_TOKENS_KEY: &str = "orchestrator.chatContextTokens";
 const CLEARED_AT_KEY: &str = "orchestrator.clearedAt";
 /// Messages replayed to a fresh chat session after a rotation, so the thread keeps its footing.
 const ROTATION_RECAP_MESSAGES: usize = 6;
+/// The most messages of Atlas a session is told of at once, when many came since the master wrote.
+const MAX_TOLD_MESSAGES: usize = 20;
 const MS_PER_MINUTE: f64 = 60_000.0;
 /// What a session answers when Atlas already showed the master everything there was to say.
 const NOTHING_TO_ADD: &str = "-";
@@ -107,9 +109,10 @@ struct Inner {
     errand: tokio::sync::Mutex<()>,
     /// The messages of the master handed to a channel, whose answer comes back to the main thread.
     relayed: Mutex<HashSet<String>>,
-    /// The news told in the main thread since its session last spoke: the master may answer them,
-    /// and it was not the one to write them.
-    told: Mutex<Vec<String>>,
+    /// The ids of the messages of the main thread its session knows. Atlas posts there without it,
+    /// and the master may answer any of them. Lost with the daemon, whose start opens a fresh
+    /// session that reads the thread again.
+    known: Mutex<HashSet<String>>,
 }
 
 /// Where the runs of a thread wait for one another. A run takes its place when it is sent, not
@@ -197,7 +200,7 @@ impl Orchestrator {
             queues: Mutex::default(),
             errand: tokio::sync::Mutex::default(),
             relayed: Mutex::default(),
-            told: Mutex::default(),
+            known: Mutex::default(),
         }))
     }
 
@@ -429,7 +432,7 @@ impl Orchestrator {
                         "Request stopped. Already done:\n\n{done}"
                     ),
                 };
-                self.reply(thread, &text, Vec::new(), Vec::new())
+                self.reply(thread, &text, Vec::new(), Vec::new()).map(drop)
             }
             // The master may have meant to stop a message of his that waits behind: the agent left
             // as it was is named, since its anomaly may not be raised again.
@@ -459,7 +462,13 @@ impl Orchestrator {
 
     /// Posts what the orchestrator answers in a thread, with the replies it offers and the channels
     /// it leads to.
-    fn reply(&self, thread: &ThreadId, text: &str, suggestions: Vec<String>, channels: Vec<String>) -> Result<()> {
+    fn reply(
+        &self,
+        thread: &ThreadId,
+        text: &str,
+        suggestions: Vec<String>,
+        channels: Vec<String>,
+    ) -> Result<ChatMessage> {
         let leads = channels
             .into_iter()
             .filter(|id| thread.as_ref() != Some(id))
@@ -472,8 +481,7 @@ impl Orchestrator {
         };
         self.0
             .service
-            .post_message_as(MessageRole::Assistant, text, None, extras)?;
-        Ok(())
+            .post_message_as(MessageRole::Assistant, text, None, extras)
     }
 
     /// Takes the run of `posted` out of the waiting ones as its turn comes; true when the master
@@ -705,7 +713,14 @@ impl Orchestrator {
             })
             .map(|(_, message)| message)
             .collect();
-        let lines: Vec<String> = earlier[earlier.len().saturating_sub(ROTATION_RECAP_MESSAGES)..]
+        // All that came since the master last wrote is what he may be answering.
+        let last_written = earlier.iter().rposition(|message| message.role == MessageRole::User);
+        let start = earlier
+            .len()
+            .saturating_sub(ROTATION_RECAP_MESSAGES)
+            .min(last_written.unwrap_or(0))
+            .max(earlier.len().saturating_sub(MAX_TOLD_MESSAGES));
+        let lines: Vec<String> = earlier[start..]
             .iter()
             .map(|message| {
                 format!(
@@ -784,8 +799,34 @@ impl Orchestrator {
         ))
     }
 
-    fn told(&self) -> MutexGuard<'_, Vec<String>> {
-        self.0.told.lock().unwrap_or_else(PoisonError::into_inner)
+    fn known(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.0.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What the master read in the main thread that its session does not know of, apart from what
+    /// was `posted` with the message it is about to answer or with those that wait behind it.
+    fn untold(&self, conversation: &[ChatMessage], posted: &[String]) -> String {
+        let mut known = self.known().clone();
+        if let Some(queue) = self.queues().get(&None) {
+            known.extend(queue.waiting.iter().flat_map(|run| run.posted.iter().cloned()));
+        }
+        let lines: Vec<String> = conversation
+            .iter()
+            .filter(|message| {
+                message.role == MessageRole::Assistant
+                    && !message.text.is_empty()
+                    && !known.contains(&message.id)
+                    && !posted.contains(&message.id)
+            })
+            .map(|message| format!("- {}", message.text))
+            .collect();
+        if lines.is_empty() {
+            return String::new();
+        }
+        format!(
+            "Shown to the master in your name in this conversation since you last answered, by Atlas or by your own actions:\n{}\n\n",
+            lines[lines.len().saturating_sub(MAX_TOLD_MESSAGES)..].join("\n")
+        )
     }
 
     fn relayed(&self) -> MutexGuard<'_, HashSet<String>> {
@@ -908,7 +949,7 @@ impl Orchestrator {
                 "Done, nothing to report: {}",
                 done.join(" / ")
             );
-            orchestrator.reply(&None, &text, Vec::new(), Vec::new())
+            orchestrator.reply(&None, &text, Vec::new(), Vec::new()).map(drop)
         })
     }
 
@@ -976,17 +1017,14 @@ impl Orchestrator {
             String::new()
         };
         let is_resumed = resume_id.is_some();
-        let news = if thread.is_none() {
-            std::mem::take(&mut *self.told())
+        let shown = if thread.is_none() {
+            self.conversation(thread)?
         } else {
             Vec::new()
         };
         // A fresh session reads them among the last exchanges.
-        let news = if is_resumed && !news.is_empty() {
-            format!(
-                "Told to the master in your name since you last spoke:\n{}\n\n",
-                news.join("\n")
-            )
+        let news = if recap.is_empty() {
+            self.untold(&shown, posted)
         } else {
             String::new()
         };
@@ -1005,6 +1043,10 @@ impl Orchestrator {
                 return Err(error);
             }
         };
+        if thread.is_none() {
+            // What came during the run is still to be told.
+            *self.known() = shown.into_iter().map(|message| message.id).collect();
+        }
         // The master may have deleted the channel while its session was answering.
         if let Some(id) = thread
             && self.0.store.get_channel(id)?.is_none()
@@ -1034,7 +1076,10 @@ impl Orchestrator {
             NOTHING_TO_ADD => return Ok(None),
             reply => reply.to_owned(),
         };
-        self.reply(thread, &reply, suggestions, channels)?;
+        let posted = self.reply(thread, &reply, suggestions, channels)?;
+        if thread.is_none() {
+            self.known().insert(posted.id);
+        }
         Ok(Some(reply))
     }
 

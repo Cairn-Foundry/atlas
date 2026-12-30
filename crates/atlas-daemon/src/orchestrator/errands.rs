@@ -49,10 +49,8 @@ impl Orchestrator {
             if let Err(error) = &words {
                 tracing::warn!("{}", tr!("nouvelle non rédigée : {error}", "news not worded: {error}"));
             }
-            let outcome = service
-                .tell_news(&news, words.ok().as_deref())
-                .map(|text| orchestrator.told().push(text));
-            orchestrator.report(&None, outcome);
+            let outcome = service.tell_news(&news, words.ok().as_deref());
+            orchestrator.report(&None, outcome.map(drop));
         }
     }
 
