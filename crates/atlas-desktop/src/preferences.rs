@@ -3,7 +3,7 @@
 
 //! What the master chose for this window and read in it, kept in the folder of Atlas: theme, language, folded sections.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::PathBuf;
 
@@ -31,6 +31,10 @@ pub struct Preferences {
     pub main_read_at: Option<String>,
     /// What the master already saw waiting in each channel, by the id of the channel.
     pub seen_waits: HashMap<String, String>,
+    /// When the last message the master read in each channel was written, by the id of the channel.
+    pub channels_read_at: HashMap<String, String>,
+    /// The groups folded in the lists of tasks and of merge requests.
+    pub folded_groups: BTreeSet<String>,
 }
 
 impl Default for Preferences {
@@ -46,6 +50,8 @@ impl Default for Preferences {
             is_code_highlighted: false,
             main_read_at: None,
             seen_waits: HashMap::new(),
+            channels_read_at: HashMap::new(),
+            folded_groups: BTreeSet::new(),
         }
     }
 }
@@ -77,6 +83,15 @@ impl Preferences {
         if let Err(error) = stored.and_then(|text| fs::write(path(), text)) {
             eprintln!("[atlas] preferences not stored: {error}");
         }
+    }
+
+    /// Folds a group of a list, or opens it again.
+    pub fn toggle_group(cx: &mut App, group: &str) {
+        Self::change(cx, |preferences| {
+            if !preferences.folded_groups.remove(group) {
+                preferences.folded_groups.insert(group.to_owned());
+            }
+        });
     }
 }
 

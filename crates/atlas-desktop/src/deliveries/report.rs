@@ -6,7 +6,8 @@
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, Styled, Window, div, px, relative,
+    AnyElement, ClipboardItem, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, Stateful, Styled, Window,
+    div, px, relative,
 };
 
 use super::evidence::captures;
@@ -17,14 +18,18 @@ use super::{DeliveriesView, call_key, heading};
 use crate::markdown::is_external_link;
 use crate::model::{DeliveryApproval, DeliveryView, ReviewProgress};
 use crate::theme::{Palette, text};
-use crate::ui::{Pill, call_pill, disc, drag_area, menu, menu_row, pill, round_button, skeleton};
+use crate::ui::{Pill, call_pill, context_menu, disc, drag_area, menu, menu_row, pill, round_button, skeleton};
 
 const COLUMN_WIDTH: f32 = 760.0;
 /// Code is wider than prose, and its tree is beside it.
 const CHANGES_WIDTH: f32 = 1240.0;
 
+/// What a row of the menu of a merge request does with it.
+type DeliveryAction = Box<dyn Fn(&mut DeliveriesView, &DeliveryView, &mut Window, &mut Context<DeliveriesView>)>;
+
 impl DeliveriesView {
-    fn menu(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> AnyElement {
+    /// Where a merge request leads to, in the menu of its sheet and in the one of its row.
+    fn link_rows(delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Vec<Stateful<Div>> {
         let mut rows = Vec::new();
         if is_external_link(&delivery.url) {
             let url = delivery.url.clone();
@@ -35,9 +40,20 @@ impl DeliveriesView {
                 palette.foreground,
                 palette,
                 cx.listener(move |this, _, _, cx| {
-                    this.is_menu_open = false;
+                    this.close_menus(cx);
                     cx.open_url(&url);
-                    cx.notify();
+                }),
+            ));
+            let url = delivery.url.clone();
+            rows.push(menu_row(
+                "copy-link",
+                IconName::Copy,
+                tr!("Copier le lien", "Copy the link"),
+                palette.foreground,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.close_menus(cx);
+                    cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                 }),
             ));
         }
@@ -49,13 +65,97 @@ impl DeliveriesView {
                 palette.foreground,
                 palette,
                 cx.listener(move |this, _, _, cx| {
-                    this.is_menu_open = false;
+                    this.close_menus(cx);
                     this.store.update(cx, |store, cx| store.open_channel(&id, cx));
                 }),
             ));
         }
-        let close = |this: &mut Self, _: &mut Context<Self>| this.is_menu_open = false;
-        menu(&self.focus, palette, cx, close, rows)
+        rows
+    }
+
+    fn close_menus(&mut self, cx: &mut Context<Self>) {
+        self.is_menu_open = false;
+        self.row_menu = None;
+        cx.notify();
+    }
+
+    fn menu(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> AnyElement {
+        let rows = Self::link_rows(delivery, palette, cx);
+        menu(&self.focus, palette, cx, Self::close_menus, rows)
+    }
+
+    /// What can be done with the merge request that was right clicked, without opening it first. A
+    /// merge that something holds back is only offered on the sheet, where the reason is read.
+    pub(super) fn row_menu(&self, palette: &Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        let (url, at) = self.row_menu.as_ref()?;
+        let store = self.store.read(cx);
+        let delivery = store.factory.deliveries.iter().find(|delivery| delivery.url == *url)?;
+        let is_free = !store.is_pending(&call_key(delivery));
+        let mut rows = Vec::new();
+        let mut row = |id: &'static str, icon, label: String, act: DeliveryAction| {
+            let delivery = delivery.clone();
+            rows.push(menu_row(
+                id,
+                icon,
+                label,
+                palette.foreground,
+                palette,
+                cx.listener(move |this, _, window, cx| {
+                    this.close_menus(cx);
+                    act(this, &delivery, window, cx);
+                }),
+            ));
+        };
+        row(
+            "delivery-open",
+            IconName::Eye,
+            tr!("Ouvrir", "Open"),
+            Box::new(|this, delivery, _, cx| this.show(delivery.url.clone(), cx)),
+        );
+        if is_free {
+            let is_approved = is_approved(delivery);
+            let (icon, label) = if is_approved {
+                (IconName::Close, tr!("Retirer l'approbation", "Take the approval back"))
+            } else {
+                (IconName::Check, tr!("Approuver", "Approve"))
+            };
+            row(
+                "delivery-approve",
+                icon,
+                label,
+                Box::new(move |this, delivery, _, cx| this.approve(delivery, !is_approved, cx)),
+            );
+            if delivery.blocker.is_none() && !delivery.has_conflicts {
+                row(
+                    "delivery-merge",
+                    IconName::Merge,
+                    tr!("Merger", "Merge"),
+                    Box::new(|this, delivery, _, cx| {
+                        this.merge(std::slice::from_ref(delivery), call_key(delivery), cx);
+                    }),
+                );
+            }
+            match &delivery.assigned {
+                None => row(
+                    "delivery-change",
+                    IconName::Edit,
+                    tr!("Demander un changement", "Ask for a change"),
+                    Box::new(|this, delivery, window, cx| {
+                        this.show(delivery.url.clone(), cx);
+                        this.start_change(window, cx);
+                    }),
+                ),
+                Some(assigned) if assigned.review == ReviewProgress::UnderWay => {}
+                Some(_) => row(
+                    "delivery-review",
+                    IconName::Refresh,
+                    tr!("Relire à nouveau", "Review again"),
+                    Box::new(|this, delivery, _, cx| this.review_again(delivery, cx)),
+                ),
+            }
+        }
+        rows.extend(Self::link_rows(delivery, palette, cx));
+        Some(context_menu(*at, &self.focus, palette, cx, Self::close_menus, rows))
     }
 
     pub(super) fn header(

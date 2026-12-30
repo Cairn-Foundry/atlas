@@ -502,6 +502,43 @@ pub fn pressable(line: Div, id: String, palette: &Palette) -> Stateful<Div> {
         .hover(move |style| style.bg(hover))
 }
 
+/// The name of a group of rows in a list, that folds it.
+pub fn group_header(
+    id: String,
+    mark: impl IntoElement,
+    title: String,
+    is_folded: bool,
+    palette: &Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let hover = palette.selected.opacity(0.5);
+    let caret = if is_folded {
+        IconName::CaretRight
+    } else {
+        IconName::CaretDown
+    };
+    div()
+        .id(SharedString::from(id))
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_1()
+        .rounded(radius::CONTROL)
+        .text_size(text::LABEL)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.subtle)
+        .cursor_pointer()
+        .keyboard_stop(palette)
+        .aria_label(title.clone())
+        .aria_expanded(!is_folded)
+        .hover(move |style| style.bg(hover))
+        .on_click(on_click)
+        .child(mark)
+        .child(div().flex_1().min_w_0().truncate().child(title))
+        .child(adret::icon::Icon::new(caret).color(palette.muted_foreground))
+}
+
 /// A term and its value, on the two ends of a line.
 pub fn recap_row(term: String, value: String, palette: &Palette) -> Div {
     div()

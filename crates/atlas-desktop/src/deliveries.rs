@@ -24,8 +24,8 @@ use atlas_link::routes;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollHandle, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
 
@@ -36,10 +36,12 @@ use self::triage::CHOICES_HEIGHT;
 use crate::channel_text;
 use crate::model::{DeliveryDetail, DeliveryView, RiskLevel, TriageField};
 use crate::navigation::search_field;
+use crate::preferences::Preferences;
 use crate::store::{LanguageChanged, Section, Store};
 use crate::theme::{Palette, text};
 use crate::ui::{
-    KeyboardStop as _, Pill, bare_pill, disc, empty_list, menu, menu_row, nothing_found, pill, round_button, scrolling,
+    KeyboardStop as _, Pill, bare_pill, disc, empty_list, group_header, menu, menu_row, nothing_found, pill,
+    round_button, scrolling,
 };
 
 /// The merge of several at once, apart from what is done on each.
@@ -112,6 +114,8 @@ pub struct DeliveriesView {
     is_hiding_tests: bool,
     is_merge_menu_open: bool,
     is_menu_open: bool,
+    /// The merge request that was right clicked in the list, and where.
+    row_menu: Option<(String, Point<Pixels>)>,
     /// The people or the labels being picked, under the title.
     triage_field: Option<TriageField>,
     triage_search: Entity<TextInput>,
@@ -177,6 +181,7 @@ impl DeliveriesView {
             is_hiding_tests: false,
             is_merge_menu_open: false,
             is_menu_open: false,
+            row_menu: None,
             focus: cx.focus_handle(),
             code_focus: cx.focus_handle(),
         }
@@ -574,7 +579,7 @@ impl DeliveriesView {
         };
         let project = project_name(&delivery.project, &projects(&self.store.read(cx).factory.deliveries)).to_owned();
         let hover = palette.selected.opacity(0.5);
-        let (url, picked_url) = (delivery.url.clone(), delivery.url.clone());
+        let (url, picked_url, clicked_url) = (delivery.url.clone(), delivery.url.clone(), delivery.url.clone());
         let mark = match &self.picked {
             None => disc(icon, 32.0, palette.floating, palette.foreground),
             Some(picked) => {
@@ -614,6 +619,14 @@ impl DeliveriesView {
                 }
                 this.show(url.clone(), cx);
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.row_menu = Some((clicked_url.clone(), event.position));
+                    this.focus.focus(window, cx);
+                    cx.notify();
+                }),
+            )
             .child(mark)
             .child(
                 div()
@@ -782,45 +795,41 @@ impl DeliveriesView {
         let (assigned, own): (Vec<_>, Vec<_>) = found.iter().partition(|delivery| delivery.assigned.is_some());
         let by_risk = LEVELS.into_iter().map(|level| {
             let deliveries: Vec<_> = own.iter().copied().filter(|delivery| delivery.risk == level).collect();
-            (risk_label(level), risk_bars(level, &palette), deliveries)
+            let key = format!("deliveries:{level:?}");
+            (key, risk_label(level), risk_bars(level, &palette), deliveries)
         });
         let given = (
+            "deliveries:assigned".to_owned(),
             tr!("Attribuées à vous", "Assigned to you"),
             div().child(Icon::new(IconName::Eye).color(palette.subtle)),
             assigned,
         );
+        // What is searched, or ticked one by one, is never hidden in a folded group.
+        let is_all_open = self.picked.is_some() || !self.search.read(cx).text().trim().is_empty();
         let groups = std::iter::once(given)
             .chain(by_risk)
-            .filter_map(|(label, mark, deliveries)| {
+            .filter_map(|(key, label, mark, deliveries)| {
                 if deliveries.is_empty() {
                     return None;
                 }
+                let is_folded = !is_all_open && Preferences::of(cx).folded_groups.contains(&key);
                 let title = format!("{label} {}", deliveries.len());
-                let rows = deliveries.into_iter().map(|delivery| {
+                let rows = deliveries.into_iter().filter(|_| !is_folded).map(|delivery| {
                     let is_shown = shown_url.as_ref() == Some(&delivery.url);
                     self.row(delivery, is_shown, &palette, cx).into_any_element()
                 });
-                Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .pt_3()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_3()
-                                .pb_1()
-                                .text_size(text::LABEL)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(palette.subtle)
-                                .child(mark)
-                                .child(title),
-                        )
-                        .children(rows),
-                )
+                let header = group_header(
+                    key.clone(),
+                    mark,
+                    title,
+                    is_folded,
+                    &palette,
+                    cx.listener(move |_, _, _, cx| {
+                        Preferences::toggle_group(cx, &key);
+                        cx.notify();
+                    }),
+                );
+                Some(div().flex().flex_col().gap(px(2.0)).pt_2().child(header).children(rows))
             });
         div()
             .flex()
@@ -852,6 +861,7 @@ impl DeliveriesView {
                     .children(groups)
                     .children(nothing),
             )
+            .children(self.row_menu(&palette, cx))
     }
 }
 

@@ -10,10 +10,11 @@ use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::routes;
 use chrono::{DateTime, Days, Local, NaiveTime, SecondsFormat, TimeZone, Utc};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight,
+    Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
 
@@ -23,11 +24,12 @@ use crate::model::{
     ChannelState, ChannelView, LaunchCondition, MessageRole, TaskAuthor, TaskPriority, TaskState, TaskView,
 };
 use crate::navigation::search_field;
+use crate::preferences::Preferences;
 use crate::store::{LanguageChanged, Store};
 use crate::theme::{Palette, text};
 use crate::ui::{
-    KeyboardStop as _, Pill, call_pill, disc, drag_area, empty_list, link, nothing_found, pill, pulsing_dot,
-    round_button, scrolling, send_button, tip,
+    KeyboardStop as _, Pill, call_pill, context_menu, disc, drag_area, empty_list, group_header, link, menu_row,
+    nothing_found, pill, pulsing_dot, round_button, scrolling, send_button, tip,
 };
 use crate::{channel_text, format};
 
@@ -185,6 +187,9 @@ fn morning_in(now: DateTime<Local>, days: u64) -> Option<String> {
     Some(at.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true))
 }
 
+/// What a row of the menu of a task does with its id.
+type TaskAction = Box<dyn Fn(&mut TasksView, &str, &mut Context<TasksView>)>;
+
 pub struct TasksView {
     store: Entity<Store>,
     tab: Tab,
@@ -195,6 +200,12 @@ pub struct TasksView {
     draft: Option<Entity<TextInput>>,
     comment: Entity<TextInput>,
     is_choosing_day: bool,
+    scroll: ScrollHandle,
+    /// The task on the sheet, how many comments it had and whether Atlas was answering them.
+    discussion: Option<(String, usize, bool)>,
+    /// The task that was right clicked, and where.
+    menu: Option<(String, Point<Pixels>)>,
+    menu_focus: FocusHandle,
 }
 
 impl TasksView {
@@ -204,6 +215,7 @@ impl TasksView {
             if is_wanted && let Some(id) = store.update(cx, |store, _| store.wanted_task.take()) {
                 this.show(Some(id), cx);
             }
+            this.follow_discussion(cx);
             cx.notify();
         })
         .detach();
@@ -240,7 +252,31 @@ impl TasksView {
             draft: None,
             comment,
             is_choosing_day: false,
+            scroll: ScrollHandle::new(),
+            discussion: None,
+            menu: None,
+            menu_focus: cx.focus_handle(),
         }
+    }
+
+    /// Brings the last comment in sight when the master just sent it, or was at the end of the sheet.
+    fn follow_discussion(&mut self, cx: &Context<Self>) {
+        let task = self.shown(cx);
+        let now = task
+            .as_ref()
+            .map(|task| (task.id.clone(), task.comments.len(), task.is_answering));
+        if let (Some(before), Some(now)) = (&self.discussion, &now)
+            && before.0 == now.0
+            && before != now
+        {
+            let last = task.as_ref().and_then(|task| task.comments.last());
+            let is_sent = now.1 > before.1 && last.is_some_and(|comment| comment.role == MessageRole::User);
+            let is_at_end = self.scroll.max_offset().y + self.scroll.offset().y <= px(2.0);
+            if is_sent || is_at_end {
+                self.scroll.scroll_to_bottom();
+            }
+        }
+        self.discussion = now;
     }
 
     fn search_text() -> String {
@@ -287,6 +323,7 @@ impl TasksView {
         if self.shown_id != id {
             // What was typed was for another task.
             self.comment.update(cx, |field, cx| field.set_text("", cx));
+            self.scroll = ScrollHandle::new();
         }
         self.shown_id = id;
         self.draft = None;
@@ -413,7 +450,7 @@ impl TasksView {
         let (state, color, note) = state_text(task, channel.map(AsRef::as_ref), store.now, palette);
         let (hover, box_hover) = (palette.selected.opacity(0.5), palette.accent_wash);
         let is_ended = is_ended(task.state);
-        let (id, picked) = (task.id.clone(), task.id.clone());
+        let (id, picked, clicked) = (task.id.clone(), task.id.clone(), task.id.clone());
         let label = if is_ended {
             tr!("Rouvrir", "Reopen")
         } else {
@@ -466,6 +503,14 @@ impl TasksView {
                 }
             })
             .on_click(cx.listener(move |this, _, _, cx| this.show(Some(picked.clone()), cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.menu = Some((clicked.clone(), event.position));
+                    this.menu_focus.focus(window, cx);
+                    cx.notify();
+                }),
+            )
             .child(mark)
             .child(
                 div()
@@ -550,30 +595,29 @@ impl TasksView {
             };
             empty_list(icon, title, hint, &palette)
         });
+        // What is searched is never hidden in a folded group.
+        let is_searching = !self.search.read(cx).text().trim().is_empty();
         let groups = groups.into_iter().map(|(group, tasks)| {
             let (icon, title) = group_title(group);
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .pt_3()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .pb_1()
-                        .text_size(text::LABEL)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.subtle)
-                        .child(Icon::new(icon).color(palette.subtle))
-                        .child(format!("{title} {}", tasks.len())),
-                )
-                .children(tasks.iter().map(|task| {
-                    let is_shown = shown_id.as_ref() == Some(&task.id);
-                    self.row(task, is_shown, &palette, cx).into_any_element()
-                }))
+            let key = format!("tasks:{group:?}");
+            let is_folded = !is_searching && Preferences::of(cx).folded_groups.contains(&key);
+            let rows = tasks.iter().filter(|_| !is_folded).map(|task| {
+                let is_shown = shown_id.as_ref() == Some(&task.id);
+                self.row(task, is_shown, &palette, cx).into_any_element()
+            });
+            let rows: Vec<_> = rows.collect();
+            let header = group_header(
+                key.clone(),
+                Icon::new(icon).color(palette.subtle),
+                format!("{title} {}", tasks.len()),
+                is_folded,
+                &palette,
+                cx.listener(move |_, _, _, cx| {
+                    Preferences::toggle_group(cx, &key);
+                    cx.notify();
+                }),
+            );
+            div().flex().flex_col().gap(px(2.0)).pt_2().child(header).children(rows)
         });
         let failure = self.store.read(cx).failure(
             NEW_TASK,
@@ -600,6 +644,102 @@ impl TasksView {
                     .children(groups)
                     .children(nothing),
             )
+            .children(self.row_menu(&palette, cx))
+    }
+
+    /// What can be done with the task that was right clicked, without opening it first.
+    fn row_menu(&self, palette: &Palette, cx: &Context<Self>) -> Option<AnyElement> {
+        let (id, at) = self.menu.as_ref()?;
+        let store = self.store.read(cx);
+        let task = store.factory.tasks.iter().find(|task| task.id == *id)?;
+        let mut rows = Vec::new();
+        let mut row = |id: &'static str, icon, label: String, act: TaskAction| {
+            let task_id = task.id.clone();
+            rows.push(menu_row(
+                id,
+                icon,
+                label,
+                palette.foreground,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.menu = None;
+                    act(this, &task_id, cx);
+                    cx.notify();
+                }),
+            ));
+        };
+        let decide =
+            |decision: Value| -> TaskAction { Box::new(move |this, id, cx| this.decide(id, decision.clone(), cx)) };
+        row(
+            "task-open",
+            IconName::Eye,
+            tr!("Ouvrir", "Open"),
+            Box::new(|this, id, cx| this.show(Some(id.to_owned()), cx)),
+        );
+        if matches!(task.state, TaskState::Due | TaskState::Proposed | TaskState::Waiting) {
+            let tomorrow = morning_in(store.now.with_timezone(&Local), 1);
+            row(
+                "task-start",
+                IconName::Play,
+                tr!("Lancer maintenant", "Start now"),
+                decide(json!({ "type": "start" })),
+            );
+            row(
+                "task-tomorrow",
+                IconName::Clock,
+                tr!("Reporter à demain matin", "Put off to tomorrow morning"),
+                decide(json!({ "type": "later", "at": tomorrow })),
+            );
+        }
+        if let Some(channel_id) = task.channel_id.clone().filter(|id| store.factory.channel(id).is_some()) {
+            row(
+                "task-open-channel",
+                IconName::Chat,
+                tr!("Ouvrir le channel", "Open the channel"),
+                Box::new(move |this, _, cx| this.store.update(cx, |store, cx| store.open_channel(&channel_id, cx))),
+            );
+        }
+        let source = task.origins.iter().find_map(|origin| origin.url.clone());
+        if let Some(url) = source.filter(|url| is_external_link(url)) {
+            row(
+                "task-source",
+                IconName::External,
+                tr!("Ouvrir le ticket", "Open the ticket"),
+                Box::new(move |_, _, cx| cx.open_url(&url)),
+            );
+        }
+        let title = task.title.clone();
+        row(
+            "task-copy",
+            IconName::Copy,
+            tr!("Copier le titre", "Copy the title"),
+            Box::new(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(title.clone()))),
+        );
+        if is_ended(task.state) {
+            row(
+                "task-reopen",
+                IconName::Refresh,
+                tr!("Rouvrir", "Reopen"),
+                decide(json!({ "type": "reopen" })),
+            );
+        } else {
+            row(
+                "task-done",
+                IconName::Check,
+                tr!("Marquer comme faite", "Mark as done"),
+                decide(json!({ "type": "done" })),
+            );
+        }
+        if matches!(task.state, TaskState::Due | TaskState::Proposed | TaskState::Waiting) {
+            row(
+                "task-drop",
+                IconName::Close,
+                tr!("Ne pas le faire", "Do not do it"),
+                decide(json!({ "type": "drop" })),
+            );
+        }
+        let close = |this: &mut Self, _: &mut Context<Self>| this.menu = None;
+        Some(context_menu(*at, &self.menu_focus, palette, cx, close, rows))
     }
 
     fn header(&self, task: &TaskView, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1083,7 +1223,21 @@ impl Render for TasksView {
             .flex_col()
             .size_full()
             .children(header)
-            .child(scrolling("task-sheet", div().flex_1().min_h_0()).child(div().px_8().py_8().child(content)))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("task-sheet")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(div().px_8().py_8().child(content)),
+                    )
+                    .vertical_scrollbar(&self.scroll),
+            )
             .into_any_element()
     }
 }
@@ -1091,6 +1245,60 @@ impl Render for TasksView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::Section;
+
+    #[gpui_kit::test]
+    fn the_comment_just_sent_is_brought_in_sight(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            crate::theme::show(false, cx);
+            cx.set_global(Preferences::default());
+        });
+        let task = |roles: &[&str]| -> Arc<TaskView> {
+            let comments: Vec<_> = roles
+                .iter()
+                .enumerate()
+                .map(|(index, role)| {
+                    json!({ "id": format!("c{index}"), "role": role, "text": "A few words.",
+                        "createdAt": "2026-01-01T00:00:00Z" })
+                })
+                .collect();
+            let task = json!({ "id": "t", "title": "Task", "summary": "", "sections": [], "state": "due",
+                "project": null, "channelId": null, "origins": [], "reason": null, "conditions": [],
+                "priority": "normal", "priorityReason": null, "comments": comments, "isAnswering": false,
+                "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z" });
+            Arc::new(serde_json::from_value(task).expect("a task"))
+        };
+        let mut roles = vec!["assistant"; 30];
+        let mut factory = crate::factory::Factory::default();
+        factory.tasks = vec![task(&roles)];
+        let store = cx.new(|_| Store::showing(factory, Section::Tasks, None));
+        let size = gpui_kit::size(px(900.0), px(600.0));
+        let window = cx.open_window(size, |_, cx| TasksView::new(store.clone(), cx));
+        cx.run_until_parked();
+        let mut receive = |role: &'static str, cx: &mut gpui_kit::TestAppContext| {
+            roles.push(role);
+            let task = task(&roles);
+            store.update(cx, |store, cx| {
+                store.factory.tasks = vec![task];
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .expect("a window");
+            let scroll = window.read_with(cx, |view, _| view.scroll.clone()).expect("a window");
+            assert!(scroll.max_offset().y > px(600.0), "the sheet is longer than the window");
+            (scroll.offset().y, scroll.max_offset().y)
+        };
+        let (offset, _) = receive("assistant", cx);
+        assert_eq!(offset, px(0.0), "what is read higher stays in place");
+        let (offset, end) = receive("user", cx);
+        assert_eq!(offset, -end);
+        // Atlas answers: the discussion is followed.
+        let (offset, end) = receive("assistant", cx);
+        assert_eq!(offset, -end);
+    }
 
     #[test]
     fn a_task_put_off_to_a_day_comes_back_that_morning_whatever_the_time() {
