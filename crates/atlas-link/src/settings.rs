@@ -28,6 +28,8 @@ pub const REVIEWER: &str = "sources.reviewer";
 pub const TICKETS: &str = "autonomy.tickets";
 pub const MAIN_MODEL: &str = "models.main";
 pub const CHANNEL_MODEL: &str = "models.channel";
+/// For the few words Atlas writes by itself from facts it already has.
+pub const NEWS_MODEL: &str = "models.news";
 pub const MERGED_DAYS: &str = "archive.mergedDays";
 pub const QUIET_DAYS: &str = "archive.quietDays";
 pub const QUOTA_FIVE_HOUR: &str = "quota.fiveHour";
@@ -101,6 +103,7 @@ pub fn label(key: &str) -> String {
         SESSIONS => tr!("Sessions autonomes à la fois", "Autonomous sessions at once"),
         MAIN_MODEL => tr!("Modèle du fil principal", "Model of the main thread"),
         CHANNEL_MODEL => tr!("Modèle des channels", "Model of the channels"),
+        NEWS_MODEL => tr!("Modèle des annonces", "Model of the announcements"),
         MERGED_DAYS => tr!("Archivage après un merge, en jours", "Archiving after a merge, in days"),
         QUIET_DAYS => tr!(
             "Archivage sans activité, en jours",

@@ -14,15 +14,13 @@ use gpui_kit::{
 use serde_json::json;
 
 use super::rows::muted_line;
-use crate::behaviour::{card_row, card_title};
+use crate::behaviour::{MODEL_LABELS, MODELS, card_row, card_title};
 use crate::store::Store;
 use crate::theme::{Palette, text};
 use crate::thread_card::frame;
 use crate::ui::{Pill, pill, segments};
 
 const CALL: &str = "create-brick";
-/// The names Claude Code takes for the latest model of each family.
-const MODELS: [&str; 3] = ["haiku", "sonnet", "opus"];
 
 /// The form is over, the brick added or not.
 pub struct Closed;
@@ -126,7 +124,7 @@ impl Render for BrickForm {
         let models = segments(
             "brick-model",
             tr!("Modèle", "Model"),
-            ["Haiku", "Sonnet", "Opus"].map(str::to_owned),
+            MODEL_LABELS.map(str::to_owned),
             Some(self.model),
             cx.listener(|this, picked: &usize, _, cx| {
                 this.model = *picked;

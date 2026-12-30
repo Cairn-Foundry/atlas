@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use atlas_link::settings::{CHANNEL_MODEL, MAIN_MODEL};
+use atlas_link::settings::{CHANNEL_MODEL, MAIN_MODEL, NEWS_MODEL};
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::sync::{mpsc, oneshot};
 
@@ -531,13 +531,13 @@ impl Orchestrator {
 
     fn model_and_role(&self, scope: &RunScope) -> Result<(String, String)> {
         let role = match scope {
-            RunScope::Digest => Some(digest_role()),
-            RunScope::Naming => Some(naming_role()),
-            RunScope::News => Some(news_role()),
+            RunScope::Digest => Some((MAIN_MODEL, digest_role())),
+            RunScope::Naming => Some((NEWS_MODEL, naming_role())),
+            RunScope::News => Some((NEWS_MODEL, news_role())),
             _ => None,
         };
-        if let Some(role) = role {
-            return Ok((self.0.service.setting(MAIN_MODEL, None)?, role));
+        if let Some((key, role)) = role {
+            return Ok((self.0.service.setting(key, None)?, role));
         }
         if let RunScope::Errand { is_deep } = scope {
             let key = if *is_deep { CHANNEL_MODEL } else { MAIN_MODEL };

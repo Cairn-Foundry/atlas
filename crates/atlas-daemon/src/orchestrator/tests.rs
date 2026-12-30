@@ -1466,6 +1466,7 @@ async fn names_a_new_channel_from_its_first_message_and_never_again() {
         ("TVA des factures", Some("Ajouter le numéro de TVA."))
     );
     assert_eq!(script.runs()[0].scope, RunScope::Naming);
+    assert_eq!(script.runs()[0].model, "haiku");
     orchestrator.name_channel(channel.id, "Autre chose".to_owned()).await;
     assert_eq!(script.runs().len(), 1);
 }
@@ -1707,6 +1708,7 @@ async fn words_the_end_of_a_work_and_lets_the_main_session_know_what_was_told() 
     );
     let news = &script.runs()[1];
     assert_eq!((&news.scope, &news.resume_id), (&RunScope::News, &None));
+    assert_eq!(news.model, "haiku", "the model of the main thread is not spent on this");
 
     post(&env, &orchestrator, "Parfait, continue").await.expect("run");
     post(&env, &orchestrator, "Et ensuite ?").await.expect("run");

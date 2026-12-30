@@ -9,8 +9,8 @@ use adret::components::choice::{SegmentedControl, Switch};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::settings::{
-    self, ADDRESSES, AWAKE_MODES, FREEDOMS, KEEP_AWAKE, PERMISSIONS, QUOTA_BOUNDS, SESSION_BOUNDS, SESSIONS, STYLES,
-    label,
+    self, ADDRESSES, AWAKE_MODES, FREEDOMS, KEEP_AWAKE, NEWS_MODEL, PERMISSIONS, QUOTA_BOUNDS, SESSION_BOUNDS,
+    SESSIONS, STYLES, label,
 };
 use gpui_kit::{
     AnyElement, App, Div, Entity, FontWeight, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
@@ -24,6 +24,9 @@ use crate::thread_card::{frame, option_row};
 use crate::ui::{round_button, segments};
 
 const QUOTA_STEP: u32 = 5;
+/// The names Claude Code takes for the latest model of each family.
+pub const MODELS: [&str; 3] = ["haiku", "sonnet", "opus"];
+pub const MODEL_LABELS: [&str; 3] = ["Haiku", "Sonnet", "Opus"];
 
 pub fn card_title(text: String) -> Div {
     div()
@@ -317,6 +320,29 @@ pub fn limits_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
             let control = stepper(store, key, QUOTA_BOUNDS, QUOTA_STEP, " %", palette, cx);
             card_row(title, Some(detail), Some(control), palette)
         }))
+}
+
+/// Which model words what Atlas tells by itself; none is picked when the master named another one.
+pub fn news_model_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
+    let model = value(store, NEWS_MODEL, cx);
+    let store = store.clone();
+    let control = segments(
+        NEWS_MODEL,
+        label(NEWS_MODEL),
+        MODEL_LABELS.map(str::to_owned),
+        MODELS.iter().position(|name| *name == model),
+        move |picked, _, cx| store.update(cx, |store, cx| store.set_setting(NEWS_MODEL, MODELS[*picked], cx)),
+    );
+    let row = card_row(
+        label(NEWS_MODEL),
+        Some(tr!(
+            "Ce qu'Atlas raconte de lui-même dans le fil principal, et le nom des channels",
+            "What Atlas tells by itself in the main thread, and the names of the channels"
+        )),
+        Some(control.into_any_element()),
+        palette,
+    );
+    frame(palette).child(row.border_t_0())
 }
 
 pub fn sessions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {

@@ -76,7 +76,7 @@ const fn bound(key: &'static str, default: &'static str, bounds: RangeInclusive<
     }
 }
 
-const SETTINGS: [Setting; 29] = [
+const SETTINGS: [Setting; 30] = [
     setting(settings::TONE_STYLE, settings::DIRECT, Values::OneOf(&settings::STYLES)),
     setting(
         settings::TONE_ADDRESS,
@@ -110,6 +110,7 @@ const SETTINGS: [Setting; 29] = [
     bound(settings::SESSIONS, "3", settings::SESSION_BOUNDS),
     setting(settings::MAIN_MODEL, "sonnet", Values::Text(MODEL_MAX_CHARS)),
     setting(settings::CHANNEL_MODEL, "opus", Values::Text(MODEL_MAX_CHARS)),
+    setting(settings::NEWS_MODEL, "haiku", Values::Text(MODEL_MAX_CHARS)),
     setting(settings::MERGED_DAYS, "2", Values::Number(1..=90)),
     setting(settings::QUIET_DAYS, "7", Values::Number(1..=365)),
     bound(settings::QUOTA_FIVE_HOUR, "80", settings::QUOTA_BOUNDS),
