@@ -25,7 +25,7 @@ use crate::chat_card::{chat_card, is_plain_text};
 use crate::factory::ThreadKey;
 use crate::format;
 use crate::frames;
-use crate::markdown::{link_channel, markdown, plain_text};
+use crate::markdown::{ChannelLink, link_channel, markdown, plain_text};
 use crate::model::{AgentView, CardAnswer, ChatMessage, MessageAction, MessageKind, MessageRole, OnboardingStep};
 use crate::points::{PointCloud, SharedCloud, point_cloud};
 use crate::settings::Tab;
@@ -541,7 +541,10 @@ impl Thread {
         let mut unnamed = Vec::new();
         for channel_id in linked_channels(message) {
             let title = factory.channel(channel_id).map(|channel| channel_text::title(channel));
-            match title.as_ref().and_then(|title| link_channel(&words, title, channel_id)) {
+            match title
+                .as_ref()
+                .and_then(|title| link_channel(&words, title, channel_id, ChannelLink::Chip))
+            {
                 Some(linked) => words = linked,
                 None => unnamed.push((channel_id.clone(), title)),
             }
@@ -594,7 +597,7 @@ impl Thread {
         let factory = &self.store.read(cx).factory;
         let linked = channel.as_ref().and_then(|channel_id| {
             let title = channel_text::title(factory.channel(channel_id)?);
-            let words = link_channel(&words, &title, channel_id)?;
+            let words = link_channel(&words, &title, channel_id, ChannelLink::Word)?;
             let id = format!("notice-text:{}", message.id);
             Some(markdown(id, &words, &[], &[], &self.store))
         });

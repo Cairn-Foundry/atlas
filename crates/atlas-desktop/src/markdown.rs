@@ -29,6 +29,8 @@ const AGENT_SCHEME: &str = "atlas-agent:";
 /// Only marks the name of a project, which has no page to open.
 const PROJECT_LINK: &str = "atlas-project:";
 const CHANNEL_SCHEME: &str = "atlas-channel:";
+/// The name of a channel as a bare word, in a line that already starts with an arrow.
+const CHANNEL_WORD_SCHEME: &str = "atlas-channel-word:";
 /// What the name of a channel may be quoted with.
 const QUOTES: [(char, char); 3] = [('\u{ab}', '\u{bb}'), ('\u{201c}', '\u{201d}'), ('"', '"')];
 const WEB_SCHEMES: [&str; 3] = ["https://", "http://", "mailto:"];
@@ -85,9 +87,18 @@ fn mark_mentions(text: &str, agents: &[Arc<AgentView>], projects: &[ProjectSumma
     marked
 }
 
+/// How the name of a channel shows in a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelLink {
+    /// Framed, with an arrow.
+    Chip,
+    /// Nothing but the word, for a line that already starts with an arrow.
+    Word,
+}
+
 /// Makes a link of the first place where `text` names the channel, the quotes around it left out;
 /// none when it does not, or only in code.
-pub fn link_channel(text: &str, title: &str, channel_id: &str) -> Option<String> {
+pub fn link_channel(text: &str, title: &str, channel_id: &str, look: ChannelLink) -> Option<String> {
     let is_in_code = |at: usize| text[..at].matches('`').count() % 2 == 1;
     let (at, _) = text.match_indices(title).find(|(at, _)| !is_in_code(*at))?;
     let (mut before, mut after) = (&text[..at], &text[at + title.len()..]);
@@ -104,7 +115,11 @@ pub fn link_channel(text: &str, title: &str, channel_id: &str) -> Option<String>
     }
     let mut linked = format!("{before}[");
     escape(title, &mut linked);
-    Some(format!("{linked}]({CHANNEL_SCHEME}{channel_id}){after}"))
+    let scheme = match look {
+        ChannelLink::Chip => CHANNEL_SCHEME,
+        ChannelLink::Word => CHANNEL_WORD_SCHEME,
+    };
+    Some(format!("{linked}]({scheme}{channel_id}){after}"))
 }
 
 fn style(palette: &Palette) -> TextViewStyle {
@@ -124,7 +139,7 @@ fn style(palette: &Palette) -> TextViewStyle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ChipTarget {
     Agent(String),
-    Channel(String),
+    Channel(String, ChannelLink),
     Project,
 }
 
@@ -133,9 +148,11 @@ fn chip_target(url: &str) -> Option<ChipTarget> {
         return Some(ChipTarget::Project);
     }
     let named = |scheme: &str| url.strip_prefix(scheme).map(str::to_owned);
+    let channel = |scheme, look| named(scheme).map(|id| ChipTarget::Channel(id, look));
     named(AGENT_SCHEME)
         .map(ChipTarget::Agent)
-        .or_else(|| named(CHANNEL_SCHEME).map(ChipTarget::Channel))
+        .or_else(|| channel(CHANNEL_SCHEME, ChannelLink::Chip))
+        .or_else(|| channel(CHANNEL_WORD_SCHEME, ChannelLink::Word))
 }
 
 /// Draws the mentions of a text as chips: that of an agent opens its session, that of a channel its thread.
@@ -177,7 +194,15 @@ impl MarkdownPlugin for MentionChips {
         let code = |chip: Stateful<Div>| chip.font_family(MONO_FONT).text_size(px(12.5));
         let (store, hover) = (self.store.clone(), palette.background);
         match node.data::<ChipTarget>().cloned() {
-            Some(ChipTarget::Channel(channel_id)) => chip
+            Some(ChipTarget::Channel(channel_id, ChannelLink::Word)) => div()
+                .id("channel-word")
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.accent_text)
+                .cursor_pointer()
+                .hover(|style| style.underline())
+                .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_channel(&channel_id, cx)))
+                .child(shown),
+            Some(ChipTarget::Channel(channel_id, ChannelLink::Chip)) => chip
                 .flex()
                 .items_center()
                 .gap_1()
@@ -375,7 +400,7 @@ mod tests {
 
     #[test]
     fn a_channel_named_in_a_text_becomes_a_link_without_its_quotes() {
-        let linked = |text| link_channel(text, "Shop: cart", "c1");
+        let linked = |text| link_channel(text, "Shop: cart", "c1", ChannelLink::Chip);
         let quoted = "Started in \u{ab}\u{a0}Shop: cart\u{a0}\u{bb}: one agent.";
         let expected = "Started in [Shop\\: cart](atlas-channel:c1): one agent.";
         assert_eq!(linked(quoted).as_deref(), Some(expected));
@@ -387,7 +412,11 @@ mod tests {
         assert_eq!(linked("Started."), None);
         assert_eq!(
             chip_target("atlas-channel:c1"),
-            Some(ChipTarget::Channel("c1".to_owned()))
+            Some(ChipTarget::Channel("c1".to_owned(), ChannelLink::Chip))
+        );
+        assert_eq!(
+            chip_target("atlas-channel-word:c1"),
+            Some(ChipTarget::Channel("c1".to_owned(), ChannelLink::Word))
         );
         assert_eq!(chip_target("https://example.com"), None);
     }
