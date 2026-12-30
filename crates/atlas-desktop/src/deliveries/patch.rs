@@ -16,7 +16,7 @@ use base64::engine::general_purpose::STANDARD;
 use gpui_kit::component::input::Copy;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Div, FontWeight, HighlightStyle, Image, ImageFormat,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, ScrollAnchor,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, ScrollAnchor,
     SharedString, StatefulInteractiveElement, Styled, StyledText, TextLayout, Window, combine_highlights, div,
     prelude::FluentBuilder, px,
 };
@@ -26,6 +26,7 @@ use super::hunks::{Gap, Line, LineKind, Revealed, Row, STEP, rows};
 use super::review::{chip, is_about, severity_colors};
 use super::selection::{CONTEXT, Selection};
 use super::{DeliveriesView, heading};
+use crate::lazy::Place;
 use crate::model::{DeliveryDetail, FileChange, FilePictures, FileText, FindingView};
 use crate::preferences::Preferences;
 use crate::sticky::sticky_section;
@@ -33,8 +34,11 @@ use crate::syntax::{Reader, Spans};
 use crate::theme::{MONO_FONT, Palette, text};
 use crate::ui::{KeyboardStop as _, tip};
 
-/// Lines the files show on their own before the next ones wait for a click.
-const OPEN_LINES: u32 = 800;
+/// Lines drawn before it is known which files are on the screen.
+const FIRST_LINES: u32 = 800;
+/// What a file keeps around its lines, and the height of each of them unless it wraps.
+const BODY_MARGIN: f32 = 16.0;
+const LINE_HEIGHT: f32 = 22.0;
 /// Past that many lines a file is read on its forge.
 const MAX_FILE_LINES: usize = 600;
 /// Narrower beside their tree, the files go under it.
@@ -53,6 +57,8 @@ pub(super) struct Files {
     /// The colours of these rows, none while they are read or for a language nobody knows.
     colors: HashMap<String, Option<Arc<Vec<Spans>>>>,
     anchors: HashMap<String, ScrollAnchor>,
+    /// Where the lines of each file stand in the sheet.
+    places: HashMap<String, Place>,
     pictures: HashMap<String, Pictures>,
     selection: Option<Selection>,
 }
@@ -159,16 +165,22 @@ impl DeliveriesView {
     /// The files left by the search and the switch, each with whether its lines are shown.
     fn shown_files<'a>(&self, detail: &'a DeliveryDetail, cx: &App) -> Vec<(&'a FileChange, bool)> {
         let query = self.file_search.read(cx).text().trim().to_lowercase();
-        let mut open_lines = 0;
         detail
             .files
             .iter()
             .filter(|file| !(self.is_hiding_tests && file.is_test) && file.path.to_lowercase().contains(&query))
-            .map(|file| {
-                open_lines += file.added + file.removed;
-                (file, (open_lines <= OPEN_LINES) != self.toggled.contains(&file.path))
-            })
+            .map(|file| (file, !self.folded_files.contains(&file.path)))
             .collect()
+    }
+
+    /// The room the lines of a file take, as long as they were never drawn.
+    fn estimated_height(&self, path: &str) -> Pixels {
+        let count = self
+            .files
+            .rows
+            .get(path)
+            .map_or(1, |rows| rows.len().min(MAX_FILE_LINES));
+        px(BODY_MARGIN) + px(LINE_HEIGHT) * count
     }
 
     /// Reads the rows of the open files, and their colours away from the interface.
@@ -179,6 +191,7 @@ impl DeliveriesView {
             if !self.files.anchors.contains_key(path) {
                 let anchor = ScrollAnchor::for_handle(self.scroll.clone());
                 self.files.anchors.insert(path.clone(), anchor);
+                self.files.places.insert(path.clone(), Place::default());
             }
             if is_open {
                 self.read_pictures(file, cx);
@@ -221,14 +234,7 @@ impl DeliveriesView {
     /// Opens a file and brings it to the top of the sheet.
     pub(super) fn go_to_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.picked_file = Some(path.to_owned());
-        let Some(detail) = self.detail(cx) else { return };
-        let is_open = self
-            .shown_files(&detail, cx)
-            .iter()
-            .find_map(|(file, is_open)| (file.path == path).then_some(*is_open));
-        if is_open == Some(false) {
-            self.toggle_file(path);
-        }
+        self.folded_files.remove(path);
         if let Some(anchor) = self.files.anchors.get(path) {
             anchor.scroll_to(window, cx);
         }
@@ -236,8 +242,8 @@ impl DeliveriesView {
     }
 
     fn toggle_file(&mut self, path: &str) {
-        if !self.toggled.remove(path) {
-            self.toggled.insert(path.to_owned());
+        if !self.folded_files.remove(path) {
+            self.folded_files.insert(path.to_owned());
         }
     }
 
@@ -351,6 +357,7 @@ impl DeliveriesView {
         file: &FileChange,
         findings: &[Numbered],
         is_open: bool,
+        is_first: bool,
         palette: &Palette,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -414,7 +421,9 @@ impl DeliveriesView {
             .bg(palette.background)
             .when(is_open, |ground| ground.border_b_1().border_color(palette.line))
             .child(head);
-        let body = is_open.then(|| {
+        let place = self.files.places.get(&file.path).cloned().unwrap_or_default();
+        let is_drawn = is_open && place.is_near(&self.scroll).unwrap_or(is_first);
+        let body = is_drawn.then(|| {
             let note = |text: String| {
                 div()
                     .px_4()
@@ -479,7 +488,7 @@ impl DeliveriesView {
                     div()
                         .font_family(MONO_FONT)
                         .text_size(text::SMALL)
-                        .line_height(px(22.0))
+                        .line_height(px(LINE_HEIGHT))
                         .children(shown),
                 )
                 .when(rest > 0, |body| {
@@ -488,6 +497,10 @@ impl DeliveriesView {
                         "{rest} more lines, to read on the forge"
                     )))
                 })
+        });
+        let body = is_open.then(|| {
+            let body = body.map(IntoElement::into_any_element);
+            place.hold(&self.scroll, body, self.estimated_height(&file.path))
         });
         div()
             .id(SharedString::from(format!("changes:{}", file.path)))
@@ -513,10 +526,13 @@ impl DeliveriesView {
             let files: Vec<_> = shown.iter().map(|(file, _)| *file).collect();
             self.tree(&files, palette, cx)
         });
+        let mut lines = 0;
         let files = shown.iter().map(|(file, is_open)| {
             let findings = detail.findings.iter().flatten().enumerate();
             let findings: Vec<_> = findings.filter(|(_, finding)| is_about(finding, &file.path)).collect();
-            self.file(file, &findings, *is_open, palette, cx)
+            let is_first = lines <= FIRST_LINES;
+            lines += file.added + file.removed;
+            self.file(file, &findings, *is_open, is_first, palette, cx)
         });
         div()
             .flex()

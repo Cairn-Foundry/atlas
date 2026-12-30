@@ -71,8 +71,8 @@ pub struct DeliveriesView {
     change: Option<Entity<TextInput>>,
     /// The merge requests picked one by one, while they are.
     picked: Option<HashSet<String>>,
-    /// The files folded or opened by hand, against what they do on their own.
-    toggled: HashSet<String>,
+    /// The files folded by hand.
+    folded_files: HashSet<String>,
     /// The folders folded in the tree.
     folded: HashSet<String>,
     /// The file last picked in the tree or from a finding.
@@ -124,7 +124,7 @@ impl DeliveriesView {
             shown_url: None,
             change: None,
             picked: None,
-            toggled: HashSet::new(),
+            folded_files: HashSet::new(),
             folded: HashSet::new(),
             picked_file: None,
             open_sections: HashSet::new(),
@@ -311,6 +311,10 @@ impl DeliveriesView {
         let text = self
             .change
             .as_ref()
+            // Another merge request may change the same file.
+            if commit.0 != self.read_commit.0 {
+                self.folded_files.clear();
+            }
             .map(|field| field.read(cx).text().trim().to_owned());
         let Some(text) = text.filter(|text| !text.is_empty()) else {
             return;

@@ -27,6 +27,7 @@ mod frames;
 mod gtk_modules;
 mod habits;
 mod icons;
+mod lazy;
 mod logger;
 mod markdown;
 mod mentions;
