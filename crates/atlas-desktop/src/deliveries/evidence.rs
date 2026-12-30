@@ -75,7 +75,12 @@ pub(super) fn changed_picture(before: Option<&Arc<Image>>, after: Option<&Arc<Im
         // An icon stays at its size.
         framed(label, String::new(), colors, drawn(image.clone(), ObjectFit::ScaleDown))
     });
-    div().flex().flex_wrap().items_start().gap_4().children(figures)
+    side_by_side(figures)
+}
+
+/// Frames of the same height, whatever the shape of their pictures.
+fn side_by_side(figures: impl IntoIterator<Item = Div>) -> Div {
+    div().flex().flex_wrap().items_stretch().gap_4().children(figures)
 }
 
 fn framed(label: String, caption: String, (fill, tag, color): Colors, picture: impl IntoElement) -> Div {
@@ -108,7 +113,8 @@ fn framed(label: String, caption: String, (fill, tag, color): Colors, picture: i
                 )
                 .child(div().min_w_0().flex_1().child(caption)),
         )
-        .child(picture)
+        // The shorter picture stands in the middle of the height of the other.
+        .child(div().flex().flex_1().flex_col().justify_center().child(picture))
 }
 
 /// The screens the work changes, before and after side by side.
@@ -133,14 +139,7 @@ pub(super) fn captures(captures: &[CaptureView], palette: &Palette) -> Option<Di
             .flex_col()
             .gap_3()
             .child(heading(capture.screen.clone()))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap_4()
-                    .children(figures.into_iter().flatten()),
-            )
+            .child(side_by_side(figures.into_iter().flatten()))
     });
     Some(div().flex().flex_col().gap_6().children(screens))
 }

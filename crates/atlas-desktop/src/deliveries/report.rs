@@ -399,6 +399,8 @@ impl DeliveriesView {
             &call_key(delivery),
             tr!("L'action n'a pas abouti.", "The action did not go through."),
         );
+        // The reason of the risk comes with the rest: until then its place holds a skeleton.
+        let risk = awaited.is_none().then(|| risk_card(delivery, detail, palette));
         let report = div()
             .mx_auto()
             .w_full()
@@ -416,7 +418,7 @@ impl DeliveriesView {
             )
             .child(Self::notes(delivery, palette))
             .children(self.change_card(delivery, palette, cx))
-            .children(risk_card(delivery, detail, palette))
+            .children(risk.flatten())
             .children(awaited)
             .children(detail.map_or_else(Vec::new, |detail| self.main_sections(detail, palette, cx)))
             .children(detail.and_then(|detail| captures(&detail.captures, palette)))
