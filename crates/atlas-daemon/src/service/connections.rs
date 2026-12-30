@@ -233,7 +233,7 @@ mod tests {
         env.forge.fail_with(Some(format!("refused {UNAUTHORIZED}")));
         let before = env.messages().len();
         for _ in 0..2 {
-            env.service.poll_assigned_reviews().await.expect("poll");
+            env.service.poll_project_merge_requests().await.expect("poll");
         }
         assert_eq!(env.messages().len(), before + 1);
         let views = env.service.forge_views().expect("views");

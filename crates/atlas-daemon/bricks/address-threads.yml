@@ -2,8 +2,8 @@ id: address-threads
 name: MR feedback fix
 description: >
   Handles what the merge requests of the agent got back: fixes the failed pipeline jobs, and
-  fixes or declines each open thread, answering each one in its thread. Inserted by the daemon
-  after a watch of the merge requests that found feedback, followed by ship.
+  fixes or declines each open thread, answering each one in its thread. Planned by the daemon
+  between mr-watch, which gathers the feedback, and ship.
 # What the master reads in the settings, in his language.
 labels:
   name:
@@ -22,7 +22,7 @@ cacheTtl: 5m
 # A fresh session for each pass: the feedback and the code are enough.
 freshSession: true
 thresholdMinutes: 40
-# Inserted by the daemon after mr-watch; also usable alone on the threads of a merge request.
+# Planned by the daemon after mr-watch; also usable alone on the threads of a merge request.
 requires: []
 reads: [qualification, mr-watch]
 approval: none
@@ -37,7 +37,7 @@ writes:
   checks: "The commands run and their result."
 instructions: |
   Goal: leave nothing in the feedback section unhandled. The ship that follows pushes your
-  commits, and the daemon watches the merge requests again. Without a feedback section, the
+  commits, and the daemon comes back if more feedback arrives. Without a feedback section, the
   feedback to handle is the open threads of the merge request the master's note points to.
 
   Failed jobs:

@@ -73,6 +73,7 @@ pub const DELIVERY_FILE: &str = "/api/deliveries/file";
 pub const DELIVERY_PICTURES: &str = "/api/deliveries/pictures";
 pub const DELIVERY_PIPELINE: &str = "/api/deliveries/pipeline";
 pub const DELIVERY_RESOLVE: &str = "/api/deliveries/resolve";
+pub const DELIVERY_FEEDBACK: &str = "/api/deliveries/feedback";
 pub const DELIVERY_REVIEW: &str = "/api/deliveries/review";
 pub const DELIVERY_TRIAGE: &str = "/api/deliveries/triage";
 pub const DELIVERIES_REFRESH: &str = "/api/deliveries/refresh";

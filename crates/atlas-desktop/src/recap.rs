@@ -268,13 +268,8 @@ pub fn feedback_loop_line(found: &FeedbackLoop, palette: &Palette) -> Div {
         Some(max_passes) => tr!("passe {}/{max_passes}", "pass {}/{max_passes}", found.pass),
         None => tr!("passe {}", "pass {}", found.pass),
     };
-    let needs_master = matches!(found.phase, LoopPhase::Held | LoopPhase::Exhausted);
-    let says_why = matches!(found.phase, LoopPhase::Held | LoopPhase::Watching);
-    let label = found
-        .reason
-        .clone()
-        .filter(|_| says_why)
-        .unwrap_or_else(|| found.phase.label());
+    let needs_master = found.phase == LoopPhase::Held;
+    let label = found.reason.clone().unwrap_or_else(|| found.phase.label());
     div()
         .text_size(text::SMALL)
         .text_color(if needs_master {

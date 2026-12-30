@@ -255,7 +255,7 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             if let Err(error) = reader.poll_issues().await {
                 tracing::error!("{}", tr!("tickets : {error}", "issues: {error}"));
             }
-            if let Err(error) = reader.poll_assigned_reviews().await {
+            if let Err(error) = reader.poll_project_merge_requests().await {
                 tracing::error!("{}", tr!("MR attribuées : {error}", "assigned MRs: {error}"));
             }
         }

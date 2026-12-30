@@ -183,8 +183,8 @@ pub trait ForgeClient: Send + Sync {
     fn approve(&self, merge_request: MergeRequestRef, head_sha: String, is_approved: bool) -> ForgeFuture<()>;
     /// The open issues of a project assigned to the master.
     fn issues(&self, project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>>;
-    /// The open merge requests of a project, drafts apart, assigned to the master or that wait for
-    /// his review.
+    /// The open merge requests of a project, drafts apart, assigned to the master, that wait for
+    /// his review or that he opened.
     fn assigned(&self, project: ForgeProject) -> ForgeFuture<Vec<AssignedMergeRequest>>;
     /// Moves an issue to a stage, never backwards; returns the name of its new status, none when it
     /// stays where it is. `last` is the status Atlas gave it before.
@@ -203,7 +203,7 @@ pub trait ForgeClient: Send + Sync {
     fn set_triage(&self, merge_request: MergeRequestRef, field: TriageField, names: Vec<String>) -> ForgeFuture<()>;
 }
 
-/// A merge request someone gave to the master.
+/// A merge request that concerns the master: given to him, or his own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssignedMergeRequest {
     /// `shop#7` on GitHub, `shop!7` on GitLab.
@@ -214,8 +214,11 @@ pub struct AssignedMergeRequest {
     pub author: String,
     pub head_sha: String,
     pub updated_at: String,
-    /// His review is waited for; false when he is only its assignee.
+    /// His review is waited for.
     pub is_reviewer: bool,
+    pub is_assignee: bool,
+    /// He opened it.
+    pub is_author: bool,
 }
 
 /// A project on its forge.
@@ -272,8 +275,8 @@ fn parse_issues(answer: &Value, project: &ForgeProject) -> Option<Vec<ForgeIssue
         .collect()
 }
 
-/// Those of the open merge requests that name `viewer` as assignee or reviewer. A review asked of a
-/// whole team names nobody.
+/// Those of the open merge requests that name `viewer` as author, assignee or reviewer. A review
+/// asked of a whole team names nobody.
 fn parse_assigned(answer: &Value, viewer: &str, project: &ForgeProject) -> Option<Vec<AssignedMergeRequest>> {
     let (forge, mark, number, url, author, login, reviewers, head) = match project.forge {
         Forge::Github => (
@@ -301,9 +304,10 @@ fn parse_assigned(answer: &Value, viewer: &str, project: &ForgeProject) -> Optio
         let people = merge_request[role].as_array();
         people.is_some_and(|people| people.iter().any(|person| person[login] == viewer))
     };
+    let is_author = |merge_request: &Value| merge_request[author][login] == viewer;
     let is_for_viewer = |merge_request: &&Value| {
-        let is_named = names_viewer(merge_request, "assignees") || names_viewer(merge_request, reviewers);
-        merge_request["draft"] != true && is_named
+        let is_given = names_viewer(merge_request, "assignees") || names_viewer(merge_request, reviewers);
+        merge_request["draft"] != true && (is_given || is_author(merge_request))
     };
     let name = project.path.rsplit('/').next().unwrap_or(&project.path);
     answer
@@ -320,6 +324,8 @@ fn parse_assigned(answer: &Value, viewer: &str, project: &ForgeProject) -> Optio
                 head_sha: text_at(merge_request, head)?,
                 updated_at: merge_request["updated_at"].as_str()?.to_owned(),
                 is_reviewer: names_viewer(merge_request, reviewers),
+                is_assignee: names_viewer(merge_request, "assignees"),
+                is_author: is_author(merge_request),
             })
         })
         .collect()
@@ -825,6 +831,20 @@ mod tests {
             Some(vec![kept("shop!7", true)])
         );
         assert_eq!(read(github, &json!({ "message": "Not Found" })), None);
+    }
+
+    #[test]
+    fn keeps_the_merge_requests_the_viewer_opened() {
+        let project = parse_remote("git@github.com:team/shop.git").expect("project");
+        let pull = |number: u64, is_draft: bool| {
+            json!({ "number": number, "html_url": format!("https://github.com/team/shop/pull/{number}"),
+                "user": { "login": "jane" }, "head": { "sha": "abc" }, "draft": is_draft,
+                "updated_at": "2026-01-01T10:00:00Z", "assignees": [], "requested_reviewers": [] })
+        };
+        let found = parse_assigned(&json!([pull(1, false), pull(2, true)]), "jane", &project).expect("merge requests");
+        let roles = |found: &AssignedMergeRequest| (found.is_author, found.is_assignee, found.is_reviewer);
+        assert_eq!(found.iter().map(roles).collect::<Vec<_>>(), [(true, false, false)]);
+        assert_eq!(parse_assigned(&json!([pull(1, false)]), "john", &project), Some(vec![]));
     }
 
     #[test]

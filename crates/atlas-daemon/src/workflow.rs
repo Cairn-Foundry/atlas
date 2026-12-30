@@ -71,7 +71,7 @@ pub fn default_workflow_issues(catalogue: &Catalogue, default_steps: &[String]) 
 }
 
 /// What makes a brick a review whose findings call for a correction and another pass: a review
-/// by an agent, or the feedback of the merge requests the daemon watches.
+/// by an agent, or the feedback of the merge requests the daemon reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoopingReview<'a> {
     /// Severities an agent's review counts; none for the feedback of a merge request, which all counts.
@@ -90,7 +90,8 @@ pub fn looping_review(brick: &Brick) -> Option<LoopingReview<'_>> {
     }
     Some(LoopingReview {
         fail_on: brick.fail_on.as_deref().unwrap_or_default(),
-        max_passes: brick.max_passes,
+        // The passes of a watch are rounds that nothing chains: they limit what starts one.
+        max_passes: brick.max_passes.filter(|_| brick.watch.is_none()),
         fixed_by: &brick.fixed_by,
         is_watch: brick.watch.is_some(),
     })

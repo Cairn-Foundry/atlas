@@ -1357,7 +1357,8 @@
               "review": "up-to-date"
             },
             "targetBranch": "main",
-            "hasConflicts": true
+            "hasConflicts": true,
+            "hasFeedback": true
           }
         ],
         "approvalRecord": {
@@ -2195,7 +2196,8 @@
             "review": "up-to-date"
           },
           "targetBranch": "main",
-          "hasConflicts": true
+          "hasConflicts": true,
+          "hasFeedback": true
         }
       ],
       "approvalRecord": {

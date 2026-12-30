@@ -90,6 +90,17 @@ impl DeliveriesView {
                 ))
             }
         };
+        let picked = delivery.clone();
+        let feedback = delivery.has_feedback.then(|| {
+            call_pill(
+                &key,
+                tr!("Traiter les retours", "Handle the feedback"),
+                Pill::Quiet,
+                store,
+                palette,
+                cx.listener(move |this, _, _, cx| this.handle_feedback(&picked, cx)),
+            )
+        });
         let approved = is_approved(delivery);
         let picked = delivery.clone();
         let approve = call_pill(
@@ -187,6 +198,7 @@ impl DeliveriesView {
                             .child(div().min_w_0().truncate().text_color(palette.subtle).child(kind)),
                     ),
             )
+            .children(feedback)
             .children(change)
             .child(approve)
             .child(advance)

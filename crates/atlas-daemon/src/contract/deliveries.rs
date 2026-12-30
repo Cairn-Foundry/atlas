@@ -76,6 +76,8 @@ pub struct DeliveryView {
     pub target_branch: Option<String>,
     /// Its changes and those of its target branch no longer fit together.
     pub has_conflicts: bool,
+    /// Its agent is done and can be sent back on a failed pipeline or on comments.
+    pub has_feedback: bool,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]

@@ -113,16 +113,20 @@ On first run, Atlas creates `~/.atlas/` (or `$ATLAS_HOME`):
 The shipped catalogue holds thirteen bricks: `qualification`, `plan`, `implementation`, `tests`,
 `review`, `correction`, `ship`, `review-mr` (reviewing someone else's merge request),
 `review-assigned` (the same for one assigned to you, its report kept in Atlas), `tache` (free
-task), `rapport` (report), `mr-watch` (run by Atlas after each ship: waits for the pipelines and the
-feedback of the merge requests) and `address-threads` (fixes that feedback and answers each
-thread). `qualification` and `tests` ship disabled: what to build is settled in the channel, and the
-implementation tests its own work. The review of a work runs again until it finds nothing left to
-fix. The feedback loop of the merge requests stops after five passes: an agent that still has feedback is blocked,
-even when nothing else remains in its workflow, and hands the master the pending threads, the
-failed jobs and what each pass tried. Resuming it grants one more pass; to stop there, ask the
-orchestrator to remove the remaining steps. A file hit by threads in two passes in a row is not
-patched again: its new threads are declined with a proposed follow-up ticket, or the master is
-asked for a redesign. An agent launched without a specific workflow follows `defaultSteps`.
+task), `rapport` (report), `mr-watch` (run by Atlas: gathers the feedback of the merge requests) and
+`address-threads` (fixes that feedback and answers each thread). `qualification` and `tests` ship
+disabled: what to build is settled in the channel, and the implementation tests its own work. The
+review of a work runs again until it finds nothing left to fix. An agent launched without a specific
+workflow follows `defaultSteps`.
+
+An agent is done once it shipped: it waits for no pipeline and no reviewer. Atlas goes back to the
+open merge requests by itself. When one gets a failed pipeline or comments, and nobody wrote for five
+minutes, its agent handles them (`mr-watch`, `address-threads`, `ship`), the same feedback never
+twice. After five rounds Atlas tells you what is left instead, and "Handle the feedback", under
+Deliveries, grants one more. A file hit by threads in two rounds in a row is not patched again: its
+new threads are declined with a proposed follow-up ticket, or you are asked for a redesign. The
+feedback of the merge requests you opened without Atlas becomes a proposed task, yours to accept.
+The setting "Handle the feedback of the MRs" turns all of it off, and so does disabling `mr-watch`.
 
 A brick added or edited in `bricks/` is taken into account without restarting Atlas, from the next
 step on. If the edited catalogue is invalid, Atlas says so in the chat and keeps the previous one.

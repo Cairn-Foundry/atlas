@@ -56,6 +56,7 @@ fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, 
         "risk": risk, "reasons": if risk == Some("high") { json!(["touche aux données"]) } else { json!([]) },
         "added": 4, "removed": 1, "blocker": blocker, "isEnvironmentOpen": true, "targetBranch": "main",
         "hasConflicts": blocker.is_some_and(|blocker| blocker.contains("conflit")),
+        "hasFeedback": blocker.is_some_and(|blocker| blocker.contains("commentaire")),
         "isApprovedOnForge": false, "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested"), "assigned": null })
 }
 
@@ -197,6 +198,7 @@ fn settings() -> Value {
         (settings::FIXES, "on"),
         (settings::ADVISED, "on"),
         (settings::RESUME, "on"),
+        (settings::FEEDBACK, "on"),
         (settings::SESSIONS, "3"),
         (settings::REVIEWER, "on"),
         (settings::REVIEWS, "on"),
@@ -320,7 +322,13 @@ fn factory(onboarding: &str) -> Factory {
                 delivery("docs: une étape manquait", None, "docs", Some("very-low"), Some("pipeline en cours")),
                 "example/api",
             ),
-            delivery("test: cas de la carte expirée", None, "tests", Some("low"), None),
+            delivery(
+                "test: cas de la carte expirée",
+                None,
+                "tests",
+                Some("low"),
+                Some("un commentaire sans réponse"),
+            ),
             delivery("feat: adresse de livraison", None, "feature", Some("high"), Some("en conflit avec main")),
         ],
         "quota": {
@@ -540,7 +548,7 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 33] = [
+const SCENES: [Scene; 34] = [
     after(
         scene("archives", "done", Section::Channels, None),
         Gesture::Click(MouseButton::Left, 200.0, 850.0),
@@ -574,6 +582,10 @@ const SCENES: [Scene; 33] = [
     after(
         scene("one-project", "done", Section::Deliveries, None),
         Gesture::Click(MouseButton::Left, 200.0, 98.0),
+    ),
+    after(
+        scene("commented", "done", Section::Deliveries, None),
+        Gesture::Click(MouseButton::Left, 260.0, 701.0),
     ),
     after(
         scene("triage", "done", Section::Deliveries, None),

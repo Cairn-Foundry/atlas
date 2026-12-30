@@ -71,6 +71,9 @@ impl AgentService {
 
     async fn poll_agent_merge_requests(&self, agent: &AgentRecord) -> Result<()> {
         self.read_due_merge_requests(agent).await?;
+        if let Err(error) = self.answer_new_feedback(&agent.id) {
+            tracing::warn!("{} : {error}", agent.ticket_ref);
+        }
         self.advance_watch(&agent.id).await
     }
 
@@ -110,7 +113,7 @@ impl AgentService {
             if merge_request.target_branch.is_some() && merge_request.target_branch != read.target_branch {
                 self.forget_assessment(&agent.id, &merge_request.url)?;
             }
-            // An agent still at work says it itself, once it sees the end of its watch.
+            // An agent still at work says it itself at the end of its workflow.
             let is_just_merged = merge_request.checked_at.is_some()
                 && merge_request.state != read.state
                 && has_all_merged(&fresh)
@@ -141,7 +144,7 @@ impl AgentService {
     }
 
     /// Whether the agent's workflow waits on its merge requests right now.
-    pub(super) fn is_awaiting_merge_requests(&self, agent: &AgentRecord) -> bool {
+    fn is_awaiting_merge_requests(&self, agent: &AgentRecord) -> bool {
         self.watch_step(agent).is_some()
     }
 
@@ -155,32 +158,18 @@ impl AgentService {
         brick.watch.is_some().then_some((step, brick))
     }
 
-    /// Moves on an agent whose step watches its merge requests, once they said all they had to
-    /// say: every pipeline done, and then, when all are green, a while without a new comment.
-    async fn advance_watch(&self, agent_id: &str) -> Result<()> {
+    /// Closes a step that gathers the feedback of the merge requests with what they say now: what
+    /// comes later is for another round, no agent waits for it.
+    pub(super) async fn advance_watch(&self, agent_id: &str) -> Result<()> {
         let Some(agent) = self.store().get_agent(agent_id)? else {
             return Ok(());
         };
         let Some((step, brick)) = self.watch_step(&agent) else {
-            self.quiet_since().remove(agent_id);
             return Ok(());
         };
-        let Some(watch) = brick.watch else {
-            return Ok(());
-        };
-        let now = self.now();
-        if is_over_threshold(&brick, &agent, now) && !agent.threshold_alerted {
-            return self.hold_watch(&agent, &brick);
-        }
         let open = open_merge_requests(&agent);
-        if open.is_empty() {
-            let text = "No open merge request to watch: they are merged or closed, or none was opened.";
-            return self.finish_watch(&agent, step, text.to_owned(), 0).await;
-        }
-        if let Some(unread) = open
-            .iter()
-            .find(|merge_request| merge_request.checked_at.is_none() || merge_request.read_error.is_some())
-        {
+        // Never read, a merge request says nothing: that is not a merge request without feedback.
+        if let Some(unread) = open.iter().find(|merge_request| merge_request.state.is_none()) {
             let reason = match &unread.read_error {
                 Some(error) => tr!(
                     "lecture de la MR impossible : {error}",
@@ -188,58 +177,48 @@ impl AgentService {
                 ),
                 None => tr!("lit les MRs", "reading the MRs"),
             };
-            return self.set_watch_reason(&agent, reason);
+            let is_overdue = is_over_threshold(&brick, &agent, self.now()) && !agent.threshold_alerted;
+            return self.wait_for_reading(&agent, reason, is_overdue);
         }
-        if open
-            .iter()
-            .any(|merge_request| merge_request.pipeline == Some(PipelineState::Running))
-        {
-            self.quiet_since().remove(agent_id);
-            return self.set_watch_reason(&agent, tr!("pipeline en cours", "pipeline running"));
-        }
-        let previous = self.previous_watch_feedback(&agent, step);
-        if open
-            .iter()
-            .any(|merge_request| merge_request.pipeline == Some(PipelineState::Failed))
-        {
-            let (text, findings) = feedback(&open, previous);
-            return self.finish_watch(&agent, step, text, findings).await;
-        }
-        // Every pipeline is green, or there is none: the reviewers that come after it get their say.
-        let heads: String = open
-            .iter()
-            .map(|merge_request| merge_request.head_sha.as_deref().unwrap_or_default())
-            .collect::<Vec<_>>()
-            .join(",");
-        let green_since = {
-            let mut quiet = self.quiet_since();
-            let entry = quiet.entry(agent_id.to_owned()).or_insert_with(|| (heads.clone(), now));
-            if entry.0 != heads {
-                *entry = (heads, now);
-            }
-            entry.1
+        let (text, findings) = if open.is_empty() {
+            let text = "No open merge request to read: they are merged or closed, or none was opened.";
+            (text.to_owned(), 0)
+        } else {
+            feedback(&open, self.previous_watch_feedback(&agent, step))
         };
-        let last_comment = open
-            .iter()
-            .flat_map(|merge_request| &merge_request.threads)
-            .filter_map(|thread| parse_iso(&thread.last_note_at))
-            .max();
-        let quiet_from = last_comment.map_or(green_since, |comment| comment.max(green_since));
-        let quiet = chrono::Duration::minutes(i64::from(watch.quiet_minutes));
-        if now - quiet_from < quiet {
-            let until = quiet_from + quiet;
-            return self.set_watch_reason(
-                &agent,
-                tr!(
-                    "pipeline verte, attend les retours jusqu'à {}",
-                    "pipeline green, waiting for feedback until {}",
-                    until.with_timezone(&chrono::Local).format("%H:%M")
-                ),
-            );
+        self.note_handed_over(&agent)?;
+        let mut output = StepOutput::new();
+        output.insert(FEEDBACK_FIELD.to_owned(), text);
+        self.close_step(&agent.id, &step.id, output, Some(findings)).await?;
+        Ok(())
+    }
+
+    /// Says why the feedback is not gathered yet; once `is_overdue`, stops the agent for the master.
+    /// Resumed, it tries again without a second alert.
+    fn wait_for_reading(&self, agent: &AgentRecord, reason: String, is_overdue: bool) -> Result<()> {
+        if !is_overdue && agent.status_reason.as_ref() == Some(&reason) {
+            return Ok(());
         }
-        self.quiet_since().remove(agent_id);
-        let (text, findings) = feedback(&open, previous);
-        self.finish_watch(&agent, step, text, findings).await
+        let mut patch = AgentPatch {
+            status_reason: Some(Some(reason.clone())),
+            ..AgentPatch::default()
+        };
+        if is_overdue {
+            patch.status = Some(AgentStatus::Blocked);
+            patch.waiting_since = Some(Some(iso(self.now())));
+            patch.threshold_alerted = Some(true);
+        }
+        self.update(&agent.id, patch)?;
+        if is_overdue {
+            let text = tr!(
+                "{} : {reason}. Que voulez-vous faire ?",
+                "{}: {reason}. What do you want to do?",
+                agent.ticket_ref
+            );
+            let alert = Alert::new(MessageKind::Hold, vec![MessageAction::Session]).with_detail(&reason);
+            self.alert_master(&text, Some(agent), alert)?;
+        }
+        Ok(())
     }
 
     /// What the pass right before `step` handed over, none for a first pass.
@@ -259,58 +238,8 @@ impl AgentService {
             .map(String::as_str)
     }
 
-    fn set_watch_reason(&self, agent: &AgentRecord, reason: String) -> Result<()> {
-        if agent.status_reason.as_deref() != Some(reason.as_str()) {
-            self.update(
-                &agent.id,
-                AgentPatch {
-                    status_reason: Some(Some(reason)),
-                    ..AgentPatch::default()
-                },
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Closes the watch step with the feedback it gathered: the review loop takes it from there.
-    async fn finish_watch(&self, agent: &AgentRecord, step: &StepRecord, text: String, findings: u32) -> Result<()> {
-        let mut output = StepOutput::new();
-        output.insert(FEEDBACK_FIELD.to_owned(), text);
-        self.close_step(&agent.id, &step.id, output, Some(findings)).await?;
-        Ok(())
-    }
-
-    /// Stops a watch that lasts past its threshold: a pipeline that never ends, a merge request
-    /// nobody can read. The master decides; resumed, the watch goes on without a second alert.
-    fn hold_watch(&self, agent: &AgentRecord, brick: &Brick) -> Result<()> {
-        let reason = tr!(
-            "les MRs n'ont pas abouti en {} min : {}",
-            "the MRs did not settle within {} min: {}",
-            brick.threshold_minutes,
-            agent.status_reason.clone().unwrap_or_default()
-        );
-        self.update(
-            &agent.id,
-            AgentPatch {
-                status: Some(AgentStatus::Blocked),
-                status_reason: Some(Some(reason.clone())),
-                waiting_since: Some(Some(iso(self.now()))),
-                threshold_alerted: Some(true),
-                ..AgentPatch::default()
-            },
-        )?;
-        let text = tr!(
-            "{} : {reason}. Que voulez-vous faire ?",
-            "{}: {reason}. What do you want to do?",
-            agent.ticket_ref
-        );
-        let alert = Alert::new(MessageKind::Hold, vec![MessageAction::Session]).with_detail(&reason);
-        self.alert_master(&text, Some(agent), alert)?;
-        Ok(())
-    }
-
-    /// What the master reads when a watch runs out of passes, after `summary`: the threads still
-    /// waiting, the jobs still failing, what each pass tried and what he can do.
+    /// What the master reads once Atlas stops handling the feedback by itself, after `summary`: the
+    /// threads still waiting, the jobs still failing, what each pass tried and what he can do.
     pub(super) fn watch_hand_over(&self, agent: &AgentRecord, summary: &str) -> String {
         let open = open_merge_requests(agent);
         let mut lines = vec![summary.to_owned()];
@@ -371,8 +300,8 @@ impl AgentService {
             lines.extend(attempts);
         }
         lines.push(tr!(
-            "Reprendre l'agent accorde une passe de plus. Pour arrêter, demandez à l'orchestrateur de retirer les étapes restantes.",
-            "Resuming the agent grants one more pass. To stop, ask the orchestrator to remove the remaining steps."
+            "Traiter les retours, dans Livraison, accorde une passe de plus.",
+            "Handling the feedback, under Deliveries, grants one more pass."
         ));
         lines.join("\n")
     }
@@ -446,8 +375,8 @@ impl AgentService {
     }
 }
 
-/// The merge requests of the agent a watch still waits on: on a forge Atlas reads, neither merged nor closed.
-fn open_merge_requests(agent: &AgentRecord) -> Vec<&MergeRequestRecord> {
+/// The merge requests of the agent that may still get feedback: on a forge Atlas reads, neither merged nor closed.
+pub(super) fn open_merge_requests(agent: &AgentRecord) -> Vec<&MergeRequestRecord> {
     agent
         .merge_requests
         .iter()
@@ -504,7 +433,6 @@ fn feedback(open: &[&MergeRequestRecord], previous: Option<&str>) -> (String, u3
     let mut findings = 0u32;
     for merge_request in open {
         let pending: Vec<_> = merge_request.pending_threads().collect();
-        let is_failed = merge_request.pipeline == Some(PipelineState::Failed);
         lines.push(format!(
             "### {}",
             merge_request.title.as_deref().map_or_else(
@@ -512,7 +440,13 @@ fn feedback(open: &[&MergeRequestRecord], previous: Option<&str>) -> (String, u3
                 |title| format!("{title} ({})", merge_request.url)
             )
         ));
-        if is_failed {
+        if let Some(error) = &merge_request.read_error {
+            lines.push(format!(
+                "The forge could not be read ({error}): what follows may be out of date."
+            ));
+        }
+        let pipeline = merge_request.pipeline;
+        if pipeline == Some(PipelineState::Failed) {
             findings += u32::try_from(merge_request.failed_jobs.len().max(1)).unwrap_or(u32::MAX);
             lines.push("Pipeline failed. Failed jobs:".to_owned());
             lines.extend(merge_request.failed_jobs.iter().map(|job| match &job.url {
@@ -523,7 +457,12 @@ fn feedback(open: &[&MergeRequestRecord], previous: Option<&str>) -> (String, u3
                 lines.push("- (the forge names none: read the pipeline of the merge request)".to_owned());
             }
         } else {
-            lines.push("Pipeline green.".to_owned());
+            let state = match pipeline {
+                Some(PipelineState::Success) => "Pipeline green.",
+                Some(PipelineState::Running) => "Pipeline still running.",
+                _ => "No finished pipeline.",
+            };
+            lines.push(state.to_owned());
         }
         if pending.is_empty() {
             lines.push("No thread waits for an answer.".to_owned());

@@ -86,21 +86,19 @@ pub fn by_attention(requests: &[MergeRequestView]) -> Vec<&MergeRequestView> {
 /// Where the loop on the feedback of the merge requests stands for an agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoopPhase {
-    Watching,
+    Reading,
     Fixing,
     Held,
     Settled,
-    Exhausted,
 }
 
 impl LoopPhase {
     pub fn label(self) -> String {
         match self {
-            Self::Watching => tr!("Attend les retours", "Waiting for feedback"),
+            Self::Reading => tr!("Lit les retours", "Reading the feedback"),
             Self::Fixing => tr!("Corrige les retours", "Fixing the feedback"),
             Self::Held => tr!("Vous attend", "Needs you"),
-            Self::Settled => tr!("Plus aucun retour", "No feedback left"),
-            Self::Exhausted => tr!("Des retours restent, à vous de décider", "Feedback left, your call"),
+            Self::Settled => tr!("Retours traités", "Feedback handled"),
         }
     }
 }
@@ -108,48 +106,35 @@ impl LoopPhase {
 #[derive(Debug, PartialEq, Eq)]
 pub struct FeedbackLoop {
     pub phase: LoopPhase,
-    /// The pass watched or fixed.
+    /// The pass read or fixed.
     pub pass: u32,
     pub max_passes: Option<u32>,
-    /// What the daemon says of the watch, or why the master is needed.
+    /// Why the master is needed.
     pub reason: Option<String>,
 }
 
-/// The loop of an agent whose workflow watches its merge requests, none when it does not. A step
-/// between two passes fixes the feedback of the pass before it.
+/// The last round of an agent on the feedback of its merge requests, none before the first. The
+/// steps after a pass fix what it read.
 pub fn feedback_loop(agent: &AgentView, bricks: &[BrickSummary]) -> Option<FeedbackLoop> {
     let watch_of = |step: &AgentStepView| bricks.iter().find(|brick| brick.is_watch && brick.id == step.brick_id);
-    let passes: Vec<_> = agent
-        .steps
-        .iter()
-        .filter(|step| step.state != StepState::Skipped && watch_of(step).is_some())
-        .collect();
-    let last = passes.last()?;
-    let max_passes = watch_of(passes.first()?)?.max_passes;
-    let in_state = |state| passes.iter().find(|step| step.state == state);
-    let (phase, pass, reason) = if let Some(current) = in_state(StepState::Current) {
-        let is_held = matches!(agent.status, AgentStatus::Blocked | AgentStatus::Waiting);
-        let phase = if is_held { LoopPhase::Held } else { LoopPhase::Watching };
-        (phase, current.pass, agent.status_reason.clone())
-    } else if let Some(next) = in_state(StepState::Upcoming) {
-        in_state(StepState::Done)?;
-        (LoopPhase::Fixing, next.pass.saturating_sub(1), None)
-    } else if last.state == StepState::Done {
-        let is_settled = last.findings.unwrap_or_default() == 0;
-        let phase = if is_settled {
-            LoopPhase::Settled
-        } else {
-            LoopPhase::Exhausted
-        };
-        (phase, last.pass, None)
+    let mut started = agent.steps.iter().rev();
+    let last =
+        started.find(|step| matches!(step.state, StepState::Current | StepState::Done) && watch_of(step).is_some())?;
+    let has_nothing_to_fix = last.state == StepState::Done && last.findings.unwrap_or_default() == 0;
+    let phase = if has_nothing_to_fix || agent.status == AgentStatus::Done {
+        LoopPhase::Settled
+    } else if matches!(agent.status, AgentStatus::Blocked | AgentStatus::Waiting) {
+        LoopPhase::Held
+    } else if last.state == StepState::Current {
+        LoopPhase::Reading
     } else {
-        return None;
+        LoopPhase::Fixing
     };
     Some(FeedbackLoop {
         phase,
-        pass,
-        max_passes,
-        reason,
+        pass: last.pass,
+        max_passes: watch_of(last)?.max_passes,
+        reason: agent.status_reason.clone().filter(|_| phase == LoopPhase::Held),
     })
 }
 
@@ -193,35 +178,31 @@ mod tests {
     #[test]
     fn follows_the_loop_on_the_feedback() {
         let bricks = [brick("watch", &["answer"], true)];
-        let phase = |status: &str, states: &[(&str, &str, u32)], findings: Option<u32>| {
+        // Every pass found something, but the last one when it says so.
+        let phase = |status: &str, states: &[(&str, &str, u32)], is_clean: bool| {
             let mut agent = agent("a", json!({ "status": status }));
             agent.steps = states
                 .iter()
                 .map(|(brick, state, pass)| step(brick, brick, state, *pass))
                 .collect();
-            if let Some(last) = agent.steps.last_mut() {
-                last.findings = findings;
+            for step in &mut agent.steps {
+                step.findings = (step.brick_id == "watch").then_some(u32::from(!is_clean));
             }
             feedback_loop(&agent, &bricks).map(|found| (found.phase, found.pass))
         };
-        assert_eq!(phase("working", &[("watch", "upcoming", 1)], None), None);
+        assert_eq!(phase("working", &[("watch", "upcoming", 1)], false), None);
         assert_eq!(
-            phase("working", &[("watch", "current", 1)], None),
-            Some((LoopPhase::Watching, 1))
+            phase("working", &[("watch", "current", 1)], false),
+            Some((LoopPhase::Reading, 1))
         );
+        let fixing = [("watch", "done", 2), ("answer", "current", 1)];
+        assert_eq!(phase("working", &fixing, false), Some((LoopPhase::Fixing, 2)));
+        assert_eq!(phase("waiting", &fixing, false), Some((LoopPhase::Held, 2)));
+        let fixed = [("watch", "done", 3), ("answer", "done", 1)];
+        assert_eq!(phase("done", &fixed, false), Some((LoopPhase::Settled, 3)));
         assert_eq!(
-            phase("blocked", &[("watch", "current", 2)], None),
-            Some((LoopPhase::Held, 2))
-        );
-        let fixing = [("watch", "done", 1), ("answer", "current", 1), ("watch", "upcoming", 2)];
-        assert_eq!(phase("working", &fixing, None), Some((LoopPhase::Fixing, 1)));
-        assert_eq!(
-            phase("done", &[("watch", "done", 3)], Some(0)),
+            phase("done", &[("watch", "done", 3)], true),
             Some((LoopPhase::Settled, 3))
-        );
-        assert_eq!(
-            phase("done", &[("watch", "done", 3)], Some(2)),
-            Some((LoopPhase::Exhausted, 3))
         );
     }
 }

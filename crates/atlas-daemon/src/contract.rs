@@ -847,6 +847,7 @@ mod tests {
             }),
             target_branch: Some("main".into()),
             has_conflicts: true,
+            has_feedback: true,
         }];
         let approval_record = ApprovalRecord {
             agreed: 11,

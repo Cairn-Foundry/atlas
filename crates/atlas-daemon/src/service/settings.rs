@@ -76,7 +76,7 @@ const fn bound(key: &'static str, default: &'static str, bounds: RangeInclusive<
     }
 }
 
-const SETTINGS: [Setting; 28] = [
+const SETTINGS: [Setting; 29] = [
     setting(settings::TONE_STYLE, settings::DIRECT, Values::OneOf(&settings::STYLES)),
     setting(
         settings::TONE_ADDRESS,
@@ -98,6 +98,7 @@ const SETTINGS: [Setting; 28] = [
         default: OFF,
         ..freedom(settings::APPROVE)
     },
+    freedom(settings::FEEDBACK),
     // Off, no text written by others comes in without the master asking for it.
     Setting {
         default: OFF,

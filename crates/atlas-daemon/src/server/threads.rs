@@ -161,6 +161,19 @@ pub(super) async fn resolve_conflicts(State(state): State<AppState>, body: Bytes
     }
 }
 
+pub(super) async fn address_delivery(State(state): State<AppState>, body: Bytes) -> Response {
+    let delivery: DeliveryRef = match parse_body(&body, Ok) {
+        Ok(delivery) => delivery,
+        Err(response) => return *response,
+    };
+    // Apart from the request, as a launch is.
+    let service = state.service.clone();
+    match tokio::spawn(async move { service.address_delivery(&delivery).await }).await {
+        Ok(outcome) => done(outcome),
+        Err(error) => internal(Error::internal(error.to_string())),
+    }
+}
+
 pub(super) async fn get_delivery_jobs(State(state): State<AppState>, Query(delivery): Query<DeliveryRef>) -> Response {
     match state.service.delivery_jobs(&delivery).await {
         Ok(jobs) => axum::Json(jobs).into_response(),

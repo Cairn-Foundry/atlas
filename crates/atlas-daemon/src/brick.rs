@@ -209,12 +209,12 @@ pub struct Brick {
     #[serde(default, deserialize_with = "one_or_many")]
     #[schemars(with = "Option<OneOrMany>")]
     pub fixed_by: Vec<String>,
-    /// Run by the daemon itself, without a session: the step waits for the merge requests of the
-    /// agent, then hands over their failed pipelines and their open threads as findings.
+    /// Run by the daemon itself, without a session: the step hands over at once the failed
+    /// pipelines and the open threads of the merge requests of the agent, as findings.
     #[serde(default)]
     pub watch: Option<WatchSettings>,
     /// Bricks after which the daemon adds this one by itself, as long as it is in service: the
-    /// master turns it off by disabling the brick.
+    /// master turns it off by disabling the brick. Without effect on a `watch` brick.
     #[serde(default)]
     #[schemars(inner(regex(pattern = "^[a-z][a-z0-9-]*$")))]
     pub follows: Vec<String>,
@@ -294,12 +294,12 @@ impl Localized {
     }
 }
 
-/// What a `watch` brick waits for before it hands over the feedback of the merge requests.
+/// When the daemon plans a `watch` brick on a delivered agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WatchSettings {
-    /// Minutes without any new comment once every pipeline is green, so that the reviewers that
-    /// come after the pipeline (bots included) have their say.
+    /// Minutes without any new comment before it does, so that the reviewers (bots included) are
+    /// done writing.
     #[serde(default = "default_quiet_minutes")]
     #[schemars(range(min = 1))]
     pub quiet_minutes: u32,

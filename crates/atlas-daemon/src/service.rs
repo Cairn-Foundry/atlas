@@ -50,6 +50,7 @@ mod cards;
 mod channels;
 mod connections;
 mod deliveries;
+mod feedback;
 mod habits;
 mod hooks;
 mod installs;
@@ -313,8 +314,6 @@ struct Inner {
     pty_reports: mpsc::UnboundedSender<PtyReport>,
     next_token: AtomicU64,
     is_keeping_awake: AtomicBool,
-    /// For each agent whose watch sees every pipeline green: the commits it saw them on, and since when.
-    quiet_since: Mutex<HashMap<String, (String, DateTime<Utc>)>>,
     /// The sessions that wait for the master to allow an action, by the card that asks him.
     confirmations: Mutex<HashMap<String, oneshot::Sender<Permission>>>,
     /// For each awaited merge request, its readings that failed in a row.
@@ -369,7 +368,6 @@ impl AgentService {
             pty_reports,
             next_token: AtomicU64::new(1),
             is_keeping_awake: AtomicBool::new(false),
-            quiet_since: Mutex::new(HashMap::new()),
             confirmations: Mutex::new(HashMap::new()),
             failed_readings: Mutex::new(HashMap::new()),
             interrupted: Mutex::new(VecDeque::new()),
@@ -488,10 +486,6 @@ impl AgentService {
 
     fn live_sessions(&self) -> MutexGuard<'_, HashMap<String, Arc<LiveSession>>> {
         self.0.live.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn quiet_since(&self) -> MutexGuard<'_, HashMap<String, (String, DateTime<Utc>)>> {
-        self.0.quiet_since.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn confirmations(&self) -> MutexGuard<'_, HashMap<String, oneshot::Sender<Permission>>> {

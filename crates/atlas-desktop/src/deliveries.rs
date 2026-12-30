@@ -378,6 +378,15 @@ impl DeliveriesView {
         });
     }
 
+    fn handle_feedback(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
+        let body = delivery_ref(delivery);
+        self.store.update(cx, |store, cx| {
+            store.act(call_key(delivery), cx, move |client| {
+                client.post(routes::DELIVERY_FEEDBACK, Some(&body))
+            });
+        });
+    }
+
     fn start_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = cx.new(|cx| {
             TextInput::area(tr!("Ce qui doit changer", "What must change"), 3, cx).placeholder(tr!(

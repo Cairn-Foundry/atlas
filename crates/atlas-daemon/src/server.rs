@@ -52,13 +52,13 @@ use sessions::{
 };
 use sockets::{open_factory_socket, open_terminal_socket};
 use threads::{
-    answer_card, approve_delivery, archive_channel, cancel_launch, change_delivery, change_habit, close_environment,
-    comment_task, correct_decision, decide_catalogue_change, decide_task, delete_channel, get_archived_channels,
-    get_channel_deletion, get_channel_thread, get_delivery, get_delivery_file, get_delivery_jobs,
-    get_delivery_pictures, get_main_thread, get_triage, merge_deliveries, open_channel, open_environment, post_message,
-    refresh_deliveries, remove_habit, rename_channel, reopen_channel, reset_orchestrator, resolve_conflicts,
-    review_delivery, set_onboarding, set_setting, set_triage, start_launch, stop_orchestrator_run, undo_message,
-    withdraw_message, write_habit, write_task,
+    address_delivery, answer_card, approve_delivery, archive_channel, cancel_launch, change_delivery, change_habit,
+    close_environment, comment_task, correct_decision, decide_catalogue_change, decide_task, delete_channel,
+    get_archived_channels, get_channel_deletion, get_channel_thread, get_delivery, get_delivery_file,
+    get_delivery_jobs, get_delivery_pictures, get_main_thread, get_triage, merge_deliveries, open_channel,
+    open_environment, post_message, refresh_deliveries, remove_habit, rename_channel, reopen_channel,
+    reset_orchestrator, resolve_conflicts, review_delivery, set_onboarding, set_setting, set_triage, start_launch,
+    stop_orchestrator_run, undo_message, withdraw_message, write_habit, write_task,
 };
 
 pub struct ServerDeps {
@@ -426,6 +426,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route(routes::DELIVERY_PICTURES, get(get_delivery_pictures))
         .route(routes::DELIVERY_PIPELINE, get(get_delivery_jobs))
         .route(routes::DELIVERY_RESOLVE, post(resolve_conflicts))
+        .route(routes::DELIVERY_FEEDBACK, post(address_delivery))
         .route(routes::DELIVERY_REVIEW, post(review_delivery))
         .route(routes::DELIVERY_TRIAGE, get(get_triage).post(set_triage))
         .route(routes::DELIVERIES_REFRESH, post(refresh_deliveries))

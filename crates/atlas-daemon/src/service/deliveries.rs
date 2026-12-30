@@ -6,7 +6,9 @@
 use atlas_link::settings::APPROVE;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use chrono::Duration;
 
+use crate::clock::parse_iso;
 use crate::contract::{
     AgentStatus, ApprovalRecord, CreateAgentInput, DeliveryApproval, DeliveryDetail, DeliveryFileQuery, DeliveryKind,
     DeliveryPicturesQuery, DeliveryRef, DeliverySection, DeliveryView, FilePictures, FileText, JobView,
@@ -27,6 +29,8 @@ use super::{AgentService, Event};
 const READ_TOGETHER: usize = 6;
 /// The step of an agent launched to resolve conflicts.
 const RESOLVING_BRICK: &str = "implementation";
+/// How long Atlas leaves the reviewers, bots included, before it approves by itself.
+const SETTLED_MINUTES: i64 = 5;
 /// The field a review writes to raise the risk of what it read.
 const RISK_FIELD: &str = "risk";
 
@@ -138,7 +142,7 @@ impl AgentService {
                 let (Some(state), Some(reference)) = (state, parse_merge_request_url(&merge_request.url)) else {
                     continue;
                 };
-                let is_changing = self.is_changing(agent);
+                let is_changing = agent.status == AgentStatus::Working;
                 match followed.iter_mut().find(|known| known.reference == reference) {
                     Some(known) => {
                         known.is_changing |= is_changing;
@@ -205,9 +209,6 @@ impl AgentService {
                     "un agent travaille encore dessus",
                     "an agent is still working on it"
                 )),
-                None if agent.status == AgentStatus::Working => {
-                    Some(tr!("attend encore des retours", "still waiting for feedback"))
-                }
                 Some(ReviewProgress::UpToDate) | None => blocker(merge_request, risk),
             },
             approval: approval_of(merge_request, &content),
@@ -218,11 +219,12 @@ impl AgentService {
             assigned,
             target_branch: merge_request.target_branch.clone(),
             has_conflicts: merge_request.has_conflicts,
+            has_feedback: !is_changing && self.has_feedback(agent, merge_request)?,
         })
     }
 
     /// The agents on the board that follow a merge request, whichever way its link is written.
-    fn followers(&self, reference: &MergeRequestRef) -> Result<Vec<AgentRecord>> {
+    pub(super) fn followers(&self, reference: &MergeRequestRef) -> Result<Vec<AgentRecord>> {
         let mut agents = self.store().list_agents(false)?;
         agents.retain(|agent| {
             let mut links = agent.merge_requests.iter();
@@ -242,12 +244,6 @@ impl AgentService {
             ..self.store().delivery(agent_id, url)?
         };
         self.store().save_delivery(agent_id, url, &content)
-    }
-
-    /// Whether the agent may still push: at work, and not only watching its merge requests.
-    fn is_changing(&self, agent: &AgentRecord) -> bool {
-        agent.status == AgentStatus::Working
-            && (self.has_live_session(&agent.id) || !self.is_awaiting_merge_requests(agent))
     }
 
     /// Reads what a merge request changes, once for each commit pushed on it.
@@ -296,7 +292,14 @@ impl AgentService {
                 Some(review) => review.findings == Some(0),
                 None => view.risk == Some(RiskLevel::VeryLow),
             };
-            if !is_reviewed || self.is_agent_from_outside(&agent)? {
+            let ended = agent
+                .steps
+                .iter()
+                .filter_map(|step| parse_iso(step.ended_at.as_deref()?));
+            let is_settled = ended
+                .max()
+                .is_none_or(|ended| self.now() - ended >= Duration::minutes(SETTLED_MINUTES));
+            if !is_reviewed || !is_settled || self.is_agent_from_outside(&agent)? {
                 continue;
             }
             let mut content = self.store().delivery(&view.agent_id, &view.url)?;
@@ -438,7 +441,7 @@ impl AgentService {
                     "this MR is assigned to you: it is for its author to resolve its conflicts"
                 );
             }
-            if self.is_changing(&follower) {
+            if follower.status == AgentStatus::Working {
                 refuse!("un agent travaille encore dessus", "an agent is still working on it");
             }
             if !self.is_reviewing(&follower)? {
@@ -523,7 +526,7 @@ impl AgentService {
                 outcome?;
             }
         }
-        self.poll_assigned_reviews().await
+        self.poll_project_merge_requests().await
     }
 
     /// The master approves, or takes his approval back, in Atlas and on the forge. A forge that
@@ -652,7 +655,7 @@ impl AgentService {
         if self
             .followers(&reference)?
             .iter()
-            .any(|follower| self.is_changing(follower))
+            .any(|follower| follower.status == AgentStatus::Working)
         {
             refuse!(
                 "{title} : un agent travaille encore dessus",
@@ -833,6 +836,13 @@ pub(super) mod tests {
 
         let env = Env::new();
         delivered(&env, small()).await;
+        // Otherwise its agent goes back to it at once.
+        let input = SettingInput {
+            key: atlas_link::settings::FEEDBACK.to_owned(),
+            value: Some(atlas_link::settings::OFF.to_owned()),
+            scope: SettingScope::Everywhere,
+        };
+        env.service.set_setting(&input).expect("setting");
         let broken = ForgeReading {
             pipeline: PipelineState::Failed,
             head_sha: "def456".to_owned(),

@@ -709,6 +709,8 @@ pub struct DeliveryView {
     /// None until its forge was read.
     pub target_branch: Option<String>,
     pub has_conflicts: bool,
+    /// Its agent can be sent back on a failed pipeline or on comments.
+    pub has_feedback: bool,
     pub approval: Option<DeliveryApproval>,
     /// Whether the forge has the approval of the master too.
     pub is_approved_on_forge: bool,

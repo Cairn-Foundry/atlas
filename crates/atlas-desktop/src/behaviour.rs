@@ -105,6 +105,10 @@ pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
             "The work starts again where it stopped"
         ),
         settings::APPROVE => approval_text(store.read(cx).factory.approval_record),
+        settings::FEEDBACK => tr!(
+            "Pipeline en échec ou commentaires : l'agent reprend sa MR, les vôtres deviennent des tâches",
+            "Failed pipeline or comments: the agent goes back to its MR, yours become tasks"
+        ),
         settings::REVIEWER => tr!(
             "Dès qu'une review vous est demandée, puis à chaque nouveau push",
             "As soon as your review is asked for, then at each new push"

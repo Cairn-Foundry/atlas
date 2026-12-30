@@ -3,7 +3,7 @@
 
 //! What Atlas keeps of a merge request besides what its forge says: its risk and the approvals.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,8 @@ pub struct DeliveryContent {
     pub suggested_sha: Option<String>,
     /// For each commit Atlas would have approved, whether the master decided the same.
     pub agreements: BTreeMap<String, bool>,
+    /// The failed pipelines and the comments its agent, or the master, was already told of.
+    pub handed_over: BTreeSet<String>,
     /// Someone else's, given to the master: none for one an agent opened.
     pub assignment: Option<Assignment>,
 }
