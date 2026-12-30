@@ -109,10 +109,10 @@ struct Inner {
     errand: tokio::sync::Mutex<()>,
     /// The messages of the master handed to a channel, whose answer comes back to the main thread.
     relayed: Mutex<HashSet<String>>,
-    /// The ids of the messages of the main thread its session knows. Atlas posts there without it,
-    /// and the master may answer any of them. Lost with the daemon, whose start opens a fresh
-    /// session that reads the thread again.
-    known: Mutex<HashSet<String>>,
+    /// The ids of the messages of each thread its session knows. Atlas posts there without it, and
+    /// the master may answer any of them. Lost with the daemon, whose start opens fresh sessions
+    /// that read their thread again.
+    known: Mutex<HashMap<ThreadId, HashSet<String>>>,
 }
 
 /// Where the runs of a thread wait for one another. A run takes its place when it is sent, not
@@ -799,15 +799,15 @@ impl Orchestrator {
         ))
     }
 
-    fn known(&self) -> MutexGuard<'_, HashSet<String>> {
+    fn known(&self) -> MutexGuard<'_, HashMap<ThreadId, HashSet<String>>> {
         self.0.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What the master read in the main thread that its session does not know of, apart from what
-    /// was `posted` with the message it is about to answer or with those that wait behind it.
-    fn untold(&self, conversation: &[ChatMessage], posted: &[String]) -> String {
-        let mut known = self.known().clone();
-        if let Some(queue) = self.queues().get(&None) {
+    /// What the master read in a thread that its session does not know of, apart from what was
+    /// `posted` with the message it is about to answer or with those that wait behind it.
+    fn untold(&self, thread: &ThreadId, conversation: &[ChatMessage], posted: &[String]) -> String {
+        let mut known = self.known().get(thread).cloned().unwrap_or_default();
+        if let Some(queue) = self.queues().get(thread) {
             known.extend(queue.waiting.iter().flat_map(|run| run.posted.iter().cloned()));
         }
         let lines: Vec<String> = conversation
@@ -1017,14 +1017,10 @@ impl Orchestrator {
             String::new()
         };
         let is_resumed = resume_id.is_some();
-        let shown = if thread.is_none() {
-            self.conversation(thread)?
-        } else {
-            Vec::new()
-        };
+        let shown = self.conversation(thread)?;
         // A fresh session reads them among the last exchanges.
         let news = if recap.is_empty() {
-            self.untold(&shown, posted)
+            self.untold(thread, &shown, posted)
         } else {
             String::new()
         };
@@ -1043,16 +1039,16 @@ impl Orchestrator {
                 return Err(error);
             }
         };
-        if thread.is_none() {
-            // What came during the run is still to be told.
-            *self.known() = shown.into_iter().map(|message| message.id).collect();
-        }
         // The master may have deleted the channel while its session was answering.
         if let Some(id) = thread
             && self.0.store.get_channel(id)?.is_none()
         {
+            self.known().remove(thread);
             return Ok(None);
         }
+        // What came during the run is still to be told.
+        let read = shown.into_iter().map(|message| message.id).collect();
+        self.known().insert(thread.clone(), read);
         if let Some(session_id) = &result.session_id {
             self.keep_session(thread, session_id)?;
         }
@@ -1077,9 +1073,7 @@ impl Orchestrator {
             reply => reply.to_owned(),
         };
         let posted = self.reply(thread, &reply, suggestions, channels)?;
-        if thread.is_none() {
-            self.known().insert(posted.id);
-        }
+        self.known().entry(thread.clone()).or_default().insert(posted.id);
         Ok(Some(reply))
     }
 

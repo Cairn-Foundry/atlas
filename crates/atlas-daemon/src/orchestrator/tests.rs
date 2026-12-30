@@ -1755,6 +1755,37 @@ async fn the_main_session_is_told_once_of_all_that_atlas_posted_without_it() {
 }
 
 #[tokio::test]
+async fn the_session_of_a_channel_is_told_of_what_atlas_posted_there_and_nowhere_else() {
+    let (env, script) = (Env::new(), Script::default());
+    let orchestrator = orchestrator(&env, &script);
+    let channel_id = open_channel(&env, "Panier");
+    let say = |text: &str| {
+        let message = ThreadMessage {
+            channel_id: Some(channel_id.clone()),
+            text: text.to_owned(),
+        };
+        orchestrator.say(message).expect("message");
+    };
+    say("Bonjour");
+    settle().await;
+    for (text, channel) in [("Ici.", Some(channel_id.as_str())), ("Ailleurs.", None)] {
+        env.service
+            .report_in_thread(text, MessageKind::Notice, channel)
+            .expect("a report");
+    }
+    say("Pourquoi ?");
+    settle().await;
+    say("Et ensuite ?");
+    settle().await;
+    let prompts = prompts(&script);
+    let [_, second, third] = prompts.as_slice() else {
+        panic!("three runs: {prompts:?}")
+    };
+    assert!(second.ends_with(":\n- Ici.\n\nPourquoi ?"), "{second}");
+    assert_eq!(third, "Et ensuite ?");
+}
+
+#[tokio::test]
 async fn a_restart_loses_nothing_of_what_came_since_the_master_wrote() {
     let (env, script) = (Env::new(), Script::default());
     post(&env, &orchestrator(&env, &script), "Bonjour").await.expect("run");
