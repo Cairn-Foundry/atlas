@@ -33,9 +33,6 @@ pub const COVERED: f32 = 24.0;
 /// Between two rows, so that the ground of one under the pointer does not touch the shown one.
 pub const ROW_GAP: f32 = 4.0;
 
-/// Open channels in sight on the row that leads back to them.
-const SHOWN_MARKS: usize = 2;
-
 /// A field to search in, laid on the list.
 pub fn search_field(field: &Entity<TextInput>, palette: &Palette) -> Div {
     div()
@@ -136,21 +133,6 @@ fn news_dot(palette: &Palette) -> Stateful<Div> {
         .id("news")
         .mr_1()
         .tooltip(tip(tr!("Du nouveau pour vous", "Something new for you")))
-}
-
-/// A row that leads to another list, laid on a ground of its own; `aside` stands before its arrow.
-fn door(
-    row: ListRow,
-    aside: impl IntoElement,
-    palette: &Palette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    list_row(row, palette, on_click)
-        .bg(palette.floating)
-        .border_1()
-        .border_color(palette.line)
-        .pr_3()
-        .child(aside)
 }
 
 /// The line that ties a row to the one above it.
@@ -474,7 +456,7 @@ impl ChannelList {
         };
         let row = ListRow {
             id: "archives".into(),
-            mark: disc(IconName::Folder, 36.0, palette.accent_wash, palette.accent_text).into_any_element(),
+            mark: disc(IconName::Folder, 36.0, palette.floating, palette.subtle).into_any_element(),
             title: tr!("Archivés", "Archived"),
             note,
             note_color: palette.muted_foreground,
@@ -482,37 +464,29 @@ impl ChannelList {
             is_large: true,
         };
         let handle = self.store.clone();
-        let arrow = Icon::new(IconName::CaretRight).color(palette.muted_foreground);
-        Some(door(row, arrow, palette, move |_, _, cx| {
+        Some(list_row(row, palette, move |_, _, cx| {
             handle.update(cx, |store, cx| store.show_section(Section::Archives, cx));
         }))
     }
 
-    /// The way back to the open channels, with the first of them in sight.
+    /// The way back to the open channels.
     fn channels_row(&self, palette: &Palette, cx: &App) -> Stateful<Div> {
-        let factory = &self.store.read(cx).factory;
-        let note = match factory.channels.len() {
+        let note = match self.store.read(cx).factory.channels.len() {
             0 => channel_text::main_title(),
             1 => tr!("1 channel ouvert", "1 open channel"),
             count => tr!("{count} channels ouverts", "{count} open channels"),
         };
         let row = ListRow {
             id: "all-channels".into(),
-            mark: disc(IconName::CaretLeft, 36.0, palette.accent_wash, palette.accent_text).into_any_element(),
+            mark: disc(IconName::CaretLeft, 36.0, palette.floating, palette.subtle).into_any_element(),
             title: tr!("Tous les channels", "All channels"),
             note,
             note_color: palette.muted_foreground,
             is_shown: false,
             is_large: true,
         };
-        let marks = factory
-            .channels
-            .iter()
-            .take(SHOWN_MARKS)
-            .map(|channel| disc(channel_text::icon(channel), 26.0, palette.bubble, palette.subtle));
-        let marks = div().flex().flex_none().gap(px(3.0)).children(marks);
         let handle = self.store.clone();
-        door(row, marks, palette, move |_, _, cx| {
+        list_row(row, palette, move |_, _, cx| {
             handle.update(cx, |store, cx| store.show_section(Section::Channels, cx));
         })
     }
