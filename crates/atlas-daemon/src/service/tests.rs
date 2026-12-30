@@ -2697,7 +2697,38 @@ mod waiting_for_the_master {
 }
 
 mod keeping_awake {
+    use atlas_link::settings::ON;
+
     use super::*;
+    use crate::contract::{SettingInput, SettingScope};
+
+    fn set(env: &Env, key: &str, value: &str) {
+        let input = SettingInput {
+            key: key.to_owned(),
+            value: Some(value.to_owned()),
+            scope: SettingScope::Everywhere,
+        };
+        env.service.set_setting(&input).expect("setting");
+    }
+
+    #[tokio::test]
+    async fn is_wanted_as_the_master_chose_and_never_before_he_did() {
+        let env = Env::new();
+        let agent = env.launch_default().await;
+        let is_wanted = |is_thread_busy| env.service.should_keep_awake(is_thread_busy).expect("answer");
+        assert!(!is_wanted(true), "off until the master chooses");
+
+        set(&env, KEEP_AWAKE, MANUAL);
+        assert!(!is_wanted(true), "manual never starts by itself");
+        set(&env, KEEP_AWAKE_NOW, ON);
+        assert!(is_wanted(false));
+
+        set(&env, KEEP_AWAKE, AUTO);
+        assert!(is_wanted(false), "an agent is not done");
+        env.service.archive(&agent.id).expect("archive");
+        assert!(!is_wanted(false), "nothing runs, whatever the button said");
+        assert!(is_wanted(true), "a session answers");
+    }
 
     #[tokio::test]
     async fn tells_the_clients_only_when_the_machine_starts_or_stops_being_kept_awake() {

@@ -1,13 +1,13 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Keeps the machine awake with the command of its system while an agent is still in its workflow.
+//! Keeps the machine awake with the command of its system, when the master wants it.
 
+use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-use atlas_link::settings::KEEP_AWAKE;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::language::tr;
@@ -86,9 +86,9 @@ pub fn installed_program(path: &str) -> Option<PathBuf> {
     find_installed(assertion_commands(0), path).map(|(program, _)| program)
 }
 
-/// Holds the machine awake from now on whenever an agent is on the board and not done: an agent
-/// waiting for the master still has work left once he answers. The master may turn it off.
-pub fn keep_awake_while_agents_work(service: AgentService) {
+/// Holds the machine awake from now on as the master chose: when he says so, or as long as something
+/// runs.
+pub fn keep_awake_as_chosen(service: AgentService) {
     let mut commands = assertion_commands(std::process::id());
     if commands.is_empty() {
         return;
@@ -102,22 +102,33 @@ pub fn keep_awake_while_agents_work(service: AgentService) {
     let mut assertion = Assertion::new(command);
     let mut events = service.subscribe();
     tokio::spawn(async move {
+        let mut busy_threads: HashSet<Option<String>> = HashSet::new();
         loop {
-            let is_wanted = service
-                .is_on(KEEP_AWAKE, None)
-                .and_then(|is_on| Ok(is_on && service.active_agent_count()? > 0));
-            match is_wanted {
+            match service.should_keep_awake(!busy_threads.is_empty()) {
                 Ok(is_wanted) => service.set_keeping_awake(assertion.hold(is_wanted)),
                 Err(error) => tracing::warn!(
                     "{}",
                     tr!("maintien en éveil : {error}", "keeping the machine awake: {error}")
                 ),
             }
-            // Nothing else can change the answer; a missed event is caught up the same way.
+            // Nothing else can change the answer.
             loop {
                 match events.recv().await {
-                    Ok(Event::Agent(_) | Event::Archived(_) | Event::Settings) | Err(RecvError::Lagged(_)) => break,
+                    Ok(Event::Agent(_) | Event::Archived(_) | Event::Settings) => break,
+                    Ok(Event::Activity(activity)) => {
+                        if activity.is_busy {
+                            busy_threads.insert(activity.channel_id);
+                        } else {
+                            busy_threads.remove(&activity.channel_id);
+                        }
+                        break;
+                    }
                     Ok(_) => {}
+                    // The end of a thread may be among what was missed: none must hold for ever.
+                    Err(RecvError::Lagged(_)) => {
+                        busy_threads.clear();
+                        break;
+                    }
                     Err(RecvError::Closed) => return,
                 }
             }

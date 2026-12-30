@@ -447,5 +447,10 @@ fn retire_upkeep_channels(db: &Connection) -> rusqlite::Result<()> {
          DELETE FROM channels WHERE id IN (SELECT id FROM unused_channels);
          DROP TABLE unused_channels;
          UPDATE channels SET kind = 'topic' WHERE kind = 'upkeep';",
+    )?;
+    // It was only on or off, on for as long as an agent worked.
+    db.execute_batch(
+        "UPDATE settings SET value = 'auto' WHERE key = 'machine.keepAwake' AND value = 'on';
+         UPDATE setting_changes SET before = 'auto' WHERE key = 'machine.keepAwake' AND before = 'on';",
     )
 }

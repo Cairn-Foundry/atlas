@@ -263,6 +263,18 @@ fn opens_a_registry_whose_merge_requests_never_named_their_target() {
 }
 
 #[test]
+fn keeps_the_machine_awake_on_its_own_for_who_had_turned_it_on() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    let key = "machine.keepAwake";
+    let store = Store::open(&path, TestClock::new().clock()).expect("store");
+    store.set_setting("", key, Some("on")).expect("earlier value");
+    drop(store);
+    let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
+    assert_eq!(store.get_setting("", key).expect("setting").as_deref(), Some("auto"));
+}
+
+#[test]
 fn opens_a_registry_whose_steps_never_counted_their_tool_calls() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("atlas.db");

@@ -10,7 +10,9 @@ use gpui_kit::{
     SharedString, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use crate::behaviour::{always_asked, card_row, card_title, failure, freedoms_card, tone_card, tone_summary};
+use crate::behaviour::{
+    always_asked, awake_card, card_row, card_title, failure, freedoms_card, tone_card, tone_summary,
+};
 use crate::channel_text;
 use crate::habits::HabitsView;
 use crate::model::OnboardingStep;
@@ -268,10 +270,14 @@ impl Render for Welcome {
         let cards = match step {
             OnboardingStep::Discover => self.discover(&palette),
             OnboardingStep::Tone => vec![tone_card(&self.store, &palette, cx).into_any_element()],
-            OnboardingStep::Autonomy => vec![
-                freedoms_card(&self.store, &palette, cx).into_any_element(),
-                always_asked(&palette).into_any_element(),
-            ],
+            OnboardingStep::Autonomy => {
+                let awake = awake_card(&self.store, &palette, cx).map(IntoElement::into_any_element);
+                [freedoms_card(&self.store, &palette, cx).into_any_element()]
+                    .into_iter()
+                    .chain(awake)
+                    .chain([always_asked(&palette).into_any_element()])
+                    .collect()
+            }
             OnboardingStep::Habits => vec![self.habits.clone().into_any_element()],
             OnboardingStep::Projects | OnboardingStep::Done => vec![self.projects.clone().into_any_element()],
         };

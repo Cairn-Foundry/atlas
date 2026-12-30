@@ -76,7 +76,7 @@ const fn bound(key: &'static str, default: &'static str, bounds: RangeInclusive<
     }
 }
 
-const SETTINGS: [Setting; 27] = [
+const SETTINGS: [Setting; 28] = [
     setting(settings::TONE_STYLE, settings::DIRECT, Values::OneOf(&settings::STYLES)),
     setting(
         settings::TONE_ADDRESS,
@@ -119,7 +119,8 @@ const SETTINGS: [Setting; 27] = [
         settings::ALL,
         Values::OneOf(&[settings::ALL, settings::NONE]),
     ),
-    setting(settings::KEEP_AWAKE, ON, Values::OneOf(&[OFF, ON])),
+    setting(settings::KEEP_AWAKE, OFF, Values::OneOf(&settings::AWAKE_MODES)),
+    setting(settings::KEEP_AWAKE_NOW, OFF, Values::OneOf(&[OFF, ON])),
 ];
 
 fn find(key: &str) -> Result<&'static Setting> {
@@ -162,6 +163,8 @@ fn value_label(value: Option<&str>) -> String {
         Some(ALLOW) => tr!("sans demander", "without asking"),
         Some(ON | settings::ALL) => tr!("activé", "on"),
         Some(OFF | settings::NONE) => tr!("coupé", "off"),
+        Some(settings::MANUAL) => tr!("manuel", "manual"),
+        Some(settings::AUTO) => tr!("auto", "auto"),
         Some(settings::DIRECT) => tr!("direct", "direct"),
         Some(settings::DETAILED) => tr!("détaillé", "detailed"),
         Some(settings::WARM) => tr!("chaleureux", "warm"),

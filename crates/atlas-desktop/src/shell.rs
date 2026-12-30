@@ -11,6 +11,7 @@ use adret::icon::{Icon, IconName};
 use adret::metrics::size;
 use adret::typography::TextStyles as _;
 use atlas_i18n::tr;
+use atlas_link::settings::{KEEP_AWAKE, KEEP_AWAKE_NOW, MANUAL, OFF, ON, label};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Render,
     Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
@@ -207,6 +208,67 @@ impl Shell {
             }))
     }
 
+    /// The cup of coffee: a switch when the machine is kept awake by hand, else a sign that it is.
+    fn awake_item(&self, palette: &Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let factory = &self.store.read(cx).factory;
+        let is_manual = factory.setting(KEEP_AWAKE) == Some(MANUAL) && !cfg!(windows);
+        let is_awake = factory.is_keeping_awake;
+        if !is_manual && !is_awake {
+            return None;
+        }
+        let hover = palette.bubble;
+        let item = div()
+            .id("keep-awake")
+            .flex()
+            .flex_none()
+            .size(px(RAIL_SLOT))
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .text_color(palette.subtle)
+            .child(icon(icons::COFFEE, 18.0));
+        if !is_manual {
+            return Some(item.hover(move |style| style.bg(hover)).tooltip(tip_about(
+                tr!("Machine maintenue éveillée", "Machine kept awake"),
+                tr!(
+                    "Jusqu'à ce que tous les channels aient fini. Se change dans les réglages.",
+                    "Until every channel is done. It is changed in the settings."
+                ),
+            )));
+        }
+        let is_on = factory.setting(KEEP_AWAKE_NOW) == Some(ON);
+        let (title, about) = if is_on {
+            (
+                tr!("Machine maintenue éveillée", "Machine kept awake"),
+                tr!("Cliquez pour la laisser se mettre en veille.", "Click to let it sleep."),
+            )
+        } else {
+            (
+                tr!("Garder la machine éveillée", "Keep the machine awake"),
+                tr!("Jusqu'à ce que vous cliquiez à nouveau.", "Until you click again."),
+            )
+        };
+        let store = self.store.clone();
+        Some(
+            item.cursor_pointer()
+                .keyboard_stop(palette)
+                .aria_label(label(KEEP_AWAKE))
+                .aria_selected(is_on)
+                .tooltip(tip_about(title, about))
+                .map(|item| {
+                    if is_on {
+                        item.bg(palette.accent_wash).text_color(palette.accent_text)
+                    } else {
+                        item.hover(move |style| style.bg(hover))
+                    }
+                })
+                .on_click(move |_, _, cx| {
+                    let value = if is_on { OFF } else { ON };
+                    store.update(cx, |store, cx| store.set_setting(KEEP_AWAKE_NOW, value, cx));
+                }),
+        )
+    }
+
     fn rail(&self, palette: &Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let group = || {
             div()
@@ -222,7 +284,6 @@ impl Shell {
                 .occlude()
         };
         let factory = &self.store.read(cx).factory;
-        let is_keeping_awake = factory.is_keeping_awake;
         let channels = self.rail_item(
             "rail-channels",
             IconName::Chat,
@@ -260,27 +321,7 @@ impl Shell {
             palette,
             cx,
         );
-        let awake = is_keeping_awake.then(|| {
-            let hover = palette.bubble;
-            div()
-                .id("keep-awake")
-                .flex()
-                .flex_none()
-                .size(px(RAIL_SLOT))
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .text_color(palette.subtle)
-                .hover(move |style| style.bg(hover))
-                .tooltip(tip_about(
-                    tr!("Machine maintenue éveillée", "Machine kept awake"),
-                    tr!(
-                        "Pas de mise en veille tant qu'un agent travaille. Se coupe dans les réglages.",
-                        "No sleep while an agent works. It is turned off in the settings."
-                    ),
-                ))
-                .child(icon(icons::COFFEE, 18.0))
-        });
+        let awake = self.awake_item(palette, cx);
         let column = div()
             .flex()
             .flex_none()

@@ -9,7 +9,8 @@ use adret::components::choice::{SegmentedControl, Switch};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::settings::{
-    self, ADDRESSES, FREEDOMS, PERMISSIONS, QUOTA_BOUNDS, SESSION_BOUNDS, SESSIONS, STYLES, label,
+    self, ADDRESSES, AWAKE_MODES, FREEDOMS, KEEP_AWAKE, PERMISSIONS, QUOTA_BOUNDS, SESSION_BOUNDS, SESSIONS, STYLES,
+    label,
 };
 use gpui_kit::{
     AnyElement, App, Div, Entity, FontWeight, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
@@ -20,7 +21,7 @@ use crate::model::ApprovalRecord;
 use crate::store::Store;
 use crate::theme::{Palette, text};
 use crate::thread_card::{frame, option_row};
-use crate::ui::round_button;
+use crate::ui::{round_button, segments};
 
 const QUOTA_STEP: u32 = 5;
 
@@ -128,6 +129,52 @@ pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
             let control = switch(store, key, &title, [settings::OFF, settings::ON], cx);
             card_row(title, Some(detail(key)), Some(control), palette)
         }))
+}
+
+/// Never, when the master says so, or as long as something runs.
+pub fn awake_choice(store: &Entity<Store>, cx: &App) -> AnyElement {
+    let mode = value(store, KEEP_AWAKE, cx);
+    let store = store.clone();
+    segments(
+        KEEP_AWAKE,
+        label(KEEP_AWAKE),
+        [tr!("Désactivé", "Off"), tr!("Manuel", "Manual"), tr!("Auto", "Auto")],
+        AWAKE_MODES.iter().position(|name| *name == mode),
+        move |picked, _, cx| store.update(cx, |store, cx| store.set_setting(KEEP_AWAKE, AWAKE_MODES[*picked], cx)),
+    )
+    .into_any_element()
+}
+
+/// What the choice made of keeping the machine awake does.
+pub fn awake_text(store: &Store) -> String {
+    match store.factory.setting(KEEP_AWAKE) {
+        Some(settings::MANUAL) => tr!(
+            "La tasse dans la barre de gauche l'active ou la coupe, quand vous voulez.",
+            "The cup in the bar on the left turns it on or off, whenever you want."
+        ),
+        Some(settings::AUTO) => tr!(
+            "Dès que quelque chose tourne, jusqu'à ce que tous les channels aient fini.",
+            "As soon as something runs, until every channel is done."
+        ),
+        _ => tr!(
+            "La machine se met en veille comme d'habitude, même si un agent travaille.",
+            "The machine goes to sleep as usual, even while an agent works."
+        ),
+    }
+}
+
+/// None on Windows, which Atlas does not know how to keep awake.
+pub fn awake_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Option<Div> {
+    if cfg!(windows) {
+        return None;
+    }
+    let row = card_row(
+        label(KEEP_AWAKE),
+        Some(awake_text(store.read(cx))),
+        Some(awake_choice(store, cx)),
+        palette,
+    );
+    Some(frame(palette).child(row.border_t_0()))
 }
 
 /// How far the master can trust the approvals of Atlas, from those it only noted.
@@ -422,6 +469,6 @@ pub fn failure(store: &Store) -> Option<String> {
     PERMISSIONS
         .into_iter()
         .chain(FREEDOMS)
-        .chain([SESSIONS, settings::TONE_STYLE, settings::TONE_ADDRESS])
+        .chain([SESSIONS, KEEP_AWAKE, settings::TONE_STYLE, settings::TONE_ADDRESS])
         .find_map(|key| store.failure(&format!("setting:{key}"), fallback()))
 }

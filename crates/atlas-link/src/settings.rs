@@ -33,7 +33,10 @@ pub const QUOTA_FIVE_HOUR: &str = "quota.fiveHour";
 pub const QUOTA_WEEK_START: &str = "quota.weekStart";
 pub const QUOTA_WEEK_MAX: &str = "quota.weekMax";
 pub const NOTIFICATIONS: &str = "notifications";
+/// Never, when the master says so, or as long as something runs.
 pub const KEEP_AWAKE: &str = "machine.keepAwake";
+/// What the master said last, for when `KEEP_AWAKE` is his to say.
+pub const KEEP_AWAKE_NOW: &str = "machine.keepAwakeNow";
 
 /// What Atlas does without the master.
 pub const FREEDOMS: [&str; 9] = [
@@ -48,6 +51,10 @@ pub const ASK: &str = "ask";
 pub const ALLOW: &str = "allow";
 pub const ALL: &str = "all";
 pub const NONE: &str = "none";
+
+pub const MANUAL: &str = "manual";
+pub const AUTO: &str = "auto";
+pub const AWAKE_MODES: [&str; 3] = [OFF, MANUAL, AUTO];
 
 pub const DIRECT: &str = "direct";
 pub const DETAILED: &str = "detailed";
@@ -80,6 +87,7 @@ pub fn label(key: &str) -> String {
         ISSUES => tr!("Suivre les tickets assignés", "Follow the assigned issues"),
         TICKETS => tr!("Faire avancer les tickets", "Move the tickets along"),
         KEEP_AWAKE => tr!("Garder la machine éveillée", "Keep the machine awake"),
+        KEEP_AWAKE_NOW => tr!("Machine éveillée en ce moment", "Machine awake right now"),
         REVIEWER => tr!(
             "Relire les MR dont vous êtes reviewer",
             "Review the MRs you are a reviewer of"

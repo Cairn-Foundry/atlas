@@ -182,7 +182,7 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
     service
         .recover_after_restart()
         .context(tr!("reprise après redémarrage", "recovering after a restart"))?;
-    crate::keep_awake::keep_awake_while_agents_work(service.clone());
+    crate::keep_awake::keep_awake_as_chosen(service.clone());
     for repo in &config.repos {
         if let Err(error) = service.projects().add(repo.clone()).await {
             tracing::warn!(

@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use atlas_link::settings::{NONE, NOTIFICATIONS};
+use atlas_link::settings::{AUTO, KEEP_AWAKE, KEEP_AWAKE_NOW, MANUAL, NONE, NOTIFICATIONS};
 use chrono::{DateTime, Utc};
 use foundry_pty::{PtyEvent, TerminalMirror};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -443,7 +443,17 @@ impl AgentService {
         *self.0.wakeups.lock().unwrap_or_else(PoisonError::into_inner) = Some(wakeups);
     }
 
-    /// Whether Atlas keeps the machine from sleeping on idle, for the agents still at work.
+    /// Whether the machine must be kept awake. In auto, an agent that waits for the master counts: its
+    /// channel is not finished.
+    pub fn should_keep_awake(&self, is_thread_busy: bool) -> Result<bool> {
+        match self.setting(KEEP_AWAKE, None)?.as_str() {
+            AUTO => Ok(is_thread_busy || self.active_agent_count()? > 0),
+            MANUAL => self.is_on(KEEP_AWAKE_NOW, None),
+            _ => Ok(false),
+        }
+    }
+
+    /// Whether Atlas keeps the machine from sleeping on idle.
     pub fn is_keeping_awake(&self) -> bool {
         self.0.is_keeping_awake.load(Ordering::Relaxed)
     }

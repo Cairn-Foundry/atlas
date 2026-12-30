@@ -203,7 +203,8 @@ fn settings() -> Value {
         (settings::ISSUES, "on"),
         (settings::TICKETS, "on"),
         ("notifications", "all"),
-        (settings::KEEP_AWAKE, "on"),
+        (settings::KEEP_AWAKE, settings::MANUAL),
+        (settings::KEEP_AWAKE_NOW, "on"),
     ];
     values
         .iter()

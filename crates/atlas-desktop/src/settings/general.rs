@@ -6,7 +6,7 @@
 use adret::components::choice::Switch;
 use atlas_i18n::{Language, tr};
 use atlas_link::routes;
-use atlas_link::settings::{KEEP_AWAKE, OFF, ON, label};
+use atlas_link::settings::{KEEP_AWAKE, label};
 use gpui_kit::{
     Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled,
     div,
@@ -15,7 +15,7 @@ use serde_json::json;
 
 use super::rows::{muted_line, setting_row};
 use super::{Loaded, SettingsView};
-use crate::behaviour::switch;
+use crate::behaviour::{awake_choice, awake_text};
 use crate::factory::count_with;
 use crate::model::{AgentStatus, OnboardingStep};
 use crate::preferences::Preferences;
@@ -157,15 +157,9 @@ impl SettingsView {
         );
         let about = match refused {
             Some(refused) => muted_line(refused, palette).text_color(palette.blocked_text),
-            None => muted_line(
-                tr!(
-                    "Pas de mise en veille tant qu'un agent a du travail.",
-                    "No sleep as long as an agent has work left."
-                ),
-                palette,
-            ),
+            None => muted_line(awake_text(self.store.read(cx)), palette),
         };
-        let control = switch(&self.store, KEEP_AWAKE, &title, [OFF, ON], cx);
+        let control = awake_choice(&self.store, cx);
         Some(setting_row(title, about, Some(control), false, palette))
     }
 
