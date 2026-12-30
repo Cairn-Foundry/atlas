@@ -10,6 +10,7 @@ mod patch;
 mod pipeline;
 mod report;
 mod review;
+mod selection;
 mod tree;
 mod triage;
 
@@ -30,6 +31,7 @@ use serde_json::{Value, json};
 
 use self::labels::{LEVELS, by_author, is_approved, kind_label, risk_bars, risk_label, subject};
 use self::patch::Files;
+pub use self::selection::init;
 use crate::channel_text;
 use crate::model::{DeliveryDetail, DeliveryView, RiskLevel, TriageField};
 use crate::navigation::search_field;
@@ -88,6 +90,8 @@ pub struct DeliveriesView {
     triage_field: Option<TriageField>,
     triage_search: Entity<TextInput>,
     focus: FocusHandle,
+    /// Held by the changed files once some of their code is picked, to copy it.
+    code_focus: FocusHandle,
 }
 
 impl DeliveriesView {
@@ -131,6 +135,7 @@ impl DeliveriesView {
             is_merge_menu_open: false,
             is_menu_open: false,
             focus: cx.focus_handle(),
+            code_focus: cx.focus_handle(),
         }
     }
 
@@ -277,6 +282,15 @@ impl DeliveriesView {
         self.store.update(cx, |store, cx| {
             store.act(call_key(delivery), cx, move |client| {
                 client.post(routes::DELIVERY_REVIEW, Some(&body))
+            });
+        });
+    }
+
+    fn resolve_conflicts(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
+        let body = delivery_ref(delivery);
+        self.store.update(cx, |store, cx| {
+            store.act(call_key(delivery), cx, move |client| {
+                client.post(routes::DELIVERY_RESOLVE, Some(&body))
             });
         });
     }

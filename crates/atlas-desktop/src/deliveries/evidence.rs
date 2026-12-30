@@ -4,10 +4,12 @@
 //! What the master sees of a delivery without reading its code: the pictures before and after,
 //! and the environment to try it in.
 
+use std::sync::Arc;
+
 use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
-    Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ObjectFit, ParentElement,
+    Context, Div, FontWeight, Hsla, Image, ImageSource, Img, InteractiveElement, IntoElement, ObjectFit, ParentElement,
     StatefulInteractiveElement, Styled, StyledImage, div, img, px,
 };
 
@@ -25,9 +27,58 @@ fn environment_key(delivery: &DeliveryView) -> String {
     format!("environment:{}", delivery.url)
 }
 
-fn figure(label: String, picture: &PictureView, (fill, tag, color): (Hsla, Hsla, Hsla), palette: &Palette) -> Div {
+/// The fill of a frame, then the fill and the ink of its label.
+type Colors = (Hsla, Hsla, Hsla);
+
+fn before_colors(palette: &Palette) -> Colors {
+    (palette.bubble, palette.bubble_hover, palette.foreground)
+}
+
+fn after_colors(palette: &Palette) -> Colors {
+    (palette.accent_wash, palette.accent, gpui_kit::white())
+}
+
+fn drawn(source: impl Into<ImageSource>, fit: ObjectFit) -> Img {
+    img(source)
+        .w_full()
+        // Left out, GPUI gives the picture its own height whatever its width.
+        .h_full()
+        .max_h(px(PICTURE_MAX_HEIGHT))
+        .rounded(px(14.0))
+        .object_fit(fit)
+}
+
+fn figure(label: String, picture: &PictureView, colors: Colors, palette: &Palette) -> Div {
     let path = picture.path.clone();
     let id = format!("capture:{}", picture.path.display());
+    let opened = div()
+        .id(gpui_kit::SharedString::from(id))
+        .cursor_pointer()
+        .rounded(px(14.0))
+        .keyboard_stop(palette)
+        .on_click(move |_, _, cx| cx.open_with_system(&path))
+        .child(drawn(picture.path.clone(), ObjectFit::Contain));
+    framed(label, picture.caption.clone(), colors, opened)
+}
+
+/// Both sides of a picture a merge request changes, the one it is not on left out.
+pub(super) fn changed_picture(before: Option<&Arc<Image>>, after: Option<&Arc<Image>>, palette: &Palette) -> Div {
+    let (old, new) = match (before, after) {
+        (Some(_), Some(_)) => (tr!("Avant", "Before"), tr!("Après", "After")),
+        _ => (tr!("Supprimée", "Removed"), tr!("Ajoutée", "Added")),
+    };
+    let sides = [
+        before.map(|image| (old, image, before_colors(palette))),
+        after.map(|image| (new, image, after_colors(palette))),
+    ];
+    let figures = sides.into_iter().flatten().map(|(label, image, colors)| {
+        // An icon stays at its size.
+        framed(label, String::new(), colors, drawn(image.clone(), ObjectFit::ScaleDown))
+    });
+    div().flex().flex_wrap().items_start().gap_4().children(figures)
+}
+
+fn framed(label: String, caption: String, (fill, tag, color): Colors, picture: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()
@@ -55,25 +106,9 @@ fn figure(label: String, picture: &PictureView, (fill, tag, color): (Hsla, Hsla,
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(label),
                 )
-                .child(div().min_w_0().flex_1().child(picture.caption.clone())),
+                .child(div().min_w_0().flex_1().child(caption)),
         )
-        .child(
-            div()
-                .id(gpui_kit::SharedString::from(id))
-                .cursor_pointer()
-                .rounded(px(14.0))
-                .keyboard_stop(palette)
-                .on_click(move |_, _, cx| cx.open_with_system(&path))
-                .child(
-                    img(picture.path.clone())
-                        .w_full()
-                        // Left out, GPUI gives the picture its own height whatever its width.
-                        .h_full()
-                        .max_h(px(PICTURE_MAX_HEIGHT))
-                        .rounded(px(14.0))
-                        .object_fit(ObjectFit::Contain),
-                ),
-        )
+        .child(picture)
 }
 
 /// The screens the work changes, before and after side by side.
@@ -81,8 +116,7 @@ pub(super) fn captures(captures: &[CaptureView], palette: &Palette) -> Option<Di
     if captures.is_empty() {
         return None;
     }
-    let before = (palette.bubble, palette.bubble_hover, palette.foreground);
-    let after = (palette.accent_wash, palette.accent, gpui_kit::white());
+    let (before, after) = (before_colors(palette), after_colors(palette));
     let screens = captures.iter().map(|capture| {
         let figures = [
             capture

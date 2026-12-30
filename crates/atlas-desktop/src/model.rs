@@ -171,6 +171,8 @@ pub enum CardKind {
     Exploration,
     Confirmation,
     Setting,
+    /// Something written to be taken elsewhere: code, a mail, a message.
+    Content,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -201,6 +203,8 @@ pub struct CardContent {
     pub command: Option<String>,
     pub merge_requests: Vec<String>,
     pub launch_id: Option<String>,
+    /// What the body of a content card is written in, none for prose.
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -468,16 +472,6 @@ pub struct MergeRequestView {
     pub read_error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PendingPlanView {
-    pub step_id: String,
-    pub step_name: String,
-    pub version: u32,
-    pub submitted_at: String,
-    pub fields: Vec<StepField>,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowSummary {
@@ -509,7 +503,6 @@ pub struct AgentView {
     pub live_session_id: Option<String>,
     pub report: Option<AgentReport>,
     pub channel: Option<ChannelRef>,
-    pub pending_plan: Option<PendingPlanView>,
     pub created_at: String,
 }
 
@@ -713,6 +706,9 @@ pub struct DeliveryView {
     pub removed: u32,
     /// What must end before it is merged without a look.
     pub blocker: Option<String>,
+    /// None until its forge was read.
+    pub target_branch: Option<String>,
+    pub has_conflicts: bool,
     pub approval: Option<DeliveryApproval>,
     /// Whether Atlas runs the application of its agent.
     pub is_environment_open: bool,
@@ -832,6 +828,9 @@ pub struct TriageView {
     pub assignees: Vec<String>,
     pub reviewers: Vec<String>,
     pub chosen_labels: Vec<String>,
+    /// Those it could be merged into.
+    pub branches: Vec<String>,
+    pub target: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -840,12 +839,20 @@ pub enum TriageField {
     Assignees,
     Reviewers,
     Labels,
+    Target,
 }
 
 /// A whole file, as the merge request leaves it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct FileText {
     pub text: String,
+}
+
+/// Both sides of a changed picture in base 64, none on the side the file is not on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FilePictures {
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1080,7 +1087,15 @@ mod tests {
     fn every_field_the_daemon_sends_is_read_or_left_aside_on_purpose() {
         let sample = sample();
         let left_aside = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect::<BTreeSet<_>>();
-        let agent = ["repoPath", "stepId", "ticketRef", "updatedAt", "worktreePath"];
+        // A plan is read and decided on its card.
+        let agent = [
+            "pendingPlan",
+            "repoPath",
+            "stepId",
+            "ticketRef",
+            "updatedAt",
+            "worktreePath",
+        ];
         // A card says in its text the setting it changes, and its message when it came.
         let card = ["createdAt", "setting", "version"];
         let everything = left_aside(&[agent.as_slice(), card.as_slice()].concat());
@@ -1103,6 +1118,7 @@ mod tests {
         assert_eq!(read::<DeliveryDetail>(&sample["deliveryDetail"]), left_aside(&[]));
         assert_eq!(read::<Vec<JobView>>(&sample["deliveryJobs"]), left_aside(&[]));
         assert_eq!(read::<FileText>(&sample["deliveryFile"]), left_aside(&[]));
+        assert_eq!(read::<FilePictures>(&sample["deliveryPictures"]), left_aside(&[]));
         assert_eq!(read::<TriageView>(&sample["deliveryTriage"]), left_aside(&[]));
         assert_eq!(read::<EnvironmentView>(&sample["localEnvironment"]), left_aside(&[]));
         assert_eq!(

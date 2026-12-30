@@ -105,23 +105,35 @@ impl DeliveriesView {
             cx.listener(move |this, _, _, cx| this.approve(&picked, !approved, cx)),
         );
         let picked = delivery.clone();
-        // What still waits for something may be merged, but not by a habit of the hand.
-        let (label, look) = if delivery.blocker.is_some() {
-            (tr!("Merger quand même", "Merge anyway"), Pill::Danger)
+        let advance = if delivery.has_conflicts && delivery.assigned.is_none() {
+            // No forge merges it before that.
+            call_pill(
+                &key,
+                tr!("Résoudre les conflits", "Resolve the conflicts"),
+                Pill::Accent,
+                store,
+                palette,
+                cx.listener(move |this, _, _, cx| this.resolve_conflicts(&picked, cx)),
+            )
         } else {
-            (tr!("Merger", "Merge"), Pill::Accent)
+            // What still waits for something may be merged, but not by a habit of the hand.
+            let (label, look) = if delivery.blocker.is_some() {
+                (tr!("Merger quand même", "Merge anyway"), Pill::Danger)
+            } else {
+                (tr!("Merger", "Merge"), Pill::Accent)
+            };
+            call_pill(
+                &key,
+                label,
+                look,
+                store,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    let key = call_key(&picked);
+                    this.merge(std::slice::from_ref(&picked), key, cx);
+                }),
+            )
         };
-        let merge = call_pill(
-            &key,
-            label,
-            look,
-            store,
-            palette,
-            cx.listener(move |this, _, _, cx| {
-                let key = call_key(&picked);
-                this.merge(std::slice::from_ref(&picked), key, cx);
-            }),
-        );
         let more = round_button(
             "delivery-menu",
             IconName::More,
@@ -177,7 +189,7 @@ impl DeliveriesView {
             )
             .children(change)
             .child(approve)
-            .child(merge)
+            .child(advance)
             .child(
                 div()
                     .relative()
@@ -274,16 +286,16 @@ impl DeliveriesView {
                 palette.subtle,
             ),
         });
+        let project = &delivery.project;
+        let place = match &delivery.target_branch {
+            Some(target) => tr!("{project}, vers {target}", "{project}, into {target}"),
+            None => project.clone(),
+        };
         div()
             .flex()
             .flex_wrap()
             .gap_2()
-            .child(chip(
-                IconName::Folder,
-                delivery.project.clone(),
-                palette.bubble,
-                palette.subtle,
-            ))
+            .child(chip(IconName::Folder, place, palette.bubble, palette.subtle))
             .children(delivery.assigned.as_ref().map(|assigned| {
                 chip(
                     IconName::Eye,
@@ -292,12 +304,14 @@ impl DeliveriesView {
                     palette.subtle,
                 )
             }))
-            .children(
-                delivery
-                    .blocker
-                    .clone()
-                    .map(|text| chip(IconName::Clock, text, palette.waiting_wash, palette.waiting_text)),
-            )
+            .children(delivery.blocker.clone().map(|text| {
+                if delivery.has_conflicts {
+                    let fill = palette.blocked.opacity(0.14);
+                    chip(IconName::Warning, text, fill, palette.blocked_text)
+                } else {
+                    chip(IconName::Clock, text, palette.waiting_wash, palette.waiting_text)
+                }
+            }))
             .children(approval)
     }
 

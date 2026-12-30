@@ -17,7 +17,12 @@ use crate::store::triage_key;
 use crate::theme::{Palette, text};
 use crate::ui::{KeyboardStop as _, dot, menu, skeleton};
 
-const FIELDS: [TriageField; 3] = [TriageField::Assignees, TriageField::Reviewers, TriageField::Labels];
+const FIELDS: [TriageField; 4] = [
+    TriageField::Assignees,
+    TriageField::Reviewers,
+    TriageField::Target,
+    TriageField::Labels,
+];
 const LIST_HEIGHT: f32 = 280.0;
 
 /// What can be picked for a field.
@@ -35,6 +40,7 @@ fn field_label(field: TriageField) -> String {
         TriageField::Assignees => tr!("Assigné à", "Assigned to"),
         TriageField::Reviewers => tr!("Relu par", "Reviewed by"),
         TriageField::Labels => tr!("Labels", "Labels"),
+        TriageField::Target => tr!("Vers", "Into"),
     }
 }
 
@@ -43,6 +49,7 @@ fn chosen(triage: &TriageView, field: TriageField) -> &[String] {
         TriageField::Assignees => &triage.assignees,
         TriageField::Reviewers => &triage.reviewers,
         TriageField::Labels => &triage.chosen_labels,
+        TriageField::Target => std::slice::from_ref(&triage.target),
     }
 }
 
@@ -50,26 +57,39 @@ fn chosen(triage: &TriageView, field: TriageField) -> &[String] {
 /// the forge no longer offers stays there, to be taken off.
 fn choices(triage: &TriageView, field: TriageField, query: &str) -> Vec<Choice> {
     let picked = chosen(triage, field);
-    let mut offered: Vec<_> = if field == TriageField::Labels {
-        let labels = triage.labels.iter();
-        labels
-            .map(|label| Choice {
-                name: label.name.clone(),
-                about: None,
-                color: u32::from_str_radix(&label.color, 16).ok(),
-            })
-            .collect()
-    } else {
-        let people = triage.people.iter();
-        people
-            // A forge refuses that someone reviews his own merge request.
-            .filter(|person| field != TriageField::Reviewers || person.login != triage.author)
-            .map(|person| Choice {
-                name: person.login.clone(),
-                about: person.name.clone(),
-                color: None,
-            })
-            .collect()
+    let mut offered: Vec<_> = match field {
+        TriageField::Labels => {
+            let labels = triage.labels.iter();
+            labels
+                .map(|label| Choice {
+                    name: label.name.clone(),
+                    about: None,
+                    color: u32::from_str_radix(&label.color, 16).ok(),
+                })
+                .collect()
+        }
+        TriageField::Target => {
+            let branches = triage.branches.iter();
+            branches
+                .map(|branch| Choice {
+                    name: branch.clone(),
+                    about: None,
+                    color: None,
+                })
+                .collect()
+        }
+        TriageField::Assignees | TriageField::Reviewers => {
+            let people = triage.people.iter();
+            people
+                // A forge refuses that someone reviews his own merge request.
+                .filter(|person| field != TriageField::Reviewers || person.login != triage.author)
+                .map(|person| Choice {
+                    name: person.login.clone(),
+                    about: person.name.clone(),
+                    color: None,
+                })
+                .collect()
+        }
     };
     for name in picked {
         if offered.iter().all(|choice| choice.name != *name) {
@@ -86,8 +106,12 @@ fn choices(triage: &TriageView, field: TriageField, query: &str) -> Vec<Choice> 
     offered
 }
 
-/// The names once this one was clicked: taken off when it was there, else added.
-fn toggled(names: &[String], name: &str) -> Vec<String> {
+/// The names once this one was clicked: taken off when it was there, else added. A merge request goes
+/// into one branch, and only one.
+fn toggled(field: TriageField, names: &[String], name: &str) -> Vec<String> {
+    if field == TriageField::Target {
+        return vec![name.to_owned()];
+    }
     let mut left: Vec<_> = names.iter().filter(|known| *known != name).cloned().collect();
     if left.len() == names.len() {
         left.push(name.to_owned());
@@ -112,7 +136,8 @@ impl DeliveriesView {
         let picked = chosen(triage, field);
         let is_picked = picked.contains(&choice.name);
         let is_pending = self.store.read(cx).is_pending(&triage_key(&delivery.url));
-        let (names, delivery, hover) = (toggled(picked, &choice.name), delivery.clone(), palette.bubble);
+        let names = toggled(field, picked, &choice.name);
+        let (delivery, hover) = (delivery.clone(), palette.bubble);
         div()
             .id(SharedString::from(format!("choice:{}", choice.name)))
             .flex()
@@ -133,6 +158,13 @@ impl DeliveriesView {
                     row.cursor_pointer()
                         .hover(move |style| style.bg(hover))
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            if field == TriageField::Target {
+                                this.triage_field = None;
+                                if is_picked {
+                                    cx.notify();
+                                    return;
+                                }
+                            }
                             this.store
                                 .update(cx, |store, cx| store.set_triage(&delivery, field, &names, cx));
                         }))
@@ -324,7 +356,8 @@ mod tests {
         serde_json::from_value(json!({ "author": "jane",
             "people": [{ "login": "jane", "name": "Jane Doe" }, { "login": "sam", "name": "Sam Roe" }],
             "labels": [{ "name": "bug", "color": "d73a4a" }, { "name": "export", "color": "0e8a16" }],
-            "assignees": ["gone"], "reviewers": [], "chosenLabels": ["export"] }))
+            "assignees": ["gone"], "reviewers": [], "chosenLabels": ["export"],
+            "branches": ["develop", "main"], "target": "main" }))
         .expect("a triage")
     }
 
@@ -340,12 +373,20 @@ mod tests {
         assert_eq!(names(TriageField::Reviewers, ""), ["sam"]);
         assert_eq!(names(TriageField::Labels, ""), ["export", "bug"]);
         assert_eq!(names(TriageField::Assignees, "roe"), ["sam"]);
+        assert_eq!(names(TriageField::Target, ""), ["main", "develop"]);
     }
 
     #[test]
     fn a_click_on_what_is_chosen_takes_it_off() {
         let names = ["a".to_owned(), "b".to_owned()];
-        assert_eq!(toggled(&names, "a"), ["b"]);
-        assert_eq!(toggled(&names, "c"), ["a", "b", "c"]);
+        assert_eq!(toggled(TriageField::Labels, &names, "a"), ["b"]);
+        assert_eq!(toggled(TriageField::Labels, &names, "c"), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_merge_request_always_goes_into_one_branch() {
+        let target = ["main".to_owned()];
+        assert_eq!(toggled(TriageField::Target, &target, "develop"), ["develop"]);
+        assert_eq!(toggled(TriageField::Target, &target, "main"), ["main"]);
     }
 }

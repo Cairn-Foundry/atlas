@@ -11,17 +11,22 @@ use adret::icon::{Icon, IconName};
 use adret::theme::ActiveTheme as _;
 use atlas_i18n::tr;
 use atlas_link::routes;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use gpui_kit::component::input::Copy;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    ScrollAnchor, SharedString, StatefulInteractiveElement, Styled, StyledText, Window, div, prelude::FluentBuilder,
-    px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, FontWeight, HighlightStyle, Image, ImageFormat,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, ScrollAnchor,
+    SharedString, StatefulInteractiveElement, Styled, StyledText, TextLayout, Window, combine_highlights, div,
+    prelude::FluentBuilder, px,
 };
 
+use super::evidence::changed_picture;
 use super::hunks::{Gap, Line, LineKind, Revealed, Row, STEP, rows};
 use super::review::{chip, is_about, severity_colors};
+use super::selection::{CONTEXT, Selection};
 use super::{DeliveriesView, heading};
-use crate::model::{DeliveryDetail, FileChange, FileText, FindingView};
-use crate::navigation::search_field;
+use crate::model::{DeliveryDetail, FileChange, FilePictures, FileText, FindingView};
 use crate::preferences::Preferences;
 use crate::sticky::sticky_section;
 use crate::syntax::{Reader, Spans};
@@ -48,6 +53,18 @@ pub(super) struct Files {
     /// The colours of these rows, none while they are read or for a language nobody knows.
     colors: HashMap<String, Option<Arc<Vec<Spans>>>>,
     anchors: HashMap<String, ScrollAnchor>,
+    pictures: HashMap<String, Pictures>,
+    selection: Option<Selection>,
+}
+
+/// Both sides of a picture.
+enum Pictures {
+    Reading,
+    Read {
+        before: Option<Arc<Image>>,
+        after: Option<Arc<Image>>,
+    },
+    Failed(String),
 }
 
 enum Whole {
@@ -60,6 +77,8 @@ impl Files {
     fn redraw(&mut self, path: &str) {
         self.rows.remove(path);
         self.colors.remove(path);
+        // It names rows that are about to move.
+        self.selection = self.selection.take().filter(|picked| picked.path != path);
     }
 }
 
@@ -120,36 +139,20 @@ fn counts(added: u32, removed: u32, palette: &Palette) -> Div {
         })
 }
 
-fn code_line(line: &Line, spans: Option<&Spans>, palette: &Palette, cx: &App) -> Div {
-    let (sign, fill) = match line.kind {
-        LineKind::Added => ("+", Some(palette.success.opacity(0.16))),
-        LineKind::Removed => ("-", Some(palette.blocked.opacity(0.14))),
-        LineKind::Same => ("", None),
-    };
-    let number = line.new.or(line.old).map(|number| number.to_string());
-    let code = StyledText::new(line.text.clone());
-    let code = match spans {
-        Some(spans) => {
-            let colors = &cx.theme().syntax;
-            code.with_highlights(spans.iter().map(|(range, kind)| (range.clone(), kind.style(colors))))
-        }
-        None => code,
-    };
-    div()
-        .flex()
-        .px_4()
-        .gap_3()
-        .when_some(fill, gpui_kit::Styled::bg)
-        .child(
-            div()
-                .flex_none()
-                .w(px(36.0))
-                .text_right()
-                .text_color(palette.subtle)
-                .children(number),
-        )
-        .child(div().flex_none().w(px(10.0)).child(sign))
-        .child(div().flex_1().min_w_0().child(code))
+/// What the window can draw of a file, by its extension.
+fn picture_format(path: &str) -> Option<ImageFormat> {
+    let (_, extension) = path.rsplit_once('.')?;
+    match extension.to_lowercase().as_str() {
+        "png" => Some(ImageFormat::Png),
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "webp" => Some(ImageFormat::Webp),
+        "gif" => Some(ImageFormat::Gif),
+        "svg" => Some(ImageFormat::Svg),
+        "bmp" => Some(ImageFormat::Bmp),
+        "tif" | "tiff" => Some(ImageFormat::Tiff),
+        "ico" => Some(ImageFormat::Ico),
+        _ => None,
+    }
 }
 
 impl DeliveriesView {
@@ -176,6 +179,9 @@ impl DeliveriesView {
             if !self.files.anchors.contains_key(path) {
                 let anchor = ScrollAnchor::for_handle(self.scroll.clone());
                 self.files.anchors.insert(path.clone(), anchor);
+            }
+            if is_open {
+                self.read_pictures(file, cx);
             }
             let Some(patch) = file.patch.as_ref().filter(|_| is_open) else {
                 continue;
@@ -424,11 +430,31 @@ impl DeliveriesView {
                     .map(|(index, finding)| self.finding_note(*index, finding, palette, cx))
                     .collect()
             };
+            let pictures = self.files.pictures.get(&file.path).map(|pictures| match pictures {
+                Pictures::Reading => note(tr!("Lecture de l'image...", "Reading the picture...")),
+                Pictures::Failed(reason) => note(reason.clone()),
+                Pictures::Read {
+                    before: None,
+                    after: None,
+                } => note(tr!(
+                    "Image trop lourde pour être montrée ici",
+                    "Picture too large to be shown here"
+                )),
+                Pictures::Read { before, after } => {
+                    div()
+                        .px_4()
+                        .py_2()
+                        .child(changed_picture(before.as_ref(), after.as_ref(), palette))
+                }
+            });
             let Some(rows) = self.files.rows.get(&file.path) else {
-                return body.children(notes(findings)).child(note(tr!(
-                    "Fichier binaire, déplacé ou trop gros pour être montré ici",
-                    "Binary file, moved or too large to be shown here"
-                )));
+                let shown = pictures.unwrap_or_else(|| {
+                    note(tr!(
+                        "Fichier binaire, déplacé ou trop gros pour être montré ici",
+                        "Binary file, moved or too large to be shown here"
+                    ))
+                });
+                return body.children(notes(findings)).child(shown);
             };
             let (under_rows, elsewhere) = placed(rows, findings);
             let colors = Preferences::of(cx)
@@ -437,7 +463,10 @@ impl DeliveriesView {
                 .flatten();
             let shown = rows.iter().take(MAX_FILE_LINES).enumerate().flat_map(|(index, row)| {
                 let drawn = match row {
-                    Row::Line(line) => code_line(line, colors.and_then(|colors| colors.get(index)), palette, cx),
+                    Row::Line(line) => {
+                        let spans = colors.and_then(|colors| colors.get(index));
+                        self.code_line(&file.path, (index, line), spans, palette, cx)
+                    }
                     Row::Gap(gap) => self.gap(&file.path, gap, palette, cx),
                 };
                 let under = under_rows.get(&index).map_or_else(Vec::new, |found| notes(found));
@@ -445,6 +474,7 @@ impl DeliveriesView {
             });
             let rest = rows.len().saturating_sub(MAX_FILE_LINES);
             body.children(notes(&elsewhere))
+                .children(pictures)
                 .child(
                     div()
                         .font_family(MONO_FONT)
@@ -529,12 +559,12 @@ impl DeliveriesView {
                             }),
                     ),
             )
-            .when(is_several, |column| {
-                column.child(search_field(&self.file_search, palette).bg(palette.bubble))
-            })
             .child(
                 div().flex().flex_wrap().items_start().gap_4().children(tree).child(
                     div()
+                        .track_focus(&self.code_focus)
+                        .key_context(CONTEXT)
+                        .on_action(cx.listener(|this, _: &Copy, _, cx| this.copy_code(cx)))
                         .flex()
                         .flex_col()
                         .flex_1()
@@ -543,6 +573,131 @@ impl DeliveriesView {
                         .children(files),
                 ),
             )
+    }
+
+    fn copy_code(&self, cx: &mut Context<Self>) {
+        let Some(picked) = &self.files.selection else { return };
+        let text = self.files.rows.get(&picked.path).map(|rows| picked.text(rows));
+        if let Some(text) = text.filter(|text| !text.is_empty()) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// Reads both sides of a picture, once.
+    fn read_pictures(&mut self, file: &FileChange, cx: &mut Context<Self>) {
+        let Some(format) = picture_format(&file.path).filter(|_| !self.files.pictures.contains_key(&file.path)) else {
+            return;
+        };
+        let Some(delivery) = self.shown(cx) else { return };
+        self.files.pictures.insert(file.path.clone(), Pictures::Reading);
+        let mut route = format!(
+            "{}?agentId={}&url={}&path={}",
+            routes::DELIVERY_PICTURES,
+            routes::encoded(&delivery.agent_id),
+            routes::encoded(&delivery.url),
+            routes::encoded(&file.path)
+        );
+        if let Some(previous) = &file.previous_path {
+            route = format!("{route}&previousPath={}", routes::encoded(previous));
+        }
+        let answer = self
+            .store
+            .read(cx)
+            .request(cx, move |client| client.get::<FilePictures>(&route));
+        let (path, commit) = (file.path.clone(), self.read_commit.clone());
+        cx.spawn(async move |this, cx| {
+            let pictures = match answer.await {
+                Ok(sides) => {
+                    let image = |side: Option<String>| {
+                        let bytes = STANDARD.decode(side?).ok()?;
+                        Some(Arc::new(Image::from_bytes(format, bytes)))
+                    };
+                    Pictures::Read {
+                        before: image(sides.before),
+                        after: image(sides.after),
+                    }
+                }
+                Err(error) => Pictures::Failed(
+                    error.message_or(tr!("L'image n'a pas pu être lue.", "The picture could not be read.")),
+                ),
+            };
+            let _ = this.update(cx, |this, cx| {
+                // Another commit may be on the sheet by now.
+                if this.read_commit == commit {
+                    this.files.pictures.insert(path, pictures);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A line of code, its text to pick with the pointer.
+    fn code_line(
+        &self,
+        path: &str,
+        (index, line): (usize, &Line),
+        spans: Option<&Spans>,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let (sign, fill) = match line.kind {
+            LineKind::Added => ("+", Some(palette.success.opacity(0.16))),
+            LineKind::Removed => ("-", Some(palette.blocked.opacity(0.14))),
+            LineKind::Same => ("", None),
+        };
+        let number = line.new.or(line.old).map(|number| number.to_string());
+        let theme = cx.theme();
+        let colors = spans.into_iter().flatten();
+        let colors = colors.map(|(range, kind)| (range.clone(), kind.style(&theme.syntax)));
+        let selection = self.files.selection.as_ref().filter(|picked| picked.path == path);
+        let picked = selection.and_then(|picked| picked.in_row(index, line.text.len()));
+        let ground = HighlightStyle {
+            background_color: Some(palette.accent.opacity(0.3)),
+            ..HighlightStyle::default()
+        };
+        let picked = picked.filter(|range| !range.is_empty()).map(|range| (range, ground));
+        let code = StyledText::new(line.text.clone()).with_highlights(combine_highlights(colors, picked));
+        // Past the end of the line, the nearest letter is what is meant.
+        let nearest = |layout: &TextLayout, position| layout.index_for_position(position).unwrap_or_else(|index| index);
+        let (pressed, dragged) = (code.layout().clone(), code.layout().clone());
+        let (pressed_path, dragged_path) = (path.to_owned(), path.to_owned());
+        let text = line.text.clone();
+        div()
+            .flex()
+            .px_4()
+            .gap_3()
+            .cursor_text()
+            .when_some(fill, gpui_kit::Styled::bg)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let place = nearest(&pressed, event.position);
+                    let picked = Selection::starting(pressed_path.clone(), index, &text, place, event.click_count);
+                    this.files.selection = Some(picked);
+                    this.code_focus.focus(window, cx);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                let Some(picked) = &mut this.files.selection else {
+                    return;
+                };
+                let place = nearest(&dragged, event.position);
+                if picked.drag(&dragged_path, index, place, event.dragging()) {
+                    cx.notify();
+                }
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(36.0))
+                    .text_right()
+                    .text_color(palette.subtle)
+                    .children(number),
+            )
+            .child(div().flex_none().w(px(10.0)).child(sign))
+            .child(div().flex_1().min_w_0().child(code))
     }
 }
 

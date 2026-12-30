@@ -15,11 +15,14 @@ use gpui_kit::{
 
 use super::DeliveriesView;
 use crate::model::FileChange;
+use crate::navigation::search_field;
 use crate::sticky::{StickyColumn, sticky_column};
 use crate::theme::Palette;
 
 pub(super) const TREE_WIDTH: f32 = 260.0;
-/// Between the tree and the edges of the sheet, once it follows the scroll.
+/// The height of the header of a file, which it stands beside.
+const SEARCH_HEIGHT: f32 = 44.0;
+/// Between the search and the tree, then under it once it follows the scroll.
 const MARGIN: f32 = 12.0;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -131,19 +134,30 @@ impl DeliveriesView {
             .id("changed-files-scroll")
             .overflow_y_scroll()
             .when(sheet > px(0.0), |list| {
-                list.max_h((sheet - px(2.0 * MARGIN + 18.0)).max(px(120.0)))
+                list.max_h((sheet - px(SEARCH_HEIGHT + 2.0 * MARGIN + 18.0)).max(px(120.0)))
             })
             .child(tree);
         let frame = div()
-            .flex_none()
-            .w(px(TREE_WIDTH))
             .overflow_hidden()
             .p_2()
             .rounded(px(18.0))
             .border_1()
             .border_color(palette.line)
             .child(list);
-        sticky_column(frame, px(MARGIN))
+        let column = div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .w(px(TREE_WIDTH))
+            .gap(px(MARGIN))
+            .child(
+                search_field(&self.file_search, palette)
+                    .h(px(SEARCH_HEIGHT))
+                    .bg(palette.bubble),
+            )
+            .child(frame);
+        // At the top of the sheet like the header of the file being read, on the same line.
+        sticky_column(column, px(0.0))
     }
 }
 

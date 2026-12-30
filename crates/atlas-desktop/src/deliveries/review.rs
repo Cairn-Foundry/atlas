@@ -15,7 +15,7 @@ use super::{DeliveriesView, heading};
 use crate::markdown::markdown;
 use crate::model::{DeliveryDetail, DeliveryView, FindingSeverity, FindingView, RiskLevel};
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
-use crate::ui::{KeyboardStop as _, disc, tag, tip};
+use crate::ui::{KeyboardStop as _, disc, link, tag, tip};
 
 const CARD_RADIUS: f32 = 18.0;
 const SEVERITIES: [FindingSeverity; 5] = [
@@ -140,7 +140,41 @@ pub(super) fn is_about(finding: &FindingView, file: &str) -> bool {
         .is_some_and(|path| file == path || file.ends_with(&format!("/{path}")))
 }
 
+/// The finding as the master quotes it to talk about it.
+fn quote(finding: &FindingView, url: &str) -> String {
+    let place = finding.path.as_ref().map(|path| match finding.line {
+        Some(line) => format!(" (`{path}:{line}`)"),
+        None => format!(" (`{path}`)"),
+    });
+    let (title, place) = (&finding.title, place.unwrap_or_default());
+    let about = tr!("À propos de cette remarque sur {url} :", "About this finding on {url}:");
+    format!("{about}\n> {title}{place}\n\n")
+}
+
 impl DeliveriesView {
+    /// The button that takes a finding to the channel of its merge request.
+    fn discuss(
+        &self,
+        id: String,
+        finding: &FindingView,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let delivery = self.shown(cx)?;
+        let channel_id = delivery.channel_id?;
+        let words = quote(finding, &delivery.url);
+        let label = tr!("Discuter", "Discuss");
+        Some(
+            link(id, label, palette)
+                .text_size(text::LABEL)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        store.discuss_in_channel(&channel_id, words.clone(), cx);
+                    });
+                })),
+        )
+    }
+
     /// A finding among the lines it is about.
     pub(super) fn finding_note(
         &self,
@@ -177,7 +211,9 @@ impl DeliveriesView {
                             .severity
                             .map(|severity| chip(severity_label(severity), (ink, fill))),
                     )
-                    .children(finding.category.clone().map(|category| tag(category, palette))),
+                    .children(finding.category.clone().map(|category| tag(category, palette)))
+                    .child(div().flex_1())
+                    .children(self.discuss(format!("discuss-note:{index}"), finding, palette, cx)),
             )
             .child(words("diff-title", &finding.title).font_weight(FontWeight::SEMIBOLD))
             .when(!finding.text.is_empty(), |note| {
@@ -259,6 +295,10 @@ impl DeliveriesView {
                 .font_weight(FontWeight::SEMIBOLD),
             )
             .children(text)
+            .children(
+                self.discuss(format!("discuss:{index}"), finding, palette, cx)
+                    .map(|button| div().flex().child(button)),
+            )
     }
 
     /// A card per finding, the counts of each severity above them.
