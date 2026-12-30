@@ -110,6 +110,8 @@ pub struct MergeRequestRecord {
     pub answers: BTreeMap<String, ThreadAnswer>,
     pub checked_at: Option<String>,
     pub read_error: Option<String>,
+    pub target_branch: Option<String>,
+    pub has_conflicts: bool,
 }
 
 impl MergeRequestRecord {
@@ -630,8 +632,10 @@ impl Store {
         let stamp = self.stamp();
         let db = self.db();
         match reading {
+            // A forge still working out whether there is a conflict leaves the last answer in place.
             Ok(reading) => db.execute(
                 "UPDATE merge_requests SET title = ?, state = ?, pipeline = ?, head_sha = ?, threads = ?, failed_jobs = ?,
+                   target_branch = ?, has_conflicts = COALESCE(?, has_conflicts),
                    checked_at = ?, read_error = NULL WHERE agent_id = ? AND url = ?",
                 params![
                     reading.title,
@@ -640,6 +644,8 @@ impl Store {
                     reading.head_sha,
                     serde_json::to_string(&reading.threads)?,
                     serde_json::to_string(&reading.failed_jobs)?,
+                    reading.target_branch,
+                    reading.has_conflicts,
                     stamp,
                     agent_id,
                     url

@@ -17,7 +17,7 @@ use crate::risk::is_test;
 const READ: &str = "query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      title state isDraft headRefOid headRefName headRepository { nameWithOwner }
+      title state isDraft mergeable baseRefName headRefOid headRefName headRepository { nameWithOwner }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
         __typename
         ... on CheckRun { name status conclusion detailsUrl }
@@ -266,5 +266,11 @@ pub(super) fn parse(answer: &Value, activity: &Value) -> Option<ForgeReading> {
         pipeline,
         failed_jobs,
         threads,
+        target_branch: pull["baseRefName"].as_str().unwrap_or_default().to_owned(),
+        has_conflicts: match pull["mergeable"].as_str() {
+            Some("CONFLICTING") => Some(true),
+            Some("MERGEABLE") => Some(false),
+            _ => None,
+        },
     })
 }

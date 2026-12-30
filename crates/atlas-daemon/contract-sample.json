@@ -98,7 +98,8 @@
       "block",
       "exploration",
       "confirmation",
-      "setting"
+      "setting",
+      "content"
     ],
     "cardState": [
       "open",
@@ -340,6 +341,7 @@
         "content": {
           "title": "Quel prestataire ?",
           "body": "Deux conviennent.",
+          "language": "rust",
           "options": [
             {
               "label": "Le premier",
@@ -711,7 +713,16 @@
     ],
     "chosenLabels": [
       "bug"
-    ]
+    ],
+    "branches": [
+      "main",
+      "release"
+    ],
+    "target": "main"
+  },
+  "deliveryPictures": {
+    "before": "iVA=",
+    "after": "iVA="
   },
   "localEnvironment": {
     "type": "local"
@@ -1197,6 +1208,7 @@
             "content": {
               "title": "Quel prestataire ?",
               "body": "Deux conviennent.",
+              "language": "rust",
               "options": [
                 {
                   "label": "Le premier",
@@ -1336,7 +1348,9 @@
             "assigned": {
               "author": "jane",
               "review": "up-to-date"
-            }
+            },
+            "targetBranch": "main",
+            "hasConflicts": true
           }
         ],
         "approvalRecord": {
@@ -1988,6 +2002,7 @@
         "content": {
           "title": "Quel prestataire ?",
           "body": "Deux conviennent.",
+          "language": "rust",
           "options": [
             {
               "label": "Le premier",
@@ -2170,7 +2185,9 @@
           "assigned": {
             "author": "jane",
             "review": "up-to-date"
-          }
+          },
+          "targetBranch": "main",
+          "hasConflicts": true
         }
       ],
       "approvalRecord": {

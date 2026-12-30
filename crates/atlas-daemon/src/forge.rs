@@ -149,6 +149,23 @@ pub struct ForgeReading {
     pub failed_jobs: Vec<FailedJob>,
     /// The threads still open; resolved ones are left out.
     pub threads: Vec<ForgeThread>,
+    pub target_branch: String,
+    /// None while the forge is still working it out.
+    pub has_conflicts: Option<bool>,
+}
+
+/// A file as the branch had it and as the merge request leaves it, none on the side it is not on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileSides {
+    pub before: Option<Vec<u8>>,
+    pub after: Option<Vec<u8>>,
+}
+
+/// The file whose two sides are read; `previous_path` is where it was, for one that moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub previous_path: Option<String>,
 }
 
 pub type ForgeFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
@@ -176,7 +193,9 @@ pub trait ForgeClient: Send + Sync {
     fn jobs(&self, merge_request: MergeRequestRef, head_sha: String) -> ForgeFuture<Vec<JobView>>;
     /// The text of a file at a commit of a merge request.
     fn file(&self, merge_request: MergeRequestRef, sha: String, path: String) -> ForgeFuture<String>;
-    /// Who a merge request is given to and its labels, with those it could get.
+    /// Both sides of a file, whatever it holds.
+    fn sides(&self, merge_request: MergeRequestRef, sha: String, file: ChangedFile) -> ForgeFuture<FileSides>;
+    /// Who a merge request is given to, its labels and its target, with those it could get.
     fn triage(&self, merge_request: MergeRequestRef) -> ForgeFuture<TriageView>;
     /// Gives a field of a merge request these names, and only them.
     fn set_triage(&self, merge_request: MergeRequestRef, field: TriageField, names: Vec<String>) -> ForgeFuture<()>;
@@ -527,6 +546,11 @@ impl ForgeClient for RealForge {
     fn file(&self, merge_request: MergeRequestRef, sha: String, path: String) -> ForgeFuture<String> {
         let api = self.api(merge_request.forge, &merge_request.host);
         Box::pin(async move { files::read(&api?, &merge_request, &sha, &path).await })
+    }
+
+    fn sides(&self, merge_request: MergeRequestRef, sha: String, file: ChangedFile) -> ForgeFuture<FileSides> {
+        let api = self.api(merge_request.forge, &merge_request.host);
+        Box::pin(async move { files::sides(&api?, &merge_request, &sha, &file).await })
     }
 
     fn triage(&self, merge_request: MergeRequestRef) -> ForgeFuture<TriageView> {

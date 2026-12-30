@@ -233,6 +233,36 @@ fn opens_a_registry_from_before_the_captures_and_the_test_environments() {
 }
 
 #[test]
+fn opens_a_registry_whose_merge_requests_never_named_their_target() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    let url = "https://gitlab.com/team/shop/-/merge_requests/2";
+    let store = Store::open(&path, TestClock::new().clock()).expect("store");
+    let id = store.create_agent(&new_agent("SHOP-1", workflow())).expect("agent").id;
+    store.add_merge_requests(&id, &[url.to_owned()]).expect("link");
+    drop(store);
+    Connection::open(&path)
+        .expect("db")
+        .execute_batch(
+            "ALTER TABLE merge_requests DROP COLUMN target_branch;
+             ALTER TABLE merge_requests DROP COLUMN has_conflicts;",
+        )
+        .expect("earlier schema");
+    let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
+    let read = || store.require_agent(&id).expect("agent").merge_requests.remove(0);
+    assert_eq!((read().target_branch, read().has_conflicts), (None, false));
+    let reading = crate::forge::ForgeReading {
+        has_conflicts: Some(true),
+        ..crate::testing::reading()
+    };
+    store.save_reading(&id, url, &Ok(reading)).expect("reading");
+    assert_eq!(
+        (read().target_branch.as_deref(), read().has_conflicts),
+        (Some("main"), true)
+    );
+}
+
+#[test]
 fn opens_a_registry_whose_steps_never_counted_their_tool_calls() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("atlas.db");

@@ -708,6 +708,7 @@ mod tests {
             content: CardContent {
                 title: "Quel prestataire ?".into(),
                 body: Some("Deux conviennent.".into()),
+                language: Some("rust".into()),
                 options: vec![CardOption {
                     label: "Le premier".into(),
                     detail: Some("Déjà en place".into()),
@@ -843,6 +844,8 @@ mod tests {
                 author: "jane".into(),
                 review: ReviewProgress::UpToDate,
             }),
+            target_branch: Some("main".into()),
+            has_conflicts: true,
         }];
         let approval_record = ApprovalRecord {
             agreed: 11,
@@ -1006,7 +1009,10 @@ mod tests {
                 assignees: vec!["jane".into()],
                 reviewers: vec!["john".into()],
                 chosen_labels: vec!["bug".into()],
+                branches: vec!["main".into(), "release".into()],
+                target: "main".into(),
             },
+            "deliveryPictures": FilePictures { before: Some("iVA=".into()), after: Some("iVA=".into()) },
             "localEnvironment": EnvironmentView::Local,
             "environmentAddress": EnvironmentAddress { url: "http://localhost:4000".into() },
             "channelDeletion": ChannelDeletionView {

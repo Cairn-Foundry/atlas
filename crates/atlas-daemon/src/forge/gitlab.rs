@@ -208,6 +208,11 @@ pub(super) fn parse(
             })
         })
         .collect();
+    // Until GitLab has checked, it says there is no conflict.
+    let is_checking = matches!(
+        details["merge_status"].as_str(),
+        Some("unchecked" | "checking" | "cannot_be_merged_recheck")
+    );
     Some(ForgeReading {
         title: details["title"].as_str()?.to_owned(),
         state,
@@ -215,5 +220,7 @@ pub(super) fn parse(
         pipeline,
         failed_jobs,
         threads,
+        target_branch: details["target_branch"].as_str().unwrap_or_default().to_owned(),
+        has_conflicts: details["has_conflicts"].as_bool().filter(|_| !is_checking),
     })
 }

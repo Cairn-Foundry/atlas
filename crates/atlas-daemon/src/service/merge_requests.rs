@@ -107,6 +107,9 @@ impl AgentService {
             .find(|candidate| candidate.url == merge_request.url);
         if let Some(read) = read.filter(|read| without_stamp(read) != without_stamp(merge_request)) {
             self.note_merge_request_events(agent, merge_request, read)?;
+            if merge_request.target_branch.is_some() && merge_request.target_branch != read.target_branch {
+                self.forget_assessment(&agent.id, &merge_request.url)?;
+            }
             // An agent still at work says it itself, once it sees the end of its watch.
             let is_just_merged = merge_request.checked_at.is_some()
                 && merge_request.state != read.state
@@ -116,8 +119,8 @@ impl AgentService {
                 self.tell_main_thread(
                     &fresh,
                     &tr!(
-                        "**{}** : c'est mergé, le travail est terminé.",
-                        "**{}**: merged, the work is over.",
+                        "**{}** : c'est mergé, le sujet est bouclé.",
+                        "**{}**: merged, the subject is closed.",
                         fresh.title
                     ),
                 )?;

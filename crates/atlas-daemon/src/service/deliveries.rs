@@ -4,14 +4,17 @@
 //! The deliveries: the open merge requests of the agents, read and decided on in Atlas.
 
 use atlas_link::settings::APPROVE;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 
 use crate::contract::{
-    AgentStatus, ApprovalRecord, DeliveryApproval, DeliveryDetail, DeliveryFileQuery, DeliveryKind, DeliveryRef,
-    DeliverySection, DeliveryView, FileText, JobView, MergeRequestState, PipelineState, ReviewProgress, RiskLevel,
-    StepState, TriageInput, TriageView,
+    AgentStatus, ApprovalRecord, CreateAgentInput, DeliveryApproval, DeliveryDetail, DeliveryFileQuery, DeliveryKind,
+    DeliveryPicturesQuery, DeliveryRef, DeliverySection, DeliveryView, FilePictures, FileText, JobView,
+    MergeRequestState, PipelineState, PlannedStep, ReviewProgress, RiskLevel, StepState, TriageField, TriageInput,
+    TriageView,
 };
 use crate::error::{Result, refuse};
-use crate::forge::{MergeRequestRef, parse_merge_request_url};
+use crate::forge::{ChangedFile, MergeRequestRef, parse_merge_request_url};
 use crate::language::tr;
 use crate::report::{read_findings, risk_note};
 use crate::risk::{assess, kind_of, read_level};
@@ -22,8 +25,37 @@ use super::{AgentService, Event};
 
 /// Merge requests read at the same time when the master asks for all of them.
 const READ_TOGETHER: usize = 6;
+/// The step of an agent launched to resolve conflicts.
+const RESOLVING_BRICK: &str = "implementation";
 /// The field a review writes to raise the risk of what it read.
 const RISK_FIELD: &str = "risk";
+
+/// What a step writes of a merge request: of the work it made, or of what it read.
+const WORD_FIELDS: [&str; 2] = ["done", "findings"];
+
+/// A merge request and, among the agents that follow it, the one shown with it.
+struct Followed<'a> {
+    reference: MergeRequestRef,
+    agent: &'a AgentRecord,
+    merge_request: &'a MergeRequestRecord,
+    state: MergeRequestState,
+    /// Whether any of the agents that follow it may still push on it.
+    is_changing: bool,
+}
+
+/// When the agent last said something of its merge requests.
+fn spoke_at(agent: &AgentRecord) -> Option<&str> {
+    let has_word = |step: &&StepRecord| {
+        let output = step.output.as_ref().filter(|_| step.is_finished());
+        output.is_some_and(|output| WORD_FIELDS.iter().any(|field| output.contains_key(*field)))
+    };
+    agent
+        .steps
+        .iter()
+        .rev()
+        .find(has_word)
+        .and_then(|step| step.ended_at.as_deref())
+}
 
 /// What the last finished step that has `field` wrote in it, word for word.
 fn last_written<'a>(agent: &'a AgentRecord, field: &str) -> Option<&'a str> {
@@ -50,6 +82,10 @@ fn last_review(agent: &AgentRecord) -> Option<&StepRecord> {
 fn blocker(merge_request: &MergeRequestRecord, risk: Option<RiskLevel>) -> Option<String> {
     if risk.is_none() {
         return Some(tr!("pas encore lue", "not read yet"));
+    }
+    if merge_request.has_conflicts {
+        let target = merge_request.target_branch.as_deref().unwrap_or_default();
+        return Some(tr!("en conflit avec {target}", "in conflict with {target}"));
     }
     match merge_request.pipeline {
         Some(PipelineState::Running) => return Some(tr!("pipeline en cours", "pipeline running")),
@@ -92,27 +128,49 @@ fn approval_of(merge_request: &MergeRequestRecord, content: &DeliveryContent) ->
 
 impl AgentService {
     pub fn delivery_views(&self) -> Result<Vec<DeliveryView>> {
-        let mut views = Vec::new();
-        for agent in self.store().list_agents(false)? {
+        let agents = self.store().list_agents(false)?;
+        // Several agents may follow one merge request, such as its author and a reviewer: it is
+        // shown once, as the last of them left it.
+        let mut followed: Vec<Followed> = Vec::new();
+        for agent in &agents {
             for merge_request in &agent.merge_requests {
                 let state = merge_request.state.filter(|state| !state.is_final());
-                if let (Some(state), Some(reference)) = (state, parse_merge_request_url(&merge_request.url)) {
-                    views.push(self.delivery_view(&agent, merge_request, state, reference)?);
+                let (Some(state), Some(reference)) = (state, parse_merge_request_url(&merge_request.url)) else {
+                    continue;
+                };
+                let is_changing = self.is_changing(agent);
+                match followed.iter_mut().find(|known| known.reference == reference) {
+                    Some(known) => {
+                        known.is_changing |= is_changing;
+                        if spoke_at(agent) >= spoke_at(known.agent) {
+                            (known.agent, known.merge_request, known.state) = (agent, merge_request, state);
+                        }
+                    }
+                    None => followed.push(Followed {
+                        reference,
+                        agent,
+                        merge_request,
+                        state,
+                        is_changing,
+                    }),
                 }
             }
         }
+        let views = followed.into_iter().map(|followed| self.delivery_view(followed));
+        let mut views = views.collect::<Result<Vec<_>>>()?;
         // The safest first, and what is not read yet at the end.
         views.sort_by_key(|view| view.risk.map_or((1, RiskLevel::High), |risk| (0, risk)));
         Ok(views)
     }
 
-    fn delivery_view(
-        &self,
-        agent: &AgentRecord,
-        merge_request: &MergeRequestRecord,
-        state: MergeRequestState,
-        reference: MergeRequestRef,
-    ) -> Result<DeliveryView> {
+    fn delivery_view(&self, followed: Followed) -> Result<DeliveryView> {
+        let Followed {
+            reference,
+            agent,
+            merge_request,
+            state,
+            is_changing,
+        } = followed;
         let content = self.store().delivery(&agent.id, &merge_request.url)?;
         let risk = risk_of(agent, merge_request, &content);
         let assessment = content.assessment.as_ref();
@@ -143,7 +201,7 @@ impl AgentService {
                     "modifiée depuis la dernière review",
                     "changed since the last review"
                 )),
-                None if self.is_changing(agent) => Some(tr!(
+                None if is_changing => Some(tr!(
                     "un agent travaille encore dessus",
                     "an agent is still working on it"
                 )),
@@ -155,7 +213,32 @@ impl AgentService {
             approval: approval_of(merge_request, &content),
             is_environment_open: self.is_environment_open(&agent.id),
             assigned,
+            target_branch: merge_request.target_branch.clone(),
+            has_conflicts: merge_request.has_conflicts,
         })
+    }
+
+    /// The agents on the board that follow a merge request, whichever way its link is written.
+    fn followers(&self, reference: &MergeRequestRef) -> Result<Vec<AgentRecord>> {
+        let mut agents = self.store().list_agents(false)?;
+        agents.retain(|agent| {
+            let mut links = agent.merge_requests.iter();
+            links.any(|followed| parse_merge_request_url(&followed.url).as_ref() == Some(reference))
+        });
+        Ok(agents)
+    }
+
+    /// The changes are no longer those that were read: they, and what was decided on them, are read
+    /// again.
+    pub(super) fn forget_assessment(&self, agent_id: &str, url: &str) -> Result<()> {
+        let content = DeliveryContent {
+            assessed_sha: None,
+            approved_sha: None,
+            suggested_sha: None,
+            is_approved_by_atlas: false,
+            ..self.store().delivery(agent_id, url)?
+        };
+        self.store().save_delivery(agent_id, url, &content)
     }
 
     /// Whether the agent may still push: at work, and not only watching its merge requests.
@@ -313,7 +396,88 @@ impl AgentService {
         }
     }
 
-    /// Who a delivery is given to on its forge, and its labels.
+    /// A picture of a delivery, before and after it.
+    pub async fn delivery_pictures(&self, query: DeliveryPicturesQuery) -> Result<FilePictures> {
+        let delivery = DeliveryRef {
+            agent_id: query.agent_id,
+            url: query.url,
+            head_sha: None,
+        };
+        let (_, merge_request, reference) = self.require_delivery(&delivery)?;
+        let Some(head) = merge_request.head_sha else {
+            refuse!("cette MR n'a pas encore été lue", "this MR was not read yet");
+        };
+        let file = ChangedFile {
+            path: query.path,
+            previous_path: query.previous_path,
+        };
+        match self.0.deps.forge.sides(reference, head, file).await {
+            Ok(sides) => Ok(FilePictures {
+                before: sides.before.map(|bytes| STANDARD.encode(bytes)),
+                after: sides.after.map(|bytes| STANDARD.encode(bytes)),
+            }),
+            Err(error) => refuse!("image illisible : {error}", "unreadable picture: {error}"),
+        }
+    }
+
+    /// Has the conflicts of a delivery with its target branch resolved: by the agent that wrote it,
+    /// else by a new one in its channel.
+    pub async fn resolve_conflicts(&self, delivery: &DeliveryRef) -> Result<()> {
+        let (agent, merge_request, reference) = self.require_delivery(delivery)?;
+        if !merge_request.has_conflicts {
+            refuse!("cette MR n'a pas de conflit", "this MR has no conflict");
+        }
+        let mut author = None;
+        for follower in self.followers(&reference)? {
+            if self.is_reviewing_assigned(&follower)? {
+                refuse!(
+                    "cette MR vous est attribuée : c'est à son auteur de résoudre ses conflits",
+                    "this MR is assigned to you: it is for its author to resolve its conflicts"
+                );
+            }
+            if self.is_changing(&follower) {
+                refuse!("un agent travaille encore dessus", "an agent is still working on it");
+            }
+            if !self.is_reviewing(&follower)? {
+                author = Some(follower);
+            }
+        }
+        let target = merge_request.target_branch.unwrap_or_default();
+        let words = format!(
+            "The merge request {} conflicts with its target branch `{target}`, and the master asks for the conflicts to \
+             be resolved.\nOn the branch of the merge request, up to date with its remote: fetch, merge \
+             `origin/{target}` into it, and resolve each conflict so that what both sides meant still holds: read the \
+             commits behind each side before you choose. Never drop a change to make a conflict go away. A conflict \
+             only the master can settle: ask him, with the two readings and the one you recommend.\nThen build, run \
+             the tests of what the conflicts touched, commit and push on the same branch, without forcing. Change \
+             nothing else, and do not merge the merge request.",
+            merge_request.url
+        );
+        match author {
+            Some(author) => drop(self.send_to_agent(&author.id, &words)?),
+            None => {
+                let input = CreateAgentInput {
+                    ticket_ref: agent.ticket_ref.clone(),
+                    title: Some(tr!("Conflits de {}", "Conflicts of {}", agent.ticket_ref)),
+                    repo_path: Some(agent.repo_path.clone()),
+                    mr_url: Some(merge_request.url.clone()),
+                    channel_id: agent.channel.as_ref().map(|channel| channel.id.clone()),
+                    steps: Some(vec![PlannedStep::from(RESOLVING_BRICK.to_owned())]),
+                    note: Some(words),
+                    reason: Some(tr!(
+                        "Cette MR est en conflit avec {target} : je m'en occupe.",
+                        "This MR conflicts with {target}: I am on it."
+                    )),
+                    ..CreateAgentInput::default()
+                };
+                self.launch(input).await?;
+            }
+        }
+        self.emit(Event::Deliveries);
+        Ok(())
+    }
+
+    /// Who a delivery is given to on its forge, its labels and its target branch.
     pub async fn triage(&self, delivery: &DeliveryRef) -> Result<TriageView> {
         let (_, _, reference) = self.require_delivery(delivery)?;
         match self.0.deps.forge.triage(reference).await {
@@ -322,12 +486,16 @@ impl AgentService {
         }
     }
 
-    /// The master sets who a delivery is given to, or its labels, on its forge. Answers what the
-    /// forge then has: it may keep one assignee out of several.
+    /// The master sets who a delivery is given to, its labels or its target branch, on its forge.
+    /// Answers what the forge then has: it may keep one assignee out of several.
     pub async fn set_triage(&self, input: TriageInput) -> Result<TriageView> {
-        let (_, _, reference) = self.require_delivery(&input.delivery)?;
+        let (agent, merge_request, reference) = self.require_delivery(&input.delivery)?;
         if let Err(error) = self.0.deps.forge.set_triage(reference, input.field, input.names).await {
             refuse!("la forge a refusé : {error}", "the forge refused: {error}");
+        }
+        if input.field == TriageField::Target {
+            // Neither the changes nor the conflicts are the same against another branch.
+            self.read_merge_request(&agent, &merge_request).await?;
         }
         self.triage(&input.delivery).await
     }
@@ -437,7 +605,11 @@ impl AgentService {
     async fn merge_delivery(&self, delivery: &DeliveryRef) -> Result<()> {
         let (agent, merge_request, reference) = self.require_delivery(delivery)?;
         let title = merge_request.title.clone().unwrap_or_else(|| agent.title.clone());
-        if self.is_changing(&agent) {
+        if self
+            .followers(&reference)?
+            .iter()
+            .any(|follower| self.is_changing(follower))
+        {
             refuse!(
                 "{title} : un agent travaille encore dessus",
                 "{title}: an agent is still working on it"
@@ -598,6 +770,123 @@ pub(super) mod tests {
         let shown = view(&env);
         assert!(shown.blocker.is_some_and(|blocker| blocker.contains("échec")));
         assert_eq!(shown.approval, None);
+    }
+
+    /// Another agent, given the merge request of `delivery` to review it.
+    async fn reviewer_of(env: &Env, delivery: &DeliveryRef) -> String {
+        let input = CreateAgentInput {
+            ticket_ref: "SHOP-2".to_owned(),
+            steps: Some(vec![PlannedStep::from("review-mr".to_owned())]),
+            mr_url: Some(format!("{}#note_1", delivery.url)),
+            ..env.launch_input()
+        };
+        let reviewer = env.launch(input).await;
+        env.service.poll_merge_requests().await.expect("poll");
+        reviewer.id
+    }
+
+    #[tokio::test]
+    async fn shows_once_a_merge_request_two_agents_follow_as_the_last_of_them_left_it() {
+        let env = Env::new();
+        let delivery = delivered(&env, small()).await;
+        assert_eq!(view(&env).agent_id, delivery.agent_id);
+        let reviewer = reviewer_of(&env, &delivery).await;
+        // Until its report, what the first one said still holds, but nothing is merged meanwhile.
+        let shown = view(&env);
+        assert_eq!(shown.agent_id, delivery.agent_id);
+        assert!(
+            shown
+                .blocker
+                .is_some_and(|blocker| blocker.contains("travaille encore"))
+        );
+        assert!(refusal(env.service.merge_deliveries(&[delivery]).await).contains("travaille encore"));
+        env.clock.advance_minutes(1);
+        env.close_step(&reviewer).await;
+        assert_eq!(view(&env).agent_id, reviewer);
+    }
+
+    async fn in_conflict(env: &Env) {
+        let conflicting = ForgeReading {
+            has_conflicts: Some(true),
+            ..reading()
+        };
+        env.forge.set(MR, Ok(conflicting));
+        env.clock.advance_minutes(6);
+        env.service.poll_merge_requests().await.expect("poll");
+    }
+
+    #[tokio::test]
+    async fn has_the_author_of_a_merge_request_in_conflict_resolve_it() {
+        let env = Env::new();
+        let delivery = delivered(&env, small()).await;
+        assert!(refusal(env.service.resolve_conflicts(&delivery).await).contains("pas de conflit"));
+        in_conflict(&env).await;
+        assert_eq!(view(&env).blocker.as_deref(), Some("en conflit avec main"));
+        // A forge that is still checking says nothing new.
+        let checking = ForgeReading {
+            has_conflicts: None,
+            ..reading()
+        };
+        env.forge.set(MR, Ok(checking));
+        env.clock.advance_minutes(6);
+        env.service.poll_merge_requests().await.expect("poll");
+        assert!(view(&env).has_conflicts);
+
+        env.service.resolve_conflicts(&delivery).await.expect("resolve");
+        assert_eq!(env.agent(&delivery.agent_id).status, AgentStatus::Working);
+        assert_eq!(env.store.list_agents(false).expect("agents").len(), 1);
+        assert!(refusal(env.service.resolve_conflicts(&delivery).await).contains("travaille encore"));
+    }
+
+    #[tokio::test]
+    async fn launches_an_agent_on_the_conflicts_of_a_merge_request_atlas_only_reviewed() {
+        let env = Env::new();
+        env.forge.set_changes(MR, small());
+        env.forge.set(MR, Ok(reading()));
+        let asked = DeliveryRef {
+            agent_id: String::new(),
+            url: MR.to_owned(),
+            head_sha: None,
+        };
+        let reviewer = reviewer_of(&env, &asked).await;
+        env.close_step(&reviewer).await;
+        in_conflict(&env).await;
+        let shown = view(&env);
+        let delivery = DeliveryRef {
+            agent_id: shown.agent_id,
+            url: shown.url,
+            head_sha: None,
+        };
+        env.service.resolve_conflicts(&delivery).await.expect("resolve");
+        let agents = env.store.list_agents(false).expect("agents");
+        assert_eq!(agents.len(), 2);
+        let resolver = &agents[1];
+        assert_eq!(resolver.channel, agents[0].channel);
+        assert_eq!(resolver.step_id, RESOLVING_BRICK);
+        assert!(
+            resolver
+                .note
+                .as_deref()
+                .is_some_and(|note| note.contains("`origin/main`"))
+        );
+    }
+
+    #[tokio::test]
+    async fn reads_the_changes_again_once_the_target_branch_is_another_one() {
+        let env = Env::new();
+        let delivery = delivered(&env, small()).await;
+        env.service.approve_delivery(&delivery, true).expect("approve");
+        env.forge
+            .set_changes(MR, Changes::of(&[("src/payment.rs", "@@ -1 +1 @@\n+b")]));
+        let input = TriageInput {
+            delivery,
+            field: TriageField::Target,
+            names: vec!["release".to_owned()],
+        };
+        env.service.set_triage(input).await.expect("target");
+        let shown = view(&env);
+        assert_eq!(shown.target_branch.as_deref(), Some("release"));
+        assert_eq!((shown.risk, shown.approval), (Some(RiskLevel::High), None));
     }
 
     #[tokio::test]

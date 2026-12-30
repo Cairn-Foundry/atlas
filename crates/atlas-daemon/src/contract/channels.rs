@@ -94,9 +94,12 @@ pub enum CardKind {
     Confirmation,
     /// A setting that would widen what Atlas may do alone.
     Setting,
+    /// A text written for the master to use elsewhere, copied in one click.
+    Content,
 }
 
 named!(CardKind {
+    Content => "content",
     Question => "question",
     Plan => "plan",
     Progress => "progress",
@@ -149,7 +152,10 @@ pub struct CardOption {
 pub struct CardContent {
     pub title: String,
     /// Markdown: the context of a question, the reason of a block, the conclusion of an exploration.
+    /// The very text to copy for a content.
     pub body: Option<String>,
+    /// The language of a content that is code, none for prose.
+    pub language: Option<String>,
     pub options: Vec<CardOption>,
     /// What its author advises, and why, in one sentence.
     pub advice: Option<String>,

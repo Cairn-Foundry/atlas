@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Who a merge request is given to and how it is labelled, as the master sets them from Atlas.
+//! Who a merge request is given to, how it is labelled and what it merges into, as the master sets
+//! them from Atlas.
 
 use serde_json::{Value, json};
 
@@ -10,11 +11,16 @@ use crate::language::tr;
 
 use super::{Api, MergeRequestRef, PAGE_SIZE, github, gitlab, text_at};
 
+/// Pages of branches read at most: past that, a branch is not offered.
+const BRANCH_PAGES: usize = 5;
+
 /// Where each forge keeps what makes the triage of a merge request.
 struct Shape {
     login: &'static str,
     author: &'static str,
     reviewers: &'static str,
+    source: &'static str,
+    target: &'static str,
 }
 
 fn shape(forge: Forge) -> Shape {
@@ -23,11 +29,15 @@ fn shape(forge: Forge) -> Shape {
             login: "login",
             author: "/user/login",
             reviewers: "requested_reviewers",
+            source: "/head/ref",
+            target: "/base/ref",
         },
         Forge::Gitlab => Shape {
             login: "username",
             author: "/author/username",
             reviewers: "reviewers",
+            source: "/source_branch",
+            target: "/target_branch",
         },
     }
 }
@@ -55,8 +65,30 @@ fn paths(merge_request: &MergeRequestRef) -> [String; 3] {
 
 pub(super) async fn read(api: &Api, merge_request: &MergeRequestRef) -> Result<TriageView, String> {
     let [request, people, labels] = paths(merge_request);
-    let (request, people, labels) = tokio::try_join!(api.get(&request), api.get(&people), api.get(&labels))?;
-    parse(merge_request.forge, &request, &people, &labels).ok_or_else(|| api.unexpected_answer())
+    let (request, people, labels, branches) = tokio::try_join!(
+        api.get(&request),
+        api.get(&people),
+        api.get(&labels),
+        read_branches(api, merge_request)
+    )?;
+    parse(merge_request.forge, &request, &people, &labels, branches).ok_or_else(|| api.unexpected_answer())
+}
+
+async fn read_branches(api: &Api, merge_request: &MergeRequestRef) -> Result<Vec<String>, String> {
+    let list = match merge_request.forge {
+        Forge::Github => format!("{}/branches", github::repository_path(merge_request)),
+        Forge::Gitlab => format!("{}/repository/branches", gitlab::project_path(&merge_request.project)),
+    };
+    let mut branches = Vec::new();
+    for page in 1..=BRANCH_PAGES {
+        let answer = api.get(&format!("{list}?per_page={PAGE_SIZE}&page={page}")).await?;
+        let found = answer.as_array().ok_or_else(|| api.unexpected_answer())?;
+        branches.extend(found.iter().filter_map(|branch| text_at(branch, "/name")));
+        if found.len() < PAGE_SIZE as usize {
+            break;
+        }
+    }
+    Ok(branches)
 }
 
 fn people_of(list: &Value, login: &str) -> Option<Vec<PersonView>> {
@@ -73,8 +105,20 @@ fn people_of(list: &Value, login: &str) -> Option<Vec<PersonView>> {
         .collect()
 }
 
-fn parse(forge: Forge, request: &Value, people: &Value, labels: &Value) -> Option<TriageView> {
+fn parse(
+    forge: Forge,
+    request: &Value,
+    people: &Value,
+    labels: &Value,
+    mut branches: Vec<String>,
+) -> Option<TriageView> {
     let shape = shape(forge);
+    let target = text_at(request, shape.target)?;
+    let source = text_at(request, shape.source);
+    // The current target stays on offer even when its page was not read, or when a fork names its
+    // own branch the same.
+    branches.retain(|branch| *branch != target && Some(branch) != source.as_ref());
+    branches.insert(0, target.clone());
     let named = |role: &str| -> Option<Vec<String>> {
         let people = people_of(&request[role], shape.login)?;
         Some(people.into_iter().map(|person| person.login).collect())
@@ -98,7 +142,17 @@ fn parse(forge: Forge, request: &Value, people: &Value, labels: &Value) -> Optio
         assignees: named("assignees")?,
         reviewers: named(shape.reviewers)?,
         chosen_labels: chosen.collect::<Option<_>>()?,
+        branches,
+        target,
     })
+}
+
+/// The only name of a field that takes one.
+fn only_name(names: &[String]) -> Result<&str, String> {
+    match names {
+        [name] if !name.is_empty() => Ok(name),
+        _ => Err(tr!("choisissez une branche", "choose one branch")),
+    }
 }
 
 /// Gives a field of the merge request these names, and only them.
@@ -121,6 +175,10 @@ async fn set_on_github(api: &Api, pull: &MergeRequestRef, field: TriageField, na
         TriageField::Assignees => json!({ "assignees": names }),
         TriageField::Labels => json!({ "labels": names }),
         TriageField::Reviewers => return set_github_reviewers(api, pull, names).await,
+        TriageField::Target => {
+            let body = json!({ "base": only_name(names)? });
+            return api.call("PATCH", &github::pull_path(pull), Some(body)).await.map(drop);
+        }
     };
     api.call("PATCH", &issue, Some(body)).await.map(drop)
 }
@@ -154,6 +212,7 @@ async fn set_on_gitlab(
     let [path, people, _] = paths(merge_request);
     let body = match field {
         TriageField::Labels => json!({ "labels": names.join(",") }),
+        TriageField::Target => json!({ "target_branch": only_name(names)? }),
         TriageField::Assignees | TriageField::Reviewers => {
             let (request, members) = tokio::try_join!(api.get(&path), api.get(&people))?;
             // Someone already named may have left the project since.
@@ -204,11 +263,21 @@ mod tests {
                     { "id": 5, "username": "gone", "name": "Gone", "state": "blocked" },
                 ]),
                 "/api/v4/projects/team%2Fshop/labels" => json!([{ "name": "bug", "color": "#d9534f" }]),
+                // A full first page: the second one is read as well.
+                "/api/v4/projects/team%2Fshop/repository/branches" if request.path.ends_with("&page=1") => {
+                    let names = (0..PAGE_SIZE).map(|index| json!({ "name": format!("feat/{index}") }));
+                    names.collect::<Value>()
+                }
+                "/api/v4/projects/team%2Fshop/repository/branches" => {
+                    json!([{ "name": "main" }, { "name": "release" }, { "name": "feat/export" }])
+                }
                 _ => json!({
                     "author": { "username": "jane" },
                     "assignees": [{ "id": 3, "username": "jane", "name": "Jane Doe", "state": "active" }],
                     "reviewers": [],
                     "labels": ["bug"],
+                    "source_branch": "feat/export",
+                    "target_branch": "main",
                 }),
             };
             (200, answer)
@@ -228,6 +297,11 @@ mod tests {
         let logins: Vec<_> = triage.people.iter().map(|person| person.login.as_str()).collect();
         assert_eq!(logins, ["jane", "john"]);
         assert_eq!(triage.labels[0].color, "d9534f");
+        // Its own branch is no target, and the current one comes first.
+        assert_eq!((triage.target.as_str(), triage.branches[0].as_str()), ("main", "main"));
+        assert_eq!(triage.branches.len(), PAGE_SIZE as usize + 2);
+        assert!(triage.branches.contains(&"release".to_owned()));
+        assert!(!triage.branches.contains(&"feat/export".to_owned()));
         assert_eq!(
             (triage.assignees, triage.reviewers, triage.chosen_labels),
             (vec!["jane".to_owned()], Vec::new(), vec!["bug".to_owned()])
@@ -245,6 +319,11 @@ mod tests {
             (TriageField::Reviewers, vec!["john"], json!({ "reviewer_ids": [4] })),
             (TriageField::Assignees, Vec::new(), json!({ "assignee_ids": [0] })),
             (TriageField::Labels, Vec::new(), json!({ "labels": "" })),
+            (
+                TriageField::Target,
+                vec!["release"],
+                json!({ "target_branch": "release" }),
+            ),
         ];
         for (field, names, expected) in cases {
             let names = names.into_iter().map(str::to_owned).collect();
@@ -266,10 +345,14 @@ mod tests {
             "assignees": [],
             "requested_reviewers": [{ "login": "john" }],
             "labels": [{ "name": "bug", "color": "d73a4a" }],
+            "head": { "ref": "feat/export" },
+            "base": { "ref": "develop" },
         });
         let people = json!([{ "login": "jane" }, { "login": "john" }]);
         let labels = json!([{ "name": "bug", "color": "d73a4a" }, { "name": "docs", "color": "0075ca" }]);
-        let triage = parse(Forge::Github, &request, &people, &labels).expect("triage");
+        let branches = vec!["feat/export".to_owned(), "main".to_owned()];
+        let triage = parse(Forge::Github, &request, &people, &labels, branches).expect("triage");
+        assert_eq!(triage.branches, ["develop", "main"]);
         assert_eq!(triage.author, "jane");
         assert_eq!(triage.reviewers, ["john"]);
         assert_eq!(triage.chosen_labels, ["bug"]);

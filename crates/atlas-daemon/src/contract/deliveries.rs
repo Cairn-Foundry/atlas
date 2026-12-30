@@ -70,6 +70,10 @@ pub struct DeliveryView {
     pub is_environment_open: bool,
     /// Set for a merge request of someone else, given to the master: Atlas only reviews it.
     pub assigned: Option<AssignedView>,
+    /// None until its forge was read.
+    pub target_branch: Option<String>,
+    /// Its changes and those of its target branch no longer fit together.
+    pub has_conflicts: bool,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -185,6 +189,26 @@ pub struct DeliveryFileQuery {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileText {
     pub text: String,
+}
+
+/// Query of `GET /api/deliveries/pictures`: a picture a merge request changes.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryPicturesQuery {
+    pub agent_id: String,
+    pub url: String,
+    pub path: String,
+    pub previous_path: Option<String>,
+}
+
+/// Answer of `GET /api/deliveries/pictures`: the bytes of both sides in base 64, none on the side
+/// the file is not on.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FilePictures {
+    pub before: Option<String>,
+    pub after: Option<String>,
 }
 
 /// Answer of `GET /api/deliveries`.
@@ -317,8 +341,8 @@ pub struct LabelView {
     pub color: String,
 }
 
-/// Answer of `GET` and `POST /api/deliveries/triage`: who the merge request is given to and its
-/// labels, as its forge has them now, with those it could get.
+/// Answer of `GET` and `POST /api/deliveries/triage`: who the merge request is given to, its labels
+/// and its target branch, as its forge has them now, with those it could get.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -329,6 +353,8 @@ pub struct TriageView {
     pub assignees: Vec<String>,
     pub reviewers: Vec<String>,
     pub chosen_labels: Vec<String>,
+    pub branches: Vec<String>,
+    pub target: String,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -338,6 +364,8 @@ pub enum TriageField {
     Assignees,
     Reviewers,
     Labels,
+    /// The branch it merges into: exactly one name.
+    Target,
 }
 
 /// Body of `POST /api/deliveries/triage`: the field then holds these names, and only them.

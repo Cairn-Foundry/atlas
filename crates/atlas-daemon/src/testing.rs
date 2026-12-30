@@ -21,8 +21,8 @@ use crate::contract::{
 };
 use crate::contract::{MessageCard, MessageKind};
 use crate::forge::{
-    AssignedMergeRequest, Changes, ForgeClient, ForgeFuture, ForgeIssue, ForgeProject, ForgeReading, ForgeThread,
-    IssueRef, MergeRequestRef, parse_merge_request_url,
+    AssignedMergeRequest, ChangedFile, Changes, FileSides, ForgeClient, ForgeFuture, ForgeIssue, ForgeProject,
+    ForgeReading, ForgeThread, IssueRef, MergeRequestRef, parse_merge_request_url,
 };
 use crate::mcp::{Hands, McpServer};
 use crate::notifier::Notifier;
@@ -38,7 +38,8 @@ pub(crate) const HOOK_EXECUTABLE: &str = "/opt/atlas/atlas-daemon";
 /// The merge request the agents of the tests open.
 pub(crate) const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
 pub(crate) const DAY_MINUTES: i64 = 24 * 60;
-const CONFIG: &str = "agentArgs: [\"--effort\", \"high\"]\napprovalTimeoutSeconds: 1\n";
+const CONFIG: &str = "agentArgs: [\"--effort\", \"high\"]\napprovalTimeoutSeconds: 1\n\
+defaultSteps: [qualification, plan, implementation, tests, review, correction, ship]\n";
 /// Long enough for the timers a closed step arms (the session switch) to run.
 const TIMER_SLACK: Duration = Duration::from_millis(250);
 
@@ -421,6 +422,12 @@ impl ForgeClient for FakeForge {
     fn file(&self, _merge_request: MergeRequestRef, sha: String, path: String) -> ForgeFuture<String> {
         self.answer(&Mutex::new(format!("{path} at {sha}")))
     }
+    fn sides(&self, _merge_request: MergeRequestRef, sha: String, file: ChangedFile) -> ForgeFuture<FileSides> {
+        self.answer(&Mutex::new(FileSides {
+            before: file.previous_path.map(String::into_bytes),
+            after: Some(format!("{} at {sha}", file.path).into_bytes()),
+        }))
+    }
     fn triage(&self, _merge_request: MergeRequestRef) -> ForgeFuture<TriageView> {
         let labels = self.labels.lock().expect("labels").clone();
         self.answer(&Mutex::new(TriageView {
@@ -430,10 +437,19 @@ impl ForgeClient for FakeForge {
             assignees: Vec::new(),
             reviewers: Vec::new(),
             chosen_labels: labels,
+            branches: Vec::new(),
+            target: "main".to_owned(),
         }))
     }
-    fn set_triage(&self, _merge_request: MergeRequestRef, _field: TriageField, names: Vec<String>) -> ForgeFuture<()> {
-        *self.labels.lock().expect("labels") = names;
+    fn set_triage(&self, merge_request: MergeRequestRef, field: TriageField, names: Vec<String>) -> ForgeFuture<()> {
+        if field == TriageField::Target {
+            let mut readings = self.readings.lock().expect("readings");
+            if let Some(Ok(reading)) = readings.get_mut(&Self::key(&merge_request)) {
+                reading.target_branch = names.concat();
+            }
+        } else {
+            *self.labels.lock().expect("labels") = names;
+        }
         self.answer(&Mutex::new(()))
     }
 }
@@ -466,6 +482,8 @@ pub(crate) fn reading() -> ForgeReading {
         pipeline: PipelineState::Success,
         failed_jobs: Vec::new(),
         threads: Vec::new(),
+        target_branch: "main".to_owned(),
+        has_conflicts: Some(false),
     }
 }
 
@@ -539,6 +557,8 @@ impl Env {
         let base = repo.ancestors().nth(2).expect("root").to_path_buf();
         let (home, claude_dir) = (base.join("home"), base.join("claude"));
         std::fs::create_dir_all(&home).expect("home");
+        // The longest workflow the engine can run: every shipped brick in service.
+        crate::catalogue::tests::keep_retired_bricks(&home);
         let clock = TestClock::new();
         let store = Store::in_memory(clock.clock()).expect("store");
         let terminals = Arc::new(FakeTerminals::default());

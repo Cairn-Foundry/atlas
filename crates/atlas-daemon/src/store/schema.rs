@@ -206,6 +206,8 @@ CREATE TABLE IF NOT EXISTS merge_requests (
   answers TEXT NOT NULL DEFAULT '{}',
   checked_at TEXT,
   read_error TEXT,
+  target_branch TEXT,
+  has_conflicts INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, url)
 );
@@ -424,6 +426,8 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     add_column(db, "messages", "channel_id", "TEXT")?;
     add_column(db, "messages", "card_id", "TEXT")?;
     add_column(db, "messages", "suggestions", "TEXT")?;
+    add_column(db, "merge_requests", "target_branch", "TEXT")?;
+    add_column(db, "merge_requests", "has_conflicts", "INTEGER NOT NULL DEFAULT 0")?;
     db.execute_batch("CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id)")?;
     retire_upkeep_channels(db)?;
     migrate_legacy_agents(db)
