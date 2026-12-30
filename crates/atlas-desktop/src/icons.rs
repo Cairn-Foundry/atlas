@@ -6,11 +6,27 @@
 use gpui_kit::{Bounds, Hsla, IntoElement, PathBuilder, Pixels, Point, Styled, Window, canvas, point, px};
 
 /// Path data and the side of the square it is drawn in.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Icon {
     path: &'static str,
     side: f32,
     stroke: f32,
+}
+
+#[cfg(test)]
+impl Icon {
+    pub fn is_drawable(self) -> bool {
+        parse_path(self.path).is_some_and(|segments| segments.len() > 1)
+    }
+}
+
+/// Finer than the icons of the actions: a tree shows many of them at once.
+pub const fn file_icon(path: &'static str) -> Icon {
+    Icon {
+        path,
+        side: 16.0,
+        stroke: 1.4,
+    }
 }
 
 const fn icon_16(path: &'static str) -> Icon {

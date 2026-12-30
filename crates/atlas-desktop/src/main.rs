@@ -21,6 +21,7 @@ mod conversation;
 mod daemon;
 mod deliveries;
 mod factory;
+mod file_icons;
 mod format;
 mod frames;
 #[cfg(any(target_os = "linux", test))]

@@ -60,6 +60,9 @@ struct Tones {
     accent: u32,
     accent_text: u32,
     accent_wash: u32,
+    /// The name of a new file and of a removed one: vivid enough to be told from a black one.
+    added: u32,
+    removed: u32,
 }
 
 const LIGHT_TONES: Tones = Tones {
@@ -79,6 +82,8 @@ const LIGHT_TONES: Tones = Tones {
     accent: LIGHT,
     accent_text: 0x2340bf,
     accent_wash: 0xdce4ff,
+    added: 0x0c8038,
+    removed: 0xd1242f,
 };
 
 const DARK_TONES: Tones = Tones {
@@ -98,6 +103,8 @@ const DARK_TONES: Tones = Tones {
     accent: 0x3f63ee,
     accent_text: 0xa3b6ff,
     accent_wash: 0x1d2a5e,
+    added: 0x4ade80,
+    removed: 0xff7b72,
 };
 
 impl Tones {
@@ -190,6 +197,8 @@ pub struct Palette {
     pub accent: Hsla,
     pub accent_text: Hsla,
     pub accent_wash: Hsla,
+    pub added: Hsla,
+    pub removed: Hsla,
     pub waiting_wash: Hsla,
     pub success_text: Hsla,
     pub slot: Hsla,
@@ -240,6 +249,8 @@ impl Palette {
             accent: hex(tones.accent),
             accent_text: hex(tones.accent_text),
             accent_wash: hex(tones.accent_wash),
+            added: hex(tones.added),
+            removed: hex(tones.removed),
             waiting_wash: state.warning.wash,
             success_text: state.success.ink,
             slot: line.control,

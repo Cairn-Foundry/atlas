@@ -9,11 +9,13 @@ use adret::components::tree::{Tree, TreeNode};
 use adret::icon::IconName;
 use atlas_i18n::tr;
 use gpui_kit::{
-    Context, ElementId, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
+    Context, ElementId, Hsla, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
     prelude::FluentBuilder, px,
 };
 
 use super::DeliveriesView;
+use crate::file_icons::icon_of;
+use crate::icons::icon;
 use crate::model::{FileChange, FileStatus};
 use crate::navigation::search_field;
 use crate::sticky::{StickyColumn, sticky_column};
@@ -22,8 +24,17 @@ use crate::theme::Palette;
 pub(super) const TREE_WIDTH: f32 = 260.0;
 /// The height of the header of a file, which it stands beside.
 const SEARCH_HEIGHT: f32 = 44.0;
-/// Between the search and the tree, then under it once it follows the scroll.
+/// Above the search once it follows the scroll, between it and the tree, then under the tree.
 const MARGIN: f32 = 12.0;
+
+/// The colour that tells a new file or a removed one from those that only change.
+pub(super) fn status_color(status: FileStatus, palette: &Palette) -> Option<Hsla> {
+    match status {
+        FileStatus::Added => Some(palette.added),
+        FileStatus::Removed => Some(palette.removed),
+        FileStatus::Changed => None,
+    }
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Folder {
@@ -80,15 +91,21 @@ impl Folder {
                 .filter(|(count, _)| *count > 0)
                 .map(|(count, sign)| format!("{sign}{count}"))
                 .collect();
-            let color = match file.status {
-                FileStatus::Added => palette.success_text,
-                FileStatus::Removed => palette.blocked_text,
-                FileStatus::Changed => palette.subtle,
-            };
+            let color = status_color(file.status, palette).unwrap_or(palette.subtle);
+            let drawing = div()
+                .flex_none()
+                .text_color(palette.subtle)
+                .child(icon(icon_of(&file.path), 16.0));
+            let named = div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .min_w_0()
+                .child(drawing)
+                .child(div().min_w_0().truncate().text_color(color).child(name.clone()));
             Some(
                 TreeNode::new(SharedString::from(file.path.clone()), name.clone())
-                    .icon(IconName::File)
-                    .content(div().truncate().text_color(color).child(name.clone()))
+                    .content(named)
                     .note(note.join(" ")),
             )
         });
@@ -140,7 +157,7 @@ impl DeliveriesView {
             .id("changed-files-scroll")
             .overflow_y_scroll()
             .when(sheet > px(0.0), |list| {
-                list.max_h((sheet - px(SEARCH_HEIGHT + 2.0 * MARGIN + 18.0)).max(px(120.0)))
+                list.max_h((sheet - px(SEARCH_HEIGHT + 3.0 * MARGIN + 18.0)).max(px(120.0)))
             })
             .child(tree);
         let frame = div()
@@ -164,8 +181,7 @@ impl DeliveriesView {
                     .bg(palette.bubble),
             )
             .child(frame);
-        // At the top of the sheet like the header of the file being read, on the same line.
-        sticky_column(column, px(0.0))
+        sticky_column(column, px(MARGIN))
     }
 }
 
