@@ -205,6 +205,8 @@ fn settings() -> Value {
         (settings::ISSUES, "on"),
         (settings::TICKETS, "on"),
         ("notifications", "all"),
+        (settings::MAIN_MODEL, "sonnet"),
+        (settings::CHANNEL_MODEL, "opus"),
         (settings::NEWS_MODEL, "haiku"),
         (settings::KEEP_AWAKE, settings::MANUAL),
         (settings::KEEP_AWAKE_NOW, "on"),
@@ -563,7 +565,7 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 38] = [
+const SCENES: [Scene; 43] = [
     after(
         scene("archives", "done", Section::Channels, None),
         Gesture::Click(MouseButton::Left, 200.0, 850.0),
@@ -633,6 +635,17 @@ const SCENES: [Scene; 38] = [
         ),
         Gesture::Click(MouseButton::Left, 1370.0, 240.0),
     ),
+    after(
+        scene("task-menu", "done", Section::Tasks, None),
+        Gesture::Click(MouseButton::Right, 250.0, 190.0),
+    ),
+    after(
+        scene("delivery-menu", "done", Section::Deliveries, None),
+        Gesture::Click(MouseButton::Right, 250.0, 440.0),
+    ),
+    scene("folded-tasks", "done", Section::Tasks, None),
+    scene("folded-deliveries", "done", Section::Deliveries, None),
+    scene("new-messages", "done", Section::Channels, Some("payment")),
     scene("session-live", "done", Section::Channels, Some("export")),
     scene("session-over", "done", Section::Channels, Some("export")),
     scene("reading", "done", Section::Deliveries, None),
@@ -672,8 +685,12 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
         gpui_kit::init(cx);
         terminal::init(cx);
         theme::init(cx);
+        let folded = ["tasks:Running", "tasks:Done", "deliveries:Some(VeryLow)"];
+        let folded = folded.iter().filter(|_| scene.name.starts_with("folded-"));
         cx.set_global(Preferences {
             is_code_highlighted: true,
+            channels_read_at: [("payment".to_owned(), ago(20))].into(),
+            folded_groups: folded.map(|group| (*group).to_owned()).collect(),
             ..Preferences::default()
         });
         theme::show(is_dark, cx);

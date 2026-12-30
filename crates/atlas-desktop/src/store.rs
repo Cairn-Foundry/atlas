@@ -341,6 +341,37 @@ impl Store {
         self.remember(cx, |preferences| preferences.main_read_at = Some(at));
     }
 
+    /// Whether the messages of a thread are what the window shows.
+    pub fn is_showing(&self, key: &ThreadKey) -> bool {
+        matches!(self.section, Section::Channels | Section::Archives)
+            && self.opened_agent_id.is_none()
+            && self.thread == *key
+    }
+
+    /// When the last message the master read in a thread was written; none when he never read it.
+    pub fn read_at<'a>(&self, key: &ThreadKey, cx: &'a App) -> Option<&'a str> {
+        let preferences = Preferences::of(cx);
+        match key {
+            None => preferences.main_read_at.as_deref(),
+            Some(id) => preferences.channels_read_at.get(id).map(String::as_str),
+        }
+    }
+
+    /// The master has the end of a channel under his eyes.
+    pub fn read_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        let key = Some(channel_id.to_owned());
+        let last = self.factory.thread(&key).and_then(|thread| thread.messages.last());
+        let Some(at) = last.map(|message| message.created_at.clone()) else {
+            return;
+        };
+        if self.read_at(&key, cx) != Some(at.as_str()) {
+            let id = channel_id.to_owned();
+            self.remember(cx, |preferences| {
+                preferences.channels_read_at.insert(id, at);
+            });
+        }
+    }
+
     /// The master looks at a channel: what it waits for is no longer news to him.
     pub fn see_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
         let Some(channel) = self.factory.channel(channel_id) else {

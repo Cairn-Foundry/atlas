@@ -18,7 +18,7 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, EventEmitter, Focusable as _, FollowMode,
     FontWeight, HighlightStyle, InteractiveElement, IntoElement, ListAlignment, ListState, ParentElement, Pixels,
-    Render, SharedString, StatefulInteractiveElement, Styled, StyledText, Task, Window, div, list,
+    Render, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription, Task, Window, div, list,
     prelude::FluentBuilder, px,
 };
 
@@ -118,6 +118,8 @@ enum Row {
     /// Offers the messages before the first one held.
     Older,
     Message(String),
+    /// Stands before the first message that came since the master last read the thread.
+    New,
     /// The channels that wait for the master, in the main thread.
     Waiting,
     /// The step of the welcome under way, in the main thread too.
@@ -134,6 +136,12 @@ pub struct Thread {
     list: ListState,
     /// How many messages came at the end while the master was reading higher.
     unseen: usize,
+    /// When the last message read before the new ones was written. It holds for the whole visit:
+    /// what is new does not stop being marked as soon as it is in sight.
+    new_since: Option<String>,
+    /// Whether the end of the thread was under the eyes of the master when it was last drawn.
+    is_read: bool,
+    _activation: Option<Subscription>,
     orb: Entity<Orb>,
     thinking_label: Entity<ThinkingLabel>,
     /// The rows that just came, and when: they slide into the thread.
@@ -154,9 +162,23 @@ pub struct Thread {
 
 impl EventEmitter<Withdraw> for Thread {}
 
+/// The place of the first message of Atlas written after `since`.
+fn first_new(messages: &[Arc<ChatMessage>], since: &str) -> Option<usize> {
+    let since = format::parse_date(since)?;
+    messages.iter().position(|message| {
+        message.role == MessageRole::Assistant && format::parse_date(&message.created_at).is_some_and(|at| at > since)
+    })
+}
+
 /// The rows of a thread. What is `live`, the welcome or what waits, comes after what was said, but before the messages of the
 /// master that have no answer yet: his words and their answer stay together.
-fn rows(messages: &[Arc<ChatMessage>], has_more: bool, live: Option<Row>, is_busy: bool) -> Vec<Row> {
+fn rows(
+    messages: &[Arc<ChatMessage>],
+    has_more: bool,
+    new_from: Option<usize>,
+    live: Option<Row>,
+    is_busy: bool,
+) -> Vec<Row> {
     let unanswered = messages
         .iter()
         .rev()
@@ -164,14 +186,18 @@ fn rows(messages: &[Arc<ChatMessage>], has_more: bool, live: Option<Row>, is_bus
         .count();
     let (said, unanswered) = messages.split_at(messages.len() - unanswered);
     let row = |message: &Arc<ChatMessage>| Row::Message(message.id.clone());
-    has_more
+    let mut rows: Vec<_> = has_more
         .then_some(Row::Older)
         .into_iter()
         .chain(said.iter().map(row))
         .chain(live)
         .chain(unanswered.iter().map(row))
         .chain(is_busy.then_some(Row::Thinking))
-        .collect()
+        .collect();
+    if let Some(place) = new_from {
+        rows.insert(place + usize::from(has_more), Row::New);
+    }
+    rows
 }
 
 /// What was said or begun last, which the thread scrolls to when it changes.
@@ -208,6 +234,9 @@ impl Thread {
             rows: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, OVERDRAW).measure_all(),
             unseen: 0,
+            new_since: None,
+            is_read: false,
+            _activation: None,
             orb: cx.new(|_| Orb::new()),
             thinking_label: cx.new(|_| ThinkingLabel),
             arrivals: HashMap::new(),
@@ -230,8 +259,37 @@ impl Thread {
         thread
     }
 
+    /// Keeps up with what is new to the master: all that came while he did not have the end of the
+    /// thread under his eyes, until he leaves it or answers.
+    fn mark_new(&mut self, cx: &Context<Self>) {
+        let store = self.store.read(cx);
+        let is_shown = store.is_showing(&self.key);
+        if !is_shown {
+            self.new_since = None;
+            self.is_read = false;
+        }
+        let Some(thread) = store.factory.thread(&self.key).filter(|thread| thread.is_loaded) else {
+            return;
+        };
+        let last = thread.messages.last();
+        let has_answered = last.is_some_and(|message| {
+            message.role == MessageRole::User && !self.rows.contains(&Row::Message(message.id.clone()))
+        });
+        if is_shown && !self.rows.is_empty() && has_answered {
+            self.new_since = None;
+            self.is_read = true;
+        }
+        if !self.is_read
+            && let Some(read_at) = store.read_at(&self.key, cx)
+            && first_new(&thread.messages, read_at).is_some()
+        {
+            self.new_since = Some(read_at.to_owned());
+        }
+    }
+
     /// Brings the rows up to date, and shows the last one when the end of the thread changed.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        self.mark_new(cx);
         let factory = &self.store.read(cx).factory;
         let is_busy = factory.is_busy(&self.key);
         let live = if self.key.is_some() {
@@ -242,7 +300,9 @@ impl Thread {
             factory.waiting_channels().next().map(|_| Row::Waiting)
         };
         let new = factory.thread(&self.key).map_or_else(Vec::new, |thread| {
-            rows(&thread.messages, thread.has_more, live, is_busy)
+            let since = self.new_since.as_deref();
+            let new_from = since.and_then(|since| first_new(&thread.messages, since));
+            rows(&thread.messages, thread.has_more, new_from, live, is_busy)
         });
         if new != self.rows {
             let (start, end) = kept_rows(&self.rows, &new);
@@ -765,6 +825,22 @@ impl Thread {
         ))
     }
 
+    /// The line between what was read and what came since.
+    fn new_messages(palette: &Palette) -> Div {
+        let line = || div().flex_1().h(px(1.0)).bg(palette.accent.opacity(0.35));
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .text_size(text::SMALL)
+            .line_height(px(16.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.accent_text)
+            .child(line())
+            .child(tr!("Nouveaux messages", "New messages"))
+            .child(line())
+    }
+
     /// The time of a message, written when it opens the thread or follows a silence.
     fn time(&self, index: usize, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
         let store = self.store.read(cx);
@@ -790,6 +866,7 @@ impl Thread {
         let mut time = None;
         let content = match row {
             Row::Older => self.older(&palette, cx).into_any_element(),
+            Row::New => Self::new_messages(&palette).into_any_element(),
             Row::Thinking => self.thinking(&palette).into_any_element(),
             Row::Waiting => waiting_card(&self.store, &palette, cx).unwrap_or_else(|| div().into_any_element()),
             Row::Welcome => self.welcome.clone().into_any_element(),
@@ -888,17 +965,23 @@ impl Render for Thread {
         if !self.arrivals.is_empty() || (self.highlighted.is_some() && !cx.reduce_motion()) {
             frames::request(window, cx);
         }
-        if self.key.is_none() && window.is_window_active() && self.is_end_read() {
-            let store = self.store.clone();
-            cx.defer(move |cx| store.update(cx, Store::read_main_thread));
+        // Told at once: a window left behind another one may not be drawn before a message comes.
+        self._activation.get_or_insert_with(|| {
+            cx.observe_window_activation(window, |this, window, _| this.is_read &= window.is_window_active())
+        });
+        let thread = self.store.read(cx).factory.thread(&self.key);
+        let is_loaded = thread.is_some_and(|thread| thread.is_loaded);
+        self.is_read = is_loaded && window.is_window_active() && self.is_end_read();
+        if self.is_read {
+            let (store, key) = (self.store.clone(), self.key.clone());
+            cx.defer(move |cx| {
+                store.update(cx, |store, cx| match &key {
+                    None => store.read_main_thread(cx),
+                    Some(id) => store.read_channel(id, cx),
+                });
+            });
         }
         if self.rows.is_empty() {
-            let is_loaded = self
-                .store
-                .read(cx)
-                .factory
-                .thread(&self.key)
-                .is_some_and(|thread| thread.is_loaded);
             let hint = match (is_loaded, &self.key) {
                 (false, _) => tr!("Lecture du fil...", "Reading the thread..."),
                 (true, None) => tr!(
@@ -941,6 +1024,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::preferences::Preferences;
 
     fn message(id: &str, role: &str) -> Arc<ChatMessage> {
         Arc::new(
@@ -961,14 +1045,85 @@ mod tests {
     fn what_waits_never_parts_a_question_from_its_answer() {
         let mut messages = vec![message("a", "assistant"), message("b", "user")];
         assert_eq!(
-            rows(&messages, true, Some(Row::Waiting), true),
+            rows(&messages, true, None, Some(Row::Waiting), true),
             [Row::Older, at("a"), Row::Waiting, at("b"), Row::Thinking]
         );
         messages.push(message("c", "assistant"));
         assert_eq!(
-            rows(&messages, false, Some(Row::Waiting), false),
+            rows(&messages, false, None, Some(Row::Waiting), false),
             [at("a"), at("b"), at("c"), Row::Waiting]
         );
+    }
+
+    #[gpui_kit::test]
+    fn marks_what_came_since_the_thread_was_read_for_the_whole_visit(cx: &mut gpui_kit::TestAppContext) {
+        let key = Some("c".to_owned());
+        let written = |id: &str, role: &str, minute: u32| ChatMessage {
+            created_at: format!("2026-01-01T00:{minute:02}:00Z"),
+            ..ChatMessage::clone(&message(id, role))
+        };
+        let page = |messages: Vec<ChatMessage>| crate::model::ThreadView {
+            messages,
+            cards: Vec::new(),
+            agents: Vec::new(),
+            decisions: Vec::new(),
+            launches: Vec::new(),
+            has_more: false,
+        };
+        let read_until = |minute: u32, cx: &mut gpui_kit::TestAppContext| {
+            let at = format!("2026-01-01T00:{minute:02}:00Z");
+            let channels_read_at = HashMap::from([("c".to_owned(), at)]);
+            cx.update(|cx| {
+                cx.set_global(Preferences {
+                    channels_read_at,
+                    ..Preferences::default()
+                });
+            });
+        };
+        read_until(1, cx);
+        let mut messages = vec![
+            written("a", "assistant", 1),
+            written("b", "user", 2),
+            written("c", "assistant", 3),
+        ];
+        let mut factory = crate::factory::Factory::default();
+        factory.read_thread(&key, page(messages.clone()), false);
+        let store = cx.new(|_| Store::showing(factory, Section::Channels, key.clone()));
+        let thread = cx.new(|cx| Thread::new(store.clone(), key.clone(), cx));
+        let shown = |cx: &gpui_kit::TestAppContext| thread.read_with(cx, |thread, _| thread.rows.clone());
+        assert_eq!(shown(cx), [at("a"), at("b"), Row::New, at("c")]);
+
+        // Read, then followed live: the mark stays where it was.
+        thread.update(cx, |thread, _| thread.is_read = true);
+        read_until(3, cx);
+        let mut receive = |id: &str, role: &str, minute: u32, cx: &mut gpui_kit::TestAppContext| {
+            messages.push(written(id, role, minute));
+            let page = page(messages.clone());
+            store.update(cx, |store, cx| {
+                store.factory.read_thread(&key, page, false);
+                cx.notify();
+            });
+        };
+        receive("d", "assistant", 4, cx);
+        assert_eq!(shown(cx), [at("a"), at("b"), Row::New, at("c"), at("d")]);
+        read_until(4, cx);
+
+        // Left, then opened again on what came meanwhile.
+        store.update(cx, |store, cx| {
+            store.section = Section::Tasks;
+            cx.notify();
+        });
+        assert_eq!(shown(cx), [at("a"), at("b"), at("c"), at("d")]);
+        receive("e", "assistant", 5, cx);
+        store.update(cx, |store, cx| {
+            store.section = Section::Channels;
+            cx.notify();
+        });
+        assert_eq!(shown(cx), [at("a"), at("b"), at("c"), at("d"), Row::New, at("e")]);
+
+        // An answer of the master tells he read it all.
+        receive("f", "user", 6, cx);
+        assert!(!shown(cx).contains(&Row::New));
     }
 
     #[test]
@@ -1005,6 +1160,7 @@ mod tests {
             gpui_kit::init(cx);
             crate::theme::init(cx);
             crate::theme::show(false, cx);
+            cx.set_global(Preferences::default());
         });
         let said = |id: &str| ChatMessage::clone(&message(id, "assistant"));
         let mut long = said("long");
