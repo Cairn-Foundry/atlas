@@ -25,6 +25,8 @@ pub struct DeliveryContent {
     pub kind: Option<DeliveryKind>,
     pub approved_sha: Option<String>,
     pub is_approved_by_atlas: bool,
+    /// The commit the master approved on the forge too.
+    pub forge_approved_sha: Option<String>,
     /// The commit Atlas would have approved.
     pub suggested_sha: Option<String>,
     /// For each commit Atlas would have approved, whether the master decided the same.

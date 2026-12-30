@@ -1350,6 +1350,7 @@
             "removed": 1,
             "blocker": "pipeline en cours",
             "approval": "suggested",
+            "isApprovedOnForge": true,
             "isEnvironmentOpen": true,
             "assigned": {
               "author": "jane",
@@ -2187,6 +2188,7 @@
           "removed": 1,
           "blocker": "pipeline en cours",
           "approval": "suggested",
+          "isApprovedOnForge": true,
           "isEnvironmentOpen": true,
           "assigned": {
             "author": "jane",

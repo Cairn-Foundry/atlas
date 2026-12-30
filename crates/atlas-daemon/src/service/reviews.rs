@@ -442,7 +442,7 @@ mod tests {
         let texts: Vec<_> = detail.sections.iter().map(|section| section.text.as_str()).collect();
         assert!(texts.contains(&"findings de review-assigned"), "{texts:?}");
         // Its author changes it, never the reviewer.
-        assert!(refusal(env.service.change_delivery(&delivery, "Renomme")).contains("attribuée"));
+        assert!(refusal(env.service.change_delivery(&delivery, "Renomme").await).contains("attribuée"));
     }
 
     #[tokio::test]

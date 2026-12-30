@@ -83,6 +83,36 @@ pub async fn merge(api: &Api, pull: &MergeRequestRef, head_sha: &str, is_draft: 
     Ok(())
 }
 
+/// Approves the pull request at `head_sha`, or dismisses the approvals of the account.
+pub async fn approve(api: &Api, pull: &MergeRequestRef, head_sha: &str, is_approved: bool) -> Result<(), String> {
+    let pull_path = pull_path(pull);
+    let viewer = text_at(&api.get("user").await?, "/login").ok_or_else(|| api.unexpected_answer())?;
+    if is_approved {
+        // GitHub says it in an answer where nothing but the status can be read.
+        if text_at(&api.get(&pull_path).await?, "/user/login").as_ref() == Some(&viewer) {
+            return Err(tr!(
+                "GitHub ne laisse pas approuver sa propre PR",
+                "GitHub does not let anyone approve their own PR"
+            ));
+        }
+        let review = json!({ "commit_id": head_sha, "event": "APPROVE" });
+        api.call("POST", &format!("{pull_path}/reviews"), Some(review)).await?;
+        return Ok(());
+    }
+    let reviews = api.get(&format!("{pull_path}/reviews?per_page={PAGE_SIZE}")).await?;
+    // An earlier approval would hold again once the last one is dismissed.
+    for review in reviews.as_array().ok_or_else(|| api.unexpected_answer())? {
+        if review["state"] != "APPROVED" || review.pointer("/user/login").and_then(Value::as_str) != Some(&viewer) {
+            continue;
+        }
+        let id = review["id"].as_u64().ok_or_else(|| api.unexpected_answer())?;
+        let path = format!("{pull_path}/reviews/{id}/dismissals");
+        let request = json!({ "message": "Approval taken back.", "event": "DISMISS" });
+        api.call("PUT", &path, Some(request)).await?;
+    }
+    Ok(())
+}
+
 /// How a repository lets its pull requests be merged, the first it allows of the ones that keep the
 /// most of the history.
 pub(super) fn merge_method(repository: &Value) -> &'static str {
@@ -134,6 +164,11 @@ pub(super) fn parse_changes(answer: &Value) -> Option<Changes> {
             is_test: is_test(&path),
             path,
             previous_path: text_at(file, "/previous_filename"),
+            status: match file["status"].as_str() {
+                Some("added") => FileStatus::Added,
+                Some("removed") => FileStatus::Removed,
+                _ => FileStatus::Changed,
+            },
             added: count("additions"),
             removed: count("deletions"),
             patch: text_at(file, "/patch"),
@@ -164,11 +199,6 @@ fn outcome_of(check: &Value) -> Outcome {
     match check["conclusion"].as_str().unwrap_or_default() {
         "FAILURE" | "TIMED_OUT" | "STARTUP_FAILURE" | "ACTION_REQUIRED" => Outcome::Failed,
         "CANCELLED" => Outcome::Canceled,
-            status: match file["status"].as_str() {
-                Some("added") => FileStatus::Added,
-                Some("removed") => FileStatus::Removed,
-                _ => FileStatus::Changed,
-            },
         _ => Outcome::Succeeded,
     }
 }

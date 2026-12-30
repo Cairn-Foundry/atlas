@@ -179,6 +179,8 @@ pub trait ForgeClient: Send + Sync {
     /// Merges at `head_sha`, and only there: the forge refuses if something was pushed since. A
     /// draft is marked ready first.
     fn merge(&self, merge_request: MergeRequestRef, head_sha: String, is_draft: bool) -> ForgeFuture<()>;
+    /// Approves the commit `head_sha` in the name of the master, or takes his approval back.
+    fn approve(&self, merge_request: MergeRequestRef, head_sha: String, is_approved: bool) -> ForgeFuture<()>;
     /// The open issues of a project assigned to the master.
     fn issues(&self, project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>>;
     /// The open merge requests of a project, drafts apart, assigned to the master or that wait for
@@ -488,6 +490,17 @@ impl ForgeClient for RealForge {
         })
     }
 
+    fn approve(&self, merge_request: MergeRequestRef, head_sha: String, is_approved: bool) -> ForgeFuture<()> {
+        let api = self.api(merge_request.forge, &merge_request.host);
+        Box::pin(async move {
+            let api = api?;
+            match merge_request.forge {
+                Forge::Github => github::approve(&api, &merge_request, &head_sha, is_approved).await,
+                Forge::Gitlab => gitlab::approve(&api, &merge_request, &head_sha, is_approved).await,
+            }
+        })
+    }
+
     fn issues(&self, project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>> {
         let api = self.api(project.forge, &project.host);
         Box::pin(async move {
@@ -650,6 +663,76 @@ mod tests {
         );
     }
 
+    /// What a forge was asked to change once `forge.approve` went through `link`, and what it said.
+    async fn approve_at(server: &FakeServer, link: &str, is_approved: bool) -> (Result<(), String>, Vec<Value>) {
+        let home = tempfile::tempdir().expect("home");
+        let forge = connected(server, home.path());
+        let merge_request = parse_merge_request_url(&format!("{}{link}", server.address)).expect("link");
+        let outcome = forge.approve(merge_request, "abc".to_owned(), is_approved).await;
+        let changes = server.requests().into_iter().filter(|request| request.method != "GET");
+        let changes = changes.map(|request| json!([request.method, request.path, request.body]));
+        (outcome, changes.collect())
+    }
+
+    #[tokio::test]
+    async fn approves_on_gitlab_unless_the_account_already_did_or_may_not() {
+        let gitlab = |has_approved: bool, can_approve: bool| {
+            FakeServer::start(move |request| match request.path.as_str() {
+                "/api/v4/user" => (200, json!({ "username": "jane" })),
+                path if path.ends_with("/approvals") => (
+                    200,
+                    json!({ "user_has_approved": has_approved, "user_can_approve": can_approve }),
+                ),
+                _ => (201, json!({})),
+            })
+        };
+        let link = "/team/shop/-/merge_requests/7";
+        let path = "/api/v4/projects/team%2Fshop/merge_requests/7";
+        let (outcome, asked) = approve_at(&gitlab(false, true), link, true).await;
+        outcome.expect("approved");
+        assert_eq!(asked, [json!(["POST", format!("{path}/approve"), { "sha": "abc" }])]);
+        let (outcome, asked) = approve_at(&gitlab(true, false), link, true).await;
+        assert_eq!((outcome, asked.len()), (Ok(()), 0));
+        let (outcome, asked) = approve_at(&gitlab(false, false), link, true).await;
+        assert!(outcome.unwrap_err().contains("ne peut pas approuver") && asked.is_empty());
+        let (outcome, asked) = approve_at(&gitlab(true, false), link, false).await;
+        outcome.expect("taken back");
+        assert_eq!(asked, [json!(["POST", format!("{path}/unapprove"), {}])]);
+    }
+
+    #[tokio::test]
+    async fn approves_on_github_what_others_wrote_and_dismisses_only_its_own_reviews() {
+        let github = |author: &'static str| {
+            FakeServer::start(move |request| match request.path.as_str() {
+                "/api/v3/user" => (200, json!({ "login": "jane" })),
+                "/api/v3/repos/team/shop/pulls/7" => (200, json!({ "user": { "login": author } })),
+                path if path.contains("/reviews?") => (
+                    200,
+                    json!([
+                        { "id": 1, "state": "APPROVED", "user": { "login": "sam" } },
+                        { "id": 2, "state": "COMMENTED", "user": { "login": "jane" } },
+                        { "id": 3, "state": "APPROVED", "user": { "login": "jane" } }
+                    ]),
+                ),
+                path if path.starts_with("/api/v4") => (404, json!({ "message": "Not Found" })),
+                _ => (200, json!({})),
+            })
+        };
+        let (link, path) = ("/team/shop/pull/7", "/api/v3/repos/team/shop/pulls/7/reviews");
+        let (outcome, asked) = approve_at(&github("sam"), link, true).await;
+        outcome.expect("approved");
+        assert_eq!(
+            asked,
+            [json!(["POST", path, { "commit_id": "abc", "event": "APPROVE" }])]
+        );
+        let (outcome, asked) = approve_at(&github("jane"), link, true).await;
+        assert!(outcome.unwrap_err().contains("sa propre PR") && asked.is_empty());
+        let (outcome, asked) = approve_at(&github("sam"), link, false).await;
+        outcome.expect("taken back");
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0][1], format!("{path}/3/dismissals"));
+    }
+
     #[test]
     fn finds_the_project_of_a_remote_whatever_its_spelling() {
         let project = |forge, host: &str, path: &str| {
@@ -775,11 +858,14 @@ mod tests {
             { "filename": "new.rs", "status": "added" },
             { "filename": "gone.rs", "status": "removed" }
         ]);
+        let statuses = |changes: &Changes| changes.files.iter().map(|file| file.status).collect::<Vec<_>>();
         let changes = github::parse_changes(&github).expect("github");
         assert!(changes.is_whole);
         assert_eq!((changes.files[0].added, changes.files[0].removed), (2, 1));
         assert_eq!(changes.files[1].previous_path.as_deref(), Some("old.png"));
         assert_eq!(changes.files[1].patch, None);
+        let [added, removed, changed] = [FileStatus::Added, FileStatus::Removed, FileStatus::Changed];
+        assert_eq!(statuses(&changes), [changed, changed, added, removed]);
         let gitlab = json!([
             { "old_path": "src/a.rs", "new_path": "src/a.rs", "diff": "@@ -1 +1,2 @@\n-a\n+b\n+c\n" },
             { "old_path": "big.json", "new_path": "big.json", "diff": "", "too_large": true },
@@ -787,6 +873,7 @@ mod tests {
             { "old_path": "gone.rs", "new_path": "gone.rs", "diff": "", "new_file": false, "deleted_file": true }
         ]);
         let changes = gitlab::parse_changes(&gitlab).expect("gitlab");
+        assert_eq!(statuses(&changes), [changed, changed, added, removed]);
         assert_eq!((changes.files[0].added, changes.files[0].removed), (2, 1));
         assert_eq!(
             (&changes.files[0].previous_path, &changes.files[1].patch),
@@ -866,14 +953,11 @@ mod tests {
             [ForgeThread {
                 id: "T1".to_owned(),
                 url: "https://github.com/c/s/pull/1#r1".to_owned(),
-        let [added, removed, changed] = [FileStatus::Added, FileStatus::Removed, FileStatus::Changed];
-        assert_eq!(statuses(&changes), [changed, changed, added, removed]);
                 author: "coderabbitai".to_owned(),
                 excerpt: "Rename this.".to_owned(),
                 path: Some("src/a.rs".to_owned()),
                 line: Some(3),
                 last_note_id: "C2".to_owned(),
-        assert_eq!(statuses(&changes), [changed, changed, added, removed]);
                 last_note_at: "2026-01-01T10:00:00Z".to_owned(),
                 notes: vec![
                     ThreadNote {

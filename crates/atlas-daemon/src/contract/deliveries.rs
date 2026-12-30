@@ -32,7 +32,7 @@ pub enum DeliveryKind {
     Other,
 }
 
-/// An approval holds for the commit it was given on. It stays in Atlas: the forge never hears of it.
+/// An approval holds for the commit it was given on. The master's own is given on the forge too.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -66,6 +66,8 @@ pub struct DeliveryView {
     /// What must end before it is merged without a look, none when nothing does.
     pub blocker: Option<String>,
     pub approval: Option<DeliveryApproval>,
+    /// Whether the forge took the approval of the master for this commit.
+    pub is_approved_on_forge: bool,
     /// Whether Atlas runs the application of the agent, for the master to try it.
     pub is_environment_open: bool,
     /// Set for a merge request of someone else, given to the master: Atlas only reviews it.
@@ -95,8 +97,6 @@ pub enum ReviewProgress {
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FileStatus {
@@ -108,14 +108,16 @@ pub enum FileStatus {
     Changed,
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
     pub path: String,
     /// Where it was, for a file that moved.
     pub previous_path: Option<String>,
+    pub status: FileStatus,
     pub added: u32,
     pub removed: u32,
-    pub status: FileStatus,
     /// Its hunks in unified format, none for a file that is binary or too large to show.
     pub patch: Option<String>,
     pub is_test: bool,

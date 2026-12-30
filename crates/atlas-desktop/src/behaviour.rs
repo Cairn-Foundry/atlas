@@ -140,8 +140,8 @@ fn approval_text(record: ApprovalRecord) -> String {
         )
     } else {
         tr!(
-            "Vous avez décidé comme Atlas {agreed} fois sur {count}. L'approbation reste dans Atlas",
-            "You decided as Atlas {agreed} times out of {count}. The approval stays in Atlas"
+            "Vous avez décidé comme Atlas {agreed} fois sur {count}. Seules vos approbations vont sur la forge",
+            "You decided as Atlas {agreed} times out of {count}. Only your approvals go to the forge"
         )
     }
 }

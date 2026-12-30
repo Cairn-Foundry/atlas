@@ -211,6 +211,9 @@ impl AgentService {
                 Some(ReviewProgress::UpToDate) | None => blocker(merge_request, risk),
             },
             approval: approval_of(merge_request, &content),
+            is_approved_on_forge: content.approved_sha.is_some()
+                && content.approved_sha == content.forge_approved_sha
+                && content.approved_sha == merge_request.head_sha,
             is_environment_open: self.is_environment_open(&agent.id),
             assigned,
             target_branch: merge_request.target_branch.clone(),
@@ -523,9 +526,13 @@ impl AgentService {
         self.poll_assigned_reviews().await
     }
 
-    /// The master approves, or takes his approval back. It stays in Atlas.
-    pub fn approve_delivery(&self, delivery: &DeliveryRef, is_approved: bool) -> Result<()> {
-        let (_, merge_request, _) = self.require_delivery(delivery)?;
+    /// The master approves, or takes his approval back, in Atlas and on the forge. A forge that
+    /// refuses the approval, as GitHub does on one's own work, leaves it in Atlas.
+    pub async fn approve_delivery(&self, delivery: &DeliveryRef, is_approved: bool) -> Result<()> {
+        if !is_approved {
+            self.take_forge_approval_back(delivery).await?;
+        }
+        let (_, merge_request, reference) = self.require_delivery(delivery)?;
         let mut content = self.store().delivery(&delivery.agent_id, &delivery.url)?;
         let head = &merge_request.head_sha;
         if is_approved && (head.is_none() || *head != content.assessed_sha || *head != delivery.head_sha) {
@@ -534,17 +541,54 @@ impl AgentService {
                 "this MR has just changed: read it again first"
             );
         }
-        content.approved_sha = merge_request.head_sha.filter(|_| is_approved);
+        let approved_sha = merge_request.head_sha.filter(|_| is_approved);
+        content.approved_sha.clone_from(&approved_sha);
         content.is_approved_by_atlas = false;
         decide(&mut content, is_approved);
+        self.store()
+            .save_delivery(&delivery.agent_id, &delivery.url, &content)?;
+        self.emit(Event::Deliveries);
+        let Some(head) = approved_sha else {
+            return Ok(());
+        };
+        if let Err(error) = self.0.deps.forge.approve(reference, head.clone(), true).await {
+            refuse!(
+                "approuvée dans Atlas, mais pas sur la forge : {error}",
+                "approved in Atlas, but not on the forge: {error}"
+            );
+        }
+        self.note_forge_approval(delivery, Some(head))
+    }
+
+    fn note_forge_approval(&self, delivery: &DeliveryRef, sha: Option<String>) -> Result<()> {
+        let content = DeliveryContent {
+            forge_approved_sha: sha,
+            ..self.store().delivery(&delivery.agent_id, &delivery.url)?
+        };
         self.store()
             .save_delivery(&delivery.agent_id, &delivery.url, &content)?;
         self.emit(Event::Deliveries);
         Ok(())
     }
 
+    /// Nothing to ask the forge when the approval never went further than Atlas.
+    async fn take_forge_approval_back(&self, delivery: &DeliveryRef) -> Result<()> {
+        let (_, _, reference) = self.require_delivery(delivery)?;
+        let content = self.store().delivery(&delivery.agent_id, &delivery.url)?;
+        let Some(sha) = content.forge_approved_sha else {
+            return Ok(());
+        };
+        if let Err(error) = self.0.deps.forge.approve(reference, sha, false).await {
+            refuse!(
+                "l'approbation n'a pas pu être retirée de la forge : {error}",
+                "the approval could not be taken back from the forge: {error}"
+            );
+        }
+        self.note_forge_approval(delivery, None)
+    }
+
     /// Sends the agent back to work on what the master wants changed.
-    pub fn change_delivery(&self, delivery: &DeliveryRef, text: &str) -> Result<()> {
+    pub async fn change_delivery(&self, delivery: &DeliveryRef, text: &str) -> Result<()> {
         let text = text.trim();
         if text.is_empty() {
             refuse!("dites ce qui doit changer", "say what must change");
@@ -575,7 +619,7 @@ impl AgentService {
         self.store()
             .save_delivery(&delivery.agent_id, &delivery.url, &content)?;
         self.emit(Event::Deliveries);
-        Ok(())
+        self.take_forge_approval_back(delivery).await
     }
 
     /// Merges at the commit Atlas last read, one after the other. A refusal of the forge does not
@@ -722,7 +766,7 @@ pub(super) mod tests {
         let env = Env::new();
         let delivery = delivered(&env, small()).await;
         assert_eq!(view(&env).approval, Some(DeliveryApproval::Suggested));
-        env.service.approve_delivery(&delivery, true).expect("approve");
+        env.service.approve_delivery(&delivery, true).await.expect("approve");
         assert_eq!(view(&env).approval, Some(DeliveryApproval::Master));
         let agreed = ApprovalRecord {
             agreed: 1,
@@ -745,10 +789,40 @@ pub(super) mod tests {
         env.clock.advance_minutes(6);
         env.service.poll_merge_requests().await.expect("poll");
         assert_eq!(view(&env).approval, Some(DeliveryApproval::Atlas));
+        assert!(!view(&env).is_approved_on_forge);
+        assert_eq!(env.forge.approvals().len(), 1, "only the master approves in his name");
         // The master still has the first commit in front of him.
-        assert!(refusal(env.service.approve_delivery(&delivery, true)).contains("changer"));
+        assert!(refusal(env.service.approve_delivery(&delivery, true).await).contains("changer"));
         assert!(refusal(env.service.merge_deliveries(&[delivery]).await).contains("changer"));
         assert!(env.forge.merged().is_empty());
+    }
+
+    #[tokio::test]
+    async fn approves_on_the_forge_too_and_keeps_in_atlas_what_the_forge_refuses() {
+        let env = Env::new();
+        let delivery = delivered(&env, small()).await;
+        env.forge.fail_with(Some("sa propre PR".to_owned()));
+        assert!(refusal(env.service.approve_delivery(&delivery, true).await).contains("sa propre PR"));
+        let shown = view(&env);
+        assert_eq!(
+            (shown.approval, shown.is_approved_on_forge),
+            (Some(DeliveryApproval::Master), false)
+        );
+        // Nothing was given there: nothing is taken back.
+        env.service.approve_delivery(&delivery, false).await.expect("back");
+
+        env.forge.fail_with(None);
+        env.service.approve_delivery(&delivery, true).await.expect("approve");
+        assert!(view(&env).is_approved_on_forge);
+        env.forge.fail_with(Some("indisponible".to_owned()));
+        assert!(refusal(env.service.approve_delivery(&delivery, false).await).contains("indisponible"));
+        assert!(view(&env).is_approved_on_forge, "still given there");
+        env.forge.fail_with(None);
+        env.service.approve_delivery(&delivery, false).await.expect("back");
+        let shown = view(&env);
+        assert!(shown.approval != Some(DeliveryApproval::Master) && !shown.is_approved_on_forge);
+        let asked = |is_approved| ("gitlab.com/team/shop#7".to_owned(), "abc123".to_owned(), is_approved);
+        assert_eq!(env.forge.approvals(), [asked(true), asked(false)]);
     }
 
     #[tokio::test]
@@ -875,7 +949,7 @@ pub(super) mod tests {
     async fn reads_the_changes_again_once_the_target_branch_is_another_one() {
         let env = Env::new();
         let delivery = delivered(&env, small()).await;
-        env.service.approve_delivery(&delivery, true).expect("approve");
+        env.service.approve_delivery(&delivery, true).await.expect("approve");
         env.forge
             .set_changes(MR, Changes::of(&[("src/payment.rs", "@@ -1 +1 @@\n+b")]));
         let input = TriageInput {
@@ -893,9 +967,10 @@ pub(super) mod tests {
     async fn sends_the_agent_back_to_work_and_counts_the_disagreement() {
         let env = Env::new();
         let delivery = delivered(&env, small()).await;
-        assert!(refusal(env.service.change_delivery(&delivery, "  ")).contains("changer"));
+        assert!(refusal(env.service.change_delivery(&delivery, "  ").await).contains("changer"));
         env.service
             .change_delivery(&delivery, "Un accent manque")
+            .await
             .expect("change");
         assert_eq!(env.agent(&delivery.agent_id).status, AgentStatus::Working);
         assert_eq!(env.service.approval_record().expect("record").disagreed, 1);

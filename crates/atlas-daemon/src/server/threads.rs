@@ -201,7 +201,12 @@ pub(super) async fn approve_delivery(State(state): State<AppState>, body: Bytes)
         Ok(input) => input,
         Err(response) => return *response,
     };
-    done(state.service.approve_delivery(&input.delivery, input.is_approved))
+    // Apart from the request: a client that hangs up must not leave the forge and Atlas apart.
+    let service = state.service.clone();
+    match tokio::spawn(async move { service.approve_delivery(&input.delivery, input.is_approved).await }).await {
+        Ok(outcome) => done(outcome),
+        Err(error) => internal(Error::internal(error.to_string())),
+    }
 }
 
 pub(super) async fn change_delivery(State(state): State<AppState>, body: Bytes) -> Response {
@@ -209,7 +214,11 @@ pub(super) async fn change_delivery(State(state): State<AppState>, body: Bytes) 
         Ok(input) => input,
         Err(response) => return *response,
     };
-    done(state.service.change_delivery(&input.delivery, &input.text))
+    let service = state.service.clone();
+    match tokio::spawn(async move { service.change_delivery(&input.delivery, &input.text).await }).await {
+        Ok(outcome) => done(outcome),
+        Err(error) => internal(Error::internal(error.to_string())),
+    }
 }
 
 pub(super) async fn review_delivery(State(state): State<AppState>, body: Bytes) -> Response {

@@ -67,6 +67,34 @@ pub async fn merge(api: &Api, merge_request: &MergeRequestRef, head_sha: &str, i
     Ok(())
 }
 
+/// Approves the merge request at `head_sha`, or takes the approval of the account back.
+pub async fn approve(
+    api: &Api,
+    merge_request: &MergeRequestRef,
+    head_sha: &str,
+    is_approved: bool,
+) -> Result<(), String> {
+    let path = merge_request_path(merge_request);
+    // GitLab answers 401, as to a bad token, to an account that approved already or may not.
+    let approvals = api.get(&format!("{path}/approvals")).await?;
+    if approvals["user_has_approved"] == is_approved {
+        return Ok(());
+    }
+    if is_approved && approvals["user_can_approve"] == false {
+        return Err(tr!(
+            "votre compte GitLab ne peut pas approuver cette MR",
+            "your GitLab account may not approve this MR"
+        ));
+    }
+    let (action, request) = if is_approved {
+        ("approve", json!({ "sha": head_sha }))
+    } else {
+        ("unapprove", json!({}))
+    };
+    api.call("POST", &format!("{path}/{action}"), Some(request)).await?;
+    Ok(())
+}
+
 /// The title of a draft without what makes it one.
 pub(super) fn without_draft_prefix(title: &str) -> &str {
     let mut title = title.trim();
@@ -97,6 +125,13 @@ pub(super) fn parse_changes(answer: &Value) -> Option<Changes> {
         Some(FileChange {
             is_test: is_test(&path),
             previous_path: text_at(file, "/old_path").filter(|previous| *previous != path),
+            status: if file["new_file"] == true {
+                FileStatus::Added
+            } else if file["deleted_file"] == true {
+                FileStatus::Removed
+            } else {
+                FileStatus::Changed
+            },
             path,
             added,
             removed,
@@ -125,13 +160,6 @@ pub(super) fn is_bot_username(username: &str) -> bool {
         || username.starts_with("coderabbit")
 }
 
-            status: if file["new_file"] == true {
-                FileStatus::Added
-            } else if file["deleted_file"] == true {
-                FileStatus::Removed
-            } else {
-                FileStatus::Changed
-            },
 pub(super) fn parse(
     details: &Value,
     discussions: &Value,

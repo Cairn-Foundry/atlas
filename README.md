@@ -34,9 +34,10 @@ What a channel answers or finishes is told in the main thread too.
   text first: the agents never take their orders from a ticket.
 - **Habits** are sentences of yours ("every morning, tell me where to start"), played when they say.
 - **Deliveries** list the merge requests of the agents by risk: read the changes, ask for a
-  correction, approve, merge one or several. An approval stays in Atlas. The ones assigned to you,
-  or that wait for your review, are there too: Atlas reviews them as they come, and again when they
-  change. The report stays in Atlas, nothing is posted on the forge: a card for the risk and why, one
+  correction, approve, merge one or several, of every project or of one. Your approval goes to the
+  forge too; the ones Atlas gives by itself stay in Atlas. The ones assigned to you, or that wait for
+  your review, are there too: Atlas reviews them as they come, and again when they change. The
+  report stays in Atlas, nothing is posted on the forge: a card for the risk and why, one
   for each finding, the jobs of the pipeline as they run, then the changes beside the tree of their
   files, each finding under the line it is about, where the lines around a hunk open and the code can
   be coloured (Settings, General) and copied, and where a changed picture shows before and after. A

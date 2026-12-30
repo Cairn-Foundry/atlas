@@ -710,6 +710,8 @@ pub struct DeliveryView {
     pub target_branch: Option<String>,
     pub has_conflicts: bool,
     pub approval: Option<DeliveryApproval>,
+    /// Whether the forge has the approval of the master too.
+    pub is_approved_on_forge: bool,
     /// Whether Atlas runs the application of its agent.
     pub is_environment_open: bool,
     /// Someone else's, given to the master: none for the work of an agent.
@@ -730,8 +732,6 @@ pub enum ReviewProgress {
     Outdated,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FileStatus {
@@ -741,12 +741,14 @@ pub enum FileStatus {
     Changed,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FileChange {
     pub path: String,
     pub previous_path: Option<String>,
+    pub status: FileStatus,
     pub added: u32,
     pub removed: u32,
-    pub status: FileStatus,
     /// None for a file that is binary or too large to show.
     pub patch: Option<String>,
     pub is_test: bool,
@@ -1174,6 +1176,6 @@ mod tests {
         read::<Vec<DeliveryKind>>(&names["deliveryKind"]);
         read::<Vec<DeliveryApproval>>(&names["deliveryApproval"]);
         read::<Vec<ReviewProgress>>(&names["reviewProgress"]);
+        read::<Vec<FileStatus>>(&names["fileStatus"]);
     }
 }
-        read::<Vec<FileStatus>>(&names["fileStatus"]);

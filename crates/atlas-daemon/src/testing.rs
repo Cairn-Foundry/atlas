@@ -288,6 +288,7 @@ pub(crate) struct FakeForge {
     reads: AtomicUsize,
     changes: Mutex<std::collections::HashMap<String, Changes>>,
     merged: Mutex<Vec<(String, String)>>,
+    approvals: Mutex<Vec<(String, String, bool)>>,
     issues: Mutex<Vec<ForgeIssue>>,
     assigned: Mutex<Vec<AssignedMergeRequest>>,
     advanced: Mutex<Vec<(String, Stage)>>,
@@ -339,6 +340,11 @@ impl FakeForge {
     /// Each merge request merged, with the commit it was merged at.
     pub(crate) fn merged(&self) -> Vec<(String, String)> {
         self.merged.lock().expect("merged").clone()
+    }
+
+    /// Each approval given or taken back: the merge request, its commit and whether it was given.
+    pub(crate) fn approvals(&self) -> Vec<(String, String, bool)> {
+        self.approvals.lock().expect("approvals").clone()
     }
 
     fn key(merge_request: &MergeRequestRef) -> String {
@@ -402,6 +408,13 @@ impl ForgeClient for FakeForge {
         self.merged.lock().expect("merged").push((key, head_sha));
         Box::pin(async { Ok(()) })
     }
+    fn approve(&self, merge_request: MergeRequestRef, head_sha: String, is_approved: bool) -> ForgeFuture<()> {
+        if self.failure.lock().expect("failure").is_none() {
+            let approval = (Self::key(&merge_request), head_sha, is_approved);
+            self.approvals.lock().expect("approvals").push(approval);
+        }
+        self.answer(&Mutex::new(()))
+    }
     fn issues(&self, _project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>> {
         self.answer(&self.issues)
     }
@@ -461,6 +474,7 @@ impl Changes {
         let files = files.iter().map(|(path, patch)| FileChange {
             path: (*path).to_owned(),
             previous_path: None,
+            status: FileStatus::Changed,
             added: count(patch, '+').expect("lines"),
             removed: count(patch, '-').expect("lines"),
             patch: Some((*patch).to_owned()),
@@ -474,7 +488,6 @@ impl Changes {
 }
 
 /// An open merge request with a green pipeline and no thread: a test changes what it is about.
-            status: FileStatus::Changed,
 pub(crate) fn reading() -> ForgeReading {
     ForgeReading {
         title: "feat: relances".to_owned(),

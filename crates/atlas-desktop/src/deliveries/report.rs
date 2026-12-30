@@ -269,7 +269,14 @@ impl DeliveriesView {
         let approval = delivery.approval.map(|approval| match approval {
             DeliveryApproval::Master => chip(
                 IconName::Check,
-                tr!("Approuvée par vous, dans Atlas", "Approved by you, in Atlas"),
+                if delivery.is_approved_on_forge {
+                    tr!("Approuvée par vous", "Approved by you")
+                } else {
+                    tr!(
+                        "Approuvée par vous, dans Atlas seulement",
+                        "Approved by you, in Atlas only"
+                    )
+                },
                 palette.accent_wash,
                 palette.accent_text,
             ),

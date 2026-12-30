@@ -425,10 +425,7 @@ impl DeliveriesView {
                 menu_row(
                     "merge-approved",
                     IconName::Check,
-                    tr!(
-                        "Celles approuvées dans Atlas ({count})",
-                        "Those approved in Atlas ({count})"
-                    ),
+                    tr!("Celles approuvées ({count})", "The approved ones ({count})"),
                     palette.foreground,
                     palette,
                     cx.listener(move |this, _, _, cx| this.merge(&approved, MERGE.to_owned(), cx)),

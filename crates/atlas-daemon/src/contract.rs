@@ -839,6 +839,7 @@ mod tests {
             removed: 1,
             blocker: Some("pipeline en cours".into()),
             approval: Some(DeliveryApproval::Suggested),
+            is_approved_on_forge: true,
             is_environment_open: true,
             assigned: Some(AssignedView {
                 author: "jane".into(),
@@ -883,8 +884,8 @@ mod tests {
             files: vec![FileChange {
                 path: "src/export.rs".into(),
                 previous_path: Some("src/csv.rs".into()),
-                added: 2,
                 status: FileStatus::Changed,
+                added: 2,
                 removed: 1,
                 patch: Some("@@ -1 +1,2 @@".into()),
                 is_test: true,
@@ -982,8 +983,8 @@ mod tests {
                 "reviewProgress": names_of::<ReviewProgress>(),
                 "findingSeverity": names_of::<FindingSeverity>(),
                 "jobState": names_of::<JobState>(),
-            },
                 "fileStatus": names_of::<FileStatus>(),
+            },
             "thread": ThreadView {
                 channel_id: Some("channel-1".into()),
                 messages: vec![message.clone()],
