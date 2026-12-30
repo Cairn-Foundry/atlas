@@ -560,7 +560,7 @@ pub fn skeleton(width: impl Into<Length> + Clone, height: f32, palette: &Palette
 }
 
 pub fn menu_row(
-    id: &'static str,
+    id: impl Into<ElementId>,
     name: IconName,
     label: String,
     color: Hsla,

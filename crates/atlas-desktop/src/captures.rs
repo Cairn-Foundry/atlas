@@ -56,7 +56,7 @@ fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, 
         "risk": risk, "reasons": if risk == Some("high") { json!(["touche aux données"]) } else { json!([]) },
         "added": 4, "removed": 1, "blocker": blocker, "isEnvironmentOpen": true, "targetBranch": "main",
         "hasConflicts": blocker.is_some_and(|blocker| blocker.contains("conflit")),
-        "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested"), "assigned": null })
+        "isApprovedOnForge": false, "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested"), "assigned": null })
 }
 
 /// A merge request of someone else, given to the master.
@@ -65,6 +65,11 @@ fn assigned(title: &str, risk: Option<&str>, review: &str, blocker: Option<&str>
     given["assigned"] = json!({ "author": "jane", "review": review });
     given["approval"] = Value::Null;
     given
+}
+
+fn in_project(mut delivery: Value, project: &str) -> Value {
+    delivery["project"] = project.into();
+    delivery
 }
 
 /// Any picture of the repository stands for one of an agent.
@@ -94,11 +99,20 @@ fn read_delivery() -> ReadDelivery {
         "environment": { "type": "local" },
         "files": [
             { "path": "src/invoices/invoice-list.tsx", "previousPath": null, "added": 2, "removed": 1, "isTest": false,
+              "status": "changed",
               "patch": "@@ -12,3 +12,4 @@ export function InvoiceList() {\n   <Toolbar>\n-    <Filters value={filters} />\n+    <Filters value={filters} onChange={setFilters} />\n+    <ExportButton filters={filters} />\n   </Toolbar>" },
             { "path": "src/invoices/export.ts", "previousPath": null, "added": 5, "removed": 0, "isTest": false,
+              "status": "added",
               "patch": "@@ -0,0 +1,5 @@\n+// One line per invoice.\n+export async function exportRows(filters: Filters): Promise<string> {\n+  const rows = await fetchInvoices(filters, { limit: 5000 });\n+  return rows.map((row) => row.join(';')).join('\\n');\n+}" },
             { "path": "tests/export.test.ts", "previousPath": null, "added": 2, "removed": 0, "isTest": true,
-              "patch": "@@ -0,0 +1,2 @@\n+it('exports the filtered list', () => {\n+});" },        ],
+              "status": "added",
+              "patch": "@@ -0,0 +1,2 @@\n+it('exports the filtered list', () => {\n+});" },
+            { "path": "src/legacy/print.ts", "previousPath": null, "added": 0, "removed": 900, "isTest": false,
+              "status": "removed",
+              "patch": format!("@@ -1,900 +0,0 @@\n{}", "-console.log('one more line of the old printer');\n".repeat(900)) },
+            { "path": "src/legacy/readme.md", "previousPath": null, "added": 1, "removed": 1, "isTest": false,
+              "status": "changed", "patch": "@@ -1 +1 @@\n-The old printer.\n+The printer is gone." },
+        ],
     });
     ReadDelivery {
         url: format!("{DELIVERY_URL}feat: exporter la liste des factures"),
@@ -301,7 +315,10 @@ fn factory(onboarding: &str) -> Factory {
             assigned("fix: arrondi de la TVA", None, "under-way", Some("review en cours")),
             delivery("feat: un bouton pour exporter les factures", Some("export"), "feature", Some("very-low"), None),
             delivery("fix: un accent mal affiché", None, "fix", Some("very-low"), None),
-            delivery("docs: une étape manquait", None, "docs", Some("very-low"), Some("pipeline en cours")),
+            in_project(
+                delivery("docs: une étape manquait", None, "docs", Some("very-low"), Some("pipeline en cours")),
+                "example/api",
+            ),
             delivery("test: cas de la carte expirée", None, "tests", Some("low"), None),
             delivery("feat: adresse de livraison", None, "feature", Some("high"), Some("en conflit avec main")),
         ],
@@ -442,8 +459,8 @@ struct Scene {
 
 #[derive(Clone, Copy)]
 enum Gesture {
-    /// Down the sheet, by that much.
-    Scroll(f32),
+    /// Down what is under the pointer, by that much.
+    Scroll((f32, f32), f32),
     Click(MouseButton, f32, f32),
     /// From one point to another, the button held.
     Drag((f32, f32), (f32, f32)),
@@ -468,8 +485,8 @@ const fn after(scene: Scene, gesture: Gesture) -> Scene {
 
 fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     let events = match gesture {
-        Gesture::Scroll(height) => vec![PlatformInput::Scroll(ScrollEvent {
-            position: point(px(900.0), px(300.0)),
+        Gesture::Scroll((x, y), height) => vec![PlatformInput::Scroll(ScrollEvent {
+            position: point(px(x), px(y)),
             delta: ScrollDelta::Pixels(point(px(0.0), px(-height))),
             ..ScrollEvent::default()
         })],
@@ -522,7 +539,7 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 30] = [
+const SCENES: [Scene; 33] = [
     after(
         scene("archives", "done", Section::Channels, None),
         Gesture::Click(MouseButton::Left, 200.0, 850.0),
@@ -542,7 +559,20 @@ const SCENES: [Scene; 30] = [
     ),
     after(
         scene("scrolled", "done", Section::Deliveries, None),
-        Gesture::Scroll(1720.0),
+        Gesture::Scroll((900.0, 300.0), 1720.0),
+    ),
+    // To see with ATLAS_CAPTURES_HEIGHT=2700: the wheel over the tree leaves the sheet where it is.
+    after(
+        scene("tree-wheel", "done", Section::Deliveries, None),
+        Gesture::Scroll((550.0, 1700.0), 600.0),
+    ),
+    after(
+        scene("far", "done", Section::Deliveries, None),
+        Gesture::Scroll((900.0, 300.0), 90000.0),
+    ),
+    after(
+        scene("one-project", "done", Section::Deliveries, None),
+        Gesture::Click(MouseButton::Left, 200.0, 98.0),
     ),
     after(
         scene("triage", "done", Section::Deliveries, None),

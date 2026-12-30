@@ -23,7 +23,8 @@ const FIELDS: [TriageField; 4] = [
     TriageField::Target,
     TriageField::Labels,
 ];
-const LIST_HEIGHT: f32 = 280.0;
+/// Past it, what can be picked in a menu scrolls.
+pub(super) const CHOICES_HEIGHT: f32 = 280.0;
 
 /// What can be picked for a field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,7 +227,7 @@ impl DeliveriesView {
                     .id("triage-choices")
                     .flex()
                     .flex_col()
-                    .max_h(px(LIST_HEIGHT))
+                    .max_h(px(CHOICES_HEIGHT))
                     .overflow_y_scroll()
                     .children(rows)
                     .children(nothing),

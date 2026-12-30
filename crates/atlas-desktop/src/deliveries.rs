@@ -14,7 +14,7 @@ mod selection;
 mod tree;
 mod triage;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use adret::components::text_input::{InputEvent, TextInput};
@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 use self::labels::{LEVELS, by_author, is_approved, kind_label, risk_bars, risk_label, subject};
 use self::patch::Files;
 pub use self::selection::init;
+use self::triage::CHOICES_HEIGHT;
 use crate::channel_text;
 use crate::model::{DeliveryDetail, DeliveryView, RiskLevel, TriageField};
 use crate::navigation::search_field;
@@ -53,6 +54,27 @@ fn call_key(delivery: &DeliveryView) -> String {
     format!("delivery:{}", delivery.url)
 }
 
+/// The last part of the path of a project, or all of it when another one ends the same way.
+fn project_name<'a>(project: &'a str, projects: &BTreeSet<&str>) -> &'a str {
+    let short = project.rsplit('/').next().unwrap_or(project);
+    let is_shared = projects
+        .iter()
+        .any(|other| *other != project && other.rsplit('/').next() == Some(short));
+    if is_shared { project } else { short }
+}
+
+fn projects(deliveries: &[DeliveryView]) -> BTreeSet<&str> {
+    deliveries.iter().map(|delivery| delivery.project.as_str()).collect()
+}
+
+/// The projects whose path holds these words, in lower case.
+fn holding<'a>(projects: &BTreeSet<&'a str>, query: &str) -> Vec<&'a str> {
+    let projects = projects.iter().copied();
+    projects
+        .filter(|project| project.to_lowercase().contains(query))
+        .collect()
+}
+
 fn heading(text: String) -> Div {
     div()
         .text_size(text::PROSE)
@@ -66,6 +88,10 @@ pub struct DeliveriesView {
     /// The merge request on the sheet, when the master picked one.
     shown_url: Option<String>,
     search: Entity<TextInput>,
+    /// The only project whose merge requests are listed, none for all of them.
+    project: Option<String>,
+    is_project_menu_open: bool,
+    project_search: Entity<TextInput>,
     file_search: Entity<TextInput>,
     /// The change the master asks for, while he writes it.
     change: Option<Entity<TextInput>>,
@@ -108,6 +134,8 @@ impl DeliveriesView {
                 .update(cx, |field, cx| field.set_placeholder(Self::file_search_text(), cx));
             this.triage_search
                 .update(cx, |field, cx| field.set_placeholder(Self::triage_search_text(), cx));
+            this.project_search
+                .update(cx, |field, cx| field.set_placeholder(Self::project_search_text(), cx));
         })
         .detach();
         let mut field = |label: String| {
@@ -115,13 +143,28 @@ impl DeliveriesView {
             cx.subscribe(&field, |_, _, _: &InputEvent, cx| cx.notify()).detach();
             field
         };
+        let project_search = field(Self::project_search_text());
+        let (search, file_search, triage_search) = (
+            field(Self::search_text()),
+            field(Self::file_search_text()),
+            field(Self::triage_search_text()),
+        );
+        cx.subscribe(&project_search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Submitted) {
+                this.pick_first_project(cx);
+            }
+        })
+        .detach();
         Self {
-            search: field(Self::search_text()),
-            file_search: field(Self::file_search_text()),
-            triage_search: field(Self::triage_search_text()),
+            project_search,
+            search,
+            file_search,
+            triage_search,
             triage_field: None,
             store,
             shown_url: None,
+            project: None,
+            is_project_menu_open: false,
             change: None,
             picked: None,
             folded_files: HashSet::new(),
@@ -145,6 +188,10 @@ impl DeliveriesView {
 
     fn file_search_text() -> String {
         tr!("Rechercher un fichier", "Search a file")
+    }
+
+    fn project_search_text() -> String {
+        tr!("Rechercher un projet", "Search a project")
     }
 
     fn triage_search_text() -> String {
@@ -174,11 +221,43 @@ impl DeliveriesView {
             .map_or_else(|| subject(&delivery.title), |channel| channel_text::title(channel))
     }
 
+    /// The merge requests of the project the master picked, as long as it has some.
+    fn in_project<'a>(&self, deliveries: &'a [DeliveryView]) -> impl Iterator<Item = &'a DeliveryView> {
+        let project = self.project.clone();
+        let project = project.filter(|project| deliveries.iter().any(|delivery| delivery.project == *project));
+        deliveries
+            .iter()
+            .filter(move |delivery| project.as_ref().is_none_or(|project| delivery.project == *project))
+    }
+
+    fn pick_project(&mut self, project: Option<String>, cx: &mut Context<Self>) {
+        self.is_project_menu_open = false;
+        self.project = project;
+        let found = self.found(cx);
+        let is_listed = found
+            .iter()
+            .any(|delivery| Some(&delivery.url) == self.shown_url.as_ref());
+        if let Some(first) = found.first().filter(|_| !is_listed) {
+            self.show(first.url.clone(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Enter in the search of the menu takes the first project it leaves.
+    fn pick_first_project(&mut self, cx: &mut Context<Self>) {
+        let query = self.project_search.read(cx).text().trim().to_lowercase();
+        let projects = projects(&self.store.read(cx).factory.deliveries);
+        let first = holding(&projects, &query).first().map(|project| (*project).to_owned());
+        if first.is_some() && !query.is_empty() {
+            self.pick_project(first, cx);
+        }
+    }
+
     fn found(&self, cx: &App) -> Vec<DeliveryView> {
         let query = self.search.read(cx).text().trim().to_lowercase();
         let holds = |text: &str| text.to_lowercase().contains(&query);
-        let deliveries = self.store.read(cx).factory.deliveries.iter();
-        let mut found: Vec<_> = deliveries
+        let mut found: Vec<_> = self
+            .in_project(&self.store.read(cx).factory.deliveries)
             .filter(|delivery| holds(&delivery.title) || holds(&delivery.project) || holds(&self.title(delivery, cx)))
             .cloned()
             .collect();
@@ -201,8 +280,9 @@ impl DeliveriesView {
             return;
         }
         if let Some(url) = self.store.update(cx, |store, _| store.wanted_delivery.take()) {
-            // What was typed must not hide the one asked for.
+            // What was typed or picked must not hide the one asked for.
             self.search.update(cx, |field, cx| field.set_text("", cx));
+            self.project = None;
             self.show(url, cx);
             return;
         }
@@ -231,6 +311,10 @@ impl DeliveriesView {
         let read = self.store.read(cx).delivery.as_ref();
         let commit = read.map(|read| (read.url.clone(), read.head_sha.clone()));
         if let Some(commit) = commit.filter(|commit| *commit != self.read_commit) {
+            // Another merge request may change the same file.
+            if commit.0 != self.read_commit.0 {
+                self.folded_files.clear();
+            }
             self.read_commit = commit;
             self.files = Files::default();
         }
@@ -241,7 +325,6 @@ impl DeliveriesView {
         if self.shown_url.as_ref() != Some(&url) {
             self.change = None;
             self.triage_field = None;
-            self.toggled.clear();
             self.folded.clear();
             self.picked_file = None;
             self.open_sections.clear();
@@ -311,10 +394,6 @@ impl DeliveriesView {
         let text = self
             .change
             .as_ref()
-            // Another merge request may change the same file.
-            if commit.0 != self.read_commit.0 {
-                self.folded_files.clear();
-            }
             .map(|field| field.read(cx).text().trim().to_owned());
         let Some(text) = text.filter(|text| !text.is_empty()) else {
             return;
@@ -334,8 +413,7 @@ impl DeliveriesView {
     fn merge_bar(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
         let store = self.store.read(cx);
         let ready = |is_wanted: &dyn Fn(&DeliveryView) -> bool| -> Vec<DeliveryView> {
-            let deliveries = store.factory.deliveries.iter();
-            deliveries
+            self.in_project(&store.factory.deliveries)
                 .filter(|delivery| delivery.blocker.is_none() && is_wanted(delivery))
                 .cloned()
                 .collect()
@@ -344,8 +422,8 @@ impl DeliveriesView {
             return None;
         }
         let (chosen, label) = if let Some(picked) = &self.picked {
-            let deliveries = store.factory.deliveries.iter();
-            let chosen: Vec<_> = deliveries
+            let chosen: Vec<_> = self
+                .in_project(&store.factory.deliveries)
                 .filter(|delivery| picked.contains(&delivery.url))
                 .cloned()
                 .collect();
@@ -480,11 +558,12 @@ impl DeliveriesView {
             }
             (None, Some(blocker), _) => format!("{kind}, {blocker}"),
             (None, None, Some(reason)) => format!("{kind}, {reason}"),
-            (None, None, None) => {
-                let subject = Some(subject(&delivery.title)).filter(|subject| *subject != title);
-                format!("{kind}, {}", subject.unwrap_or_else(|| delivery.project.clone()))
-            }
+            (None, None, None) => match subject(&delivery.title) {
+                subject if subject == title => kind,
+                subject => format!("{kind}, {subject}"),
+            },
         };
+        let project = project_name(&delivery.project, &projects(&self.store.read(cx).factory.deliveries)).to_owned();
         let hover = palette.selected.opacity(0.5);
         let (url, picked_url) = (delivery.url.clone(), delivery.url.clone());
         let mark = match &self.picked {
@@ -546,6 +625,14 @@ impl DeliveriesView {
                             .truncate()
                             .text_size(text::SMALL)
                             .line_height(px(18.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(project),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(text::SMALL)
+                            .line_height(px(18.0))
                             .text_color(palette.subtle)
                             .child(about),
                     ),
@@ -572,6 +659,91 @@ impl DeliveriesView {
         )
         .bg(palette.floating)
         .when(is_pending, |button| button.opacity(0.5).cursor_default())
+    }
+
+    /// Which project is listed, once there are several to tell apart.
+    fn project_filter(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
+        let deliveries = &self.store.read(cx).factory.deliveries;
+        let projects = projects(deliveries);
+        if projects.len() < 2 {
+            return None;
+        }
+        let every = tr!("Tous les projets", "Every project");
+        let picked = self.project.as_deref().filter(|project| projects.contains(project));
+        let label = picked.map_or_else(|| every.clone(), |project| project_name(project, &projects).to_owned());
+        let button = bare_pill(
+            "delivery-project",
+            tr!("Projet : {label}", "Project: {label}"),
+            Pill::Quiet,
+            false,
+            palette,
+            cx.listener(|this, _, window, cx| {
+                this.is_project_menu_open = !this.is_project_menu_open;
+                if this.is_project_menu_open {
+                    this.project_search.update(cx, |search, cx| search.set_text("", cx));
+                    this.project_search.focus_handle(cx).focus(window, cx);
+                }
+                cx.notify();
+            }),
+        )
+        .w_full()
+        .bg(palette.floating)
+        .child(Icon::new(IconName::Folder).color(palette.subtle))
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(Icon::new(IconName::CaretDown).color(palette.subtle));
+        let popover = self.is_project_menu_open.then(|| {
+            let choice = |project: Option<&str>, name: String| {
+                let icon = if project == picked {
+                    IconName::Check
+                } else {
+                    IconName::Folder
+                };
+                let project = project.map(str::to_owned);
+                menu_row(
+                    SharedString::from(format!("project:{}", project.as_deref().unwrap_or_default())),
+                    icon,
+                    name,
+                    palette.foreground,
+                    palette,
+                    cx.listener(move |this, _, _, cx| this.pick_project(project.clone(), cx)),
+                )
+            };
+            let query = self.project_search.read(cx).text().trim().to_lowercase();
+            let found = holding(&projects, &query);
+            let nothing = found.is_empty().then(|| {
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(text::LABEL)
+                    .text_color(palette.subtle)
+                    .child(tr!("Aucun projet", "No project"))
+            });
+            let rows = found.into_iter().map(|project| {
+                let count = deliveries.iter().filter(|delivery| delivery.project == project).count();
+                let name = format!("{} ({count})", project_name(project, &projects));
+                choice(Some(project), name)
+            });
+            let content = div()
+                .flex()
+                .flex_col()
+                .w(px(300.0))
+                .gap_1()
+                .child(search_field(&self.project_search, palette).bg(palette.bubble))
+                .child(
+                    div()
+                        .id("project-choices")
+                        .flex()
+                        .flex_col()
+                        .max_h(px(CHOICES_HEIGHT))
+                        .overflow_y_scroll()
+                        .children(query.is_empty().then(|| choice(None, every)))
+                        .children(rows)
+                        .children(nothing),
+                );
+            let close = |this: &mut Self, _: &mut Context<Self>| this.is_project_menu_open = false;
+            menu(&self.focus, palette, cx, close, [content])
+        });
+        Some(div().relative().flex_none().child(button).children(popover))
     }
 
     /// The column at the left of the sheet.
@@ -657,6 +829,7 @@ impl DeliveriesView {
                     .child(search_field(&self.search, &palette).flex_1().min_w_0())
                     .child(self.refresh_button(&palette, cx)),
             )
+            .children(self.project_filter(&palette, cx))
             .children(unread.map(|reason| {
                 div()
                     .px_3()
@@ -715,5 +888,14 @@ mod tests {
         assert_eq!(subject("Un titre : avec deux points"), "Un titre : avec deux points");
         assert_eq!(subject("Not a prefix: kept"), "Not a prefix: kept");
         assert_eq!(subject(""), "");
+    }
+
+    #[test]
+    fn names_a_project_by_its_last_part_unless_another_has_the_same() {
+        let projects = BTreeSet::from(["team/shop", "team/api", "other/api"]);
+        assert_eq!(project_name("team/shop", &projects), "shop");
+        assert_eq!(project_name("team/api", &projects), "team/api");
+        assert_eq!(holding(&projects, "team"), ["team/api", "team/shop"]);
+        assert!(holding(&projects, "front").is_empty());
     }
 }
