@@ -19,36 +19,43 @@ use super::workspaces::discard_new_folders;
 
 const DEFAULT_BRANCH_TYPE: &str = "feat";
 
-impl AgentService {
-    fn new_branch_name(&self, input: &CreateAgentInput) -> String {
-        let mut ticket = String::new();
-        let mut is_in_invalid_run = false;
-        for character in input.ticket_ref.trim().chars() {
-            let is_valid = character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-');
-            if is_valid {
-                ticket.push(character);
-            } else if !is_in_invalid_run {
-                ticket.push('-');
-            }
-            is_in_invalid_run = !is_valid;
+/// `value` as one part of a branch name.
+fn branch_part(value: &str) -> String {
+    let mut part = String::new();
+    let mut is_in_invalid_run = false;
+    for character in value.trim().chars() {
+        let is_valid = character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-');
+        if is_valid {
+            part.push(character);
+        } else if !is_in_invalid_run {
+            part.push('-');
         }
-        let name_source = input
-            .branch_name
-            .as_deref()
-            .or(input.title.as_deref())
-            .unwrap_or(&input.ticket_ref);
-        let name = to_camel_case(name_source);
-        let pattern = &self.0.deps.config.branch_pattern;
-        // A work without a ticket goes by its name, which the branch says once.
-        let pattern = if ticket == name {
-            pattern.replace("{ticket}/", "")
+        is_in_invalid_run = !is_valid;
+    }
+    part
+}
+
+impl AgentService {
+    fn new_branch_name(&self, input: &CreateAgentInput, repo_path: &str) -> Result<String> {
+        let title = input.title.as_deref();
+        // Without a ticket, the reference is only the title again: the project says more.
+        let has_ticket = title.is_none_or(|title| to_camel_case(title) != input.ticket_ref);
+        let ticket = if has_ticket {
+            branch_part(&input.ticket_ref)
         } else {
-            pattern.clone()
+            let project = self.projects().find_by_path(repo_path)?.map(|project| project.name);
+            let folder = || std::path::Path::new(repo_path).file_name()?.to_str().map(str::to_owned);
+            branch_part(&project.or_else(folder).unwrap_or_default())
         };
-        pattern
+        let name = to_camel_case(input.branch_name.as_deref().or(title).unwrap_or(&input.ticket_ref));
+        Ok(self
+            .0
+            .deps
+            .config
+            .branch_pattern
             .replace("{type}", input.branch_type.as_deref().unwrap_or(DEFAULT_BRANCH_TYPE))
             .replace("{ticket}", &ticket)
-            .replace("{name}", &name)
+            .replace("{name}", &name))
     }
 
     /// The projects of a launch: the ones it names or its ticket tells, else the one of its channel.
@@ -127,7 +134,7 @@ impl AgentService {
             repo_path: repo.path.clone(),
             base_branch: input.base_branch.clone().or_else(|| repo.base_branch.clone()),
             new_worktree_path: self.new_worktree_path(&[&input.ticket_ref])?,
-            new_branch: self.new_branch_name(&input),
+            new_branch: self.new_branch_name(&input, &repo.path)?,
             branch: input.branch.clone(),
             // A base named at launch says where a branch found nowhere starts: the master chose
             // its name, often the same across several repositories.

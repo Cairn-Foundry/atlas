@@ -874,7 +874,7 @@ impl AgentService {
     }
 
     /// A notification of the system, unless the master turned them off.
-    fn notify(&self, text: &str) -> Result<()> {
+    pub fn notify(&self, text: &str) -> Result<()> {
         if self.setting(NOTIFICATIONS, None)? != NONE {
             self.0.deps.notifier.notify(atlas_link::CHANNEL.app_name(), text);
         }

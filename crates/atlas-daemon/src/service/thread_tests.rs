@@ -90,8 +90,13 @@ mod cards {
         let agent = env.launch_with(&["qualification", "plan", "implementation"]).await;
         env.walk_to(&agent.id, "plan").await;
         let submit = async |approach: &str| {
+            let fields = [
+                ("goal", approach),
+                ("steps", "- **Le total** : arrondi"),
+                ("choices", "none"),
+            ];
             env.service
-                .complete_step(&agent.id, env.fields_for("plan", &[("plan", approach)]))
+                .complete_step(&agent.id, env.fields_for("plan", &fields))
                 .await
                 .expect("submit");
         };
@@ -105,13 +110,15 @@ mod cards {
         submit("Seconde approche").await;
         let second = open_card(&env, CardKind::Plan);
         assert_eq!(second.content.version, Some(2));
-        assert!(
-            second
-                .content
-                .sections
-                .iter()
-                .any(|section| section.text == "Seconde approche")
-        );
+        assert_eq!(second.content.body.as_deref(), Some("Seconde approche"));
+        // What the agent had nothing to say of takes no room on the card.
+        let sections: Vec<_> = second
+            .content
+            .sections
+            .iter()
+            .map(|section| section.name.as_str())
+            .collect();
+        assert_eq!(sections, ["steps", "notes"]);
         env.service
             .answer_card(&second.id, CardAnswerInput::Approve)
             .await
@@ -445,7 +452,7 @@ mod launches {
     async fn refuses_a_workflow_that_could_never_start_the_day_it_is_planned() {
         let env = Env::new();
         let mut input = input(&env, "Export");
-        input["steps"] = json!(["implementation"]);
+        input["steps"] = json!(["ship"]);
         assert!(refusal(env.service.plan_launch(&input, vec![after_merge()])).contains("parcours refusé"));
         assert!(refusal(env.service.hold_launch(&input)).contains("parcours refusé"));
         assert!(env.service.channel_views(false).expect("channels").is_empty());

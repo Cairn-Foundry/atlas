@@ -65,6 +65,9 @@ struct RawUsage {
 
 #[derive(Debug, Deserialize)]
 struct RawResult {
+    /// `result` on the line that ends a run; another one means the run was cut before it.
+    #[serde(rename = "type")]
+    kind: Option<String>,
     result: Option<String>,
     session_id: Option<String>,
     is_error: Option<bool>,
@@ -73,11 +76,104 @@ struct RawResult {
     usage: Option<RawUsage>,
 }
 
-/// What `claude -p --output-format json` printed, as a result; none when it is not one.
+/// One line of `--output-format stream-json`, as far as an answer goes.
+#[derive(Debug, Deserialize)]
+struct RawTurn {
+    message: RawMessage,
+    /// Set on what a subagent of the session says, which is not said to the master.
+    parent_tool_use_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawMessage {
+    content: Vec<RawBlock>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum RawBlock {
+    Text {
+        text: String,
+    },
+    ToolUse {
+        name: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+/// What the session said before its last message, and whether it then only offered replies.
+struct EarlierText {
+    text: String,
+    is_answer: bool,
+}
+
+/// From this length, a text said before a tool call is taken for an answer, not for a word on what
+/// the session is doing.
+const ANSWER_MIN_CHARS: usize = 200;
+
+/// The answer of a run. A session may write it before its last tool call, then close with a few
+/// words that point back to it: `claude` only gives these words as its result.
+fn whole_answer(earlier: &[EarlierText], last: &str) -> String {
+    let last = last.trim();
+    let length = |text: &str| text.chars().count();
+    let has_nothing_to_add = last == super::NOTHING_TO_ADD;
+    let is_kept = |said: &&EarlierText| {
+        let is_long = length(&said.text) >= ANSWER_MIN_CHARS && length(&said.text) >= 2 * length(last);
+        length(&said.text) > length(last) && (said.is_answer || (is_long && !has_nothing_to_add))
+    };
+    match earlier.iter().rev().find(is_kept) {
+        Some(said) if has_nothing_to_add || last.is_empty() || said.text.contains(last) => said.text.clone(),
+        Some(said) => format!("{}\n\n{last}", said.text),
+        None => last.to_owned(),
+    }
+}
+
+/// What the lines of a run say before its result, in order.
+fn earlier_texts(stdout: &str) -> Vec<EarlierText> {
+    let blocks = stdout
+        .lines()
+        .filter(|line| line.contains("\"assistant\""))
+        .filter_map(|line| serde_json::from_str::<RawTurn>(line).ok())
+        .filter(|turn| turn.parent_tool_use_id.is_none())
+        .flat_map(|turn| turn.message.content);
+    let mut said: Vec<EarlierText> = Vec::new();
+    let mut is_after_text = false;
+    for block in blocks {
+        match block {
+            RawBlock::Text { text } if !text.trim().is_empty() => {
+                said.push(EarlierText {
+                    text: text.trim().to_owned(),
+                    is_answer: false,
+                });
+                is_after_text = true;
+            }
+            RawBlock::ToolUse { name } => {
+                if let Some(last) = said.last_mut().filter(|_| is_after_text) {
+                    last.is_answer = name.ends_with("suggest_replies");
+                }
+                is_after_text = false;
+            }
+            _ => {}
+        }
+    }
+    // The last text is the result itself, unless a tool call came after it.
+    if is_after_text {
+        said.pop();
+    }
+    said
+}
+
+/// What `claude -p --output-format stream-json` printed, as a result; none when it has none.
 pub(super) fn parse_claude_output(stdout: &str, has_succeeded: bool) -> Option<ClaudeResult> {
-    let raw: RawResult = serde_json::from_str(stdout).ok()?;
+    let raw: RawResult = stdout
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .and_then(|line| serde_json::from_str(line).ok())
+        .filter(|raw: &RawResult| raw.kind.as_deref().is_none_or(|kind| kind == "result"))?;
     Some(ClaudeResult {
-        text: raw.result.unwrap_or_default(),
+        text: whole_answer(&earlier_texts(stdout), &raw.result.unwrap_or_default()),
         session_id: raw.session_id,
         is_error: raw.is_error.unwrap_or(!has_succeeded),
         usage: raw.usage.map(|usage| StepUsage {
@@ -216,7 +312,10 @@ async fn run_claude(runner: &Runner, run: ClaudeRun) -> std::result::Result<Clau
     let mut claude = Command::new(&resolved.file);
     let mut child = in_own_group(&mut claude)
         .args(&resolved.prefix)
-        .args(["-p", "--output-format", "json", "--model", &run.model])
+        // Turn by turn, which `claude -p` only accepts with --verbose: the last message alone may
+        // point back to an answer written before a tool call.
+        .args(["-p", "--output-format", "stream-json", "--verbose"])
+        .args(["--model", &run.model])
         .args(["--system-prompt-file", &files.system_prompt, "--disable-slash-commands"])
         .args(tools)
         .args(

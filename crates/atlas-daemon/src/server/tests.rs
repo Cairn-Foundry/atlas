@@ -24,8 +24,8 @@ use super::sockets::to_server_event;
 use super::*;
 use crate::clock::iso;
 use crate::contract::{
-    AgentStatus, CardAnswerInput, CreateAgentInput, MessageKind, RepoInput, StepState, StepUsage, ThreadActivity,
-    ToolId, ToolState, ToolView,
+    AgentStatus, CardAnswerInput, CardKind, CreateAgentInput, MessageKind, RepoInput, StepState, StepUsage,
+    ThreadActivity, ToolId, ToolState, ToolView,
 };
 use crate::orchestrator::{ClaudeResult, ClaudeRun, ClaudeRunner};
 use crate::service::Event;
@@ -286,7 +286,7 @@ mod rest_api {
         let review = bricks.iter().find(|brick| brick["id"] == "review").expect("review");
         assert_eq!(
             (&review["name"], &review["isDisabled"], &review["maxPasses"]),
-            (&json!("Revue"), &json!(false), &json!(3))
+            (&json!("Revue"), &json!(false), &json!(null))
         );
         assert!(
             review["description"]
@@ -826,7 +826,7 @@ mod rest_api {
             .call_tool(
                 &format!("/mcp/agent/{}", agent.id),
                 "complete_step",
-                json!({ "fields": { "plan": "## Approche", "commits": ["un"], "tests": "un" } }),
+                json!({ "fields": { "goal": "Des relances.", "steps": ["un"], "choices": "none", "notes": "none" } }),
             )
             .await;
         assert!(
@@ -837,7 +837,7 @@ mod rest_api {
         let plan = factory.get("/api/state").await.json()["agents"][0]["pendingPlan"].clone();
         assert_eq!(
             (&plan["version"], &plan["fields"][0]["name"]),
-            (&json!(1), &json!("plan"))
+            (&json!(1), &json!("goal"))
         );
         let decision = json!({ "stepId": plan["stepId"], "version": 1, "decision": { "type": "approve" } });
 
@@ -1174,6 +1174,25 @@ mod rest_api {
     }
 
     #[tokio::test]
+    async fn shows_a_generated_content_to_copy_and_refuses_an_empty_one() {
+        let factory = factory_whose_runs_wait_for(None);
+        let show = |body: &str| {
+            let card = json!({ "kind": "content", "title": "Mail", "body": body, "language": "text" });
+            factory.call_tool("/mcp/orchestrator", "show_card", card)
+        };
+        show("  ").await;
+        assert!(factory.env.store.open_cards().expect("cards").is_empty());
+        show("Bonjour,\nTout est prêt.").await;
+        let cards = factory.env.store.open_cards().expect("cards");
+        let [card] = cards.as_slice() else {
+            panic!("one card: {cards:?}")
+        };
+        assert_eq!(card.kind, CardKind::Content);
+        assert_eq!(card.content.body.as_deref(), Some("Bonjour,\nTout est prêt."));
+        assert_eq!(card.content.language.as_deref(), Some("text"));
+    }
+
+    #[tokio::test]
     async fn finishes_a_tool_call_whose_connection_is_cut_by_the_stop_of_its_run() {
         let factory = factory_whose_runs_wait_for(Some(Arc::new(Semaphore::new(0))));
         factory.post("/api/messages", Some(json!({ "text": "un" }))).await;
@@ -1181,6 +1200,7 @@ mod rest_api {
         let launch = json!({
             "ticketRef": "PROJ-12", "repoPath": factory.env.repo_path(),
             "steps": ["qualification", "implementation"], "reason": "Demandé.",
+            "branchType": "fix", "branchName": "export total",
         });
         let call = factory.call_tool("/mcp/orchestrator/queue", "launch_agent", launch);
         // Polled once, then dropped, as hyper does with the handler of a connection that closes.
@@ -1768,10 +1788,19 @@ mod mcp_servers {
             json!(["PROJ"])
         );
 
-        let launch = json!({ "ticketRef": "PROJ-7", "title": "Corriger l'export", "steps": ["qualification", "implementation", "tests"], "reason": "Petit correctif." });
+        let mut launch = json!({ "ticketRef": "PROJ-7", "title": "Corriger l'export", "steps": ["qualification", "implementation", "tests"], "reason": "Petit correctif." });
+        // A new branch is named by who launches, in English: its title is in the language of the master.
+        for name in [None, Some("corrigé l'export")] {
+            launch["branchType"] = json!("fix");
+            launch["branchName"] = json!(name);
+            let (refused, is_error) = factory.call_tool(path, "launch_agent", launch.clone()).await;
+            assert!(is_error && refused.contains("branchName"), "{refused}");
+        }
+        launch["branchName"] = json!("fix export");
         let (launched, is_error) = factory.call_tool(path, "launch_agent", launch).await;
         assert!(!is_error, "{launched}");
         let agent = factory.env.store.list_agents(false).expect("agents").remove(0);
+        assert_eq!(agent.branch, "fix/PROJ-7/fixExport");
         assert_eq!(
             launched,
             format!(

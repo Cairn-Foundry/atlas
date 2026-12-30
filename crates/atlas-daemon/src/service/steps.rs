@@ -706,8 +706,8 @@ impl AgentService {
                     self.tell_main_thread(
                         &done,
                         &tr!(
-                            "**{}** : j'ai terminé la relecture, le rapport est dans Livraison.",
-                            "**{}**: I finished the review, the report is under Deliveries.",
+                            "**{}** : j'ai tout relu, mon rapport vous attend dans Livraison.",
+                            "**{}**: I read it all, my report waits for you under Deliveries.",
                             done.title
                         ),
                     )?;
@@ -755,14 +755,17 @@ impl AgentService {
                 ];
             }
             let ending = match (&hold_reason, &alert.report) {
-                (Some(reason), _) => tr!("j'ai terminé, mais {reason}.", "I am done, but {reason}."),
-                (None, _) if is_merged => tr!("c'est mergé, le travail est terminé.", "merged, the work is over."),
-                (None, _) if has_opened_mr => tr!(
-                    "j'ai terminé, la MR est ouverte et attend votre relecture.",
-                    "I am done, the MR is open and waits for your review."
+                (Some(reason), _) => tr!(
+                    "c'est fait, mais {reason}. Dites-moi comment vous voulez avancer.",
+                    "it is done, but {reason}. Tell me how you want to go on."
                 ),
-                (None, Some(report)) => tr!("j'ai terminé. {}", "I am done. {}", first_words(report)),
-                (None, None) => tr!("j'ai terminé.", "I am done."),
+                (None, _) if is_merged => tr!("c'est mergé, le sujet est bouclé.", "merged, the subject is closed."),
+                (None, _) if has_opened_mr => tr!(
+                    "c'est prêt, la MR est ouverte. Je surveille la pipeline et les retours, il ne manque que votre relecture.",
+                    "it is ready, the MR is open. I watch the pipeline and the feedback, only your review is missing."
+                ),
+                (None, Some(report)) => tr!("c'est fait. {}", "it is done. {}", first_words(report)),
+                (None, None) => tr!("c'est fait.", "it is done."),
             };
             self.tell_main_thread(&done, &tr!("**{}** : {ending}", "**{}**: {ending}", done.title))?;
             alert.detail = hold_reason;

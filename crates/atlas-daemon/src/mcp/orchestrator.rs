@@ -14,6 +14,7 @@ use crate::contract::{
 };
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
+use crate::orchestrator::RunActions;
 use crate::service::{AgentService, ConditionInput, SUGGESTION_LIMIT};
 use crate::store::{AgentRecord, NewCard, Store, to_agent_view};
 
@@ -340,6 +341,43 @@ fn channel_of(hands: &Hands, named: Option<String>) -> Result<String> {
     }
 }
 
+/// Has the answer of the run lead to a channel it put work in.
+fn lead_to(hands: &Hands, channel_id: &str) {
+    if let Some(notes) = &hands.actions {
+        let channels = &mut notes.lock().unwrap_or_else(PoisonError::into_inner).channels;
+        if !channels.iter().any(|known| known == channel_id) {
+            channels.push(channel_id.to_owned());
+        }
+    }
+}
+
+/// What a new branch is named after, which only the session knows how to say.
+fn require_branch_name(hands: &Hands, launch: &CreateAgentInput) -> Result<()> {
+    let is_given = |value: &Option<String>| value.as_deref().is_some_and(|value| !value.trim().is_empty());
+    let is_elsewhere = is_given(&launch.branch)
+        || is_given(&launch.worktree_path)
+        || launch.in_place == Some(true)
+        || is_given(&launch.mr_url);
+    let catalogue = hands.service.catalogue();
+    let has_commits = launch.steps.iter().flatten().any(|step| {
+        catalogue
+            .get(&step.brick)
+            .is_some_and(|brick| brick.requires_clean_tree)
+    });
+    // An accent gives away a name that is not in English.
+    let is_named = is_given(&launch.branch_type)
+        && launch
+            .branch_name
+            .as_deref()
+            .is_some_and(|name| !name.trim().is_empty() && name.is_ascii());
+    if is_elsewhere || !has_commits || is_named {
+        return Ok(());
+    }
+    Err(Error::refusal(
+        "This work creates a branch: give branchType (feat, fix, refactor, chore, docs...) and branchName, two to four English words in camelCase that say what changes, for example fix and roundCartTotal. Both in English, whatever language the master speaks.",
+    ))
+}
+
 async fn launch_agent(hands: &Hands, mut input: Value) -> Result<String> {
     let tool = "launch_agent";
     if let (Some(thread), Some(fields)) = (&hands.thread, input.as_object_mut()) {
@@ -365,6 +403,10 @@ async fn launch_agent(hands: &Hands, mut input: Value) -> Result<String> {
             "reason: the reason for the workflow is required"
         );
     }
+    require_branch_name(hands, &launch)?;
+    if let Some(channel_id) = &launch.channel_id {
+        lead_to(hands, channel_id);
+    }
     if !timing.after.is_empty() {
         return hands.service.plan_launch(&input, timing.after);
     }
@@ -374,6 +416,9 @@ async fn launch_agent(hands: &Hands, mut input: Value) -> Result<String> {
         return Ok(held);
     }
     let agent = hands.service.launch(launch).await?;
+    if let Some(channel) = &agent.channel {
+        lead_to(hands, &channel.id);
+    }
     Ok(format!("Launched. {}", describe_agent_line(&agent, true)))
 }
 
@@ -413,6 +458,7 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
             if input.summary.is_some() {
                 service.describe_channel(&channel.id, None, input.summary.as_deref(), None)?;
             }
+            lead_to(hands, &channel.id);
             format!("Channel opened. channelId {}", channel.id)
         }
         "route_message" => {
@@ -463,12 +509,16 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
             // The others stand for something Atlas holds itself: an agent, an action, a setting.
             if !matches!(
                 input.kind,
-                CardKind::Question | CardKind::Plan | CardKind::Result | CardKind::Exploration
+                CardKind::Question | CardKind::Plan | CardKind::Result | CardKind::Exploration | CardKind::Content
             ) {
                 refuse!(
-                    "kind : question, plan, result ou exploration",
-                    "kind: question, plan, result or exploration"
+                    "kind : question, plan, result, exploration ou content",
+                    "kind: question, plan, result, exploration or content"
                 );
+            }
+            let is_content = input.kind == CardKind::Content;
+            if is_content {
+                required("body", input.content.body.as_deref().unwrap_or_default().trim())?;
             }
             let content = CardContent {
                 command: None,
@@ -487,6 +537,12 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
                 },
                 "",
             )?;
+            if is_content {
+                return Ok(Some(
+                    "The master sees the text with a button that copies it: do not repeat it in your answer."
+                        .to_owned(),
+                ));
+            }
             "The master sees the card: do not repeat it. His answer comes back as his next message.".to_owned()
         }
         "suggest_replies" => {
@@ -746,6 +802,12 @@ pub(super) async fn call_orchestrator_tool(hands: &Hands, tool: &str, input: Val
         "notify_master" => {
             let input: NotifyMaster = arguments(tool, input)?;
             required("text", &input.text)?;
+            let is_habit = |notes: &RunActions| notes.lock().unwrap_or_else(PoisonError::into_inner).is_habit;
+            if hands.actions.as_ref().is_some_and(is_habit) {
+                return Err(Error::refusal(
+                    "A habit speaks once, when it is done: write this in your answer, which notifies him.",
+                ));
+            }
             service.warn_master(&input.text, input.agent_id.as_deref())?;
             Ok("Master warned.".to_owned())
         }

@@ -691,15 +691,11 @@ mod tests {
         let agent = env.launch_default().await;
         let record = |pipeline: PipelineState| MergeRequestRecord {
             url: MR.to_owned(),
-            title: None,
             state: Some(MergeRequestState::Open),
             pipeline: Some(pipeline),
-            head_sha: None,
             threads: reading().threads,
-            failed_jobs: Vec::new(),
-            answers: std::collections::BTreeMap::new(),
             checked_at: Some("2026-01-01T10:00:00.000Z".to_owned()),
-            read_error: None,
+            ..MergeRequestRecord::default()
         };
         let (green, red) = (record(PipelineState::Success), record(PipelineState::Failed));
         let mut unread = green.clone();

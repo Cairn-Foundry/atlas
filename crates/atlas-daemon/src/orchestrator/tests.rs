@@ -564,7 +564,7 @@ async fn warns_the_master_when_a_run_fails_instead_of_crashing() {
         .await;
     assert_eq!(
         texts(&env),
-        ["L'orchestrateur a rencontré une erreur : claude -p a échoué (code 1) : not logged in"]
+        ["Je n'ai pas pu aller au bout : claude -p a échoué (code 1) : not logged in"]
     );
     assert_eq!(env.notifier.sent().len(), 1);
     assert!(!orchestrator.is_busy());
@@ -764,6 +764,59 @@ fn reads_the_result_of_a_headless_run() {
     assert_eq!((result.turns, result.duration_ms), (Some(3), Some(1200)));
 }
 
+/// What a run prints: each step is a text, or `tool:<name>`, and the last text is its result.
+fn printed(steps: &[&str], result: &str) -> String {
+    let lines = steps.iter().map(|step| {
+        let block = match step.strip_prefix("tool:") {
+            Some(name) => serde_json::json!({ "type": "tool_use", "id": "t", "name": name, "input": {} }),
+            None => serde_json::json!({ "type": "text", "text": step }),
+        };
+        serde_json::json!({ "type": "assistant", "message": { "content": [block] }, "parent_tool_use_id": null })
+    });
+    let end = serde_json::json!({ "type": "result", "result": result, "session_id": "s1", "is_error": false });
+    let lines: Vec<String> = lines.chain([end]).map(|line| line.to_string()).collect();
+    lines.join("\n") + "\n"
+}
+
+#[test]
+fn keeps_an_answer_written_before_the_last_tool_call() {
+    let digest = format!(
+        "Trois tickets attendent. {}",
+        "Le premier bloque la livraison. ".repeat(10)
+    );
+    let digest = digest.trim();
+    let offered = "mcp__atlas__suggest_replies";
+    let answer = |steps: &[&str], result: &str| {
+        let steps: Vec<&str> = steps.iter().copied().chain([result]).collect();
+        parse_claude_output(&printed(&steps, result), true)
+            .expect("result")
+            .text
+    };
+    let offer = format!("tool:{offered}");
+    assert_eq!(
+        answer(&[digest, &offer], "Le résumé est ci-dessus."),
+        format!("{digest}\n\nLe résumé est ci-dessus.")
+    );
+    assert_eq!(
+        answer(&["Deux tickets attendent.", &offer], "-"),
+        "Deux tickets attendent."
+    );
+    assert_eq!(
+        answer(&[digest, "tool:mcp__atlas__save_task"], "Voilà."),
+        format!("{digest}\n\nVoilà.")
+    );
+    // A word on what the session is about to do is not an answer.
+    assert_eq!(answer(&["Je regarde.", "tool:Read"], "Rien de neuf."), "Rien de neuf.");
+    assert_eq!(answer(&[digest, "tool:mcp__atlas__launch_agent"], "-"), "-");
+}
+
+#[test]
+fn reads_no_result_in_a_run_cut_before_its_end() {
+    let whole = printed(&["Je regarde."], "Fini.");
+    let cut = whole.lines().next().expect("line");
+    assert_eq!(parse_claude_output(cut, false), None);
+}
+
 #[test]
 fn takes_the_exit_code_for_the_outcome_when_the_run_does_not_say() {
     assert!(parse_claude_output("{}", false).expect("result").is_error);
@@ -816,18 +869,18 @@ async fn describes_to_the_orchestrator_the_bricks_as_the_master_last_edited_them
     let runner = create_claude_runner(&config, home.path(), runner_link(), &catalogue).expect("runner");
     let prompt = || std::fs::read_to_string(home.path().join("orchestrator/main/system-prompt.md")).expect("prompt");
     let _ = runner(main_run("bonjour")).await;
-    assert!(prompt().contains("Reads the ticket and the code"));
+    assert!(prompt().contains("Understands the need, writes the code"));
 
-    let brick = home.path().join("bricks/qualification.yml");
+    let brick = home.path().join("bricks/implementation.yml");
     let source = std::fs::read_to_string(&brick).expect("brick");
     std::fs::write(
         &brick,
-        source.replace("Reads the ticket and the code", "Cadrage du ticket et du code"),
+        source.replace("Understands the need, writes the code", "Écrit le code demandé"),
     )
     .expect("edit");
     catalogue.refresh();
     let _ = runner(main_run("bonjour")).await;
-    assert!(prompt().contains("Cadrage du ticket et du code"));
+    assert!(prompt().contains("Écrit le code demandé"));
     // The same file tells the orchestrator which language to speak: it follows the one the master picks.
     assert!(prompt().contains("The master reads French."));
     crate::language::speak(crate::language::Language::En);
@@ -1456,7 +1509,82 @@ async fn tells_a_habit_ran_even_when_its_session_says_nothing() {
     orchestrator
         .handle_habits(env.service.take_due_habits().expect("due"))
         .await;
-    assert_eq!(texts(&env), ["Habitude faite : Les nouvelles MRs"]);
+    assert_eq!(texts(&env), ["C'est fait, rien à signaler : Les nouvelles MRs"]);
+}
+
+#[tokio::test]
+async fn tells_of_a_habit_only_once_it_is_done_and_leads_to_the_work_it_launched() {
+    let (env, script) = (Env::new(), Script::gated());
+    script.answer(said(
+        "## Trois MRs attendent\n\nLa plus ancienne a deux jours.",
+        "main-1",
+    ));
+    script.answer(said("-", "main-1"));
+    let orchestrator = orchestrator(&env, &script);
+    let channel_id = open_channel(&env, "Panier");
+    let input = serde_json::json!({ "text": "Les nouvelles MRs", "moments": [{ "type": "every", "minutes": 60 }] });
+    env.service
+        .save_habit(None, serde_json::from_value(input).expect("input"), None, false)
+        .expect("habit");
+    env.clock.advance_minutes(60);
+    let due = env.service.take_due_habits().expect("due");
+    let run = tokio::spawn(orchestrator.handle_habits(due.clone()));
+    settle().await;
+    assert_eq!(script.runs().len(), 1);
+    assert!(texts(&env).is_empty() && env.notifier.sent().is_empty());
+    script.release(1);
+    run.await.expect("habit");
+    assert_eq!(texts(&env).len(), 1);
+    assert_eq!(env.notifier.sent(), ["Trois MRs attendent"]);
+
+    // One that only launched work leaves that work tell its own end.
+    let run = tokio::spawn(orchestrator.handle_habits(due));
+    settle().await;
+    let notes = orchestrator.run_actions(&None).expect("run");
+    notes.lock().expect("notes").channels.push(channel_id);
+    script.release(1);
+    run.await.expect("habit");
+    assert_eq!((texts(&env).len(), env.notifier.sent().len()), (1, 1));
+}
+
+#[tokio::test]
+async fn leads_from_an_answer_to_the_channel_its_work_was_launched_in() {
+    let (env, script) = (Env::new(), Script::gated());
+    script.answer(said("Lancé dans le channel **Panier**.", "main-1"));
+    let orchestrator = orchestrator(&env, &script);
+    let channel_id = open_channel(&env, "Panier");
+    let run = post(&env, &orchestrator, "Corrige l'arrondi");
+    settle().await;
+    let notes = orchestrator.run_actions(&None).expect("run");
+    notes.lock().expect("notes").channels.push(channel_id.clone());
+    script.release(1);
+    run.await.expect("run");
+    let told = orchestrator.conversation(&None).expect("main").pop().expect("answer");
+    assert_eq!(told.actions, [MessageAction::Channel { channel_id }]);
+}
+
+#[tokio::test]
+async fn takes_a_run_that_ends_with_nothing_to_add_for_one_that_did_not_fail() {
+    let (env, script) = (Env::new(), Script::default());
+    let failed = |text: &str| ClaudeResult {
+        is_error: true,
+        ..said(text, "run-1")
+    };
+    script.answer(failed("-"));
+    script.answer(failed("limite atteinte"));
+    let agent = env.launch_default().await;
+    let orchestrator = orchestrator(&env, &script);
+    let anomaly = || Anomaly::Threshold {
+        agent_id: agent.id.clone(),
+    };
+    let before = texts(&env).len();
+    orchestrator.handle_anomaly(anomaly()).await;
+    assert_eq!(texts(&env).len(), before);
+    orchestrator.handle_anomaly(anomaly()).await;
+    assert_eq!(
+        texts(&env)[before..],
+        ["Je n'ai pas pu aller au bout : limite atteinte"]
+    );
 }
 
 #[tokio::test]
@@ -1507,7 +1635,7 @@ async fn hands_a_message_to_a_channel_and_takes_it_back_while_it_waits() {
         .expect("main")
         .pop()
         .expect("a notice in the main thread");
-    assert_eq!(notice.text, "Transmis à Panier");
+    assert_eq!(notice.text, "Je m'en occupe dans Panier");
     orchestrator.undo(&notice.id).expect("undo");
     script.release(1);
     settle().await;

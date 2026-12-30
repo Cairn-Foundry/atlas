@@ -83,6 +83,9 @@ fn is_unnamed(title: &str) -> bool {
     matches!(title, "Nouveau channel" | "New channel")
 }
 
+/// The field of a plan that says what the master gets.
+const PLAN_GOAL: &str = "goal";
+
 /// What a session draws from the first words of a channel.
 #[derive(Deserialize)]
 struct ChannelName {
@@ -687,14 +690,17 @@ impl AgentService {
     }
 }
 
-/// The card of a plan: every field the step handed over, in the order the brick asks for them.
+/// The card of a plan: its goal, then every other field the step handed over, in the order the
+/// brick asks for them. An empty one, such as a plan that leaves no choice, is left out.
 pub(super) fn plan_card(agent: &AgentRecord, step: &crate::store::StepRecord) -> CardContent {
+    let fields = || step.output.iter().flatten();
     CardContent {
         title: tr!("Plan de {}", "Plan of {}", agent.title),
-        sections: step
-            .output
-            .iter()
-            .flatten()
+        body: fields()
+            .find(|(name, _)| name.as_str() == PLAN_GOAL)
+            .map(|(_, text)| text.clone()),
+        sections: fields()
+            .filter(|(name, text)| name.as_str() != PLAN_GOAL && !matches!(text.trim(), "" | "none" | "none."))
             .map(|(name, text)| StepField {
                 name: name.clone(),
                 text: text.clone(),

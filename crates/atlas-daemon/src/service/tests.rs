@@ -161,8 +161,8 @@ mod launching_an_agent {
             ..env.launch_input()
         };
         assert_eq!(
-            refusal(env.service.launch(with(&["implementation"], None)).await),
-            "parcours refusé : implementation doit venir après qualification"
+            refusal(env.service.launch(with(&["implementation", "ship"], None)).await),
+            "parcours refusé : ship doit venir après review ou address-threads"
         );
         assert!(
             refusal(env.service.launch(with(&["ghost"], None)).await)
@@ -1369,7 +1369,7 @@ mod review_passes {
             env.service
                 .next_step(&agent.id)
                 .expect("brief")
-                .contains("Review pass 2 of 3")
+                .contains("Review pass 2, threshold")
         );
 
         env.close_review_step(&agent.id, 0).await;
@@ -1438,7 +1438,7 @@ mod review_passes {
             .expect("report");
         settle().await;
         assert_eq!(env.card_of(MessageKind::Delivered).report.as_deref(), Some(report));
-        let expected = format!("**{}** : j'ai terminé. Trois requêtes sont lentes.", agent.title);
+        let expected = format!("**{}** : c'est fait. Trois requêtes sont lentes.", agent.title);
         assert_eq!(told_in_main(&env), [expected]);
     }
 
@@ -1472,15 +1472,39 @@ mod review_passes {
         assert_eq!(
             told_in_main(&env),
             [
-                format!("**{title}** : j'ai terminé, la MR est ouverte et attend votre relecture."),
-                format!("**{title}** : c'est mergé, le travail est terminé."),
+                format!(
+                    "**{title}** : c'est prêt, la MR est ouverte. Je surveille la pipeline et les retours, il ne manque \
+                     que votre relecture."
+                ),
+                format!("**{title}** : c'est mergé, le sujet est bouclé."),
             ]
         );
     }
 
     #[tokio::test]
-    async fn stops_for_the_master_after_three_passes_that_still_find_something() {
+    async fn goes_on_reviewing_and_correcting_as_long_as_something_is_found() {
         let env = Env::new();
+        let agent = at_review(&env).await;
+        for _ in 0..5 {
+            env.close_review_step(&agent.id, 1).await;
+            assert_eq!(env.agent(&agent.id).step_id, "correction");
+            env.close_step(&agent.id).await;
+        }
+        env.close_review_step(&agent.id, 0).await;
+        let shipped = env.agent(&agent.id);
+        assert_eq!(
+            (shipped.status, shipped.step_id.as_str()),
+            (AgentStatus::Working, "ship")
+        );
+        assert!(env.path(&agent.id).contains(&"review#6:done".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn stops_for_the_master_once_a_review_he_limited_runs_out_of_passes() {
+        let env = Env::new();
+        let brick = env.home.join("bricks/review.yml");
+        let source = std::fs::read_to_string(&brick).expect("brick");
+        std::fs::write(&brick, format!("{source}\nmaxPasses: 3\n")).expect("edit");
         let agent = at_review(&env).await;
         for _ in 0..2 {
             env.close_review_step(&agent.id, 1).await;
@@ -2162,7 +2186,7 @@ mod validating_a_plan {
 
     async fn submit(env: &Env, agent_id: &str, plan: &str) -> String {
         env.service
-            .complete_step(agent_id, env.fields_for("plan", &[("plan", plan)]))
+            .complete_step(agent_id, env.fields_for("plan", &[("goal", plan)]))
             .await
             .expect("submission")
     }
@@ -2219,12 +2243,13 @@ mod validating_a_plan {
         let plan = pending_plan(&env, &agent.id).expect("pending plan");
         assert_eq!((plan.step_name.as_str(), plan.version), ("Plan", 1));
         let names: Vec<&str> = plan.fields.iter().map(|field| field.name.as_str()).collect();
-        assert_eq!(names, ["plan", "commits", "tests"]);
+        assert_eq!(names, ["goal", "steps", "choices", "notes"]);
         assert_eq!(plan.fields[0].text, "## Approche");
         let message = env.last_message();
         assert_eq!(message.text, "Le plan de PROJ-224 attend votre validation.");
         assert_eq!(env.card_of(MessageKind::Plan).ticket_ref.as_deref(), Some("PROJ-224"));
-        assert_eq!(message.actions, [MessageAction::Session]);
+        // It is decided on its card: nothing sends the master to the session.
+        assert_eq!(message.actions, []);
 
         let again = refusal(env.service.complete_step(&agent.id, env.fields_for("plan", &[])).await);
         assert_eq!(
@@ -2375,7 +2400,7 @@ mod validating_a_plan {
         assert_eq!(
             plan.output
                 .as_ref()
-                .and_then(|output| output.get("plan"))
+                .and_then(|output| output.get("goal"))
                 .map(String::as_str),
             Some("## Approche")
         );

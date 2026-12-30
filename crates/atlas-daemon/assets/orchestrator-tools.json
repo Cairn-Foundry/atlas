@@ -48,7 +48,7 @@
   },
   {
     "name": "set_repo_setup",
-    "description": "Records the command that installs the dependencies of a project (for example \"npm ci --prefer-offline\"). Atlas runs it in each new worktree of the project, while the agent qualifies; the steps that build wait for it to end. Without command: removes it.",
+    "description": "Records the command that installs the dependencies of a project (for example \"npm ci --prefer-offline\"). Atlas runs it in each new worktree of the project; the steps that build wait for it to end. Without command: removes it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -175,14 +175,14 @@
   },
   {
     "name": "launch_agent",
-    "description": "Launches an agent with the workflow you compose. The project is found by the prefix of the ticket; give repos when no prefix matches or when the work spans several repositories. Without branch, worktreePath or inPlace, the agent works on a new branch in a new worktree.",
+    "description": "Launches an agent with the workflow you compose. The project is found by the prefix of the ticket; give repos when no prefix matches or when the work spans several repositories. Without branch, worktreePath or inPlace, the agent works on a new branch in a new worktree: branchType and branchName are then required as soon as the workflow commits.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "ticketRef": {
           "type": "string",
           "minLength": 1,
-          "description": "Reference of the ticket, for example CAIRN-123: it names the branch and the commits. Absent without a ticket: the title names them, and the project comes from repos or from the channel."
+          "description": "Reference of the ticket, for example CAIRN-123: it names the branch and the commits. Absent without a ticket: the project then takes its place in the branch, and comes from repos or from the channel."
         },
         "steps": {
           "minItems": 1,
@@ -247,7 +247,7 @@
           "description": "Short title of the task, three to eight words in the language of the master, without the reference: the board names the workflow ticketRef: title."
         },
         "note": {
-          "description": "Ideas, instructions and links of the master for the agent, in his words.",
+          "description": "All the agent knows of the conversation: the need, what was decided and refused, how to tell it is done, the links, in the master's words where he said it.",
           "type": "string"
         },
         "branchType": {
@@ -255,7 +255,7 @@
           "type": "string"
         },
         "branchName": {
-          "description": "New branch: two to four words in camelCase, for example renameShopAccount.",
+          "description": "New branch: what the work changes, two to four words in camelCase, always in English whatever the language of the master, for example renameShopAccount. Neither the ticket nor the project, which Atlas adds.",
           "type": "string"
         },
         "branch": {
@@ -803,7 +803,7 @@
   },
   {
     "name": "show_card",
-    "description": "Shows the master a card in this thread. question: a choice that is his, with its options. plan: what you propose to do, with why do it, why not do it and what you are not sure of in sections. result: what was found or delivered. exploration: the conclusion of a reading of the code. Use one when it reads better than a paragraph, and do not repeat it in your answer.",
+    "description": "Shows the master a card in this thread. question: a choice that is his, with its options. plan: what you propose to do, with why do it, why not do it and what you are not sure of in sections. result: what was found or delivered. exploration: the conclusion of a reading of the code. content: a text you wrote for him to use elsewhere (code, command, mail, message, ticket), shown whole with a button that copies it. Use one when it reads better than a paragraph, always for a content, and do not repeat it in your answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -813,7 +813,8 @@
             "question",
             "plan",
             "result",
-            "exploration"
+            "exploration",
+            "content"
           ]
         },
         "title": {
@@ -823,7 +824,11 @@
         },
         "body": {
           "type": "string",
-          "description": "What the master needs to decide or to understand, in Markdown, short."
+          "description": "What the master needs to decide or to understand, in Markdown, short. For content: the text exactly as he will paste it, with no code fence and no word of yours."
+        },
+        "language": {
+          "type": "string",
+          "description": "content only, when it is code: its language, for example rust, sql or bash. Absent for a mail, a message or any other prose."
         },
         "options": {
           "type": "array",
@@ -888,7 +893,7 @@
   },
   {
     "name": "suggest_replies",
-    "description": "Offers the master replies under your answer, which he can send with one click: three at most, a few words each, in his voice, one of them calling what you say into question. Only when an answer of his is likely.",
+    "description": "Offers the master replies under your answer, which he can send with one click: three at most, a few words each, in his voice, one of them calling what you say into question. Only when an answer of his is likely. Call it before you write your answer: he only reads your last message.",
     "inputSchema": {
       "type": "object",
       "properties": {

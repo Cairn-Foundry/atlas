@@ -11,9 +11,9 @@ use serde::Deserialize;
 
 use crate::contract::{
     ApproveDeliveryInput, CardAnswerInput, CatalogueDecisionInput, ChangeHabitInput, ChannelTitleInput,
-    CreateChannelInput, CreateHabitInput, CreateTaskInput, DeliveryChangeInput, DeliveryFileQuery, DeliveryRef,
-    MergeDeliveriesInput, MessageKind, MessageRole, OnboardingInput, PostMessageInput, SettingInput, TaskCommentInput,
-    TaskDecision, TriageInput,
+    CreateChannelInput, CreateHabitInput, CreateTaskInput, DeliveryChangeInput, DeliveryFileQuery,
+    DeliveryPicturesQuery, DeliveryRef, MergeDeliveriesInput, MessageKind, MessageRole, OnboardingInput,
+    PostMessageInput, SettingInput, TaskCommentInput, TaskDecision, TriageInput,
 };
 use crate::error::{Error, Result};
 use crate::language::tr;
@@ -135,6 +135,29 @@ pub(super) async fn get_delivery_file(
     match state.service.delivery_file(query).await {
         Ok(file) => axum::Json(file).into_response(),
         Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+pub(super) async fn get_delivery_pictures(
+    State(state): State<AppState>,
+    Query(query): Query<DeliveryPicturesQuery>,
+) -> Response {
+    match state.service.delivery_pictures(query).await {
+        Ok(pictures) => axum::Json(pictures).into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+pub(super) async fn resolve_conflicts(State(state): State<AppState>, body: Bytes) -> Response {
+    let delivery: DeliveryRef = match parse_body(&body, Ok) {
+        Ok(delivery) => delivery,
+        Err(response) => return *response,
+    };
+    // Apart from the request: a client that hangs up must not leave a launch halfway.
+    let service = state.service.clone();
+    match tokio::spawn(async move { service.resolve_conflicts(&delivery).await }).await {
+        Ok(outcome) => done(outcome),
+        Err(error) => internal(Error::internal(error.to_string())),
     }
 }
 

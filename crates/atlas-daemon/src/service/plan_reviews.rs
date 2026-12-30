@@ -4,7 +4,7 @@
 //! Steps the master validates: what the agent submits waits in the registry until he decides in the interface.
 
 use crate::clock::iso;
-use crate::contract::{AgentStatus, CardKind, MessageAction, MessageKind, PlanDecision, PlanDecisionInput, StepOutput};
+use crate::contract::{AgentStatus, CardKind, MessageKind, PlanDecision, PlanDecisionInput, StepOutput};
 use crate::error::{Result, refuse};
 use crate::language::tr;
 use crate::store::{AgentPatch, AgentRecord, StepPatch, StepRecord};
@@ -73,7 +73,7 @@ impl AgentService {
         self.alert_master(
             &text,
             Some(&agent),
-            Alert::new(MessageKind::Plan, vec![MessageAction::Session]).with_card(CardKind::Plan, content),
+            Alert::new(MessageKind::Plan, Vec::new()).with_card(CardKind::Plan, content),
         )?;
         Ok(
             "Plan submitted to the master in the interface. End your turn now without any other action; \
