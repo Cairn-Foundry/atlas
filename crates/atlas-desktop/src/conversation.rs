@@ -3,6 +3,7 @@
 
 //! One thread on the sheet: its header and menu, what calls for the master, its messages, and where he writes.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use adret::components::text_input::{InputEvent, TextInput};
@@ -11,8 +12,8 @@ use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    InteractiveElement as _, IntoElement, ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, Window, div, prelude::FluentBuilder, px,
 };
 use serde_json::json;
 
@@ -20,25 +21,27 @@ use crate::channel_text;
 use crate::composer::Composer;
 use crate::factory::{Factory, ThreadKey};
 use crate::format;
+use crate::merge_requests;
 use crate::model::{
     AgentStatus, AgentView, CardAnswer, CardKind, CardState, ChannelDeletionView, ChannelView, DecisionView,
     OnboardingStep, PlannedLaunchView, StepState,
 };
 use crate::navigation::main_mark;
-use crate::recap::workflow_summary;
+use crate::recap::{merge_request_line, pass_label};
 use crate::references::{self, Reference};
 use crate::store::{ChannelAct, Store};
 use crate::theme::{Palette, text};
 use crate::thread::{COLUMN_WIDTH, Thread, Withdraw};
-use crate::thread_card::{answer_key, progress_row, step_mark, step_note};
+use crate::thread_card::{
+    agent_dot, agent_state, answer_key, progress_row, progress_text, step_bar, step_mark, step_note,
+};
 use crate::ui::{
-    Pill, bare_pill, call_pill, disc, drag_area, link, menu, menu_row, pill, round_button, scrolling, skeleton,
-    tip_about,
+    Pill, bare_pill, call_pill, disc, drag_area, link, menu, menu_row, panel_card, panel_line, pill, pressable,
+    recap_row, round_button, scrolling, side_panel, skeleton, tip_about,
 };
 use crate::welcome;
-use crate::workflow::elapsed_label;
+use crate::workflow::{active_ms, elapsed_label, weighted_tokens};
 
-const PANEL_WIDTH: f32 = 320.0;
 /// Replies offered at once.
 const MAX_SUGGESTIONS: usize = 3;
 /// Agents whose progress is shown above the field: the others are one click away.
@@ -68,6 +71,8 @@ pub struct ConversationView {
     is_menu_open: bool,
     menu_focus: FocusHandle,
     panel: Option<Panel>,
+    /// The agents of the workflow panel whose details are shown, by their id.
+    detailed: HashSet<String>,
 }
 
 /// What is shown beside the messages of a channel.
@@ -96,15 +101,24 @@ fn suggestions(factory: &Factory, key: &ThreadKey) -> Vec<String> {
 
 /// Rows of a panel that go together, under their title.
 fn panel_group(title: String, rows: Vec<Div>, palette: &Palette) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .rounded(px(20.0))
-        .bg(palette.background)
-        .p_4()
+    panel_card(palette)
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
         .children(rows)
+}
+
+/// What an agent whose work is over leaves behind: its merge requests, else the end of its work.
+fn outcome(agent: &AgentView) -> String {
+    let requests = agent.merge_requests.iter().map(|request| {
+        let state = request.state.map(merge_requests::state_label);
+        let parts = [Some(merge_requests::reference(request)), state];
+        parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+    });
+    let requests: Vec<_> = requests.collect();
+    if requests.is_empty() {
+        tr!("Travail terminé", "Work done")
+    } else {
+        requests.join(" ; ")
+    }
 }
 
 impl ConversationView {
@@ -127,6 +141,7 @@ impl ConversationView {
             is_menu_open: false,
             menu_focus: cx.focus_handle(),
             panel: None,
+            detailed: HashSet::new(),
         }
     }
 
@@ -390,8 +405,8 @@ impl ConversationView {
                 channel_text::main_note(&store.factory),
             )
         };
-        let (live, archived) = self.agents(cx);
-        let count = live.len() + archived.len();
+        let (live, _) = self.agents(cx);
+        let count = live.iter().filter(|agent| agent.status != AgentStatus::Done).count();
         let workflow = self.has_workflow(cx).then(|| {
             let count = match count {
                 0 => None,
@@ -803,89 +818,194 @@ impl ConversationView {
         });
     }
 
-    fn agent_card(&self, agent: &Arc<AgentView>, is_live: bool, palette: &Palette, cx: &Context<Self>) -> Div {
+    /// Opens the session of an agent, or nothing once it is archived.
+    fn session_link(&self, agent: &AgentView, palette: &Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        self.store.read(cx).factory.agent(&agent.id)?;
+        let (store, agent_id) = (self.store.clone(), agent.id.clone());
+        let id = format!("panel-session:{}", agent.id);
+        Some(
+            link(id, tr!("Voir la session", "See the session"), palette)
+                .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_agent(&agent_id, cx))),
+        )
+    }
+
+    fn toggle_details(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        if !self.detailed.remove(agent_id) {
+            self.detailed.insert(agent_id.to_owned());
+        }
+        cx.notify();
+    }
+
+    /// An agent whose work is not over: its name, where it stands, and the rest on demand.
+    fn agent_card(&self, agent: &Arc<AgentView>, palette: &Palette, cx: &Context<Self>) -> Div {
         let elapsed = elapsed_label(agent, self.store.read(cx).now);
-        let last = agent.steps.len().saturating_sub(1);
-        let steps = agent.steps.iter().enumerate().map(|(index, step)| {
-            let is_past = matches!(step.state, StepState::Done | StepState::External);
-            let about = if step.state == StepState::Upcoming {
-                step_note(step, None)
-            } else {
-                format!("{}, {}", step_note(step, elapsed.as_deref()), step.model)
-            };
-            div()
-                .flex()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_1()
-                        .child(step_mark(step.state, 20.0, palette))
-                        .when(index < last, |line| {
-                            line.child(div().w(px(2.0)).flex_1().min_h(px(12.0)).bg(if is_past {
-                                palette.accent
-                            } else {
-                                palette.border
-                            }))
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .pb_2()
-                        .child(
-                            div()
-                                .line_height(px(20.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(step.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(text::SMALL)
-                                .line_height(px(16.0))
-                                .text_color(palette.muted_foreground)
-                                .child(about),
-                        ),
-                )
-        });
-        let session = is_live.then(|| {
-            let (store, agent_id) = (self.store.clone(), agent.id.clone());
-            pill(
-                SharedString::from(format!("panel-session:{}", agent.id)),
-                tr!("Voir la session", "See the session"),
-                Pill::Quiet,
-                false,
-                palette,
-                move |_, _, cx| store.update(cx, |store, cx| store.open_agent(&agent_id, cx)),
-            )
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .rounded(px(20.0))
-            .bg(palette.background)
-            .p_4()
+        let is_detailed = self.detailed.contains(&agent.id);
+        let agent_id = agent.id.clone();
+        let label = if is_detailed {
+            tr!("Masquer", "Hide")
+        } else {
+            tr!("Détails", "Details")
+        };
+        let details = link(format!("details:{}", agent.id), label, palette)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(palette.muted_foreground)
+            .aria_expanded(is_detailed)
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_details(&agent_id, cx)));
+        panel_card(palette)
             .child(
                 div()
                     .flex()
                     .flex_col()
+                    .gap(px(2.0))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(agent.title.clone()))
                     .child(
                         div()
-                            .text_size(text::SMALL)
-                            .line_height(px(16.0))
-                            .text_color(palette.accent_text)
-                            .child(format!("{}, {}", agent.repo_name, agent.branch)),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_size(text::LABEL)
+                            .line_height(px(18.0))
+                            .text_color(palette.muted_foreground)
+                            .child(agent_dot(agent.status, palette))
+                            .children(agent_state(agent.status, palette))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(progress_text(agent, elapsed.as_deref())),
+                            ),
                     ),
             )
-            .child(div().flex().flex_col().gap_1().children(steps))
-            .child(workflow_summary(agent, palette))
-            .children(session.map(|session| div().flex().child(session)))
+            .child(step_bar(agent, palette))
+            .children(
+                agent
+                    .merge_requests
+                    .iter()
+                    .map(|request| merge_request_line(request, palette)),
+            )
+            .children(is_detailed.then(|| Self::agent_details(agent, elapsed.as_deref(), palette)))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_size(text::LABEL)
+                    .children(self.session_link(agent, palette, cx))
+                    .child(details),
+            )
+    }
+
+    /// An agent whose work is over, in one line that opens on the rest.
+    fn finished_agent(&self, agent: &Arc<AgentView>, palette: &Palette, cx: &Context<Self>) -> Div {
+        let is_detailed = self.detailed.contains(&agent.id);
+        let agent_id = agent.id.clone();
+        let chevron = if is_detailed {
+            IconName::CaretDown
+        } else {
+            IconName::CaretRight
+        };
+        let row = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(Icon::new(IconName::Check).color(palette.muted_foreground))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(agent.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(text::SMALL)
+                            .line_height(px(16.0))
+                            .text_color(palette.muted_foreground)
+                            .child(outcome(agent)),
+                    ),
+            )
+            .child(Icon::new(chevron).color(palette.muted_foreground));
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                pressable(row, format!("finished:{}", agent.id), palette)
+                    .aria_label(agent.title.clone())
+                    .aria_expanded(is_detailed)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_details(&agent_id, cx))),
+            )
+            .when(is_detailed, |column| {
+                column
+                    .children(
+                        agent
+                            .merge_requests
+                            .iter()
+                            .map(|request| merge_request_line(request, palette)),
+                    )
+                    .child(Self::agent_details(agent, None, palette))
+                    .children(
+                        self.session_link(agent, palette, cx)
+                            .map(|session| div().flex().text_size(text::LABEL).child(session)),
+                    )
+            })
+    }
+
+    /// The steps of an agent, one line each, then its branch and what it took so far.
+    fn agent_details(agent: &AgentView, elapsed: Option<&str>, palette: &Palette) -> Div {
+        let steps = agent.steps.iter().map(|step| {
+            let name = match pass_label(step.pass) {
+                Some(pass) => format!("{}, {pass}", step.name),
+                None => step.name.clone(),
+            };
+            let name = div()
+                .when(step.state == StepState::Upcoming, |name| {
+                    name.text_color(palette.muted_foreground)
+                })
+                .child(name);
+            let took = match step.state {
+                StepState::Current => elapsed.map(str::to_owned),
+                StepState::Done => active_ms(step).map(format::duration),
+                StepState::Upcoming => None,
+                StepState::Skipped | StepState::External => Some(step_note(step, None)),
+            };
+            panel_line(step_mark(step.state, 14.0, palette), name, took, palette)
+        });
+        let summary = &agent.summary;
+        let facts = [
+            (tr!("Projet", "Project"), Some(agent.repo_name.clone())),
+            (
+                tr!("Branche", "Branch"),
+                Some(agent.branch.clone()).filter(|branch| !branch.is_empty()),
+            ),
+            (
+                tr!("Durée active", "Active time"),
+                summary.active_ms.map(|active| format::duration(active.cast_signed())),
+            ),
+            (
+                "Tokens".to_owned(),
+                summary
+                    .tokens
+                    .as_ref()
+                    .map(|tokens| format::tokens(weighted_tokens(tokens))),
+            ),
+        ];
+        let facts = facts
+            .into_iter()
+            .filter_map(|(term, value)| Some(recap_row(term, value?, palette)));
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .text_size(text::LABEL)
+            .line_height(px(18.0))
+            .child(div().flex().flex_col().gap_2().children(steps))
+            .child(div().flex().flex_col().gap_1().children(facts))
     }
 
     fn start_correcting(&mut self, decision_id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -1012,10 +1132,13 @@ impl ConversationView {
 
     fn workflow_panel(&self, palette: &Palette, cx: &Context<Self>) -> Div {
         let (live, archived) = self.agents(cx);
-        let agents = live
+        let (over, under_way): (Vec<_>, Vec<_>) = live.into_iter().partition(|agent| agent.status == AgentStatus::Done);
+        let agents = under_way.iter().map(|agent| self.agent_card(agent, palette, cx));
+        let finished: Vec<_> = over
             .iter()
-            .map(|agent| self.agent_card(agent, true, palette, cx))
-            .chain(archived.iter().map(|agent| self.agent_card(agent, false, palette, cx)));
+            .chain(archived.iter())
+            .map(|agent| self.finished_agent(agent, palette, cx))
+            .collect();
         let held = self.store.read(cx).factory.thread(&self.key);
         let group = |title: String, rows: Vec<Div>| (!rows.is_empty()).then(|| panel_group(title, rows, palette));
         let launches = held.map_or_else(Vec::new, |thread| {
@@ -1038,6 +1161,7 @@ impl ConversationView {
             .gap_3()
             .children(agents)
             .children(group(tr!("Programmé", "Planned"), launches))
+            .children(group(tr!("Terminé", "Done"), finished))
             .children(group(tr!("Décidé pour vous", "Decided for you"), decisions));
         self.panel_frame("Workflow".to_owned(), content, palette, cx)
     }
@@ -1064,17 +1188,7 @@ impl ConversationView {
     fn panel_frame(&self, title: String, content: Div, palette: &Palette, cx: &Context<Self>) -> Div {
         let id = SharedString::from(format!("panel:{title}"));
         div().flex_none().h_full().p_3().child(
-            div()
-                .flex()
-                .flex_col()
-                .w(px(PANEL_WIDTH))
-                .h_full()
-                .rounded(px(24.0))
-                .bg(palette.bubble)
-                .p_3()
-                .gap_3()
-                .text_size(text::BODY)
-                .line_height(px(20.0))
+            side_panel(palette)
                 .child(
                     div()
                         .flex()

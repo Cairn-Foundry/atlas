@@ -845,7 +845,7 @@ pub fn step_note(step: &AgentStepView, elapsed: Option<&str>) -> String {
 }
 
 /// Where an agent stands in its workflow: "Code, step 3 of 5, 12 min".
-fn progress_text(agent: &AgentView, elapsed: Option<&str>) -> String {
+pub fn progress_text(agent: &AgentView, elapsed: Option<&str>) -> String {
     let kept: Vec<_> = agent
         .steps
         .iter()
@@ -863,21 +863,32 @@ fn progress_text(agent: &AgentView, elapsed: Option<&str>) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
-/// The progress of an agent in two lines, that stays in sight above the field while it is at work.
-pub fn progress_row(agent: &Arc<AgentView>, store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
-    let elapsed = elapsed_label(agent, store.read(cx).now);
-    let progress = progress_text(agent, elapsed.as_deref());
-    let (mark, state) = match agent.status {
-        AgentStatus::Waiting => (
-            dot(8.0, palette.waiting).into_any_element(),
-            Some((tr!("Vous attend", "Waits for you"), palette.waiting_text)),
-        ),
-        AgentStatus::Blocked => (
-            dot(8.0, palette.blocked).into_any_element(),
-            Some((tr!("Bloqué", "Blocked"), palette.blocked_text)),
-        ),
-        AgentStatus::Working | AgentStatus::Done => (pulsing_dot(8.0, palette.working), None),
+/// The mark of an agent: a dot that pulses only while it is at work, a check once it is done.
+pub fn agent_dot(status: AgentStatus, palette: &Palette) -> AnyElement {
+    match status {
+        AgentStatus::Working => pulsing_dot(8.0, palette.working),
+        AgentStatus::Waiting | AgentStatus::Blocked => dot(8.0, palette.tone(status)).into_any_element(),
+        AgentStatus::Done => Icon::new(IconName::Check)
+            .size(px(14.0))
+            .color(palette.muted_foreground)
+            .into_any_element(),
+    }
+}
+
+/// What an agent that is not at work is told by, in the colour of its state.
+pub fn agent_state(status: AgentStatus, palette: &Palette) -> Option<Div> {
+    let label = match status {
+        AgentStatus::Working => return None,
+        AgentStatus::Waiting => tr!("Vous attend", "Waits for you"),
+        AgentStatus::Blocked => tr!("Bloqué", "Blocked"),
+        AgentStatus::Done => tr!("Terminé", "Done"),
     };
+    let state = div().flex_none().font_weight(FontWeight::MEDIUM);
+    Some(state.text_color(palette.tone_text(status)).child(label))
+}
+
+/// The steps of an agent as segments side by side, each named under the pointer.
+pub fn step_bar(agent: &AgentView, palette: &Palette) -> Div {
     let segments = agent
         .steps
         .iter()
@@ -897,6 +908,13 @@ pub fn progress_row(agent: &Arc<AgentView>, store: &Entity<Store>, palette: &Pal
                     StepState::Upcoming | StepState::Skipped => palette.selected,
                 })
         });
+    div().flex().gap(px(3.0)).children(segments)
+}
+
+/// The progress of an agent in two lines, that stays in sight above the field while it is at work.
+pub fn progress_row(agent: &Arc<AgentView>, store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
+    let elapsed = elapsed_label(agent, store.read(cx).now);
+    let progress = progress_text(agent, elapsed.as_deref());
     let (handle, agent_id) = (store.clone(), agent.id.clone());
     let session = link(format!("progress:{}", agent.id), "Session".to_owned(), palette)
         .on_click(move |_, _, cx| handle.update(cx, |store, cx| store.open_agent(&agent_id, cx)));
@@ -911,7 +929,7 @@ pub fn progress_row(agent: &Arc<AgentView>, store: &Entity<Store>, palette: &Pal
                 .gap_2()
                 .text_size(text::LABEL)
                 .line_height(px(18.0))
-                .child(mark)
+                .child(agent_dot(agent.status, palette))
                 .child(
                     div()
                         .flex_1()
@@ -920,17 +938,11 @@ pub fn progress_row(agent: &Arc<AgentView>, store: &Entity<Store>, palette: &Pal
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(agent.title.clone()),
                 )
-                .children(state.map(|(label, color)| {
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(color)
-                        .child(label)
-                }))
+                .children(agent_state(agent.status, palette))
                 .child(div().flex_none().text_color(palette.muted_foreground).child(progress))
                 .child(session),
         )
-        .child(div().flex().gap(px(3.0)).children(segments))
+        .child(step_bar(agent, palette))
 }
 
 /// The channels that wait for the master, followed live in the main thread.

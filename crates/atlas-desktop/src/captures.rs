@@ -234,7 +234,9 @@ fn factory(onboarding: &str) -> Factory {
     let mut ended = message(
         "m5",
         "assistant",
-        "**Recherche lente** : j'ai terminé l'analyse, trois requêtes prennent l'essentiel du temps.",
+        "J'ai fini d'analyser les lenteurs de la recherche, mon rapport est dans **Guide de démarrage** : trois requêtes \
+         prennent l'essentiel du temps. J'ai écarté le cache, il aurait masqué le problème. Au passage, j'ai vu que le \
+         compteur relit toute la table, je l'ai noté dans une tâche.",
         None,
         None,
         6,
@@ -258,7 +260,18 @@ fn factory(onboarding: &str) -> Factory {
         "projects": [{ "name": "shop", "path": "/repos/shop" }, { "name": "docs", "path": "/repos/docs" }],
         "agents": [
             agent_json("a", json!({ "title": "Export CSV des commandes", "channel": export, "steps": steps,
-                "stepStartedAt": ago(20), "branch": "feat/SHOP-12/export" })),
+                "stepStartedAt": ago(20), "branch": "feat/SHOP-12/export", "ticketRef": "SHOP-12",
+                "summary": { "tokens": null, "activeMs": 2_400_000, "waitMs": 60_000, "toolCalls": 24,
+                    "doneStepCount": 2, "stepCount": 5, "loopPassCount": 0 } })),
+            agent_json("over", json!({ "title": "Filtres de la liste des commandes", "channel": export,
+                "status": "done","branch": "feat/SHOP-11/filters", "ticketRef": "SHOP-11",
+                "steps": [step("Coder", "done"), step("Relire", "done"), step("Livrer", "done")],
+                "report": { "stepName": "Livrer", "writtenAt": ago(50),
+                    "markdown": "## Ce qui a été fait\n\nLa liste se filtre par date et par client.\n\n- Les filtres restent dans l'adresse de la page.\n- Une recherche vide montre tout." },
+                "mergeRequests": [{ "url": "https://example.com/shop/pull/11", "forge": "github",
+                    "project": "example/shop", "number": 11, "title": "feat: filtrer la liste des commandes",
+                    "state": "merged", "pipeline": "success", "pendingThreads": 0, "answeredThreads": 2,
+                    "checkedAt": ago(5), "readError": null }] })),
         ],
         "channels": [
             channel("export", "Export des commandes", "shop", "working", Some("Coder"), 3),
@@ -549,7 +562,7 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 35] = [
+const SCENES: [Scene; 38] = [
     after(
         scene("archives", "done", Section::Channels, None),
         Gesture::Click(MouseButton::Left, 200.0, 850.0),
@@ -612,6 +625,15 @@ const SCENES: [Scene; 35] = [
         scene("workflow", "done", Section::Channels, Some("export")),
         Gesture::Click(MouseButton::Left, 1270.0, 43.0),
     ),
+    after(
+        after(
+            scene("details", "done", Section::Channels, Some("export")),
+            Gesture::Click(MouseButton::Left, 1270.0, 43.0),
+        ),
+        Gesture::Click(MouseButton::Left, 1370.0, 240.0),
+    ),
+    scene("session-live", "done", Section::Channels, Some("export")),
+    scene("session-over", "done", Section::Channels, Some("export")),
     scene("reading", "done", Section::Deliveries, None),
     scene("naming", "done", Section::Channels, Some("naming")),
     scene("report", "done", Section::Channels, Some("guide")),
@@ -669,6 +691,11 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
                 });
                 delivery.detail = delivery.detail.filter(|_| is_read);
                 store.delivery = Some(delivery);
+                store.opened_agent_id = match scene.name {
+                    "session-live" => Some("a".to_owned()),
+                    "session-over" => Some("over".to_owned()),
+                    _ => None,
+                };
                 store
             });
             cx.new(|cx| Shell::new(store, window, cx))

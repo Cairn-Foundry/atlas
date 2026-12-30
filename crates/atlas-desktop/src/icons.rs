@@ -62,10 +62,7 @@ pub const MERGE_REQUEST: Icon = icon_16(
     "M4.5 5v6M4.5 5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM4.5 14a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM11.5 14a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM11.5 11V7L9 4.5",
 );
 pub const CHEVRON_RIGHT: Icon = icon_16("M6 4l4 4-4 4");
-pub const CHEVRON_LEFT: Icon = icon_16("M10 4l-4 4 4 4");
 pub const CHEVRON_DOWN: Icon = icon_16("M4 6l4 4 4-4");
-pub const CHEVRON_UP: Icon = icon_16("M4 10l4-4 4 4");
-pub const LOOP: Icon = icon_16("M13 6.5A5 5 0 0 0 3.6 5M3 9.5A5 5 0 0 0 12.4 11M3.3 2.5V5h2.5M12.7 13.5V11h-2.5");
 pub const COPY: Icon = icon_16("M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3");
 pub const COFFEE: Icon = icon_16(
     "M3 6.5h8v3.5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM11 7.5h0.75a1.75 1.75 0 0 1 0 3.5H10.6M5.5 2.25c-.5.6.5 1.15 0 1.75M8.5 2.25c-.5.6.5 1.15 0 1.75",
@@ -389,10 +386,7 @@ mod tests {
             WORKFLOW,
             MERGE_REQUEST,
             CHEVRON_RIGHT,
-            CHEVRON_LEFT,
             CHEVRON_DOWN,
-            CHEVRON_UP,
-            LOOP,
             COPY,
             COFFEE,
             CLOSE,

@@ -392,15 +392,8 @@ impl Shell {
         } else if self.store.read(cx).section == Section::Deliveries {
             self.deliveries.clone().into_any_element()
         } else if let Some(session) = &self.session {
-            let header = session.update(cx, |session, cx| session.view_header(cx));
             // Cached: what moves elsewhere in the window would lay the terminal out again.
-            div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .children(header)
-                .child(div().flex_1().min_h_0().child(session.clone().cached(filling)))
-                .into_any_element()
+            session.clone().cached(filling).into_any_element()
         } else if self.store.read(cx).factory.is_loaded {
             let key = &self.store.read(cx).thread;
             div()

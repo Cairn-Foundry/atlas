@@ -444,6 +444,64 @@ pub fn tag(text: impl Into<SharedString>, palette: &Palette) -> Div {
         .child(text.into())
 }
 
+/// What stands beside a thread or a session: cards on a ground of their own.
+pub fn side_panel(palette: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .w(px(320.0))
+        .h_full()
+        .gap_3()
+        .rounded(px(24.0))
+        .bg(palette.bubble)
+        .p_3()
+        .text_size(text::BODY)
+        .line_height(px(20.0))
+}
+
+/// A card of the side panel.
+pub fn panel_card(palette: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .rounded(px(20.0))
+        .bg(palette.background)
+        .p_4()
+}
+
+/// One line of a card of the side panel: a mark, a name, and what it took at the other end.
+pub fn panel_line(mark: impl IntoElement, name: Div, took: Option<String>, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap_3()
+        .child(mark)
+        .child(name.flex_1().min_w_0().truncate())
+        .children(took.map(|took| {
+            div()
+                .flex_none()
+                .text_size(text::SMALL)
+                .text_color(palette.muted_foreground)
+                .child(took)
+        }))
+}
+
+/// Has a line answer the pointer: its ground reaches past the words, which stay in their column.
+pub fn pressable(line: Div, id: String, palette: &Palette) -> Stateful<Div> {
+    let hover = palette.bubble;
+    line.id(SharedString::from(id))
+        .mx(px(-8.0))
+        .my(px(-4.0))
+        .px_2()
+        .py_1()
+        .rounded(radius::CONTROL)
+        .cursor_pointer()
+        .keyboard_stop(palette)
+        .hover(move |style| style.bg(hover))
+}
+
 /// A term and its value, on the two ends of a line.
 pub fn recap_row(term: String, value: String, palette: &Palette) -> Div {
     div()
