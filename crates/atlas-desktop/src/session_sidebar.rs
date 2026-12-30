@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 
 use crate::format;
+use crate::groups::{self, Sections};
 use crate::icons::{self, icon};
 use crate::merge_requests;
 use crate::model::{AgentStatus, AgentStepView, AgentView, PipelineState, StepState};
@@ -84,15 +85,26 @@ fn folded_count(states: &[ItemState]) -> usize {
     }
 }
 
+const STEPS: &str = "steps";
+const MERGE_REQUESTS: &str = "merge-requests";
+const CODE: &str = "code";
+const USAGE: &str = "usage";
+
+fn section_keys() -> Vec<String> {
+    [STEPS, MERGE_REQUESTS, CODE, USAGE].map(str::to_owned).to_vec()
+}
+
 /// A titled card of the panel that folds to its header, which still says what it holds.
 fn section(
+    key: &str,
     title: String,
     summary: impl IntoElement,
     is_open: bool,
-    palette: &Palette,
     on_toggle: impl Fn(&mut App) + 'static,
     body: impl IntoElement,
+    cx: &Context<SessionView>,
 ) -> Div {
+    let palette = &Palette::of(cx);
     let chevron = if is_open {
         icons::CHEVRON_DOWN
     } else {
@@ -120,13 +132,11 @@ fn section(
                 .text_color(palette.muted_foreground)
                 .child(icon(chevron, 14.0)),
         );
-    panel_card(palette)
-        .child(
-            pressable(header, format!("section:{title}"), palette)
-                .aria_expanded(is_open)
-                .on_click(move |_, _, cx| on_toggle(cx)),
-        )
-        .children(is_open.then_some(body))
+    let header = pressable(header, format!("section:{key}"), palette)
+        .aria_expanded(is_open)
+        .on_click(move |_, _, cx| on_toggle(cx));
+    let header = groups::movable(header, Sections::Session, key, &title, section_keys(), palette, cx);
+    panel_card(palette).child(header).children(is_open.then_some(body))
 }
 
 impl SessionView {
@@ -441,6 +451,48 @@ impl SessionView {
             .status_reason
             .clone()
             .filter(|_| matches!(agent.status, AgentStatus::Waiting | AgentStatus::Blocked));
+        let steps = section(
+            STEPS,
+            tr!("Étapes", "Steps"),
+            tr!("{} sur {}", "{} of {}", summary.done_step_count, summary.step_count),
+            preferences.is_steps_open,
+            toggle(|preferences| preferences.is_steps_open ^= true),
+            self.timeline(agent, palette, cx),
+            cx,
+        );
+        let merge_requests = (!agent.merge_requests.is_empty()).then(|| {
+            section(
+                MERGE_REQUESTS,
+                "Merge requests".to_owned(),
+                requests_summary,
+                preferences.is_merge_requests_open,
+                toggle(|preferences| preferences.is_merge_requests_open ^= true),
+                self.merge_requests_body(agent, palette, cx),
+                cx,
+            )
+        });
+        let code = section(
+            CODE,
+            "Code".to_owned(),
+            code_summary,
+            preferences.is_code_open,
+            toggle(|preferences| preferences.is_code_open ^= true),
+            self.code_body(agent, &projects, palette, cx),
+            cx,
+        );
+        let usage = section(
+            USAGE,
+            tr!("Consommation", "Usage"),
+            usage_summary,
+            preferences.is_usage_open,
+            toggle(|preferences| preferences.is_usage_open ^= true),
+            Self::usage_body(agent, tokens, palette),
+            cx,
+        );
+        let mut cards = vec![(STEPS, steps), (CODE, code), (USAGE, usage)];
+        cards.extend(merge_requests.map(|card| (MERGE_REQUESTS, card)));
+        let order = groups::order(Sections::Session, &section_keys(), preferences);
+        cards.sort_by_key(|(key, _)| order.iter().position(|placed| placed == key));
         let sections = div()
             .flex()
             .flex_col()
@@ -450,40 +502,7 @@ impl SessionView {
                     .text_color(palette.tone_text(agent.status))
                     .child(reason)
             }))
-            .child(section(
-                tr!("Étapes", "Steps"),
-                tr!("{} sur {}", "{} of {}", summary.done_step_count, summary.step_count),
-                preferences.is_steps_open,
-                palette,
-                toggle(|preferences| preferences.is_steps_open ^= true),
-                self.timeline(agent, palette, cx),
-            ))
-            .children((!agent.merge_requests.is_empty()).then(|| {
-                section(
-                    "Merge requests".to_owned(),
-                    requests_summary,
-                    preferences.is_merge_requests_open,
-                    palette,
-                    toggle(|preferences| preferences.is_merge_requests_open ^= true),
-                    self.merge_requests_body(agent, palette, cx),
-                )
-            }))
-            .child(section(
-                "Code".to_owned(),
-                code_summary,
-                preferences.is_code_open,
-                palette,
-                toggle(|preferences| preferences.is_code_open ^= true),
-                self.code_body(agent, &projects, palette, cx),
-            ))
-            .child(section(
-                tr!("Consommation", "Usage"),
-                usage_summary,
-                preferences.is_usage_open,
-                palette,
-                toggle(|preferences| preferences.is_usage_open ^= true),
-                Self::usage_body(agent, tokens, palette),
-            ));
+            .children(cards.into_iter().map(|(_, card)| card));
         div()
             .flex_none()
             .h_full()

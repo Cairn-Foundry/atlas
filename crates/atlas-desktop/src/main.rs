@@ -24,6 +24,7 @@ mod factory;
 mod file_icons;
 mod format;
 mod frames;
+mod groups;
 #[cfg(any(target_os = "linux", test))]
 mod gtk_modules;
 mod habits;

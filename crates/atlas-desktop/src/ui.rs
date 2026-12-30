@@ -502,7 +502,8 @@ pub fn pressable(line: Div, id: String, palette: &Palette) -> Stateful<Div> {
         .hover(move |style| style.bg(hover))
 }
 
-/// The name of a group of rows in a list, that folds it.
+/// The name of a group of rows in a list, that folds it and that it is dragged by: the grip says so
+/// under the pointer.
 pub fn group_header(
     id: String,
     mark: impl IntoElement,
@@ -518,7 +519,8 @@ pub fn group_header(
         IconName::CaretDown
     };
     div()
-        .id(SharedString::from(id))
+        .id(group.clone())
+        .group(group.clone())
         .flex()
         .items_center()
         .gap_2()
@@ -531,6 +533,7 @@ pub fn group_header(
         .cursor_pointer()
         .keyboard_stop(palette)
         .aria_label(title.clone())
+    let group = SharedString::from(id);
         .aria_expanded(!is_folded)
         .hover(move |style| style.bg(hover))
         .on_click(on_click)
@@ -550,6 +553,13 @@ pub fn recap_row(term: String, value: String, palette: &Palette) -> Div {
 }
 
 /// A list of rows under a thin line.
+        .child(
+            div()
+                .flex_none()
+                .opacity(0.0)
+                .group_hover(group, |style| style.opacity(1.0))
+                .child(adret::icon::Icon::new(IconName::Grip).color(palette.muted_foreground)),
+        )
 pub fn ruled(palette: &Palette) -> Div {
     div()
         .flex()

@@ -19,6 +19,7 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 use crate::factory::is_waiting;
+use crate::groups::{self, Sections};
 use crate::markdown::{is_external_link, markdown, plain_text};
 use crate::model::{
     ChannelState, ChannelView, LaunchCondition, MessageRole, TaskAuthor, TaskPriority, TaskState, TaskView,
@@ -83,6 +84,15 @@ const GROUPS: [Group; 7] = [
     Group::Done,
     Group::Dropped,
 ];
+
+/// The name a group keeps its place under.
+fn group_key(group: Group) -> String {
+    format!("{group:?}")
+}
+
+fn group_keys() -> Vec<String> {
+    GROUPS.map(group_key).to_vec()
+}
 
 fn group_of(task: &TaskView, channel: Option<&ChannelView>) -> Group {
     match task.state {
@@ -295,8 +305,10 @@ impl TasksView {
             let id = task.channel_id.as_deref()?;
             factory.channel(id).map(AsRef::as_ref)
         };
-        GROUPS
-            .into_iter()
+        let order = groups::order(Sections::Tasks, &group_keys(), Preferences::of(cx));
+        order
+            .iter()
+            .filter_map(|key| GROUPS.into_iter().find(|group| group_key(*group) == *key))
             .filter_map(|group| {
                 let tasks: Vec<_> = factory
                     .tasks
@@ -599,7 +611,8 @@ impl TasksView {
         let is_searching = !self.search.read(cx).text().trim().is_empty();
         let groups = groups.into_iter().map(|(group, tasks)| {
             let (icon, title) = group_title(group);
-            let key = format!("tasks:{group:?}");
+            // Folded in one tab, it stays open in the others.
+            let key = format!("tasks:{:?}:{group:?}", self.tab);
             let is_folded = !is_searching && Preferences::of(cx).folded_groups.contains(&key);
             let rows = tasks.iter().filter(|_| !is_folded).map(|task| {
                 let is_shown = shown_id.as_ref() == Some(&task.id);
@@ -617,6 +630,8 @@ impl TasksView {
                     cx.notify();
                 }),
             );
+            let (name, usual) = (group_key(group), group_keys());
+            let header = groups::movable(header, Sections::Tasks, &name, &title, usual, &palette, cx);
             div().flex().flex_col().gap(px(2.0)).pt_2().child(header).children(rows)
         });
         let failure = self.store.read(cx).failure(

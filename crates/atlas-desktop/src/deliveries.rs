@@ -34,13 +34,14 @@ use self::patch::Files;
 pub use self::selection::init;
 use self::triage::CHOICES_HEIGHT;
 use crate::channel_text;
+use crate::groups::{self, Sections};
 use crate::model::{DeliveryDetail, DeliveryView, RiskLevel, TriageField};
 use crate::navigation::search_field;
 use crate::preferences::Preferences;
 use crate::store::{LanguageChanged, Section, Store};
 use crate::theme::{Palette, text};
 use crate::ui::{
-    KeyboardStop as _, Pill, bare_pill, disc, empty_list, group_header, menu, menu_row, nothing_found, pill,
+    KeyboardStop as _, Pill, bare_pill, disc, dot, empty_list, group_header, menu, menu_row, nothing_found, pill,
     round_button, scrolling,
 };
 
@@ -54,6 +55,28 @@ fn delivery_ref(delivery: &DeliveryView) -> Value {
 
 fn call_key(delivery: &DeliveryView) -> String {
     format!("delivery:{}", delivery.url)
+}
+
+/// The group those given to the master are listed in; the others are listed by their risk.
+const ASSIGNED: &str = "assigned";
+
+/// The group a merge request is listed in, as its place and its fold are stored.
+fn group_name(delivery: &DeliveryView) -> String {
+    if delivery.assigned.is_some() {
+        ASSIGNED.to_owned()
+    } else {
+        format!("{:?}", delivery.risk)
+    }
+}
+
+fn group_names() -> Vec<String> {
+    let by_risk = LEVELS.iter().map(|level| format!("{level:?}"));
+    std::iter::once(ASSIGNED.to_owned()).chain(by_risk).collect()
+}
+
+/// What the count of the rail counts: nothing holds it back, the master is waited for.
+fn ready_dot(palette: &Palette) -> Div {
+    dot(9.0, palette.accent)
 }
 
 /// The last part of the path of a project, or all of it when another one ends the same way.
@@ -266,8 +289,11 @@ impl DeliveriesView {
             .filter(|delivery| holds(&delivery.title) || holds(&delivery.project) || holds(&self.title(delivery, cx)))
             .cloned()
             .collect();
-        // Those given to the master come first, as in the list.
-        found.sort_by_key(|delivery| delivery.assigned.is_none());
+        let order = groups::order(Sections::Deliveries, &group_names(), Preferences::of(cx));
+        found.sort_by_cached_key(|delivery| {
+            let name = group_name(delivery);
+            order.iter().position(|placed| *placed == name)
+        });
         found
     }
 
@@ -392,6 +418,15 @@ impl DeliveriesView {
         });
     }
 
+    fn fix_findings(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
+        let body = delivery_ref(delivery);
+        self.store.update(cx, |store, cx| {
+            store.act(call_key(delivery), cx, move |client| {
+                client.post(routes::DELIVERY_FIX, Some(&body))
+            });
+        });
+    }
+
     fn start_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = cx.new(|cx| {
             TextInput::area(tr!("Ce qui doit changer", "What must change"), 3, cx).placeholder(tr!(
@@ -418,15 +453,6 @@ impl DeliveriesView {
             store.act(call_key(delivery), cx, move |client| {
                 client.post(routes::DELIVERY_CHANGE, Some(&body))
             });
-    fn fix_findings(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
-        let body = delivery_ref(delivery);
-        self.store.update(cx, |store, cx| {
-            store.act(call_key(delivery), cx, move |client| {
-                client.post(routes::DELIVERY_FIX, Some(&body))
-            });
-        });
-    }
-
         });
         self.change = None;
         cx.notify();
@@ -586,6 +612,19 @@ impl DeliveriesView {
                 subject => format!("{kind}, {subject}"),
             },
         };
+        let is_ready = delivery.blocker.is_none();
+        let ready = is_ready.then(|| {
+            let label = if is_approved(delivery) {
+                tr!("Prête à merger", "Ready to merge")
+            } else {
+                tr!("Prête à relire", "Ready to review")
+            };
+            div()
+                .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.accent_text)
+                .child(label)
+        });
         let project = project_name(&delivery.project, &projects(&self.store.read(cx).factory.deliveries)).to_owned();
         let hover = palette.selected.opacity(0.5);
         let (url, picked_url, clicked_url) = (delivery.url.clone(), delivery.url.clone(), delivery.url.clone());
@@ -661,16 +700,18 @@ impl DeliveriesView {
                     )
                     .child(
                         div()
-                            .truncate()
+                            .flex()
+                            .gap_2()
                             .text_size(text::SMALL)
                             .line_height(px(18.0))
-                            .text_color(palette.subtle)
-                            .child(about),
+                            .children(ready)
+                            .child(div().min_w_0().truncate().text_color(palette.subtle).child(about)),
                     ),
             )
             .when(is_approved(delivery), |row| {
                 row.child(Icon::new(IconName::Check).color(palette.success_text))
             })
+            .when(is_ready, |row| row.child(ready_dot(palette)))
     }
 
     fn refresh_button(&self, palette: &Palette, cx: &Context<Self>) -> Stateful<Div> {
@@ -801,45 +842,41 @@ impl DeliveriesView {
                 &palette,
             )
         });
-        let (assigned, own): (Vec<_>, Vec<_>) = found.iter().partition(|delivery| delivery.assigned.is_some());
-        let by_risk = LEVELS.into_iter().map(|level| {
-            let deliveries: Vec<_> = own.iter().copied().filter(|delivery| delivery.risk == level).collect();
-            let key = format!("deliveries:{level:?}");
-            (key, risk_label(level), risk_bars(level, &palette), deliveries)
-        });
-        let given = (
-            "deliveries:assigned".to_owned(),
-            tr!("Attribuées à vous", "Assigned to you"),
-            div().child(Icon::new(IconName::Eye).color(palette.subtle)),
-            assigned,
-        );
         // What is searched, or ticked one by one, is never hidden in a folded group.
         let is_all_open = self.picked.is_some() || !self.search.read(cx).text().trim().is_empty();
-        let groups = std::iter::once(given)
-            .chain(by_risk)
-            .filter_map(|(key, label, mark, deliveries)| {
-                if deliveries.is_empty() {
-                    return None;
-                }
-                let is_folded = !is_all_open && Preferences::of(cx).folded_groups.contains(&key);
-                let title = format!("{label} {}", deliveries.len());
-                let rows = deliveries.into_iter().filter(|_| !is_folded).map(|delivery| {
-                    let is_shown = shown_url.as_ref() == Some(&delivery.url);
-                    self.row(delivery, is_shown, &palette, cx).into_any_element()
-                });
-                let header = group_header(
-                    key.clone(),
-                    mark,
-                    title,
-                    is_folded,
-                    &palette,
-                    cx.listener(move |_, _, _, cx| {
-                        Preferences::toggle_group(cx, &key);
-                        cx.notify();
-                    }),
-                );
-                Some(div().flex().flex_col().gap(px(2.0)).pt_2().child(header).children(rows))
+        // Already in the order of the groups, as they are found.
+        let groups = found.chunk_by(|one, next| group_name(one) == group_name(next));
+        let groups = groups.map(|deliveries| {
+            let first = &deliveries[0];
+            let (label, mark) = if first.assigned.is_some() {
+                let mark = div().child(Icon::new(IconName::Eye).color(palette.subtle));
+                (tr!("Attribuées à vous", "Assigned to you"), mark)
+            } else {
+                (risk_label(first.risk), risk_bars(first.risk, &palette))
+            };
+            let name = group_name(first);
+            let key = format!("deliveries:{name}");
+            let is_folded = !is_all_open && Preferences::of(cx).folded_groups.contains(&key);
+            let rows = deliveries.iter().filter(|_| !is_folded).map(|delivery| {
+                let is_shown = shown_url.as_ref() == Some(&delivery.url);
+                self.row(delivery, is_shown, &palette, cx).into_any_element()
             });
+            let is_hiding_ready = is_folded && deliveries.iter().any(|delivery| delivery.blocker.is_none());
+            let header = group_header(
+                key.clone(),
+                mark,
+                format!("{label} {}", deliveries.len()),
+                is_folded,
+                &palette,
+                cx.listener(move |_, _, _, cx| {
+                    Preferences::toggle_group(cx, &key);
+                    cx.notify();
+                }),
+            )
+            .when(is_hiding_ready, |header| header.child(ready_dot(&palette)));
+            let header = groups::movable(header, Sections::Deliveries, &name, &label, group_names(), &palette, cx);
+            div().flex().flex_col().gap(px(2.0)).pt_2().child(header).children(rows)
+        });
         div()
             .flex()
             .flex_col()
