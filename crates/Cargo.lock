@@ -644,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "atlas-daemon"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "atlas-i18n",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "atlas-desktop"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "adret",
  "alacritty_terminal",
@@ -714,7 +714,7 @@ dependencies = [
 
 [[package]]
 name = "atlas-i18n"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -724,7 +724,7 @@ dependencies = [
 
 [[package]]
 name = "atlas-link"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "atlas-i18n",
  "dirs 6.0.0",
@@ -2379,7 +2379,7 @@ dependencies = [
 
 [[package]]
 name = "foundry-git"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "tempfile",
  "thiserror 2.0.21",
@@ -2387,7 +2387,7 @@ dependencies = [
 
 [[package]]
 name = "foundry-pty"
-version = "1.2.0"
+version = "2.0.0"
 dependencies = [
  "portable-pty",
  "thiserror 2.0.21",
