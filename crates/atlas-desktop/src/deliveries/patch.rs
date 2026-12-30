@@ -187,7 +187,7 @@ impl DeliveriesView {
 
     /// Reads the rows of the open files, and their colours away from the interface.
     pub(super) fn prepare_files(&mut self, detail: &DeliveryDetail, cx: &mut Context<Self>) {
-        let is_colored = Preferences::of(cx).is_code_highlighted;
+        let is_colored = Preferences::of(cx).is_code_colored;
         for (file, is_open) in self.shown_files(detail, cx) {
             let path = &file.path;
             if !self.files.anchors.contains_key(path) {
@@ -477,7 +477,7 @@ impl DeliveriesView {
             };
             let (under_rows, elsewhere) = placed(rows, findings);
             let colors = Preferences::of(cx)
-                .is_code_highlighted
+                .is_code_colored
                 .then(|| self.files.colors.get(&file.path)?.as_ref())
                 .flatten();
             let shown = rows.iter().take(MAX_FILE_LINES).enumerate().flat_map(|(index, row)| {

@@ -26,7 +26,8 @@ pub struct Preferences {
     pub is_usage_open: bool,
     pub is_done_steps_open: bool,
     /// The colours of the languages in the changes of a merge request.
-    pub is_code_highlighted: bool,
+    /// Not `isCodeHighlighted`: files hold a false there that the master never picked.
+    pub is_code_colored: bool,
     /// When the last message the master read in the main thread was written.
     pub main_read_at: Option<String>,
     /// What the master already saw waiting in each channel, by the id of the channel.
@@ -49,7 +50,7 @@ impl Default for Preferences {
             is_code_open: true,
             is_usage_open: false,
             is_done_steps_open: false,
-            is_code_highlighted: false,
+            is_code_colored: true,
             main_read_at: None,
             seen_waits: HashMap::new(),
             channels_read_at: HashMap::new(),
@@ -107,5 +108,8 @@ mod tests {
         let read: Preferences = serde_json::from_str(r#"{ "isDark": true, "unknown": 1 }"#).expect("preferences");
         assert_eq!(read.is_dark, Some(true));
         assert!(read.is_steps_open && !read.is_usage_open);
+        // Written by the versions that left the colours off until they were asked for.
+        let read: Preferences = serde_json::from_str(r#"{ "isCodeHighlighted": false }"#).expect("preferences");
+        assert!(read.is_code_colored);
     }
 }

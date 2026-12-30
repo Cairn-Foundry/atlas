@@ -7,7 +7,7 @@ use adret::Config;
 use adret::labels::Labels;
 use adret::light::Light;
 use adret::metrics::radius;
-use adret::theme::{ActiveTheme as _, Mode, Theme as Adret};
+use adret::theme::{ActiveTheme as _, Mode, SyntaxColors, Theme as Adret};
 use adret::typography::Fonts;
 use atlas_i18n::tr;
 use gpui_kit::component::{Theme, ThemeMode};
@@ -63,6 +63,13 @@ struct Tones {
     /// The name of a new file and of a removed one: vivid enough to be told from a black one.
     added: u32,
     removed: u32,
+    /// The pieces of a line of code: each readable on the grounds of an added and of a removed line.
+    code_string: u32,
+    code_type: u32,
+    code_call: u32,
+    code_value: u32,
+    code_keyword: u32,
+    code_comment: u32,
 }
 
 const LIGHT_TONES: Tones = Tones {
@@ -84,6 +91,12 @@ const LIGHT_TONES: Tones = Tones {
     accent_wash: 0xdce4ff,
     added: 0x0c8038,
     removed: 0xd1242f,
+    code_string: 0x0b7a2f,
+    code_type: 0x8a5300,
+    code_call: 0x0b57d0,
+    code_value: 0xb3380f,
+    code_keyword: 0x8a1fc7,
+    code_comment: 0x646b78,
 };
 
 const DARK_TONES: Tones = Tones {
@@ -105,6 +118,12 @@ const DARK_TONES: Tones = Tones {
     accent_wash: 0x1d2a5e,
     added: 0x4ade80,
     removed: 0xff7b72,
+    code_string: 0x7ee787,
+    code_type: 0xffcb6b,
+    code_call: 0x6cb6ff,
+    code_value: 0xff9e64,
+    code_keyword: 0xd59bff,
+    code_comment: 0x8f96a5,
 };
 
 impl Tones {
@@ -145,6 +164,14 @@ fn recolor(theme: &mut Adret) {
     theme.slope.ink_mid = mid;
     theme.light.solid_float = hex(tones.floating);
     theme.light.marker = hex(tones.accent);
+    theme.syntax = SyntaxColors {
+        string: hex(tones.code_string),
+        r#type: hex(tones.code_type),
+        call: hex(tones.code_call),
+        value: hex(tones.code_value),
+        keyword: hex(tones.code_keyword),
+        comment: hex(tones.code_comment),
+    };
 }
 
 /// Sets up Adret. Before the first call to [`show`] and to [`reword`].

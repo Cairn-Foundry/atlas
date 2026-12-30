@@ -188,11 +188,11 @@ impl SettingsView {
         let highlight = Switch::new(
             "code-highlighting",
             highlight_label.clone(),
-            Preferences::of(cx).is_code_highlighted,
+            Preferences::of(cx).is_code_colored,
         )
         .without_label()
         .on_change(|is_on, _, cx| {
-            Preferences::change(cx, |preferences| preferences.is_code_highlighted = is_on);
+            Preferences::change(cx, |preferences| preferences.is_code_colored = is_on);
             cx.refresh_windows();
         });
         let version = match &self.version {
