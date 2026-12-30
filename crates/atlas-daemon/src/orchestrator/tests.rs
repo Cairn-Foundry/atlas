@@ -1676,6 +1676,49 @@ async fn answers_under_the_task_and_leaves_the_thread_and_its_session_alone() {
 }
 
 #[tokio::test]
+async fn words_the_end_of_a_work_and_lets_the_main_session_know_what_was_told() {
+    let (env, script) = (Env::new(), Script::default());
+    let orchestrator = orchestrator(&env, &script);
+    post(&env, &orchestrator, "Bonjour").await.expect("run");
+    orchestrator.listen();
+    let words = "J'ai fini l'analyse, je m'attaque à la recherche.";
+    script.answer(said(words, "news-1"));
+    script.fail("plus de réseau");
+    let mut titles = Vec::new();
+    for _ in 0..2 {
+        let agent = env.launch_with(&["tache"]).await;
+        env.close_step(&agent.id).await;
+        settle().await;
+        titles.push(agent.title);
+    }
+    let told: Vec<String> = env
+        .service
+        .thread(None, None, None)
+        .expect("main thread")
+        .messages
+        .into_iter()
+        .skip(2)
+        .map(|message| message.text)
+        .collect();
+    assert_eq!(told[0], words);
+    assert!(
+        told[1].starts_with(&format!("J'ai terminé **{}**.", titles[1])),
+        "{told:?}"
+    );
+    let news = &script.runs()[1];
+    assert_eq!((&news.scope, &news.resume_id), (&RunScope::News, &None));
+
+    post(&env, &orchestrator, "Parfait, continue").await.expect("run");
+    post(&env, &orchestrator, "Et ensuite ?").await.expect("run");
+    let prompts = prompts(&script);
+    let [.., first, second] = prompts.as_slice() else {
+        panic!("two runs")
+    };
+    assert!(first.contains(words) && first.ends_with("Parfait, continue"), "{first}");
+    assert!(!second.contains(words), "{second}");
+}
+
+#[tokio::test]
 async fn does_the_habits_due_together_in_the_conversation_of_the_main_thread() {
     let (env, script) = (Env::new(), Script::default());
     script.answer(said("Deux points ce matin.", "main-1"));

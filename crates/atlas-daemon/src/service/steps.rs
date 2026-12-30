@@ -27,6 +27,7 @@ use crate::workflow::{
 };
 
 use super::channels::{block_card, cut_at_word};
+use super::news::NewsEvent;
 use super::plan_reviews::require_no_pending_plan;
 use super::{AgentService, Alert, ApprovalDecision, Event, SetupRun, blocking};
 
@@ -125,7 +126,7 @@ fn work_report(agent: &AgentRecord) -> Option<String> {
 }
 
 /// The first paragraph of a report, on one line: its headings say nothing on their own.
-fn first_words(report: &str) -> String {
+pub(super) fn first_words(report: &str) -> String {
     let paragraph: Vec<&str> = report
         .lines()
         .map(str::trim)
@@ -678,14 +679,7 @@ impl AgentService {
                     .map(|reviewed| reviewed.url.clone())
                     .collect();
                 if !self.is_reviewing_assigned(&done)? {
-                    self.tell_main_thread(
-                        &done,
-                        &tr!(
-                            "**{}** : j'ai tout relu, mon rapport vous attend dans Livraison.",
-                            "**{}**: I read it all, my report waits for you under Deliveries.",
-                            done.title
-                        ),
-                    )?;
+                    self.announce(&done, NewsEvent::Reviewed)?;
                 }
                 self.alert_master(&text, Some(&done), alert)?;
                 return Ok("Report filed. This session is about to close.".to_owned());
@@ -739,24 +733,16 @@ impl AgentService {
                     tr!("Note les suites en tâches", "Write the follow-ups down as tasks"),
                 ];
             }
-            let ending = match (&hold, &alert.report) {
-                (Some(reason), _) => tr!(
-                    "c'est fait, mais {reason}. Dites-moi comment vous voulez avancer.",
-                    "it is done, but {reason}. Tell me how you want to go on."
-                ),
-                (None, _) if is_merged => tr!("c'est mergé, le sujet est bouclé.", "merged, the subject is closed."),
-                (None, _) if has_handled_feedback => tr!(
-                    "j'ai traité les retours de la MR, elle attend de nouveau votre relecture.",
-                    "I handled the feedback of the MR, it waits for your review again."
-                ),
-                (None, _) if has_opened_mr => tr!(
-                    "c'est prêt, la MR est ouverte. Il ne manque que votre relecture.",
-                    "it is ready, the MR is open. Only your review is missing."
-                ),
-                (None, Some(report)) => tr!("c'est fait. {}", "it is done. {}", first_words(report)),
-                (None, None) => tr!("c'est fait.", "it is done."),
+            let event = match &hold {
+                Some(reason) => NewsEvent::Held { reason: reason.clone() },
+                None if is_merged => NewsEvent::Merged,
+                None if has_handled_feedback => NewsEvent::FeedbackHandled,
+                None if has_opened_mr => NewsEvent::Opened,
+                None => NewsEvent::Done {
+                    report: alert.report.clone(),
+                },
             };
-            self.tell_main_thread(&done, &tr!("**{}** : {ending}", "**{}**: {ending}", done.title))?;
+            self.announce(&done, event)?;
             alert.detail = hold;
             self.alert_master(&text, Some(&done), alert)?;
             return Ok("Work delivered. This session is about to close; its id is kept for a resume.".to_owned());

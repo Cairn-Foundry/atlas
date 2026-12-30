@@ -18,6 +18,7 @@ use crate::language::tr;
 use crate::store::{AgentPatch, AgentRecord, MergeRequestRecord, StepRecord};
 use crate::workflow::is_over_threshold;
 
+use super::news::NewsEvent;
 use super::steps::has_all_merged;
 use super::{AgentService, Alert, Event};
 
@@ -119,14 +120,7 @@ impl AgentService {
                 && has_all_merged(&fresh)
                 && fresh.status == AgentStatus::Done;
             if is_just_merged && !self.is_reviewing(&fresh)? {
-                self.tell_main_thread(
-                    &fresh,
-                    &tr!(
-                        "**{}** : c'est mergé, le sujet est bouclé.",
-                        "**{}**: merged, the subject is closed.",
-                        fresh.title
-                    ),
-                )?;
+                self.announce(&fresh, NewsEvent::Merged)?;
             }
             // An agent archived during the reading stays off the board.
             if fresh.archived_at.is_none() {

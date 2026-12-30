@@ -1439,7 +1439,7 @@ mod review_passes {
             .expect("report");
         settle().await;
         assert_eq!(env.card_of(MessageKind::Delivered).report.as_deref(), Some(report));
-        let expected = format!("**{}** : c'est fait. Trois requêtes sont lentes.", agent.title);
+        let expected = format!("J'ai terminé **{}**. Trois requêtes sont lentes.", agent.title);
         assert_eq!(told_in_main(&env), [expected]);
         // Nothing of it waits for a review, and nobody is at work there any more.
         let channel = env.service.channel_views(false).expect("channels").remove(0);
@@ -1479,8 +1479,8 @@ mod review_passes {
         assert_eq!(
             told_in_main(&env),
             [
-                format!("**{title}** : c'est prêt, la MR est ouverte. Il ne manque que votre relecture."),
-                format!("**{title}** : c'est mergé, le sujet est bouclé."),
+                format!("Je viens d'ouvrir la MR de **{title}** : vous pouvez la relire."),
+                format!("**{title}** vient d'être mergé, je considère le sujet bouclé."),
             ]
         );
     }

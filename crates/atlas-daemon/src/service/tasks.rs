@@ -569,18 +569,25 @@ impl AgentService {
                     .collect(),
                 ..MessageExtras::default()
             };
-            self.post_message(&tr!("Je m'occupe de : {title}", "I am on it: {title}"), None, extras)?;
+            self.post_message(
+                &tr!(
+                    "**{title}** ne demande rien de vous : je m'y mets maintenant.",
+                    "**{title}** needs nothing from you: I am starting on it now."
+                ),
+                None,
+                extras,
+            )?;
             started.push(message);
         }
         let words = match waiting.as_slice() {
             [] => return Ok(started),
             [title] => tr!(
-                "Une tâche revient et attend votre décision : {title}.",
-                "A task is back and waits for your decision: {title}."
+                "On avait mis **{title}** de côté : c'est le bon moment pour s'y remettre, dites-moi si je la lance.",
+                "We had put **{title}** aside: now is the time to get back to it, tell me if I start it."
             ),
             titles => tr!(
-                "{} tâches reviennent et attendent votre décision :\n{}",
-                "{} tasks are back and wait for your decision:\n{}",
+                "{} tâches qu'on avait mises de côté reviennent, dites-moi lesquelles je lance :\n{}",
+                "{} tasks we had put aside are back, tell me which ones I start:\n{}",
                 titles.len(),
                 titles
                     .iter()
@@ -594,7 +601,7 @@ impl AgentService {
             ..MessageExtras::default()
         };
         self.post_message(&words, None, extras)?;
-        self.notify(&words)?;
+        self.notify(&words.replace("**", ""))?;
         Ok(started)
     }
 

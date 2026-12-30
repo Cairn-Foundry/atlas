@@ -20,7 +20,7 @@ use crate::config::AtlasConfig;
 use crate::contract::{ChatMessage, MessageAction, MessageKind, MessageRole, ThreadActivity, ThreadView, UndoTarget};
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
-use crate::orchestrator_prompt::{ERRAND_ROLE, digest_role, naming_role, thread_role};
+use crate::orchestrator_prompt::{ERRAND_ROLE, digest_role, naming_role, news_role, thread_role};
 use crate::service::{AgentService, Anomaly, ApprovalRequest, DueHabit, Event, ThreadMessage, Wakeup};
 use crate::store::{AgentRecord, ChannelPatch, MessageExtras, OrchestratorRun, OrchestratorRunKind, Store};
 use crate::workflow::{active_step_ms, require_brick};
@@ -59,6 +59,8 @@ pub enum RunScope {
     Digest,
     /// The name of a channel, drawn from its first words: no tool either.
     Naming,
+    /// The words that tell the main thread a work moved, from facts it is handed: no tool either.
+    News,
     Thread(ThreadId),
 }
 
@@ -105,6 +107,9 @@ struct Inner {
     errand: tokio::sync::Mutex<()>,
     /// The messages of the master handed to a channel, whose answer comes back to the main thread.
     relayed: Mutex<HashSet<String>>,
+    /// The news told in the main thread since its session last spoke: the master may answer them,
+    /// and it was not the one to write them.
+    told: Mutex<Vec<String>>,
 }
 
 /// Where the runs of a thread wait for one another. A run takes its place when it is sent, not
@@ -192,6 +197,7 @@ impl Orchestrator {
             queues: Mutex::default(),
             errand: tokio::sync::Mutex::default(),
             relayed: Mutex::default(),
+            told: Mutex::default(),
         }))
     }
 
@@ -207,6 +213,7 @@ impl Orchestrator {
                     Wakeup::Approval(request) => drop(tokio::spawn(orchestrator.handle_approval(request))),
                     Wakeup::Errand(errand) => drop(tokio::spawn(orchestrator.handle_errand(errand))),
                     Wakeup::Habit(id) => drop(tokio::spawn(orchestrator.handle_new_habit(id))),
+                    Wakeup::News(news) => drop(tokio::spawn(orchestrator.handle_news(news))),
                 }
             }
         });
@@ -523,12 +530,13 @@ impl Orchestrator {
     }
 
     fn model_and_role(&self, scope: &RunScope) -> Result<(String, String)> {
-        if matches!(scope, RunScope::Digest | RunScope::Naming) {
-            let role = if *scope == RunScope::Digest {
-                digest_role()
-            } else {
-                naming_role()
-            };
+        let role = match scope {
+            RunScope::Digest => Some(digest_role()),
+            RunScope::Naming => Some(naming_role()),
+            RunScope::News => Some(news_role()),
+            _ => None,
+        };
+        if let Some(role) = role {
             return Ok((self.0.service.setting(MAIN_MODEL, None)?, role));
         }
         if let RunScope::Errand { is_deep } = scope {
@@ -776,6 +784,10 @@ impl Orchestrator {
         ))
     }
 
+    fn told(&self) -> MutexGuard<'_, Vec<String>> {
+        self.0.told.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn relayed(&self) -> MutexGuard<'_, HashSet<String>> {
         self.0.relayed.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -964,8 +976,25 @@ impl Orchestrator {
             String::new()
         };
         let is_resumed = resume_id.is_some();
+        let news = if thread.is_none() {
+            std::mem::take(&mut *self.told())
+        } else {
+            Vec::new()
+        };
+        // A fresh session reads them among the last exchanges.
+        let news = if is_resumed && !news.is_empty() {
+            format!(
+                "Told to the master in your name since you last spoke:\n{}\n\n",
+                news.join("\n")
+            )
+        } else {
+            String::new()
+        };
         let scope = RunScope::Thread(thread.clone());
-        let result = match self.run(format!("{recap}{words}"), resume_id, scope.clone()).await {
+        let result = match self
+            .run(format!("{recap}{news}{words}"), resume_id, scope.clone())
+            .await
+        {
             Ok(result) => result,
             Err(error) => {
                 // A session that cannot be resumed would fail every later message the same way:

@@ -59,6 +59,7 @@ mod language;
 mod launch;
 mod launches;
 mod merge_requests;
+mod news;
 mod permissions;
 mod plan_reviews;
 mod previews;
@@ -79,6 +80,7 @@ mod workspaces;
 pub use cards::{SUGGESTION_LIMIT, ThreadMessage};
 pub use habits::DueHabit;
 pub use launches::ConditionInput;
+pub use news::News;
 pub use permissions::{Permission, Requester};
 pub use steps::CompleteStepInput;
 #[cfg(test)]
@@ -162,6 +164,8 @@ pub enum Wakeup {
     Errand(Errand),
     /// The master wrote this habit: work out when it applies.
     Habit(String),
+    /// A work moved: put it in words for the main thread.
+    News(News),
 }
 
 /// What the clients of the factory are told as it happens.
@@ -691,20 +695,6 @@ impl AgentService {
             ..MessageExtras::default()
         };
         self.post_message(text, Some(&agent.id), extras)?;
-        Ok(())
-    }
-
-    /// Says in the main thread what became of the work of an agent, with a way to its channel: the
-    /// master need not open the channels one by one to learn what is over.
-    fn tell_main_thread(&self, agent: &AgentRecord, text: &str) -> Result<()> {
-        let actions = agent.channel.iter().map(|channel| MessageAction::Channel {
-            channel_id: channel.id.clone(),
-        });
-        let extras = MessageExtras {
-            actions: actions.collect(),
-            ..MessageExtras::default()
-        };
-        self.post_message(text, None, extras)?;
         Ok(())
     }
 

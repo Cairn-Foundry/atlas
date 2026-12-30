@@ -18,6 +18,7 @@ const CHANNEL_ROLE: &str = include_str!("../assets/channel-role.txt");
 pub const ERRAND_ROLE: &str = include_str!("../assets/errand-role.txt");
 const DIGEST_ROLE: &str = include_str!("../assets/digest-role.txt");
 const NAMING_ROLE: &str = include_str!("../assets/naming-role.txt");
+const NEWS_ROLE: &str = include_str!("../assets/news-role.txt");
 
 /// The whole system prompt of a session that only reads a text of someone outside.
 pub fn digest_role() -> String {
@@ -27,6 +28,11 @@ pub fn digest_role() -> String {
 /// The whole system prompt of a session that only names a channel.
 pub fn naming_role() -> String {
     format!("{}\n\nWrite in {}.", NAMING_ROLE.trim_end(), language::name())
+}
+
+/// The whole system prompt of a session that only words the news of a work.
+pub fn news_role() -> String {
+    format!("{}\n\nWrite in {}.", NEWS_ROLE.trim_end(), language::name())
 }
 
 /// One line per brick: what the orchestrator needs to choose it, never its instructions.

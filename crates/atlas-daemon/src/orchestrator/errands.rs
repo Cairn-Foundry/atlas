@@ -10,7 +10,7 @@ use super::{NOTHING_TO_ADD, Orchestrator, RunScope};
 use crate::contract::{HabitState, MessageRole};
 use crate::error::{Error, Result};
 use crate::language::tr;
-use crate::service::Errand;
+use crate::service::{Errand, News};
 use crate::store::{OrchestratorRunKind, TaskRecord};
 
 impl Orchestrator {
@@ -33,6 +33,25 @@ impl Orchestrator {
         async move {
             let _turn = orchestrator.0.errand.lock().await;
             let outcome = orchestrator.read_habit(&habit_id).await;
+            orchestrator.report(&None, outcome);
+        }
+    }
+
+    /// A work moved: its news is put in words, and told in those of Atlas when that fails.
+    pub fn handle_news(&self, news: News) -> impl Future<Output = ()> + Send + 'static {
+        let orchestrator = self.clone();
+        async move {
+            let service = &orchestrator.0.service;
+            let words = match service.describe_news(&news) {
+                Ok(facts) => orchestrator.background_answer(facts, RunScope::News).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = &words {
+                tracing::warn!("{}", tr!("nouvelle non rédigée : {error}", "news not worded: {error}"));
+            }
+            let outcome = service
+                .tell_news(&news, words.ok().as_deref())
+                .map(|text| orchestrator.told().push(text));
             orchestrator.report(&None, outcome);
         }
     }
