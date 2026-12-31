@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::clock::{iso, parse_iso};
 use crate::contract::{
-    HabitState, HabitView, MergeRequestState, MessageAction, MessageKind, PipelineState, UndoTarget,
+    HabitState, HabitView, MergeRequestState, MessageAction, MessageTopic, PipelineState, UndoTarget,
 };
 use crate::error::{Result, refuse};
 use crate::language::tr;
@@ -278,10 +278,9 @@ impl AgentService {
             });
         }
         let extras = MessageExtras {
-            kind: Some(MessageKind::Notice),
             actions,
             channel_id: thread.map(str::to_owned),
-            ..MessageExtras::default()
+            ..MessageExtras::notice(MessageTopic::Habit)
         };
         self.post_message(&words, None, extras)?;
         Ok(())

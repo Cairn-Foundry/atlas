@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 
 use crate::brick::Brick;
 use crate::clock::{iso, parse_iso};
-use crate::contract::{AgentStatus, MessageAction, MessageKind, PipelineState, StepOutput, StepState};
+use crate::contract::{AgentStatus, MessageAction, MessageKind, MessageTopic, PipelineState, StepOutput, StepState};
 use crate::error::{Result, refuse};
 use crate::forge::{ForgeThread, parse_merge_request_url};
 use crate::language::tr;
@@ -126,10 +126,7 @@ impl AgentService {
                 } else {
                     tr!("La MR est mergée.", "The MR is merged.")
                 };
-                let extras = MessageExtras {
-                    kind: Some(MessageKind::Notice),
-                    ..MessageExtras::default()
-                };
+                let extras = MessageExtras::notice(MessageTopic::Merge);
                 self.post_message(&text, Some(&fresh.id), extras)?;
                 // Merged by the master himself, he has nothing to learn from it.
                 let is_his_doing = reading.as_ref().is_ok_and(|reading| reading.is_merged_by_viewer);

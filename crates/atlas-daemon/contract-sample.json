@@ -60,6 +60,16 @@
       "card",
       "notice"
     ],
+    "messageTopic": [
+      "handover",
+      "archive",
+      "habit",
+      "merge",
+      "review",
+      "setting",
+      "start",
+      "ticket"
+    ],
     "messageRole": [
       "user",
       "assistant"
@@ -208,6 +218,7 @@
         "role": "assistant",
         "sender": null,
         "kind": "launch",
+        "topic": "review",
         "text": "Lancé avec le parcours par défaut.",
         "card": {
           "ticketRef": "SHOP-12",
@@ -1104,6 +1115,7 @@
             "role": "assistant",
             "sender": null,
             "kind": "launch",
+            "topic": "review",
             "text": "Lancé avec le parcours par défaut.",
             "card": {
               "ticketRef": "SHOP-12",
@@ -1251,6 +1263,7 @@
               "title": "Panier"
             },
             "kind": "text",
+            "topic": null,
             "text": "Bonjour",
             "card": null,
             "actions": [],
@@ -1911,6 +1924,7 @@
         "role": "assistant",
         "sender": null,
         "kind": "launch",
+        "topic": "review",
         "text": "Lancé avec le parcours par défaut.",
         "card": {
           "ticketRef": "SHOP-12",

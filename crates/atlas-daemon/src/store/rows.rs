@@ -197,6 +197,10 @@ pub(super) fn to_message(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
             .map(|source| json_column("sender", &source))
             .transpose()?,
         kind: MessageKind::parse(&kind).ok_or_else(|| invalid("kind", &kind))?,
+        topic: row
+            .get::<_, Option<String>>("topic")?
+            .map(|source| json_column("topic", &source))
+            .transpose()?,
         text: row.get("text")?,
         card: card.map(|source| json_column("card", &source)).transpose()?,
         actions,

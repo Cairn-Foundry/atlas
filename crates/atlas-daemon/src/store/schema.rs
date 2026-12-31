@@ -247,6 +247,7 @@ CREATE TABLE IF NOT EXISTS messages (
   suggestions TEXT,
   -- None is the master, or Atlas.
   sender TEXT,
+  topic TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS broadcasts (
@@ -432,6 +433,7 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     add_column(db, "messages", "card_id", "TEXT")?;
     add_column(db, "messages", "suggestions", "TEXT")?;
     add_column(db, "messages", "sender", "TEXT")?;
+    add_column(db, "messages", "topic", "TEXT")?;
     add_column(db, "channels", "discusses", "TEXT")?;
     add_column(db, "merge_requests", "target_branch", "TEXT")?;
     add_column(db, "merge_requests", "has_conflicts", "INTEGER NOT NULL DEFAULT 0")?;

@@ -9,7 +9,7 @@ use std::ops::RangeInclusive;
 use atlas_link::settings::{self, ALLOW, ASK, OFF, ON, label};
 
 use crate::contract::{
-    CardContent, CardKind, MessageAction, MessageKind, OnboardingStep, SettingInput, SettingScope, SettingView,
+    CardContent, CardKind, MessageAction, MessageTopic, OnboardingStep, SettingInput, SettingScope, SettingView,
     UndoTarget,
 };
 use crate::error::{Result, refuse};
@@ -347,13 +347,12 @@ impl AgentService {
         }
         let change = self.set_setting(&SettingInput { value, ..input })?;
         let extras = MessageExtras {
-            kind: Some(MessageKind::Notice),
             actions: vec![MessageAction::Undo {
                 target: UndoTarget::Setting { change_id: change.id },
                 is_undone: false,
             }],
             channel_id: thread.map(str::to_owned),
-            ..MessageExtras::default()
+            ..MessageExtras::notice(MessageTopic::Setting)
         };
         self.post_message(&title, None, extras)?;
         Ok(format!(

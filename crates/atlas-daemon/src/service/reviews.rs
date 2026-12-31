@@ -9,7 +9,7 @@ use chrono::Duration;
 
 use crate::clock::{iso, parse_iso};
 use crate::contract::{
-    AgentStatus, AssignedView, CreateAgentInput, DeliveryRef, MergeRequestState, MessageAction, MessageKind,
+    AgentStatus, AssignedView, CreateAgentInput, DeliveryRef, MergeRequestState, MessageAction, MessageTopic,
     PlannedStep, ProjectView, ReviewProgress, is_unmerged,
 };
 use crate::error::{Error, Result, refuse};
@@ -186,9 +186,8 @@ impl AgentService {
         self.store().save_delivery(&agent.id, &merge_request.url, &content)?;
         self.emit(Event::Deliveries);
         let extras = MessageExtras {
-            kind: Some(MessageKind::Notice),
             actions: vec![MessageAction::Channel { channel_id: channel.id }],
-            ..MessageExtras::default()
+            ..MessageExtras::notice(MessageTopic::Review)
         };
         let reference = &merge_request.reference;
         let told = if merge_request.is_reviewer {
@@ -341,7 +340,9 @@ impl AgentService {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::contract::{ChannelState, DeliveryView, RepoInput, SettingInput, SettingScope, Verdict, VerdictInput};
+    use crate::contract::{
+        ChannelState, DeliveryView, MessageKind, RepoInput, SettingInput, SettingScope, Verdict, VerdictInput,
+    };
     use crate::forge::{Changes, ForgeReading};
     use crate::testing::{Env, git, reading, refusal, settle};
     use atlas_link::settings::OFF;

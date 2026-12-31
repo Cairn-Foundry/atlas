@@ -18,8 +18,8 @@ use tokio::sync::{mpsc, oneshot};
 use crate::clock::{Clock, iso};
 use crate::config::AtlasConfig;
 use crate::contract::{
-    CardContent, ChatMessage, MessageAction, MessageKind, MessageRole, MessageSender, ThreadActivity, ThreadView,
-    UndoTarget,
+    CardContent, ChatMessage, MessageAction, MessageKind, MessageRole, MessageSender, MessageTopic, ThreadActivity,
+    ThreadView, UndoTarget,
 };
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
@@ -831,10 +831,9 @@ impl Orchestrator {
             }),
         })?;
         let extras = MessageExtras {
-            kind: Some(MessageKind::Notice),
             channel_id: Some(discussion.id.clone()),
             actions: vec![MessageAction::Channel { channel_id }],
-            ..MessageExtras::default()
+            ..MessageExtras::notice(MessageTopic::Handover)
         };
         self.0.service.post_message_as(
             MessageRole::Assistant,
@@ -864,7 +863,6 @@ impl Orchestrator {
         })?;
         self.relayed().insert(routed.id.clone());
         let extras = MessageExtras {
-            kind: Some(MessageKind::Notice),
             actions: vec![
                 MessageAction::Channel {
                     channel_id: channel_id.to_owned(),
@@ -874,7 +872,7 @@ impl Orchestrator {
                     is_undone: false,
                 },
             ],
-            ..MessageExtras::default()
+            ..MessageExtras::notice(MessageTopic::Handover)
         };
         self.0.service.post_message_as(
             MessageRole::Assistant,

@@ -14,8 +14,8 @@ use serde::Deserialize;
 use crate::clock::{iso, parse_iso};
 use crate::contract::{
     AgentStatus, CardContent, CardKind, CardOption, ChannelDeletionView, ChannelState, ChannelView, CreateChannelInput,
-    LaunchCondition, MergeRequestState, MessageAction, MessageKind, MessageRole, ProjectSummary, StepField, ThreadView,
-    UndoTarget, is_unmerged,
+    LaunchCondition, MergeRequestState, MessageAction, MessageKind, MessageRole, MessageTopic, ProjectSummary,
+    StepField, ThreadView, UndoTarget, is_unmerged,
 };
 use crate::error::{Result, refuse};
 use crate::language::tr;
@@ -445,7 +445,6 @@ impl AgentService {
         self.archive_channel(channel_id)?;
         let title = self.store().require_channel(channel_id)?.title;
         let extras = MessageExtras {
-            kind: Some(MessageKind::Notice),
             channel_id: thread.filter(|id| *id != channel_id).map(str::to_owned),
             actions: vec![MessageAction::Undo {
                 target: UndoTarget::Archive {
@@ -453,7 +452,7 @@ impl AgentService {
                 },
                 is_undone: false,
             }],
-            ..MessageExtras::default()
+            ..MessageExtras::notice(MessageTopic::Archive)
         };
         self.post_message(&tr!("{title} archivé", "{title} archived"), None, extras)?;
         Ok(())

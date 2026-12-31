@@ -11,7 +11,7 @@ use chrono::Duration;
 
 use crate::brick::Brick;
 use crate::clock::{iso, parse_iso};
-use crate::contract::{AgentStatus, MergeRequestState, MessageKind, StepState};
+use crate::contract::{AgentStatus, MergeRequestState, MessageTopic, StepState};
 use crate::error::Result;
 use crate::forge::{IssueRef, parse_issue_url};
 use crate::jira::JiraConnection;
@@ -254,9 +254,8 @@ impl AgentService {
         self.store().save_ticket_move(url, &made)?;
         if let Some(words) = words {
             let extras = MessageExtras {
-                kind: Some(MessageKind::Notice),
                 channel_id: agent.channel.as_ref().map(|channel| channel.id.clone()),
-                ..MessageExtras::default()
+                ..MessageExtras::notice(MessageTopic::Ticket)
             };
             self.post_message(&words, None, extras)?;
         }

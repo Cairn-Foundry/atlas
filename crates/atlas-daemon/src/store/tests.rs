@@ -258,6 +258,7 @@ fn opens_a_registry_from_before_the_senders_and_the_discussions() {
     let store = Store::open(&path, TestClock::new().clock()).expect("store");
     let post = |store: &Store, sender: Option<MessageSender>| {
         let extras = MessageExtras {
+            topic: sender.as_ref().map(|_| MessageTopic::Handover),
             sender,
             ..MessageExtras::default()
         };
@@ -269,7 +270,10 @@ fn opens_a_registry_from_before_the_senders_and_the_discussions() {
     drop(store);
     Connection::open(&path)
         .expect("db")
-        .execute_batch("ALTER TABLE messages DROP COLUMN sender; ALTER TABLE channels DROP COLUMN discusses")
+        .execute_batch(
+            "ALTER TABLE messages DROP COLUMN sender; ALTER TABLE messages DROP COLUMN topic;
+             ALTER TABLE channels DROP COLUMN discusses",
+        )
         .expect("earlier schema");
     let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
     post(&store, Some(MessageSender::MainThread));
@@ -277,9 +281,15 @@ fn opens_a_registry_from_before_the_senders_and_the_discussions() {
         .list_messages(None)
         .expect("messages")
         .into_iter()
-        .map(|message| message.sender)
+        .map(|message| (message.sender, message.topic))
         .collect();
-    assert_eq!(senders, [None, Some(MessageSender::MainThread)]);
+    assert_eq!(
+        senders,
+        [
+            (None, None),
+            (Some(MessageSender::MainThread), Some(MessageTopic::Handover))
+        ]
+    );
     assert!(store.list_discussions().expect("discussions").is_empty());
 }
 

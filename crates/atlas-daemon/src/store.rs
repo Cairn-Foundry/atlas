@@ -20,7 +20,7 @@ use crate::brick::Effort;
 use crate::clock::{Clock, iso};
 use crate::contract::{
     AgentStatus, ChannelRef, ChatMessage, MergeRequestState, MessageAction, MessageCard, MessageKind, MessageRole,
-    MessageSender, PipelineState, RepoView, SessionView, StepOutput, StepState, StepUsage,
+    MessageSender, MessageTopic, PipelineState, RepoView, SessionView, StepOutput, StepState, StepUsage,
 };
 use crate::error::{Error, Result};
 use crate::forge::{FailedJob, ForgeReading, ForgeThread};
@@ -159,6 +159,7 @@ pub struct ThreadAnswer {
 #[derive(Debug, Clone, Default)]
 pub struct MessageExtras {
     pub kind: Option<MessageKind>,
+    pub topic: Option<MessageTopic>,
     pub sender: Option<MessageSender>,
     pub card: Option<MessageCard>,
     pub actions: Vec<MessageAction>,
@@ -167,6 +168,17 @@ pub struct MessageExtras {
     /// The card it shows.
     pub card_id: Option<String>,
     pub suggestions: Vec<String>,
+}
+
+impl MessageExtras {
+    /// Those of a line that tells what Atlas did.
+    pub fn notice(topic: MessageTopic) -> Self {
+        Self {
+            kind: Some(MessageKind::Notice),
+            topic: Some(topic),
+            ..Self::default()
+        }
+    }
 }
 
 /// Internal agent state: the public view plus the bookkeeping the daemon needs.
@@ -1025,8 +1037,8 @@ impl Store {
         let id = new_id();
         let db = self.db();
         db.execute(
-            "INSERT INTO messages (id, role, text, agent_id, kind, card, actions, channel_id, card_id, suggestions, sender, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, (SELECT channel_id FROM agents WHERE id = ?4)), ?9, ?10, ?11, ?12)",
+            "INSERT INTO messages (id, role, text, agent_id, kind, card, actions, channel_id, card_id, suggestions, sender, created_at, topic)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, (SELECT channel_id FROM agents WHERE id = ?4)), ?9, ?10, ?11, ?12, ?13)",
             params![
                 id,
                 role.as_str(),
@@ -1042,7 +1054,8 @@ impl Store {
                     .sender
                     .map(|sender| serde_json::to_string(&sender))
                     .transpose()?,
-                self.stamp()
+                self.stamp(),
+                extras.topic.map(|topic| serde_json::to_string(&topic)).transpose()?,
             ],
         )?;
         Ok(db.query_row("SELECT * FROM messages WHERE id = ?", [&id], to_message)?)

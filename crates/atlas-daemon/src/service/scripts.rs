@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::contract::{AgentStatus, HabitState, MessageAction, MessageKind};
+use crate::contract::{AgentStatus, HabitState, MessageAction, MessageTopic};
 use crate::error::{Error, Result, refuse};
 use crate::forge::AssignedMergeRequest;
 use crate::language::tr;
@@ -173,9 +173,8 @@ impl AgentService {
         self.emit(Event::Habits);
         if let Some((text, problem)) = failure {
             let extras = MessageExtras {
-                kind: Some(MessageKind::Notice),
                 actions: vec![MessageAction::Habits],
-                ..MessageExtras::default()
+                ..MessageExtras::notice(MessageTopic::Habit)
             };
             let words = tr!(
                 "J'ai arrêté cette habitude : {text}\n{problem}",

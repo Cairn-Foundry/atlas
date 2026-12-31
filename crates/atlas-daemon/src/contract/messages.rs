@@ -268,6 +268,23 @@ impl MessageSender {
     }
 }
 
+/// What a notice tells was done, which the client draws before its words.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MessageTopic {
+    /// Words handed to another conversation.
+    Handover,
+    Archive,
+    Habit,
+    Merge,
+    Review,
+    Setting,
+    /// A work Atlas started by itself.
+    Start,
+    Ticket,
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -277,6 +294,8 @@ pub struct ChatMessage {
     /// Set on a request, whose role is `user`, that the master did not write himself.
     pub sender: Option<MessageSender>,
     pub kind: MessageKind,
+    /// None on what is no notice, and on those of an earlier version.
+    pub topic: Option<MessageTopic>,
     /// The message itself; for a card, the reason the orchestrator gave.
     pub text: String,
     pub card: Option<MessageCard>,

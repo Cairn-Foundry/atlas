@@ -10,7 +10,7 @@ use atlas_link::settings::POOL;
 use chrono::Duration;
 
 use crate::clock::{iso, parse_iso};
-use crate::contract::{MessageAction, MessageKind, TaskPriority, TaskState};
+use crate::contract::{MessageAction, MessageTopic, TaskPriority, TaskState};
 use crate::error::Result;
 use crate::language::tr;
 use crate::store::{MessageExtras, TaskRecord};
@@ -167,12 +167,11 @@ impl AgentService {
         let message = self.start_task(task, None)?;
         let channel = message.channel_id.clone();
         let extras = MessageExtras {
-            kind: Some(MessageKind::Notice),
             actions: channel
                 .map(|channel_id| MessageAction::Channel { channel_id })
                 .into_iter()
                 .collect(),
-            ..MessageExtras::default()
+            ..MessageExtras::notice(MessageTopic::Start)
         };
         self.post_message(
             &tr!(

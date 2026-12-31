@@ -589,6 +589,7 @@ mod tests {
             role: MessageRole::Assistant,
             sender: None,
             kind: MessageKind::Launch,
+            topic: Some(MessageTopic::Review),
             text: "Lancé avec le parcours par défaut.".into(),
             card: Some(MessageCard {
                 merge_requests: vec!["https://github.test/team/shop/pull/4".into()],
@@ -672,6 +673,7 @@ mod tests {
             role: MessageRole::User,
             sender: Some(MessageSender::Channel { title: "Panier".into() }),
             kind: MessageKind::Text,
+            topic: None,
             text: "Bonjour".into(),
             card: None,
             actions: Vec::new(),
@@ -992,6 +994,7 @@ mod tests {
                 "mergeRequestState": names_of::<MergeRequestState>(),
                 "pipelineState": names_of::<PipelineState>(),
                 "messageKind": names_of::<MessageKind>(),
+                "messageTopic": names_of::<MessageTopic>(),
                 "messageRole": names_of::<MessageRole>(),
                 "catalogueDecision": names_of::<CatalogueDecision>(),
                 "toolId": names_of::<ToolId>(),
