@@ -320,22 +320,24 @@ impl AgentService {
         Ok(())
     }
 
-    /// Closes the reading of a habit that ended without a moment to watch.
+    /// Closes the reading of a habit. One that is still to clarify is told in the main thread: the
+    /// user may have left the page where he wrote it.
     pub fn close_habit_reading(&self, id: &str) -> Result<()> {
-        let Some(mut habit) = self
-            .store()
-            .get_habit(id)?
-            .filter(|habit| habit.content.state == HabitState::Reading)
-        else {
+        let Some(mut habit) = self.store().get_habit(id)? else {
             return Ok(());
         };
-        habit.content.state = HabitState::Unclear;
-        habit.content.problem = Some(tr!(
-            "Je n'ai pas su dire quand l'appliquer. Précisez le moment ou l'événement.",
-            "I could not tell when to apply it. Give the moment or the event."
-        ));
-        self.store().save_habit(&habit)?;
-        self.emit(Event::Habits);
+        if habit.content.state == HabitState::Reading {
+            habit.content.state = HabitState::Unclear;
+            habit.content.problem = Some(tr!(
+                "Je n'ai pas su dire quand l'appliquer. Précisez le moment ou l'événement.",
+                "I could not tell when to apply it. Give the moment or the event."
+            ));
+            self.store().save_habit(&habit)?;
+            self.emit(Event::Habits);
+        }
+        if habit.content.state == HabitState::Unclear {
+            self.tell_habit(&habit, None, false)?;
+        }
         Ok(())
     }
 
@@ -593,6 +595,7 @@ mod tests {
         assert_eq!(wakeups.try_recv().expect("to read"), to_read);
         env.service.close_habit_reading(&habit.id).expect("closed");
         assert_eq!(state(&env, &habit.id), HabitState::Unclear);
+        assert!(env.last_message().text.starts_with("Habitude à préciser"));
         env.service
             .change_habit(&habit.id, Some("Chaque matin, un point"), None)
             .expect("words");

@@ -2022,8 +2022,8 @@ async fn asks_the_user_about_a_habit_whose_reading_understood_nothing() {
     orchestrator.handle_new_habit(habit.id).await;
     let habit = env.service.habit_views().expect("habits").remove(0);
     assert_eq!(habit.state, crate::contract::HabitState::Unclear);
-    assert!(habit.problem.is_some());
-    assert!(texts(&env).is_empty());
+    let problem = habit.problem.expect("what is missing");
+    assert_eq!(texts(&env), [format!("Habitude à préciser : {problem}")]);
 }
 
 #[tokio::test]

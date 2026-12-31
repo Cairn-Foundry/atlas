@@ -75,7 +75,10 @@ fn understood(habit: &HabitView, palette: &Palette) -> Div {
         .line_height(px(18.0))
         .text_color(palette.subtle);
     match habit.state {
-        HabitState::Reading => line.child(tr!("Je lis ce que vous voulez...", "Reading what you want...")),
+        HabitState::Reading => line.child(tr!(
+            "Je lis ce que vous voulez... Elle est notée : vous pouvez continuer, je finis de mon côté.",
+            "Reading what you want... It is kept: you can go on, I finish on my side."
+        )),
         HabitState::Unclear => line
             .text_color(palette.waiting_text)
             .children(habit.problem.clone().map(|problem| div().min_w_0().child(problem))),
