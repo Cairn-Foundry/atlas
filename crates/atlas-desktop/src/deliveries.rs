@@ -33,7 +33,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use self::discussion::Discussion;
+use self::discussion::{Discussion, Resizing};
 use self::labels::{LEVELS, by_author, is_approved, is_mergeable, kind_label, risk_bars, risk_label, subject};
 use self::patch::Files;
 pub use self::selection::init;
@@ -136,6 +136,8 @@ pub struct DeliveriesView {
     /// What the user is answering to a comment of the forge.
     reply: Option<Reply>,
     discussion: Option<Discussion>,
+    /// The panel of the discussion while its edge is dragged.
+    resizing: Option<Resizing>,
     /// The merge requests picked one by one, while they are.
     picked: Option<HashSet<String>>,
     /// The files folded by hand.
@@ -216,6 +218,7 @@ impl DeliveriesView {
             change: None,
             reply: None,
             discussion: None,
+            resizing: None,
             is_options_menu_open: false,
             picked: None,
             folded_files: HashSet::new(),
@@ -962,7 +965,8 @@ impl Render for DeliveriesView {
                     .flex_1()
                     .min_h_0()
                     .child(sheet)
-                    .children(self.discussion_panel(&palette, cx)),
+                    .children(self.discussion_panel(&palette, window, cx))
+                    .children(self.resizing_layer(window, cx)),
             )
             .into_any_element()
     }

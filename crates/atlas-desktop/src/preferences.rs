@@ -39,6 +39,8 @@ pub struct Preferences {
     pub folded_groups: BTreeSet<String>,
     /// The sections of each list the user put in another order, by the name of the list.
     pub section_order: HashMap<String, Vec<String>>,
+    /// Of the panel that holds the discussion of a merge request, in pixels.
+    pub discussion_width: f32,
 }
 
 impl Default for Preferences {
@@ -57,6 +59,7 @@ impl Default for Preferences {
             seen_tasks: None,
             folded_groups: BTreeSet::new(),
             section_order: HashMap::new(),
+            discussion_width: 440.0,
         }
     }
 }
