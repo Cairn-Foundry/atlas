@@ -9,22 +9,25 @@ use adret::components::text_input::TextInput;
 use adret::icon::IconName;
 use atlas_i18n::tr;
 use atlas_link::routes;
+use chrono::{NaiveTime, TimeDelta};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::behaviour::card_title;
 use crate::format::message_time;
-use crate::model::{HabitState, HabitView};
+use crate::model::{HabitState, HabitView, PointView};
 use crate::store::Store;
 use crate::theme::{MONO_FONT, Palette, text};
 use crate::thread_card::frame;
-use crate::ui::{Pill, field_frame, link, pill, round_button};
+use crate::ui::{KeyboardStop as _, Pill, field_frame, link, pill, round_button, tip};
 
 /// Under which the store remembers the last change of a habit.
 const CALL: &str = "habits";
+/// In minutes, what a press moves the hour of a point by.
+const HOUR_STEP: i64 = 30;
 
 pub struct HabitsView {
     store: Entity<Store>,
@@ -39,10 +42,10 @@ pub struct HabitsView {
 fn examples() -> [(String, String); 3] {
     [
         (
-            tr!("Point sur mes tickets", "Update on my tickets"),
+            tr!("Tickets oubliés", "Forgotten tickets"),
             tr!(
-                "Chaque matin à 9 h, dis-moi où en sont mes tickets et par quoi commencer.",
-                "Every morning at 9, tell me where my tickets stand and what to start with."
+                "Le lundi à 10 h, dis-moi quels tickets n'ont pas bougé depuis une semaine.",
+                "On Mondays at 10, tell me which tickets have not moved for a week."
             ),
         ),
         (
@@ -97,6 +100,31 @@ fn understood(habit: &HabitView, palette: &Palette) -> Div {
             .children(exception.map(|exception| div().w_full().child(exception)))
         }
     }
+}
+
+fn week() -> [String; 7] {
+    [
+        tr!("Lundi", "Monday"),
+        tr!("Mardi", "Tuesday"),
+        tr!("Mercredi", "Wednesday"),
+        tr!("Jeudi", "Thursday"),
+        tr!("Vendredi", "Friday"),
+        tr!("Samedi", "Saturday"),
+        tr!("Dimanche", "Sunday"),
+    ]
+}
+
+/// `HH:MM` moved by some minutes, around the clock.
+fn shifted(time: &str, minutes: i64) -> String {
+    let time = NaiveTime::parse_from_str(time, "%H:%M").unwrap_or_default();
+    let (moved, _) = time.overflowing_add_signed(TimeDelta::minutes(minutes));
+    moved.format("%H:%M").to_string()
+}
+
+/// The days once `day` is turned on or off; none stands for all of them.
+fn toggled(days: &[u8], day: u8) -> Vec<u8> {
+    let is_kept = |other: u8| days.is_empty() || days.contains(&other);
+    (1..=7).filter(|other| is_kept(*other) != (*other == day)).collect()
 }
 
 impl HabitsView {
@@ -255,6 +283,128 @@ impl HabitsView {
         )
     }
 
+    /// What changes one habit, for a control of its row.
+    fn change(&self, id: &str) -> impl Fn(Value, &mut App) + Clone + 'static {
+        let (store, path) = (self.store.clone(), routes::path(routes::HABIT, &[id]));
+        move |body, cx| {
+            let path = path.clone();
+            store.update(cx, |store, cx| {
+                store.act(CALL, cx, move |client| client.post(&path, Some(&body)));
+            });
+        }
+    }
+
+    /// A point of the day: its hour and its days show once it is on.
+    fn point_row(&self, habit: &HabitView, point: &PointView, palette: &Palette) -> Div {
+        let is_on = habit.state == HabitState::On;
+        let change = self.change(&habit.id);
+        let key = |name: &str| SharedString::from(format!("{name}:{}", habit.id));
+        let shift = |name: &str, icon, label: String, minutes: i64| {
+            let (time, change) = (shifted(&point.time, minutes), change.clone());
+            round_button(key(name), icon, label, 28.0, palette, move |_, _, cx| {
+                change(json!({ "time": time }), cx);
+            })
+        };
+        let hour = is_on.then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(shift(
+                    "point-earlier",
+                    IconName::Minus,
+                    tr!("Plus tôt", "Earlier"),
+                    -HOUR_STEP,
+                ))
+                .child(
+                    div()
+                        .min_w(px(44.0))
+                        .text_center()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(point.time.clone()),
+                )
+                .child(shift(
+                    "point-later",
+                    IconName::Plus,
+                    tr!("Plus tard", "Later"),
+                    HOUR_STEP,
+                ))
+        });
+        let days = is_on.then(|| {
+            let days = (1..=7).zip(week()).map(|(day, name)| {
+                let is_kept = point.days.is_empty() || point.days.contains(&day);
+                let (days, change) = (toggled(&point.days, day), change.clone());
+                let letter = name.chars().take(1).collect::<String>().to_uppercase();
+                let (fill, color) = if is_kept {
+                    (palette.accent_wash, palette.accent_text)
+                } else {
+                    (palette.bubble, palette.subtle)
+                };
+                div()
+                    .id(key(&format!("point-day-{day}")))
+                    .flex()
+                    .size(px(26.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .keyboard_stop(palette)
+                    .bg(fill)
+                    .text_size(text::SMALL)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .aria_label(name.clone())
+                    .aria_selected(is_kept)
+                    .tooltip(tip(name))
+                    .on_click(move |_, _, cx| {
+                        // The last day left stays: turning the point off is what the switch is for.
+                        if !days.is_empty() {
+                            change(json!({ "days": days }), cx);
+                        }
+                    })
+                    .child(letter)
+            });
+            div().flex().gap_1().pt_2().children(days)
+        });
+        let switch = Switch::new(key("point-switch"), habit.text.clone(), is_on)
+            .without_label()
+            .on_change(move |is_on, _, cx| change(json!({ "isOn": is_on }), cx));
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .px_5()
+            .py_3()
+            .border_t_1()
+            .border_color(palette.line)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(habit.text.clone()))
+                    .children(habit.action.clone().map(|detail| {
+                        div()
+                            .text_size(text::LABEL)
+                            .line_height(px(18.0))
+                            .text_color(palette.subtle)
+                            .child(detail)
+                    }))
+                    .children(days),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_4()
+                    .children(hour)
+                    .child(switch),
+            )
+    }
+
     fn row(&self, habit: &HabitView, palette: &Palette, cx: &Context<Self>) -> Div {
         let id = &habit.id;
         let key = |name: &str| SharedString::from(format!("{name}:{id}"));
@@ -336,7 +486,22 @@ impl Render for HabitsView {
         let store = self.store.read(cx);
         let fallback = tr!("L'habitude n'a pas été enregistrée.", "The habit was not saved.");
         let failure = store.failure(CALL, fallback);
-        let habits = store.factory.habits.clone();
+        let (mut points, habits): (Vec<_>, Vec<_>) = store
+            .factory
+            .habits
+            .iter()
+            .cloned()
+            .partition(|habit| habit.point.is_some());
+        points.sort_by_key(|habit| habit.point.as_ref().map(|point| point.kind));
+        let points = (!points.is_empty()).then(|| {
+            let rows = points
+                .iter()
+                .filter_map(|habit| Some(self.point_row(habit, habit.point.as_ref()?, &palette)));
+            frame(&palette)
+                .max_w_full()
+                .child(card_title(tr!("Points de la journée", "Points of the day")))
+                .children(rows)
+        });
         let list = (!habits.is_empty()).then(|| {
             frame(&palette)
                 .max_w_full()
@@ -348,6 +513,7 @@ impl Render for HabitsView {
             .flex_col()
             .w_full()
             .gap_5()
+            .children(points)
             .child(self.form(&palette, window, cx))
             .children(failure.map(|failure| {
                 div().text_size(text::LABEL)
@@ -361,9 +527,29 @@ impl Render for HabitsView {
                     .line_height(px(18.0))
                     .text_color(palette.subtle)
                     .child(tr!(
-                        "Une habitude ne donne aucune permission de plus. Un point manqué est rattrapé en un seul message.",
+                        "Une habitude ne donne aucune permission de plus. Un moment manqué est rattrapé en un seul message.",
                         "A habit gives no extra permission. Missed moments are caught up in a single message."
                     )),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turns_one_day_on_or_off_starting_from_all_of_them_when_none_is_named() {
+        assert_eq!(toggled(&[1, 2, 5], 2), [1, 5]);
+        assert_eq!(toggled(&[5, 1], 3), [1, 3, 5]);
+        assert_eq!(toggled(&[], 7), [1, 2, 3, 4, 5, 6]);
+        assert!(toggled(&[4], 4).is_empty());
+    }
+
+    #[test]
+    fn moves_an_hour_around_the_clock() {
+        assert_eq!(shifted("09:15", -30), "08:45");
+        assert_eq!(shifted("23:45", 30), "00:15");
+        assert_eq!(shifted("00:00", -30), "23:30");
     }
 }

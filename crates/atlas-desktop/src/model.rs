@@ -421,6 +421,25 @@ pub struct HabitView {
     /// The Python that checks it, when one does.
     pub script: Option<String>,
     pub last_run_at: Option<String>,
+    /// None for a habit of the master.
+    pub point: Option<PointView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DayPoint {
+    Morning,
+    Afternoon,
+    Evening,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PointView {
+    pub kind: DayPoint,
+    /// `HH:MM`, on the clock of the machine.
+    pub time: String,
+    /// From 1 for Monday to 7 for Sunday.
+    pub days: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -1309,6 +1328,7 @@ mod tests {
         read::<Vec<TaskAuthor>>(&names["taskAuthor"]);
         read::<Vec<TaskPriority>>(&names["taskPriority"]);
         read::<Vec<HabitState>>(&names["habitState"]);
+        read::<Vec<DayPoint>>(&names["dayPoint"]);
         read::<Vec<RiskLevel>>(&names["riskLevel"]);
         read::<Vec<FindingSeverity>>(&names["findingSeverity"]);
         read::<Vec<JobState>>(&names["jobState"]);

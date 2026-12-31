@@ -207,6 +207,13 @@ fn habit(id: &str, state: &str, text: &str, when: &str) -> Value {
         "problem": (state == "unclear").then_some("Que faut-il surveiller, et à partir de quand est-ce grave ?") })
 }
 
+fn day_point(kind: &str, state: &str, time: &str, text: &str, detail: &str) -> Value {
+    with(
+        habit(kind, state, text, ""),
+        json!({ "action": detail, "point": { "kind": kind, "time": time, "days": [1, 2, 3, 4, 5] } }),
+    )
+}
+
 fn settings() -> Value {
     let values = [
         (settings::TONE_STYLE, "direct"),
@@ -406,6 +413,12 @@ fn factory(onboarding: &str) -> Factory {
             task("t7", "dropped", "agent", "Changer de police", None),
         ],
         "habits": [
+            day_point("morning", "on", "09:00", "Point du matin",
+                "Ce qui a bougé depuis la veille, par quoi commencer et ce que je prends aujourd'hui"),
+            day_point("afternoon", "off", "14:00", "Point de l'après-midi",
+                "Ce qui a changé depuis le matin, ce qui bloque et la suite de la journée"),
+            day_point("evening", "on", "18:00", "Point du soir",
+                "Ce qui est fait, ce qu'il vous reste à relire et ce que je fais en votre absence"),
             scripted,
             habit("h1", "on", "Le matin, dis-moi par quoi commencer.", "Chaque jour à 9 h"),
             habit("h2", "on", "Quand une pipeline échoue, cherche la cause.", "Dès qu'une pipeline échoue"),

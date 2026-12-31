@@ -259,8 +259,8 @@ impl Render for Welcome {
                 "Here is what I can do without asking you. Turn off what bothers you, you can come back to it."
             ),
             OnboardingStep::Habits => tr!(
-                "Que dois-je faire de moi-même, et dans quel cas ? Écrivez-le comme vous le diriez.",
-                "What must I do by myself, and in which case? Write it as you would say it."
+                "Je vous propose un point le matin et un le soir, à vos heures. Pour le reste, écrivez ce que je dois faire de moi-même, comme vous le diriez.",
+                "I suggest a point in the morning and one in the evening, at your hours. For the rest, write what I must do by myself, as you would say it."
             ),
             OnboardingStep::Projects | OnboardingStep::Done => tr!(
                 "Dernière étape. Voici les dossiers où vous utilisez déjà Claude Code. Dans lesquels puis-je travailler ?",
