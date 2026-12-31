@@ -22,7 +22,7 @@ use crate::channel_text;
 use crate::conversation::ConversationView;
 use crate::deliveries::DeliveriesView;
 use crate::factory::ThreadKey;
-use crate::icons::{self, icon, logo};
+use crate::icons::{self, icon, logo, mark};
 use crate::model::OnboardingStep;
 use crate::navigation::{COVERED, ChannelList};
 use crate::quota::QuotaMeter;
@@ -50,6 +50,7 @@ const LIST_WIDTH: f32 = 288.0;
 const WIDE_LIST_WIDTH: f32 = 396.0;
 /// Where the rail starts: on macOS the buttons of the window are above it.
 const RAIL_TOP: f32 = if cfg!(target_os = "macos") { 38.0 } else { 0.0 };
+const RAIL_MARK_HEIGHT: f32 = 24.0;
 
 pub struct Shell {
     store: Entity<Store>,
@@ -395,6 +396,21 @@ impl Shell {
             cx,
         );
         let awake = self.awake_item(palette, cx);
+        // Elsewhere the title bar shows the logo.
+        let brand = cfg!(target_os = "macos").then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .size(px(RAIL_WIDTH))
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(palette.floating)
+                .text_color(palette.foreground)
+                // An A looks centred a little above its middle.
+                .pb(px(2.0))
+                .child(mark(RAIL_MARK_HEIGHT, palette.working))
+        });
         let column = div()
             .flex()
             .flex_none()
@@ -402,7 +418,14 @@ impl Shell {
             .justify_between()
             .h_full()
             .pt(px(RAIL_TOP))
-            .child(group().child(channels).child(tasks).child(deliveries))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(brand)
+                    .child(group().child(channels).child(tasks).child(deliveries)),
+            )
             .child(
                 div()
                     .flex()

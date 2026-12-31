@@ -337,6 +337,46 @@ pub fn logo(height: f32, dot: Hsla) -> impl IntoElement {
     .h(px(height))
 }
 
+/// The A of the application icon, its outline and its dot measured on the 256 pixels of that icon.
+const MARK_OUTLINE: [[f32; 2]; 6] = [
+    [128.0, 44.0],
+    [201.0, 196.0],
+    [168.5, 196.0],
+    [128.0, 110.0],
+    [87.5, 196.0],
+    [55.0, 196.0],
+];
+const MARK_DOT: [f32; 2] = [128.0, 171.0];
+const MARK_DOT_RADIUS: f32 = 18.5;
+
+/// The mark of the application icon, in the colour of the text around it, its height given.
+pub fn mark(height: f32, dot: Hsla) -> impl IntoElement {
+    let ([_, top], [right, bottom], [left, _]) = (MARK_OUTLINE[0], MARK_OUTLINE[1], MARK_OUTLINE[5]);
+    let scale = height / (bottom - top);
+    canvas(
+        |_, _, _| {},
+        move |bounds: Bounds<Pixels>, (), window, _| {
+            let at = |[x, y]: [f32; 2]| {
+                let (x, y) = ((x - left) * scale, (y - top) * scale);
+                point(bounds.origin.x + px(x), bounds.origin.y + px(y))
+            };
+            let mut outline = PathBuilder::fill();
+            outline.move_to(at(MARK_OUTLINE[0]));
+            for corner in &MARK_OUTLINE[1..] {
+                outline.line_to(at(*corner));
+            }
+            outline.close();
+            if let Ok(outline) = outline.build() {
+                window.paint_path(outline, window.text_style().color);
+            }
+            crate::points::paint_dot(at(MARK_DOT), MARK_DOT_RADIUS * scale, dot, window);
+        },
+    )
+    .flex_none()
+    .w(px((right - left) * scale))
+    .h(px(height))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
