@@ -5,10 +5,11 @@
 //! interrupted, and how many sessions it may open that way.
 
 use atlas_link::settings::{ALLOW, ALLOW_LAUNCH, RESUME, SESSIONS};
+use chrono::Duration;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::clock::parse_iso;
+use crate::clock::{iso, parse_iso};
 use crate::contract::{
     AgentStatus, CardAnswerInput, CardContent, CardKind, CardView, CreateAgentInput, LaunchCondition,
     MergeRequestState, PlannedLaunchView, SettingInput, SettingScope, inline_issues,
@@ -16,13 +17,16 @@ use crate::contract::{
 use crate::error::{Result, refuse};
 use crate::forge::parse_merge_request_url;
 use crate::language::tr;
-use crate::store::{MessageExtras, NewCard, PlannedLaunch};
+use crate::store::{AgentRecord, MessageExtras, NewCard, PlannedLaunch};
 
 use super::AgentService;
+use super::scripts::MOST_FAILURES;
 
 /// Readings of a merge request that may fail in a row before the master is asked: a forge down for
 /// a moment is not a problem of the launch.
 const MAX_FAILED_READINGS: u32 = 10;
+/// Between two runs of the script a condition waits for.
+const CHECK_EVERY: Duration = Duration::minutes(10);
 
 /// A condition as a session writes it.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -31,6 +35,15 @@ pub struct ConditionInput {
     pub agent_id: Option<String>,
     pub mr_url: Option<String>,
     pub at: Option<String>,
+    pub check: Option<CheckInput>,
+}
+
+/// Something only a script can tell, tried before it is kept.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckInput {
+    pub about: String,
+    pub script: String,
 }
 
 pub(super) enum Progress {
@@ -65,12 +78,13 @@ impl AgentService {
                 let day = at.split('T').next().unwrap_or(at);
                 tr!("Attend le {day}", "Waits for {day}")
             }
+            LaunchCondition::Check { about, .. } => tr!("Attend : {about}", "Waits for: {about}"),
         }
     }
 
     pub(super) fn read_condition(&self, input: ConditionInput) -> Result<LaunchCondition> {
-        match (input.agent_id, input.mr_url, input.at) {
-            (Some(agent_id), None, None) => {
+        match (input.agent_id, input.mr_url, input.at, input.check) {
+            (Some(agent_id), None, None, None) => {
                 let agent = self.store().require_agent(&agent_id)?;
                 Ok(LaunchCondition::AgentMerged {
                     agent_id,
@@ -82,13 +96,23 @@ impl AgentService {
                         .collect(),
                 })
             }
-            (None, Some(url), None) if parse_merge_request_url(&url).is_some() => {
+            (None, Some(url), None, None) if parse_merge_request_url(&url).is_some() => {
                 Ok(LaunchCondition::MergeRequestMerged { url })
             }
-            (None, None, Some(at)) if parse_iso(&at).is_some() => Ok(LaunchCondition::Date { at }),
+            (None, None, Some(at), None) if parse_iso(&at).is_some() => Ok(LaunchCondition::Date { at }),
+            (None, None, None, Some(check)) if !check.about.trim().is_empty() => {
+                let script = check.script.trim().to_owned();
+                self.check_script(&script)?;
+                Ok(LaunchCondition::Check {
+                    about: check.about.trim().to_owned(),
+                    script,
+                    next_at: None,
+                    failures: 0,
+                })
+            }
             _ => refuse!(
-                "condition : un seul de agentId, mrUrl (lien d'une MR) ou at (date ISO avec fuseau)",
-                "condition: exactly one of agentId, mrUrl (link of an MR) or at (ISO date with its offset)"
+                "condition : un seul de agentId, mrUrl (lien d'une MR), at (date ISO avec fuseau) ou check (about et script)",
+                "condition: exactly one of agentId, mrUrl (link of an MR), at (ISO date with its offset) or check (about and script)"
             ),
         }
     }
@@ -294,6 +318,34 @@ impl AgentService {
                 _ => Progress::Waiting,
             }),
             LaunchCondition::MergeRequestMerged { url } => self.read_merge(url).await,
+            LaunchCondition::Check {
+                about,
+                script,
+                next_at,
+                failures,
+            } => {
+                if next_at.as_deref().and_then(parse_iso).is_some_and(|at| at > self.now()) {
+                    return Ok(Progress::Waiting);
+                }
+                *next_at = Some(iso(self.now() + CHECK_EVERY));
+                match self.has_found(script).await {
+                    Ok(has_found) => {
+                        *failures = 0;
+                        Ok(if has_found { Progress::Met } else { Progress::Waiting })
+                    }
+                    Err(error) => {
+                        *failures += 1;
+                        Ok(if *failures < MOST_FAILURES {
+                            Progress::Waiting
+                        } else {
+                            Progress::Problem(tr!(
+                                "Je n'arrive plus à vérifier : {about} ({error}).",
+                                "I can no longer check: {about} ({error})."
+                            ))
+                        })
+                    }
+                }
+            }
             LaunchCondition::AgentMerged {
                 agent_id,
                 label,
@@ -368,17 +420,18 @@ impl AgentService {
 
     /// Whether Atlas may open one more session by itself. What the master asks for never waits.
     pub(super) fn has_room(&self) -> Result<bool> {
-        if self.is_quota_spent()? {
-            return Ok(false);
-        }
-        let limit = usize::try_from(self.number_setting(SESSIONS)?).unwrap_or(usize::MAX);
-        let working = self
-            .store()
-            .list_agents(false)?
-            .iter()
-            .filter(|agent| agent.status == AgentStatus::Working && self.has_live_session(&agent.id))
-            .count();
-        Ok(working < limit)
+        Ok(!self.is_quota_spent()? && self.working_sessions()? < self.session_limit()?)
+    }
+
+    pub(super) fn session_limit(&self) -> Result<usize> {
+        Ok(usize::try_from(self.number_setting(SESSIONS)?).unwrap_or(usize::MAX))
+    }
+
+    pub(super) fn working_sessions(&self) -> Result<usize> {
+        let agents = self.store().list_agents(false)?;
+        let is_working =
+            |agent: &&AgentRecord| agent.status == AgentStatus::Working && self.has_live_session(&agent.id);
+        Ok(agents.iter().filter(is_working).count())
     }
 
     /// Resumes the agents a restart of Atlas interrupted at work, as room allows.

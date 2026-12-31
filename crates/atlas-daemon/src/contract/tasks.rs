@@ -12,27 +12,24 @@ use super::{LaunchCondition, MessageRole, StepField};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskState {
-    /// Found by an agent: the master has not said yet whether it is worth doing.
-    Proposed,
-    /// Put off until its conditions hold, or until the next regular point.
-    Waiting,
-    /// It came back: the master decides what becomes of it.
-    Due,
-    /// It needs nothing from the master: Atlas does it by itself when there is room.
-    Pool,
+    /// Atlas takes care of it, in the order of its plan.
+    Planned,
     /// Handed to a channel.
     Running,
+    /// Until its conditions hold, which Atlas watches. It always has one.
+    Waiting,
+    /// Only the master can say what becomes of it.
+    Yours,
     Done,
     /// Given up.
     Dropped,
 }
 
 named!(TaskState {
-    Proposed => "proposed",
-    Waiting => "waiting",
-    Due => "due",
-    Pool => "pool",
+    Planned => "planned",
     Running => "running",
+    Waiting => "waiting",
+    Yours => "yours",
     Done => "done",
     Dropped => "dropped",
 });
@@ -72,6 +69,22 @@ pub enum TaskPriority {
 
 named!(TaskPriority { High => "high", Normal => "normal", Low => "low" });
 
+/// What a task leaves behind, which says whether Atlas may start it without the master.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskKind {
+    /// A bug or a small correction.
+    Fix,
+    /// Something to read, such as an audit or an analysis: it changes no code.
+    Report,
+    /// Anything else that changes the code: a feature, a refactor, an idea.
+    #[default]
+    Change,
+}
+
+named!(TaskKind { Fix => "fix", Report => "report", Change => "change" });
+
 /// Where a task comes from. A task merged into another leaves it its own.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,9 +122,16 @@ pub struct TaskView {
     pub channel_id: Option<String>,
     /// At least one, the first being its own.
     pub origins: Vec<TaskOrigin>,
-    /// Why it was put off.
+    pub kind: TaskKind,
+    /// Its place among those Atlas takes care of, the smallest first.
+    pub rank: u32,
+    /// Whether the plan of Atlas took it in: until then it does not start.
+    pub is_sorted: bool,
+    /// Whether Atlas finds it no longer worth doing, for `reason`: the master has the last word.
+    pub is_outdated: bool,
+    /// Why it waits, or why it is outdated.
     pub reason: Option<String>,
-    /// What brings it back; none waits for the next regular point.
+    /// What brings it back while it waits.
     pub conditions: Vec<LaunchCondition>,
     pub priority: TaskPriority,
     /// Why this priority, in one sentence.
@@ -147,12 +167,16 @@ pub struct TaskCommentInput {
 pub enum TaskDecision {
     /// Do it now.
     Start,
-    /// Put it off: to an ISO date, or to the next regular point without one.
+    /// Put it off to an ISO date.
     Later {
-        at: Option<String>,
+        at: String,
+    },
+    /// Give it this place among those Atlas takes care of, 0 for the first: the plan keeps it there.
+    Move {
+        position: usize,
     },
     Done,
     Drop,
-    /// Take back one that was done or given up.
+    /// Take back one that was done or given up, or keep one that Atlas finds outdated.
     Reopen,
 }

@@ -777,6 +777,12 @@ mod tests {
                 LaunchCondition::Date {
                     at: "2026-01-05T09:00:00.000Z".into(),
                 },
+                LaunchCondition::Check {
+                    about: "la relecture du document".into(),
+                    script: "atlas.tell('relu')".into(),
+                    next_at: Some("2026-01-05T09:00:00.000Z".into()),
+                    failures: 1,
+                },
             ],
             problem: Some("Fermée sans être mergée".into()),
             created_at: "2026-01-01T10:00:00.000Z".into(),
@@ -815,6 +821,10 @@ mod tests {
                 label: Some("SHOP-12".into()),
                 url: Some("https://example.com/SHOP-12".into()),
             }],
+            kind: TaskKind::Change,
+            rank: 2,
+            is_sorted: true,
+            is_outdated: true,
             reason: Some("La lenteur se voit à peine.".into()),
             conditions: vec![LaunchCondition::Date {
                 at: "2026-01-05T09:00:00.000Z".into(),
@@ -1005,6 +1015,7 @@ mod tests {
                 "decisionAuthor": names_of::<DecisionAuthor>(),
                 "onboardingStep": names_of::<OnboardingStep>(),
                 "taskState": names_of::<TaskState>(),
+                "taskKind": names_of::<TaskKind>(),
                 "taskAuthor": names_of::<TaskAuthor>(),
                 "taskPriority": names_of::<TaskPriority>(),
                 "habitState": names_of::<HabitState>(),

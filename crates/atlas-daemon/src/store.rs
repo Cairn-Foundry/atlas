@@ -47,7 +47,7 @@ pub use conversion::CONVERTED_KEY;
 pub use deliveries::{Assignment, DeliveryContent, SettledCommit};
 pub use habits::{HabitContent, HabitEvent, HabitMoment, HabitRecord, HabitWindow};
 pub use settings::SettingChange;
-pub use tasks::{TaskContent, TaskRecord};
+pub use tasks::{TaskContent, TaskNews, TaskRecord};
 pub use tickets::TicketMove;
 
 use rows::{to_agent, to_merge_request, to_message, to_repo, to_session, to_step, to_usage_run, to_usage_step};

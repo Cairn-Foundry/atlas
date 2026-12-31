@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use crate::contract::{
-    LaunchCondition, MessageRole, StepField, TaskComment, TaskOrigin, TaskPriority, TaskState, TaskView,
+    LaunchCondition, MessageRole, StepField, TaskComment, TaskKind, TaskOrigin, TaskPriority, TaskState, TaskView,
 };
 use crate::error::{Error, Result};
 use crate::language::tr;
@@ -30,8 +30,25 @@ pub struct TaskContent {
     pub conditions: Vec<LaunchCondition>,
     pub priority: TaskPriority,
     pub priority_reason: Option<String>,
-    /// Quick to do and easy to take back: Atlas may do it by itself once it comes back.
-    pub is_small: bool,
+    #[serde(default)]
+    pub kind: TaskKind,
+    /// Its place in the plan, the smallest first; a new one goes last.
+    #[serde(default = "last_rank")]
+    pub rank: u32,
+    /// The master gave it its place: the plan of Atlas leaves it there.
+    #[serde(default)]
+    pub is_placed: bool,
+    /// The plan of Atlas took it in.
+    #[serde(default)]
+    pub is_sorted: bool,
+    #[serde(default)]
+    pub is_outdated: bool,
+    /// What the master was last told of it.
+    #[serde(default)]
+    pub told: Option<TaskNews>,
+    /// The words of what came out of it, until the master is told.
+    #[serde(default)]
+    pub news: Option<String>,
     /// Atlas already looked into it by itself.
     pub is_explored: bool,
     /// When its work was handed to a channel.
@@ -48,15 +65,24 @@ pub struct TaskContent {
     /// What only the master can give for it to be done.
     #[serde(default)]
     pub missing: Option<String>,
-    /// When a session last said whether Atlas can do it without the master.
-    #[serde(default)]
-    pub judged_at: Option<String>,
-    /// It came back, and the master has not been told yet.
-    #[serde(default)]
-    pub is_returning: bool,
     /// Atlas started it by itself.
     #[serde(default)]
     pub is_autonomous: bool,
+}
+
+const fn last_rank() -> u32 {
+    u32::MAX
+}
+
+/// What there is to tell the master of a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskNews {
+    Started,
+    Delivered,
+    /// It waits for him.
+    Asked,
+    Outdated,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,6 +252,10 @@ impl Store {
             project: task.project,
             channel_id: task.channel_id,
             origins: content.origins,
+            kind: content.kind,
+            rank: content.rank,
+            is_sorted: content.is_sorted,
+            is_outdated: content.is_outdated,
             reason: content.reason,
             conditions: content.conditions,
             priority: content.priority,

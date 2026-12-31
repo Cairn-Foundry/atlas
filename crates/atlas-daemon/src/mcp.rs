@@ -321,7 +321,7 @@ mod tests {
 
     #[test]
     fn ships_every_tool_with_a_description_and_an_object_schema() {
-        for (tools, count) in [(&*AGENT_TOOLS, 12), (&*ORCHESTRATOR_TOOLS, 44), (&*DISCUSSION_TOOLS, 4)] {
+        for (tools, count) in [(&*AGENT_TOOLS, 12), (&*ORCHESTRATOR_TOOLS, 45), (&*DISCUSSION_TOOLS, 4)] {
             let tools = tools.as_array().expect("array");
             assert_eq!(tools.len(), count);
             for tool in tools {

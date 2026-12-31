@@ -203,7 +203,7 @@
   },
   {
     "name": "propose_task",
-    "description": "Reports something worth doing that is not your work: a bug you came across, a refactor, an optimisation. The master decides about it later. Does not block your work, and you do not do it.",
+    "description": "Reports something worth doing that is not your work: a bug you came across, a refactor, an optimisation. Atlas sorts it and decides with the master. Does not block your work, and you do not do it.",
     "inputSchema": {
       "type": "object",
       "properties": {

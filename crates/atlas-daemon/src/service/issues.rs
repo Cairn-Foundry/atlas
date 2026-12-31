@@ -8,12 +8,12 @@
 use atlas_link::settings::ISSUES;
 use serde::Deserialize;
 
-use crate::contract::{MessageAction, StepField, TaskAuthor, TaskOrigin, TaskPriority, TaskState};
+use crate::contract::{MessageAction, StepField, TaskAuthor, TaskKind, TaskOrigin, TaskPriority, TaskState};
 use crate::error::{Error, Result};
 use crate::forge::ForgeIssue;
 use crate::language::tr;
 use crate::projects::ticket_prefix;
-use crate::store::{AgentRecord, MessageExtras};
+use crate::store::{AgentRecord, MessageExtras, TaskNews};
 
 use super::tasks::{Errand, TEXT_MAX_CHARS, TITLE_MAX_CHARS, new_content};
 use super::{AgentService, blocking};
@@ -169,7 +169,10 @@ impl AgentService {
         content.is_raw = true;
         // An exploration would have the main session, which can do a lot, work from a text of others.
         content.is_explored = true;
-        let task = self.store().add_task(TaskState::Proposed, repo_path, &content)?;
+        content.is_sorted = true;
+        // The master hears of the new ones together.
+        content.told = Some(TaskNews::Asked);
+        let task = self.store().add_task(TaskState::Yours, repo_path, &content)?;
         self.tell_task(&task)?;
         Ok(true)
     }
@@ -208,7 +211,11 @@ impl AgentService {
         content.summary = cut(digest.summary.trim(), TEXT_MAX_CHARS);
         content.priority = digest.priority.unwrap_or(content.priority);
         content.priority_reason = digest.priority_reason.map(|reason| on_one_line(&reason));
-        content.is_small = digest.is_small;
+        content.kind = if digest.is_small {
+            TaskKind::Fix
+        } else {
+            TaskKind::Change
+        };
         let criteria: Vec<String> = digest
             .criteria
             .iter()
@@ -303,7 +310,7 @@ mod tests {
         env.service.poll_issues().await.expect("poll");
         env.service.explore_next_task().expect("explore");
         let tasks = env.service.task_views().expect("tasks");
-        assert_eq!((tasks.len(), tasks[0].state), (1, TaskState::Proposed));
+        assert_eq!((tasks.len(), tasks[0].state), (1, TaskState::Yours));
         assert_eq!(tasks[0].summary, RAW, "the master reads it meanwhile");
         let task_id = tasks[0].id.clone();
         assert_eq!(

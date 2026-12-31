@@ -17,8 +17,10 @@ pub const ALLOW_DELETE: &str = "allow.delete";
 pub const ALLOW_LAUNCH: &str = "allow.launch";
 pub const EXPLORE: &str = "autonomy.explore";
 pub const FIXES: &str = "autonomy.fixes";
-/// Sorting the tasks that wait, and doing those that need nothing from the master.
+/// Doing the tasks that need nothing from the master.
 pub const POOL: &str = "autonomy.pool";
+/// How many of them may wait for his review: what opens no merge request does not count.
+pub const TO_REVIEW: &str = "autonomy.toReview";
 pub const ADVISED: &str = "autonomy.advised";
 pub const RESUME: &str = "autonomy.resume";
 pub const APPROVE: &str = "autonomy.approve";
@@ -73,6 +75,7 @@ pub const INFORMAL: &str = "informal";
 pub const ADDRESSES: [&str; 2] = [FORMAL, INFORMAL];
 
 pub const SESSION_BOUNDS: RangeInclusive<u32> = 1..=10;
+pub const TO_REVIEW_BOUNDS: RangeInclusive<u32> = 1..=20;
 /// In percent of the subscription.
 pub const QUOTA_BOUNDS: RangeInclusive<u32> = 10..=100;
 
@@ -112,6 +115,7 @@ pub fn label(key: &str) -> String {
             "Review the MRs assigned to you"
         ),
         SESSIONS => tr!("Sessions autonomes à la fois", "Autonomous sessions at once"),
+        TO_REVIEW => tr!("MR autonomes à relire", "Autonomous MRs to review"),
         MAIN_MODEL => tr!("Modèle du fil principal", "Model of the main thread"),
         CHANNEL_MODEL => tr!("Modèle des channels", "Model of the channels"),
         NEWS_MODEL => tr!("Modèle des annonces", "Model of the announcements"),

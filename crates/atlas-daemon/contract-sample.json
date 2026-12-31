@@ -134,13 +134,17 @@
       "done"
     ],
     "taskState": [
-      "proposed",
-      "waiting",
-      "due",
-      "pool",
+      "planned",
       "running",
+      "waiting",
+      "yours",
       "done",
       "dropped"
+    ],
+    "taskKind": [
+      "fix",
+      "report",
+      "change"
     ],
     "taskAuthor": [
       "master",
@@ -669,6 +673,13 @@
           {
             "type": "date",
             "at": "2026-01-05T09:00:00.000Z"
+          },
+          {
+            "type": "check",
+            "about": "la relecture du document",
+            "script": "atlas.tell('relu')",
+            "nextAt": "2026-01-05T09:00:00.000Z",
+            "failures": 1
           }
         ],
         "problem": "Fermée sans être mergée",
@@ -1373,6 +1384,10 @@
                 "url": "https://example.com/SHOP-12"
               }
             ],
+            "kind": "change",
+            "rank": 2,
+            "isSorted": true,
+            "isOutdated": true,
             "reason": "La lenteur se voit à peine.",
             "conditions": [
               {
@@ -2206,6 +2221,13 @@
             {
               "type": "date",
               "at": "2026-01-05T09:00:00.000Z"
+            },
+            {
+              "type": "check",
+              "about": "la relecture du document",
+              "script": "atlas.tell('relu')",
+              "nextAt": "2026-01-05T09:00:00.000Z",
+              "failures": 1
             }
           ],
           "problem": "Fermée sans être mergée",
@@ -2235,6 +2257,10 @@
             "url": "https://example.com/SHOP-12"
           }
         ],
+        "kind": "change",
+        "rank": 2,
+        "isSorted": true,
+        "isOutdated": true,
         "reason": "La lenteur se voit à peine.",
         "conditions": [
           {

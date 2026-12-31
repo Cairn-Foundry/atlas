@@ -15,7 +15,7 @@ use crate::contract::{
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
 use crate::orchestrator::RunActions;
-use crate::service::{AgentService, ConditionInput, SUGGESTION_LIMIT, tidy_board};
+use crate::service::{AgentService, ConditionInput, PlanEntry, SUGGESTION_LIMIT, tidy_board};
 use crate::store::{AgentRecord, NewCard, Store, to_agent_view};
 
 use super::{
@@ -216,6 +216,14 @@ struct MergeTasks {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlanTasks {
+    tasks: Vec<PlanEntry>,
+    #[serde(default)]
+    is_order_of_master: bool,
+}
+
+#[derive(Deserialize)]
 struct ScriptOnly {
     script: String,
 }
@@ -252,25 +260,30 @@ enum DecisionName {
 
 /// One task on one line: what it asks for and when it comes back.
 fn describe_task_line(service: &AgentService, task: &TaskView) -> String {
+    let state = match task.state {
+        TaskState::Planned if !task.is_sorted => "new, not sorted yet",
+        TaskState::Planned => "you do it, in this order",
+        TaskState::Running => "under way",
+        TaskState::Waiting => "waiting",
+        TaskState::Yours if task.is_outdated => "outdated for you, the master has not said",
+        TaskState::Yours => "waits for the master",
+        TaskState::Done | TaskState::Dropped => task.state.as_str(),
+    };
     let mut facts = vec![
         task.title.clone(),
-        task.state.as_str().to_owned(),
+        state.to_owned(),
+        task.kind.as_str().to_owned(),
         format!("priority {}", task.priority.as_str()),
         format!("from {}", task.origins[0].author.as_str()),
     ];
     facts.extend(task.project.iter().map(|project| format!("project {project}")));
     facts.extend(task.origins[0].label.clone());
     if task.state == TaskState::Waiting {
-        facts.push(if task.conditions.is_empty() {
-            "back at the next regular point".to_owned()
-        } else {
-            let conditions = task.conditions.iter();
-            conditions
-                .map(|condition| service.describe_condition(condition))
-                .collect::<Vec<_>>()
-                .join(", ")
-        });
+        let conditions = task.conditions.iter();
+        facts.extend(conditions.map(|condition| service.describe_condition(condition)));
     }
+    facts.extend(task.missing.iter().map(|missing| format!("he must say: {missing}")));
+    facts.extend(task.reason.clone());
     facts.extend((!task.summary.is_empty()).then(|| task.summary.clone()));
     facts.push(format!("taskId {}", task.id));
     facts.join(" | ")
@@ -589,8 +602,9 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
         }
         "list_tasks" => {
             let input: ListTasks = arguments(tool, input)?;
-            let lines: Vec<String> = service
-                .tasks_for_sessions()?
+            let mut tasks = service.tasks_for_sessions()?;
+            tasks.sort_by_key(|task| (task.state == TaskState::Planned).then_some(task.rank));
+            let lines: Vec<String> = tasks
                 .iter()
                 .filter(|task| task.state.is_open() != input.ended)
                 .map(|task| describe_task_line(service, task))
@@ -603,7 +617,14 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
         }
         "save_task" => {
             let id = input.get("taskId").and_then(Value::as_str).map(str::to_owned);
-            service.save_task(id.as_deref(), arguments(tool, input)?, thread)?
+            // The master said it, or a session that talks with him did.
+            let is_in_conversation = hands.actions.is_some();
+            service.save_task(id.as_deref(), arguments(tool, input)?, thread, is_in_conversation)?
+        }
+        "plan_tasks" => {
+            let input: PlanTasks = arguments(tool, input)?;
+            let is_order = input.is_order_of_master && hands.actions.is_some();
+            service.apply_plan(input.tasks, is_order)?
         }
         "merge_tasks" => {
             let input: MergeTasks = arguments(tool, input)?;
@@ -627,7 +648,10 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
             }
             let decision = match input.decision {
                 DecisionName::Start => TaskDecision::Start,
-                DecisionName::Later => TaskDecision::Later { at: input.at },
+                DecisionName::Later => match input.at {
+                    Some(at) => TaskDecision::Later { at },
+                    None => refuse!("at : jusqu'à quand", "at: until when"),
+                },
                 DecisionName::Done => TaskDecision::Done,
                 DecisionName::Drop => TaskDecision::Drop,
                 DecisionName::Reopen => TaskDecision::Reopen,
@@ -915,6 +939,7 @@ pub(super) fn describe_action(tool: &str, input: &Value, store: &Store) -> Resul
         "start_launch" => tr!("Lancement prévu démarré", "Planned launch started"),
         "cancel_launch" => tr!("Lancement prévu annulé", "Planned launch cancelled"),
         "save_task" => tr!("Tâche notée", "Task written down"),
+        "plan_tasks" => tr!("Tâches ordonnées", "Tasks put in order"),
         "merge_tasks" => tr!("Deux tâches réunies", "Two tasks merged"),
         "decide_task" => tr!("Tâche mise à jour", "Task updated"),
         "save_habit" => tr!("Habitude notée", "Habit kept"),

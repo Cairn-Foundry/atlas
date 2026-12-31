@@ -107,15 +107,6 @@ impl Store {
             .optional()?)
     }
 
-    /// When the master last wrote anywhere, none when he never did.
-    pub fn last_master_message_at(&self) -> Result<Option<String>> {
-        Ok(self.db().query_row(
-            "SELECT MAX(created_at) FROM messages WHERE role = 'user' AND sender IS NULL",
-            [],
-            |row| row.get(0),
-        )?)
-    }
-
     /// A page of a thread, oldest message first, and whether older ones are left. The main thread
     /// has no channel; `before` is the oldest message already loaded; `after` an ISO date.
     pub fn list_thread(

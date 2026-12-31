@@ -16,7 +16,7 @@ use crate::contract::{
 use crate::error::{Result, refuse};
 use crate::forge::{AssignedMergeRequest, ForgeReading, ForgeThread, parse_merge_request_url};
 use crate::language::tr;
-use crate::store::{AgentRecord, MergeRequestRecord, MessageExtras};
+use crate::store::{AgentRecord, MergeRequestRecord, MessageExtras, TaskNews};
 use crate::workflow::looping_review;
 
 use super::merge_requests::open_merge_requests;
@@ -298,9 +298,10 @@ impl AgentService {
             merge_request.url
         );
         content.is_explored = true;
-        let task = self
-            .store()
-            .add_task(TaskState::Proposed, Some(&project.path), &content)?;
+        content.is_sorted = true;
+        // Told below.
+        content.told = Some(TaskNews::Asked);
+        let task = self.store().add_task(TaskState::Yours, Some(&project.path), &content)?;
         self.tell_task(&task)?;
         let extras = MessageExtras {
             actions: vec![MessageAction::Tasks],
@@ -361,7 +362,7 @@ mod tests {
         let tasks = look(&env).await;
         assert_eq!(tasks.len(), 1);
         let task = &tasks[0];
-        assert_eq!(task.state, TaskState::Proposed);
+        assert_eq!(task.state, TaskState::Yours);
         assert_eq!(task.content.title, "Traiter les retours de shop#7");
         assert!(task.content.summary.contains(MR), "{}", task.content.summary);
         assert!(

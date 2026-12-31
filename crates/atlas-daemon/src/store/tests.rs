@@ -6,7 +6,7 @@
 use super::*;
 use crate::catalogue::Catalogue;
 use crate::clock::tests::TestClock;
-use crate::contract::REPORT_FIELD;
+use crate::contract::{REPORT_FIELD, TaskKind, TaskState};
 use crate::testing::ids;
 
 pub(crate) fn step(brick_id: &str, state: StepState) -> NewStep {
@@ -333,6 +333,48 @@ fn keeps_the_machine_awake_on_its_own_for_who_had_turned_it_on() {
     drop(store);
     let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
     assert_eq!(store.get_setting("", key).expect("setting").as_deref(), Some("auto"));
+}
+
+#[test]
+fn hands_the_tasks_of_an_earlier_version_to_the_plan_but_for_those_from_outside() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    drop(Store::open(&path, TestClock::new().clock()).expect("store"));
+    let master = r#"[{"author":"master"}]"#;
+    let outside = r#"[{"author":"agent"},{"author":"external","label":"GitHub, team/shop 12"}]"#;
+    let date = r#"[{"type":"date","at":"2099-01-01T09:00:00.000Z"}]"#;
+    let rows = [
+        ("proposed", master, "[]", TaskState::Planned),
+        ("due", outside, "[]", TaskState::Yours),
+        ("pool", master, "[]", TaskState::Planned),
+        ("waiting", master, "[]", TaskState::Planned),
+        ("waiting", master, date, TaskState::Waiting),
+        ("running", outside, "[]", TaskState::Running),
+        ("done", master, "[]", TaskState::Done),
+    ];
+    let db = Connection::open(&path).expect("db");
+    for (index, (state, origins, conditions, _)) in rows.iter().enumerate() {
+        let content = format!(
+            r#"{{"title":"T","summary":"","sections":[],"origins":{origins},"conditions":{conditions},
+                "priority":"normal","isExplored":false,"isSmall":{}}}"#,
+            index == 0
+        );
+        db.execute(
+            "INSERT INTO tasks (id, state, content, created_at, updated_at) VALUES (?, ?, ?, '2026-01-01', '2026-01-01')",
+            [&index.to_string(), *state, &content],
+        )
+        .expect("earlier task");
+    }
+    drop(db);
+    for _ in 0..2 {
+        let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
+        for (index, (state, .., expected)) in rows.iter().enumerate() {
+            let task = store.require_task(&index.to_string()).expect("task");
+            assert_eq!(task.state, *expected, "{state}");
+            let kind = if index == 0 { TaskKind::Fix } else { TaskKind::Change };
+            assert_eq!((task.content.kind, task.content.is_sorted), (kind, false));
+        }
+    }
 }
 
 #[test]

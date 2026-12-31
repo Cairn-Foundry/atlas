@@ -65,8 +65,8 @@ mod moments;
 mod news;
 mod own_reviews;
 mod permissions;
+mod plan;
 mod plan_reviews;
-mod pool;
 mod previews;
 mod quota;
 mod reports;
@@ -91,6 +91,7 @@ pub use habits::DueHabit;
 pub use launches::ConditionInput;
 pub use news::News;
 pub use permissions::{Permission, Requester};
+pub use plan::PlanEntry;
 pub use reports::tidy_board;
 pub use scripts::ScriptCall;
 pub use steps::CompleteStepInput;
@@ -347,8 +348,7 @@ struct Inner {
     /// review the same one twice.
     assigning: tokio::sync::Mutex<()>,
     scripts: Mutex<scripts::Scripts>,
-    /// The task a session is judging: one at a time.
-    judging: Mutex<Option<String>>,
+    planning: Mutex<plan::Planning>,
 }
 
 pub const DEFAULT_CLOSE_DELAY: Duration = Duration::from_millis(1500);
@@ -395,7 +395,7 @@ impl AgentService {
             naming: Mutex::new(HashSet::new()),
             assigning: tokio::sync::Mutex::default(),
             scripts: Mutex::default(),
-            judging: Mutex::default(),
+            planning: Mutex::default(),
         }));
         let weak: Weak<Inner> = Arc::downgrade(&service.0);
         tokio::spawn(async move {

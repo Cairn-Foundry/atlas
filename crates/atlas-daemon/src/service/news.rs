@@ -152,7 +152,8 @@ impl AgentService {
     }
 
     /// Posts the news in the main thread, with a way to its channel: in `words` when they hold,
-    /// else in those of Atlas. Returns what was posted.
+    /// else in those of Atlas. That of a work nobody asked for now waits for the next message about
+    /// the tasks. Returns the words of the news.
     pub fn tell_news(&self, news: &News, words: Option<&str>) -> Result<String> {
         let agent = self.store().require_agent(&news.agent_id)?;
         let words = words
@@ -173,6 +174,10 @@ impl AgentService {
                 text
             }
         };
+        // What stops for a decision is told at once.
+        if !matches!(news.event, NewsEvent::Held { .. }) && self.keep_news(&agent, &text)? {
+            return Ok(text);
+        }
         let actions = agent.channel.iter().map(|channel| MessageAction::Channel {
             channel_id: channel.id.clone(),
         });

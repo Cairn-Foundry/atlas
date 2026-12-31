@@ -628,11 +628,11 @@
         },
         "reason": {
           "type": "string",
-          "description": "Why it is put off, in one sentence."
+          "description": "Why it waits, in one sentence."
         },
         "after": {
           "type": "array",
-          "description": "What brings it back: each holds exactly one of agentId (its work is merged), mrUrl (this merge request is merged) or at (from an ISO date with its offset on). Empty: at the next regular point.",
+          "description": "What it waits for, which Atlas checks: each holds exactly one of agentId (its work is merged), mrUrl (this merge request is merged), at (from an ISO date with its offset on) or check (a script tells). Left out when it waits for nothing; empty to stop waiting.",
           "items": {
             "type": "object",
             "properties": {
@@ -644,6 +644,25 @@
               },
               "at": {
                 "type": "string"
+              },
+              "check": {
+                "type": "object",
+                "description": "For what only a look at Atlas or at the forges can tell: Atlas runs the script every 10 minutes, and the task comes back once it calls atlas.tell.",
+                "properties": {
+                  "about": {
+                    "type": "string",
+                    "description": "What it looks for, in a few words the master reads."
+                  },
+                  "script": {
+                    "type": "string",
+                    "description": "Exactly the one try_habit_script ran to its end. It keeps nothing from one run to the next."
+                  }
+                },
+                "required": [
+                  "about",
+                  "script"
+                ],
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
@@ -661,13 +680,22 @@
           "type": "string",
           "description": "Why this priority, in one sentence."
         },
-        "isSmall": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "fix",
+            "report",
+            "change"
+          ],
+          "description": "fix: a bug or a small correction. report: an audit, an analysis, an answer, which changes no code. change: anything else that changes the code, such as a feature, a refactor or an idea."
+        },
+        "isAskedByMaster": {
           "type": "boolean",
-          "description": "Quick, without a question, easy to take back: Atlas may then do it by itself when it comes back."
+          "description": "For a new task: true when the master asked for it in this conversation, false when the idea is yours."
         },
         "canDoAlone": {
           "type": "boolean",
-          "description": "Whether you can do it whole without the master: clear, nothing missing, no choice of his left, easy to take back. True: Atlas starts it by itself when nothing else calls. Never for what comes from outside."
+          "description": "Whether you can do it whole without the master: what is asked is clear, all it takes is known or can be found, and it can be taken back. A change he did not ask for waits for his agreement all the same, and so does what comes from outside. Left out, the plan judges it."
         },
         "missing": {
           "type": "string",
@@ -695,6 +723,104 @@
           "additionalProperties": false
         }
       }
+    }
+  },
+  {
+    "name": "plan_tasks",
+    "description": "Says what becomes of the open tasks and in which order Atlas does them: the first of the list first. The tasks left out keep their state and come after. Those the master placed or put off himself stay as he said.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "taskId": {
+                "type": "string"
+              },
+              "next": {
+                "type": "string",
+                "enum": [
+                  "atlas",
+                  "master",
+                  "wait",
+                  "outdated",
+                  "duplicate",
+                  "done"
+                ],
+                "description": "atlas: you do it, at this place. master: he must give missing. wait: until after holds. outdated: no longer worth doing, for reason; he has the last word. duplicate: goes into the task of into. done: already done, checked."
+              },
+              "missing": {
+                "type": "string",
+                "description": "For master: the one thing only he can give, asked in one short sentence he can answer at once."
+              },
+              "after": {
+                "type": "array",
+                "description": "For wait, as in save_task. Left out, it keeps what it already waits for.",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "reason": {
+                "type": "string",
+                "description": "For wait and outdated: why, in one sentence."
+              },
+              "into": {
+                "type": "string",
+                "description": "For duplicate: the taskId of the one that stays."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "fix",
+                  "report",
+                  "change"
+                ],
+                "description": "As in save_task. Decides whether it may start without him: give it for every new task."
+              },
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "normal",
+                  "low"
+                ],
+                "description": "high: he is told at once when it waits for him."
+              },
+              "priorityReason": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "summary": {
+                "type": "string"
+              },
+              "project": {
+                "type": "string"
+              },
+              "isApart": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "taskId",
+              "next"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "isOrderOfMaster": {
+          "type": "boolean",
+          "description": "True only when he gave this order in the conversation: the tasks listed then come before all the others, and later plans keep them there."
+        }
+      },
+      "required": [
+        "tasks"
+      ]
     }
   },
   {
@@ -739,7 +865,7 @@
         },
         "at": {
           "type": "string",
-          "description": "For later: the ISO date with its offset it comes back on. Absent: the next regular point."
+          "description": "For later, required: the ISO date with its offset it comes back on."
         }
       },
       "required": [

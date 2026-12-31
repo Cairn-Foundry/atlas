@@ -320,6 +320,18 @@ pub enum LaunchCondition {
     Date {
         at: String,
     },
+    /// Until a script of Atlas has something to tell.
+    #[serde(rename_all = "camelCase")]
+    Check {
+        /// What it looks for, as the master reads it.
+        about: String,
+        script: String,
+        #[serde(default)]
+        next_at: Option<String>,
+        /// How many of its runs failed in a row.
+        #[serde(default)]
+        failures: u8,
+    },
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]

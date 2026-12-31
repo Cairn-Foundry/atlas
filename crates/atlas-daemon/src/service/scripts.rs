@@ -33,7 +33,7 @@ const MOST_TOLD: usize = 20;
 const TOLD_MAX_CHARS: usize = 2_000;
 const MEMORY_MAX_CHARS: usize = 50_000;
 /// A script that fails this many times in a row is stopped: until then the network may be to blame.
-const MOST_FAILURES: u8 = 3;
+pub(super) const MOST_FAILURES: u8 = 3;
 
 /// What a run of a script said and kept.
 #[derive(Debug, Default)]
@@ -183,6 +183,12 @@ impl AgentService {
             self.post_message(&words, None, extras)?;
         }
         Ok(told)
+    }
+
+    /// Whether a script has something to tell now.
+    pub(super) async fn has_found(&self, script: &str) -> Result<bool> {
+        let (run, _) = self.run_script(script, None, &[]).await?;
+        Ok(!run.told.is_empty())
     }
 
     async fn run_script(&self, script: &str, memory: Option<&Value>, events: &[String]) -> Result<(ScriptRun, String)> {

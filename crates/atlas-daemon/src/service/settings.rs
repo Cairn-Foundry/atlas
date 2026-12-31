@@ -76,7 +76,7 @@ const fn bound(key: &'static str, default: &'static str, bounds: RangeInclusive<
     }
 }
 
-const SETTINGS: [Setting; 33] = [
+const SETTINGS: [Setting; 34] = [
     setting(settings::TONE_STYLE, settings::DIRECT, Values::OneOf(&settings::STYLES)),
     setting(
         settings::TONE_ADDRESS,
@@ -109,6 +109,7 @@ const SETTINGS: [Setting; 33] = [
     freedom(settings::REVIEWS),
     freedom(settings::TICKETS),
     bound(settings::SESSIONS, "3", settings::SESSION_BOUNDS),
+    bound(settings::TO_REVIEW, "3", settings::TO_REVIEW_BOUNDS),
     setting(settings::MAIN_MODEL, "sonnet", Values::Text(MODEL_MAX_CHARS)),
     setting(settings::CHANNEL_MODEL, "opus", Values::Text(MODEL_MAX_CHARS)),
     setting(settings::NEWS_MODEL, "haiku", Values::Text(MODEL_MAX_CHARS)),

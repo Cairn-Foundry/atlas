@@ -212,8 +212,10 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
     ))?;
     orchestrator.listen();
     service.read_habits_again()?;
+    service.plan_again()?;
 
     let speaker = orchestrator.clone();
+    let starter = orchestrator.clone();
     let stop = Arc::new(Notify::new());
     let router = build_router(ServerDeps {
         store,
@@ -270,6 +272,23 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             }
         }
     });
+    // Apart from the other watches: the script a task waits for may take a while.
+    let planner = service.clone();
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + MERGE_REQUEST_TICK, MERGE_REQUEST_TICK);
+        loop {
+            ticks.tick().await;
+            let advanced = planner.advance_tasks().await.and_then(|messages| {
+                for message in messages {
+                    starter.say(message)?;
+                }
+                planner.explore_next_task()
+            });
+            if let Err(error) = advanced {
+                tracing::error!("{}", tr!("tâches : {error}", "tasks: {error}"));
+            }
+        }
+    });
     let watcher = service.clone();
     tokio::spawn(async move {
         let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + MERGE_REQUEST_TICK, MERGE_REQUEST_TICK);
@@ -292,15 +311,6 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             }
             if let Err(error) = watcher.advance_launches().await {
                 tracing::error!("{}", tr!("lancements prévus : {error}", "planned launches: {error}"));
-            }
-            let advanced = watcher.advance_tasks().await.and_then(|messages| {
-                for message in messages {
-                    speaker.say(message)?;
-                }
-                watcher.explore_next_task()
-            });
-            if let Err(error) = advanced {
-                tracing::error!("{}", tr!("tâches : {error}", "tasks: {error}"));
             }
             match watcher.take_due_habits() {
                 Ok(due) if due.is_empty() => {}

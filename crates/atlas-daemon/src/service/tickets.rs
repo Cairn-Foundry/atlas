@@ -288,7 +288,7 @@ mod tests {
         let content = new_content("Total du panier".to_owned(), origin);
         let task = env
             .store
-            .add_task(TaskState::Proposed, Some(&env.repo_path()), &content)
+            .add_task(TaskState::Yours, Some(&env.repo_path()), &content)
             .expect("task");
         let message = env.service.start_task(task, None).expect("start");
         let agent = env

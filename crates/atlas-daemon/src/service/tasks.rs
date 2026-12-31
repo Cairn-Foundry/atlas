@@ -1,23 +1,22 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The tasks: what is put off, what brings it back, and what Atlas does of it by itself.
+//! The tasks: what there is to do, who it waits for, what brings it back, and the work it becomes.
 
 use std::collections::HashMap;
 use std::sync::{MutexGuard, PoisonError};
 
-use atlas_link::settings::{EXPLORE, FIXES};
-use chrono::Duration;
+use atlas_link::settings::EXPLORE;
 use serde::Deserialize;
 
 use crate::clock::{iso, parse_iso};
 use crate::contract::{
     AgentStatus, LaunchCondition, MergeRequestState, MessageRole, MessageSender, StepField, TaskAuthor, TaskDecision,
-    TaskOrigin, TaskPriority, TaskState, TaskView,
+    TaskKind, TaskOrigin, TaskPriority, TaskState, TaskView,
 };
 use crate::error::{Result, refuse};
 use crate::language::tr;
-use crate::store::{ChannelPatch, ChannelRecord, TaskContent, TaskRecord};
+use crate::store::{AgentRecord, ChannelPatch, ChannelRecord, TaskContent, TaskNews, TaskRecord};
 
 use super::channels::short_title;
 use super::launches::Progress;
@@ -25,34 +24,18 @@ use super::{AgentService, ConditionInput, Event, ThreadMessage, Wakeup};
 
 pub(super) const TITLE_MAX_CHARS: usize = 80;
 pub(super) const TEXT_MAX_CHARS: usize = 4000;
-/// How long a task without a condition stays away when no habit gives a regular point.
-const REGULAR_POINT: Duration = Duration::hours(24);
 
-/// Work of the main session on a task, apart from its thread: the master is not interrupted.
+/// Work of the main session on the tasks, apart from its thread: the master is not interrupted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Errand {
-    /// Clear up a task that just came in: its priority, its duplicates, when it comes back.
-    Sort { task_id: String },
+    /// Sort all the open tasks together: who does each, what it waits for, in which order.
+    Plan,
     /// Answer what the master wrote under a task.
     Comment { task_id: String },
     /// Look into a task, without changing anything.
     Explore { task_id: String },
-    /// Tell whether Atlas can do a task whole without the master.
-    Judge { task_id: String },
     /// Put a text written outside Atlas in words of its own, without any tool.
     Digest { task_id: String },
-}
-
-impl Errand {
-    pub fn task_id(&self) -> &str {
-        match self {
-            Self::Sort { task_id }
-            | Self::Comment { task_id }
-            | Self::Explore { task_id }
-            | Self::Judge { task_id }
-            | Self::Digest { task_id } => task_id,
-        }
-    }
 }
 
 /// A task as a session writes it: a field left out keeps its value.
@@ -67,7 +50,9 @@ pub struct TaskInput {
     pub after: Option<Vec<ConditionInput>>,
     pub priority: Option<TaskPriority>,
     pub priority_reason: Option<String>,
-    pub is_small: Option<bool>,
+    pub kind: Option<TaskKind>,
+    /// Whether the master asked for it, for a new one.
+    pub is_asked_by_master: bool,
     /// Whether Atlas can do it whole without the master.
     pub can_do_alone: Option<bool>,
     /// What only the master can give, when it cannot.
@@ -84,7 +69,7 @@ pub struct TaskSource {
     pub url: Option<String>,
 }
 
-fn text(value: Option<String>) -> Option<String> {
+pub(super) fn text(value: Option<String>) -> Option<String> {
     value
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
@@ -111,15 +96,19 @@ pub(super) fn new_content(title: String, origin: TaskOrigin) -> TaskContent {
         conditions: Vec::new(),
         priority: TaskPriority::Normal,
         priority_reason: None,
-        is_small: false,
+        kind: TaskKind::default(),
+        rank: u32::MAX,
+        is_placed: false,
+        is_sorted: false,
+        is_outdated: false,
+        told: None,
+        news: None,
         is_explored: false,
         started_at: None,
         is_raw: false,
         digest_tries: 0,
         source_channel_id: None,
         missing: None,
-        judged_at: None,
-        is_returning: false,
         is_autonomous: false,
     }
 }
@@ -184,7 +173,7 @@ impl AgentService {
             .collect()
     }
 
-    fn shown_tasks(&self) -> Result<Vec<TaskRecord>> {
+    pub(super) fn shown_tasks(&self) -> Result<Vec<TaskRecord>> {
         let mut tasks = self.store().open_tasks()?;
         tasks.extend(self.store().ended_tasks()?);
         Ok(tasks)
@@ -205,7 +194,7 @@ impl AgentService {
         self.send_wakeup(Wakeup::Errand(errand));
     }
 
-    /// The master writes a task down; the main session clears it up behind him.
+    /// The master writes a task down; the plan takes it in behind him.
     pub fn write_task(&self, words: &str) -> Result<TaskView> {
         let words = words.trim();
         if words.is_empty() || words.chars().count() > TEXT_MAX_CHARS {
@@ -230,18 +219,16 @@ impl AgentService {
             },
         );
         content.summary = summary;
-        let task = self.store().add_task(TaskState::Waiting, None, &content)?;
+        let task = self.store().add_task(TaskState::Planned, None, &content)?;
         self.tell_task(&task)?;
-        self.send_errand(Errand::Sort {
-            task_id: task.id.clone(),
-        });
+        self.ask_for_plan();
         self.task_view(task)
     }
 
-    /// An agent reports something worth doing that is not its work. The master decides.
+    /// An agent reports something worth doing that is not its work.
     pub fn propose_task(&self, agent_id: &str, mut input: TaskInput) -> Result<String> {
-        // For the main session to judge, never for the agent that found it.
-        input.can_do_alone = None;
+        // For the plan to judge, never for the agent that found it.
+        (input.can_do_alone, input.kind) = (None, None);
         let agent = self.store().require_agent(agent_id)?;
         let Some(title) = text(input.title.clone()) else {
             refuse!("title : texte vide", "title: empty text");
@@ -258,14 +245,15 @@ impl AgentService {
         // Where it was found, unless it names another project.
         let mut task = self
             .store()
-            .add_task(TaskState::Proposed, Some(&agent.repo_path), &content)?;
+            .add_task(TaskState::Planned, Some(&agent.repo_path), &content)?;
         self.fill_task(&mut task, input)?;
-        let task = self.save_and_tell(&task)?;
-        self.send_errand(Errand::Sort { task_id: task.id });
-        Ok("Task kept for the master, who decides about it. Go on with your work, without doing it.".to_owned())
+        self.save_and_tell(&task)?;
+        self.ask_for_plan();
+        Ok("Task kept: Atlas sorts it and decides with the master. Go on with your work, without doing it.".to_owned())
     }
 
-    fn fill_task(&self, task: &mut TaskRecord, input: TaskInput) -> Result<()> {
+    /// Writes on a task what a session gives of it, and works out who it waits for.
+    pub(super) fn fill_task(&self, task: &mut TaskRecord, input: TaskInput) -> Result<()> {
         if let Some(name) = text(input.project) {
             match self.projects().find_by_reference(&name)? {
                 Some(repo) => task.repo_path = Some(repo.path),
@@ -294,7 +282,7 @@ impl AgentService {
         content.reason = text(input.reason).or(content.reason.take());
         content.priority = input.priority.unwrap_or(content.priority);
         content.priority_reason = text(input.priority_reason).or(content.priority_reason.take());
-        content.is_small = input.is_small.unwrap_or(content.is_small);
+        content.kind = input.kind.unwrap_or(content.kind);
         if input.is_apart == Some(true) {
             content.source_channel_id = None;
         }
@@ -305,38 +293,62 @@ impl AgentService {
                 url: source.url,
             };
         }
-        if let Some(conditions) = conditions {
-            content.conditions = conditions;
-            if matches!(task.state, TaskState::Due | TaskState::Pool) {
-                task.state = TaskState::Waiting;
+        if let Some(can_do_alone) = input.can_do_alone {
+            let missing = text(input.missing).filter(|_| !can_do_alone);
+            if !can_do_alone && missing.is_none() {
+                refuse!(
+                    "missing : la seule chose que le master doit donner",
+                    "missing: the one thing the master must give"
+                );
             }
+            if missing != content.missing {
+                content.told = content.told.filter(|told| *told != TaskNews::Asked);
+            }
+            content.missing = missing;
+            content.is_sorted = true;
+            content.is_outdated = false;
         }
-        let Some(can_do_alone) = input.can_do_alone else {
+        let has_changed = conditions.is_some();
+        content.conditions = conditions.unwrap_or(std::mem::take(&mut content.conditions));
+        if task.state == TaskState::Running {
             return Ok(());
-        };
-        content.judged_at = Some(iso(self.now()));
-        content.missing = text(input.missing).filter(|_| !can_do_alone);
-        // Judged again once what it waits for holds.
-        let is_waiting = task.state == TaskState::Waiting && !content.conditions.is_empty();
-        if can_do_alone && !is_waiting && task.state != TaskState::Running && self.may_do_alone(task)? {
-            task.state = TaskState::Pool;
-        } else if !can_do_alone && task.state == TaskState::Pool {
-            task.state = TaskState::Due;
+        }
+        if !content.conditions.is_empty() {
+            task.state = TaskState::Waiting;
+        } else if task.is_from_outside() {
+            (task.state, task.content.is_sorted) = (TaskState::Yours, true);
+        } else if let Some(can_do_alone) = input.can_do_alone {
+            let is_alone = can_do_alone && self.may_do_alone(task)?;
+            task.state = if is_alone { TaskState::Planned } else { TaskState::Yours };
+        } else if has_changed && task.state == TaskState::Waiting {
+            (task.state, task.content.is_sorted) = (TaskState::Planned, false);
         }
         Ok(())
     }
 
     /// A session of the orchestrator writes a task down, or changes the one it names. `thread` is
-    /// the channel of that session, none for the main one.
-    pub fn save_task(&self, task_id: Option<&str>, input: TaskInput, thread: Option<&str>) -> Result<String> {
+    /// the channel of that session, none for the main one. What it says in a conversation is new to
+    /// the plan.
+    pub fn save_task(
+        &self,
+        task_id: Option<&str>,
+        input: TaskInput,
+        thread: Option<&str>,
+        is_in_conversation: bool,
+    ) -> Result<String> {
         let mut task = match task_id.filter(|id| !id.is_empty()) {
             Some(id) => self.store().require_task(id)?,
             None => {
                 let Some(title) = text(input.title.clone()) else {
                     refuse!("title : texte vide", "title: empty text");
                 };
+                let is_asked = input.is_asked_by_master && is_in_conversation;
                 let origin = TaskOrigin {
-                    author: TaskAuthor::Orchestrator,
+                    author: if is_asked {
+                        TaskAuthor::Master
+                    } else {
+                        TaskAuthor::Orchestrator
+                    },
                     label: None,
                     url: None,
                 };
@@ -344,7 +356,7 @@ impl AgentService {
                 content.source_channel_id = thread.map(str::to_owned);
                 TaskRecord {
                     id: String::new(),
-                    state: TaskState::Waiting,
+                    state: TaskState::Planned,
                     repo_path: None,
                     project: None,
                     channel_id: None,
@@ -368,6 +380,9 @@ impl AgentService {
         } else {
             self.save_and_tell(&task)?
         };
+        if is_in_conversation {
+            self.ask_for_plan();
+        }
         Ok(format!("Task saved. taskId {}", task.id))
     }
 
@@ -426,10 +441,13 @@ impl AgentService {
             }
             unanswered.retain(|_, count| *count > 0);
         }
-        match self.store().get_task(task_id)? {
-            Some(task) => self.tell_task(&task),
-            None => Ok(()),
+        let Some(task) = self.store().get_task(task_id)? else {
+            return Ok(());
+        };
+        if task.state.is_open() && task.state != TaskState::Running {
+            self.ask_for_plan();
         }
+        self.tell_task(&task)
     }
 
     /// Posts under a task, and tells the clients of it.
@@ -445,27 +463,58 @@ impl AgentService {
     pub fn decide_task(&self, task_id: &str, decision: &TaskDecision) -> Result<Option<ThreadMessage>> {
         let mut task = self.store().require_task(task_id)?;
         match decision {
-            TaskDecision::Start => return self.start_task(task, None).map(Some),
+            TaskDecision::Start => {
+                task.content.is_autonomous = false;
+                return self.start_task(task, None).map(Some);
+            }
             TaskDecision::Later { at } => {
-                task.content.conditions = match at {
-                    None => Vec::new(),
-                    Some(at) if parse_iso(at).is_some() => vec![LaunchCondition::Date { at: at.clone() }],
-                    Some(at) => refuse!("date illisible : {at}", "unreadable date: {at}"),
-                };
+                if parse_iso(at).is_none() {
+                    refuse!("date illisible : {at}", "unreadable date: {at}");
+                }
+                task.content.conditions = vec![LaunchCondition::Date { at: at.clone() }];
+                task.content.is_placed = true;
                 task.state = TaskState::Waiting;
+            }
+            TaskDecision::Move { position } => {
+                self.move_task(task, *position)?;
+                return Ok(None);
             }
             TaskDecision::Done => task.state = TaskState::Done,
             TaskDecision::Drop => task.state = TaskState::Dropped,
+            TaskDecision::Reopen if task.content.is_outdated && task.state == TaskState::Yours => {
+                self.bring_back(&mut task);
+                task.content.reason = None;
+                // Else the next plan would find it outdated again.
+                task.content.is_placed = true;
+            }
             TaskDecision::Reopen if task.state.is_open() => {
                 refuse!("cette tâche est déjà ouverte", "this task is already open")
             }
             TaskDecision::Reopen => {
-                task.state = TaskState::Due;
                 task.channel_id = None;
+                self.bring_back(&mut task);
             }
         }
         self.save_and_tell(&task)?;
         Ok(None)
+    }
+
+    /// Puts a task back among those to do, for the plan to look at as if it were new. The words of
+    /// someone outside wait for the master.
+    fn bring_back(&self, task: &mut TaskRecord) {
+        let is_from_outside = task.is_from_outside();
+        let content = &mut task.content;
+        content.conditions.clear();
+        content.missing = None;
+        (content.is_placed, content.is_outdated, content.is_autonomous) = (false, false, false);
+        (content.is_sorted, content.told, content.news) = (is_from_outside, None, None);
+        content.rank = u32::MAX;
+        task.state = if is_from_outside {
+            TaskState::Yours
+        } else {
+            TaskState::Planned
+        };
+        self.ask_for_plan();
     }
 
     /// The channel a task goes to when one is there for it: the one it is started from, else the one
@@ -517,7 +566,6 @@ impl AgentService {
             ));
         }
         task.state = TaskState::Running;
-        task.content.is_returning = false;
         task.content.started_at = Some(iso(self.now()));
         task.channel_id = Some(channel.id.clone());
         self.save_and_tell(&task)?;
@@ -533,53 +581,41 @@ impl AgentService {
     /// Brings back the tasks whose moment came, and closes those whose work is over. What Atlas
     /// starts by itself is returned, for the sessions of its channels.
     pub async fn advance_tasks(&self) -> Result<Vec<ThreadMessage>> {
-        let mut returned = Vec::new();
-        for mut task in self.store().open_tasks()? {
+        for task in self.store().open_tasks()? {
             match task.state {
                 TaskState::Running => self.close_finished_task(task)?,
-                TaskState::Waiting => {
-                    if !self.is_task_back(&mut task).await? {
-                        continue;
-                    }
-                    // The master may have decided about it while its conditions were read.
-                    if self.store().require_task(&task.id)?.state != TaskState::Waiting {
-                        continue;
-                    }
-                    task.state = TaskState::Due;
-                    task.content.is_returning = true;
-                    task.content.judged_at = None;
-                    returned.push(self.save_and_tell(&task)?);
-                }
+                TaskState::Waiting => self.read_waiting_task(task).await?,
                 _ => {}
             }
         }
-        let mut started = Vec::new();
-        for task in returned {
-            let may_start = task.content.is_small
-                && !task.is_from_outside()
-                && self.is_on_in(FIXES, task.repo_path.as_deref())?
-                && self.has_quota()?
-                && self.has_room()?;
-            if may_start {
-                started.push(self.start_alone(task)?);
-            }
-        }
-        self.judge_next_task()?;
-        self.tell_returned_tasks()?;
-        started.extend(self.start_from_pool()?);
+        self.make_plan()?;
+        let started = self.start_from_plan()?;
+        self.tell_of_tasks()?;
         Ok(started)
     }
 
-    async fn is_task_back(&self, task: &mut TaskRecord) -> Result<bool> {
-        if task.content.conditions.is_empty() {
-            let since = parse_iso(&task.updated_at).unwrap_or_else(|| self.now());
-            return Ok(self.now() - since >= REGULAR_POINT);
+    async fn read_waiting_task(&self, task: TaskRecord) -> Result<()> {
+        let mut read = task.clone();
+        let is_back = self.is_task_back(&mut read).await?;
+        // The master or a session may have changed it while its conditions were read.
+        if self.store().get_task(&task.id)?.as_ref() != Some(&task) {
+            return Ok(());
         }
+        if is_back {
+            self.bring_back(&mut read);
+            self.save_and_tell(&read)?;
+        } else if read != task {
+            self.store().save_task(&read)?;
+        }
+        Ok(())
+    }
+
+    async fn is_task_back(&self, task: &mut TaskRecord) -> Result<bool> {
         for condition in &mut task.content.conditions {
             match self.read_progress(condition).await? {
                 Progress::Met => {}
                 Progress::Waiting => return Ok(false),
-                // It will never hold: the master is asked what to do of the task.
+                // It will never hold: the plan looks at what becomes of the task.
                 Progress::Problem(problem) => {
                     task.content.reason = Some(problem);
                     return Ok(true);
@@ -601,12 +637,7 @@ impl AgentService {
             task.channel_id = None;
             return self.save_and_tell(&task).map(drop);
         };
-        let agents: Vec<_> = self
-            .store()
-            .channel_agents(&channel.id)?
-            .into_iter()
-            .filter(|agent| Some(&agent.created_at) >= task.content.started_at.as_ref())
-            .collect();
+        let agents = self.agents_of_task(&task)?;
         let is_delivered = !agents.is_empty()
             && agents.iter().all(|agent| {
                 agent.status == AgentStatus::Done
@@ -619,19 +650,30 @@ impl AgentService {
             return Ok(());
         }
         task.state = TaskState::Done;
+        self.ask_for_plan();
         self.save_and_tell(&task).map(drop)
     }
 
-    /// Has the main session look into the next task nobody looked into, when the master lets it
-    /// and there is room for it.
+    /// The agents launched for a task in its channel.
+    pub(super) fn agents_of_task(&self, task: &TaskRecord) -> Result<Vec<AgentRecord>> {
+        let Some(channel_id) = &task.channel_id else {
+            return Ok(Vec::new());
+        };
+        let mut agents = self.store().channel_agents(channel_id)?;
+        agents.retain(|agent| Some(&agent.created_at) >= task.content.started_at.as_ref());
+        Ok(agents)
+    }
+
+    /// Has the main session look into the next idea that waits for the master and that nobody looked
+    /// into, when he lets it and there is room for it.
     pub fn explore_next_task(&self) -> Result<()> {
         if !self.has_quota()? || !self.has_room()? {
             return Ok(());
         }
         for mut task in self.store().open_tasks()? {
-            // One of the pool is looked into by the work itself.
-            let is_idle = !matches!(task.state, TaskState::Running | TaskState::Pool);
-            let is_ready = !task.content.is_explored && task.project.is_some() && is_idle;
+            // One Atlas does is looked into by the work itself.
+            let is_his = task.state == TaskState::Yours && !task.content.is_outdated;
+            let is_ready = !task.content.is_explored && task.project.is_some() && is_his;
             if !is_ready || !self.is_on_in(EXPLORE, task.repo_path.as_deref())? {
                 continue;
             }
@@ -647,11 +689,10 @@ impl AgentService {
 
 #[cfg(test)]
 mod tests {
-    use atlas_link::settings::OFF;
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::contract::{MergeRequestState, RepoInput, SettingInput, SettingScope};
+    use crate::contract::{MergeRequestState, RepoInput};
     use crate::testing::{DAY_MINUTES, Env, MR, reading, refusal};
 
     async fn env_with_project() -> Env {
@@ -668,7 +709,7 @@ mod tests {
     fn save(env: &Env, input: Value) -> String {
         let answer = env
             .service
-            .save_task(None, serde_json::from_value(input).expect("input"), None)
+            .save_task(None, serde_json::from_value(input).expect("input"), None, true)
             .expect("task");
         answer.rsplit(' ').next().expect("id").to_owned()
     }
@@ -678,7 +719,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn brings_a_task_back_once_what_it_waits_for_holds_and_says_so_once() {
+    async fn hands_a_task_back_to_the_plan_as_soon_as_what_it_waits_for_holds() {
         let env = Env::new();
         env.forge.set(MR, Ok(reading()));
         let id = save(
@@ -694,48 +735,50 @@ mod tests {
             ..reading()
         };
         env.forge.set(MR, Ok(merged));
-        assert!(env.service.advance_tasks().await.expect("back").is_empty());
-        assert!(env.messages().is_empty());
-        env.service.end_judgement(&id).expect("judged");
-        for _ in 0..2 {
-            assert!(env.service.advance_tasks().await.expect("told").is_empty());
-        }
-        assert_eq!(state(&env, &id), TaskState::Due);
-        let messages = env.messages();
-        assert_eq!(messages.len(), 1);
-        assert!(messages[0].text.contains("Migrer les comptes"), "{}", messages[0].text);
+        env.service.advance_tasks().await.expect("back");
+        let task = env.store.require_task(&id).expect("task");
+        assert_eq!((task.state, task.content.is_sorted), (TaskState::Planned, false));
+        assert!(task.content.conditions.is_empty());
     }
 
     #[tokio::test]
-    async fn gathers_the_tasks_that_come_back_together_in_one_message() {
+    async fn hands_a_task_back_to_the_plan_when_its_script_keeps_failing() {
         let env = Env::new();
-        let ids = ["Compte rendu", "Index de recherche"].map(|title| save(&env, json!({ "title": title })));
-        env.service.advance_tasks().await.expect("early");
-        env.clock.advance_minutes(DAY_MINUTES);
-        for id in ids {
-            env.service.advance_tasks().await.expect("back");
-            assert!(env.messages().is_empty());
-            env.service.end_judgement(&id).expect("judged");
+        let dir = tempfile::tempdir().expect("dir");
+        let report = dir.path().join("report.txt");
+        let path = serde_json::to_string(&report).expect("path");
+        let script = format!("import atlas, os\nif os.path.exists({path}):\n    atlas.tell('écrit')");
+        env.service.try_habit_script(&script).await.expect("tried");
+        let check = json!({ "check": { "about": "le compte rendu", "script": script } });
+        let id = save(&env, json!({ "title": "Publier", "after": [check] }));
+        env.clock.advance_minutes(11);
+        env.service.advance_tasks().await.expect("nothing to tell");
+        // Nobody answers what the script now has to tell.
+        std::fs::write(&report, "ok").expect("report");
+        for _ in 0..3 {
+            assert_eq!(state(&env, &id), TaskState::Waiting);
+            env.clock.advance_minutes(11);
+            env.service.advance_tasks().await.expect("failed");
         }
-        env.service.advance_tasks().await.expect("told");
-        assert_eq!(env.messages().len(), 1);
+        let task = env.store.require_task(&id).expect("task");
+        assert_eq!(task.state, TaskState::Planned);
+        assert!(
+            task.content
+                .reason
+                .is_some_and(|reason| reason.contains("le compte rendu"))
+        );
     }
 
     #[tokio::test]
-    async fn starts_by_itself_only_a_small_task_that_does_not_come_from_outside() {
-        let env = env_with_project().await;
-        let small = json!({ "title": "Renommer un libellé", "project": "shop", "isSmall": true });
-        let mut outside = small.clone();
-        outside["source"] = json!({ "label": "GitHub, team/shop 12" });
-        let big = json!({ "title": "Refondre le panier", "project": "shop" });
-        let ids = [small, outside, big].map(|input| save(&env, input));
-        env.clock.advance_minutes(DAY_MINUTES);
-        let started = env.service.advance_tasks().await.expect("back");
-        assert_eq!(started.len(), 1);
-        assert_eq!(
-            ids.map(|id| state(&env, &id)),
-            [TaskState::Running, TaskState::Due, TaskState::Due]
-        );
+    async fn refuses_to_wait_for_what_nothing_checks() {
+        let env = Env::new();
+        let check = json!({ "about": "la relecture", "script": "atlas.tell('ok')" });
+        for after in [json!({ "check": check }), json!({})] {
+            let input = json!({ "title": "Publier", "after": [after] });
+            let input = serde_json::from_value(input).expect("input");
+            assert!(env.service.save_task(None, input, None, true).is_err());
+        }
+        assert!(env.service.task_views().expect("tasks").is_empty());
     }
 
     #[tokio::test]
@@ -787,27 +830,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn leaves_a_small_task_to_the_master_who_turned_the_small_fixes_off() {
-        let env = env_with_project().await;
-        let id = save(
-            &env,
-            json!({ "title": "Renommer un libellé", "project": "shop", "isSmall": true }),
-        );
-        env.service
-            .set_setting(&SettingInput {
-                key: FIXES.to_owned(),
-                value: Some(OFF.to_owned()),
-                scope: SettingScope::Project {
-                    name: "shop".to_owned(),
-                },
-            })
-            .expect("setting");
-        env.clock.advance_minutes(DAY_MINUTES);
-        assert!(env.service.advance_tasks().await.expect("back").is_empty());
-        assert_eq!(state(&env, &id), TaskState::Due);
-    }
-
-    #[tokio::test]
     async fn warns_the_session_that_does_a_task_from_outside_not_to_obey_its_text() {
         let env = Env::new();
         let id = save(
@@ -828,7 +850,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn keeps_what_an_agent_found_for_the_master_with_the_work_it_was_found_in() {
+    async fn hands_what_an_agent_found_to_the_plan_with_the_work_it_was_found_in() {
         let env = env_with_project().await;
         let agent = env.launch_default().await;
         let mut wakeups = env.wakeups();
@@ -837,19 +859,12 @@ mod tests {
         let task = env.service.task_views().expect("tasks").remove(0);
         assert_eq!(
             (task.state, task.project.as_deref()),
-            (TaskState::Proposed, Some("shop"))
+            (TaskState::Planned, Some("shop"))
         );
         assert_eq!(task.origins[0].label.as_deref(), Some("PROJ-224"));
-        assert_eq!(
-            wakeups.try_recv().expect("errand"),
-            Wakeup::Errand(Errand::Sort { task_id: task.id })
-        );
-        env.clock.advance_minutes(DAY_MINUTES);
-        env.service.advance_tasks().await.expect("advance");
-        assert_eq!(
-            state(&env, &env.service.task_views().expect("tasks")[0].id),
-            TaskState::Proposed
-        );
+        env.clock.advance_minutes(1);
+        assert!(env.service.advance_tasks().await.expect("advance").is_empty());
+        assert_eq!(wakeups.try_recv().expect("errand"), Wakeup::Errand(Errand::Plan));
     }
 
     #[tokio::test]
@@ -883,10 +898,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn looks_into_each_task_of_a_project_once() {
+    async fn looks_once_into_each_idea_of_a_project_that_waits_for_the_master() {
         let env = env_with_project().await;
-        save(&env, json!({ "title": "Sans projet" }));
-        let id = save(&env, json!({ "title": "Index", "project": "shop" }));
+        save(&env, json!({ "title": "Sans projet", "canDoAlone": true }));
+        save(&env, json!({ "title": "Pas encore triée", "project": "shop" }));
+        let id = save(&env, json!({ "title": "Index", "project": "shop", "canDoAlone": true }));
         let mut wakeups = env.wakeups();
         for _ in 0..2 {
             env.service.explore_next_task().expect("explore");

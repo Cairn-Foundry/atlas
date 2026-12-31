@@ -440,7 +440,24 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch("CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id)")?;
     forget_made_up_tickets(db)?;
     retire_upkeep_channels(db)?;
+    plan_older_tasks(db)?;
     migrate_legacy_agents(db)
+}
+
+/// An earlier version put a task off without saying until when, and kept apart those an agent found,
+/// those that came back and those Atlas could do. The plan sorts them all, but for the words of
+/// someone outside, which wait for the master.
+fn plan_older_tasks(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "UPDATE tasks SET content = json_set(json_remove(content, '$.isSmall'), '$.kind', 'fix')
+           WHERE json_extract(content, '$.isSmall') = 1;
+         UPDATE tasks SET state = CASE
+             WHEN EXISTS (SELECT 1 FROM json_each(tasks.content, '$.origins') AS origin
+                          WHERE json_extract(origin.value, '$.author') = 'external') THEN 'yours'
+             ELSE 'planned' END
+           WHERE state IN ('proposed', 'due', 'pool')
+              OR (state = 'waiting' AND COALESCE(json_array_length(content, '$.conditions'), 0) = 0);",
+    )
 }
 
 /// An earlier version drew a reference from the title of a work without a ticket, which ended up in
