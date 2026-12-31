@@ -15,14 +15,14 @@ use gpui_kit::{
 };
 
 use super::review::{ACT_SIDE, CARD_RADIUS, chip};
-use super::{DeliveriesView, heading};
+use super::{DeliveriesView, call_key, heading};
 use crate::format;
 use crate::markdown::{is_external_link, markdown};
 use crate::model::{DeliveryDetail, DeliveryView, ReviewCommentView, ReviewThreadView};
 use crate::store::{Call, thread_key};
 use crate::text_menu;
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
-use crate::ui::{KeyboardStop as _, quiet_button, send_button, skeleton, tip};
+use crate::ui::{KeyboardStop as _, Pill, pill, quiet_button, send_button, skeleton, tip};
 
 /// Where a thread is drawn: a field is only typed in at one place at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +43,45 @@ pub(super) struct Reply {
 
 fn reply_label() -> String {
     tr!("Répondre", "Answer")
+}
+
+/// What the user says to have these threads handled, for them to complete before it is sent. The
+/// author of someone else's merge request makes the changes: only an opinion is asked for.
+fn request(threads: &[ReviewThreadView], url: &str, is_assigned: bool) -> String {
+    let ask = match (is_assigned, threads.len()) {
+        (false, 1) => tr!("Traite ce commentaire sur {url} :", "Handle this comment on {url}:"),
+        (false, _) => tr!("Traite ces commentaires sur {url} :", "Handle these comments on {url}:"),
+        (true, 1) => tr!(
+            "Que penses-tu de ce commentaire sur {url} ?",
+            "What do you think of this comment on {url}?"
+        ),
+        (true, _) => tr!(
+            "Que penses-tu de ces commentaires sur {url} ?",
+            "What do you think of these comments on {url}?"
+        ),
+    };
+    let quotes = threads.iter().map(|thread| {
+        let place = thread.path.as_ref().map(|path| match thread.line {
+            Some(line) => format!("`{path}:{line}`\n"),
+            None => format!("`{path}`\n"),
+        });
+        let said = thread.comments.iter().map(|comment| {
+            let author = if comment.is_viewer {
+                tr!("Moi", "Me")
+            } else {
+                comment.author.clone()
+            };
+            tr!("{author} : {}", "{author}: {}", comment.text.trim())
+        });
+        let said = said.collect::<Vec<_>>().join("\n");
+        let quoted = format!("{}{said}", place.unwrap_or_default());
+        quoted
+            .lines()
+            .map(|line| format!("> {line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    format!("{ask}\n\n{}\n\n", quotes.collect::<Vec<_>>().join("\n\n"))
 }
 
 /// The outline of the field that answers a thread, typed in or not.
@@ -110,6 +149,13 @@ impl DeliveriesView {
         self.store.update(cx, |store, cx| {
             store.answer_thread(delivery, &thread_id, &words, is_resolved, cx);
         });
+    }
+
+    /// Writes the request in the discussion of the merge request, which hands it to its channel.
+    fn send_threads(&self, threads: &[ReviewThreadView], delivery: &DeliveryView, cx: &mut Context<Self>) {
+        let words = request(threads, &delivery.url, delivery.assigned.is_some());
+        self.store
+            .update(cx, |store, cx| store.open_discussion(delivery, Some(words), cx));
     }
 
     /// Lets go of the answer once its thread shows it, or is no longer there.
@@ -199,7 +245,7 @@ impl DeliveriesView {
             .child(send)
     }
 
-    /// What acts on a whole thread: to resolve it, and to see it where it was written.
+    /// What acts on a whole thread: to have it handled, to resolve it, and to see it where it was written.
     fn thread_acts(
         &self,
         thread: &ReviewThreadView,
@@ -225,8 +271,13 @@ impl DeliveriesView {
         let (id, url, picked) = (thread.id.clone(), thread.url.clone(), delivery.clone());
         let reply = self.reply.as_ref().filter(|reply| reply.thread_id == thread.id);
         let has_words = reply.is_some_and(|reply| !reply.field.read(cx).text().trim().is_empty());
+        let (sent, about) = (thread.clone(), delivery.clone());
+        let send = act("send", IconName::Chat, tr!("Envoyer au channel", "Send to the channel"));
+        row.child(send.on_click(cx.listener(move |this, _, _, cx| {
+            this.send_threads(std::slice::from_ref(&sent), &about, cx);
+        })))
         // Resolved from here, the thread would go without the answer being written.
-        row.when(!has_words, |row| {
+        .when(!has_words, |row| {
             let resolve = act("resolve", IconName::Check, tr!("Résoudre", "Resolve"));
             row.child(resolve.on_click(cx.listener(move |this, _, _, cx| {
                 this.store.update(cx, |store, cx| {
@@ -408,6 +459,17 @@ impl DeliveriesView {
             1 => tr!("1 ouvert", "1 open"),
             _ => tr!("{count} ouverts", "{count} open"),
         };
+        let send_all = (count > 1).then(|| {
+            let (sent, about) = (threads.clone(), delivery.clone());
+            pill(
+                "send-threads",
+                tr!("Tout envoyer au channel", "Send all to the channel"),
+                Pill::Quiet,
+                self.store.read(cx).is_pending(&call_key(delivery)),
+                palette,
+                cx.listener(move |this, _, _, cx| this.send_threads(&sent, &about, cx)),
+            )
+        });
         let cards = threads
             .iter()
             .map(|thread| self.thread_card(thread, delivery, detail, palette, cx));
@@ -419,9 +481,36 @@ impl DeliveriesView {
                         .items_center()
                         .gap_2()
                         .child(title)
-                        .child(chip(label, (palette.accent_text, palette.accent_wash))),
+                        .child(chip(label, (palette.accent_text, palette.accent_wash)))
+                        .child(div().flex_1())
+                        .children(send_all),
                 )
                 .children(cards),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn quotes_every_line_of_every_comment_sent_to_the_channel() {
+        let comment = |author: &str, is_viewer: bool, text: &str| json!({ "author": author, "isViewer": is_viewer, "text": text, "createdAt": null });
+        let threads: Vec<ReviewThreadView> = serde_json::from_value(json!([
+            { "id": "a", "url": "", "path": "src/list.ts", "line": 4,
+              "comments": [comment("robin", false, "Too wide.\n\nSee the mockup."), comment("sam", true, "Right.")] },
+            { "id": "b", "url": "", "path": null, "line": null, "comments": [comment("alex", false, "Document it.")] },
+        ]))
+        .expect("threads");
+        let _language = atlas_i18n::scoped(atlas_i18n::Language::En);
+        assert_eq!(
+            request(&threads, "https://example.com/1", false),
+            "Handle these comments on https://example.com/1:\n\n\
+             > `src/list.ts:4`\n> robin: Too wide.\n> \n> See the mockup.\n> Me: Right.\n\n\
+             > alex: Document it.\n\n"
+        );
     }
 }

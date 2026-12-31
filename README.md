@@ -54,7 +54,8 @@ What a channel answers or finishes is told in the main thread too.
   files, each finding under the line it is about, where the lines around a hunk open and the code can
   be coloured (Settings, General) and copied, and where a changed picture shows before and after. A
   finding is discussed in the channel of its merge request. The open threads of your colleagues show in
-  the report and on the lines, where you answer and resolve them, with everyone who approved. Once you
+  the report and on the lines, where you answer, resolve or send them to the channel, one or all at
+  once, with everyone who approved. Once you
   ask a colleague for a review of one of an agent, set it to wait: it comes back on top when they
   answer. Its assignees, its reviewers, its target
   branch and its labels are picked under its title and set on the forge. One of an agent that

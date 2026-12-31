@@ -735,9 +735,13 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 64] = [
+const SCENES: [Scene; 65] = [
     scene("discussion", "done", Section::Deliveries, None),
-    // These two are to see with ATLAS_CAPTURES_HEIGHT=2700.
+    // These three are to see with ATLAS_CAPTURES_HEIGHT=2700.
+    after(
+        scene("send-threads", "done", Section::Deliveries, None),
+        Gesture::Click(MouseButton::Left, 865.0, 1610.0),
+    ),
     after(
         after(
             scene("thread-reply", "done", Section::Deliveries, None),
@@ -1005,7 +1009,7 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
                     (shown.assigned, shown.findings_state) = (None, state);
                     (delivery.review, delivery.findings_state) = (None, state);
                 }
-                if scene.name == "discussion" {
+                if ["discussion", "send-threads"].contains(&scene.name) {
                     store.discussion = Some((delivery.url.clone(), "talk".to_owned()));
                 }
                 store.delivery = Some(delivery);
