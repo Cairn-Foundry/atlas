@@ -26,6 +26,8 @@ atlas-link = { path = "../atlas-link" }
 base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 gpui-kit = { version = "1.0.0", default-features = false, features = ["gpui-pre", "component", "x11"] }
+# The version of GPUI, whose pictures are made of its frames.
+image = { version = "0.25", default-features = false }
 log = { version = "0.4", features = ["std"] }
 minisign-verify = "0.3"
 png = "0.18"

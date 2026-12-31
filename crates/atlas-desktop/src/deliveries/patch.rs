@@ -11,14 +11,12 @@ use adret::icon::{Icon, IconName};
 use adret::theme::ActiveTheme as _;
 use atlas_i18n::tr;
 use atlas_link::routes;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use gpui_kit::component::input::Copy;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, FontWeight, HighlightStyle, Image, ImageFormat,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, ScrollAnchor,
-    SharedString, StatefulInteractiveElement, Styled, StyledText, TextLayout, Window, combine_highlights, div, point,
-    prelude::FluentBuilder, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Div, FontWeight, HighlightStyle, ImageFormat,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, RenderImage,
+    ScrollAnchor, SharedString, StatefulInteractiveElement, Styled, StyledText, TextLayout, Window, combine_highlights,
+    div, point, prelude::FluentBuilder, px, relative,
 };
 
 use super::evidence::changed_picture;
@@ -26,14 +24,14 @@ use super::hunks::{Gap, Line, LineKind, Revealed, Row, STEP, rows};
 use super::review::{chip, is_about, severity_colors};
 use super::selection::{CONTEXT, Selection};
 use super::tree::{MARGIN, status_color};
-use super::{DeliveriesView, heading};
+use super::{DeliveriesView, heading, picture};
 use crate::lazy::Place;
 use crate::model::{DeliveryDetail, FileChange, FilePictures, FileText, FindingView};
 use crate::preferences::Preferences;
 use crate::sticky::{StickyRoom, sticky_section};
 use crate::syntax::{Reader, Spans};
 use crate::theme::{MONO_FONT, Palette, text};
-use crate::ui::{KeyboardStop as _, tip};
+use crate::ui::{KeyboardStop as _, skeleton, tip};
 
 /// Lines drawn before it is known which files are on the screen.
 const FIRST_LINES: u32 = 800;
@@ -65,12 +63,14 @@ pub(super) struct Files {
     selection: Option<Selection>,
 }
 
+const PICTURE_ROOM: f32 = 240.0;
+
 /// Both sides of a picture.
 enum Pictures {
     Reading,
     Read {
-        before: Option<Arc<Image>>,
-        after: Option<Arc<Image>>,
+        before: Option<Arc<RenderImage>>,
+        after: Option<Arc<RenderImage>>,
     },
     Failed(String),
 }
@@ -82,6 +82,17 @@ enum Whole {
 }
 
 impl Files {
+    /// Gives back the memory of the window its pictures took.
+    pub(super) fn drop_pictures(&mut self, cx: &mut App) {
+        for (_, pictures) in self.pictures.drain() {
+            if let Pictures::Read { before, after } = pictures {
+                for picture in [before, after].into_iter().flatten() {
+                    cx.drop_image(picture, None);
+                }
+            }
+        }
+    }
+
     fn redraw(&mut self, path: &str) {
         self.rows.remove(path);
         self.colors.remove(path);
@@ -476,7 +487,11 @@ impl DeliveriesView {
                     .collect()
             };
             let pictures = self.files.pictures.get(&file.path).map(|pictures| match pictures {
-                Pictures::Reading => note(tr!("Lecture de l'image...", "Reading the picture...")),
+                // About the room it will take, so that what is under it moves little.
+                Pictures::Reading => div()
+                    .px_4()
+                    .py_2()
+                    .child(skeleton(relative(1.0), PICTURE_ROOM, palette)),
                 Pictures::Failed(reason) => note(reason.clone()),
                 Pictures::Read {
                     before: None,
@@ -667,17 +682,18 @@ impl DeliveriesView {
             .read(cx)
             .request(cx, move |client| client.get::<FilePictures>(&route));
         let (path, commit) = (file.path.clone(), self.read_commit.clone());
+        let renderer = cx.svg_renderer();
         cx.spawn(async move |this, cx| {
             let pictures = match answer.await {
                 Ok(sides) => {
-                    let image = |side: Option<String>| {
-                        let bytes = STANDARD.decode(side?).ok()?;
-                        Some(Arc::new(Image::from_bytes(format, bytes)))
-                    };
-                    Pictures::Read {
-                        before: image(sides.before),
-                        after: image(sides.after),
-                    }
+                    let making = cx.background_spawn(async move {
+                        let image = |side: Option<String>| picture::ready(&side?, format, renderer.clone());
+                        Pictures::Read {
+                            before: image(sides.before),
+                            after: image(sides.after),
+                        }
+                    });
+                    making.await
                 }
                 Err(error) => Pictures::Failed(
                     error.message_or(tr!("L'image n'a pas pu être lue.", "The picture could not be read.")),

@@ -8,6 +8,7 @@ mod evidence;
 mod hunks;
 pub mod labels;
 mod patch;
+mod picture;
 mod pipeline;
 mod report;
 mod review;
@@ -358,6 +359,7 @@ impl DeliveriesView {
                 self.folded_files.clear();
             }
             self.read_commit = commit;
+            self.files.drop_pictures(cx);
             self.files = Files::default();
         }
         self.prepare_files(&detail, cx);

@@ -9,8 +9,8 @@ use std::sync::Arc;
 use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
-    Context, Div, FontWeight, Hsla, Image, ImageSource, Img, InteractiveElement, IntoElement, ObjectFit, ParentElement,
-    StatefulInteractiveElement, Styled, StyledImage, div, img, px,
+    Context, Div, FontWeight, Hsla, ImageSource, Img, InteractiveElement, IntoElement, ObjectFit, ParentElement,
+    RenderImage, StatefulInteractiveElement, Styled, StyledImage, div, img, px,
 };
 
 use super::{DeliveriesView, delivery_ref, heading};
@@ -62,7 +62,11 @@ fn figure(label: String, picture: &PictureView, colors: Colors, palette: &Palett
 }
 
 /// Both sides of a picture a merge request changes, the one it is not on left out.
-pub(super) fn changed_picture(before: Option<&Arc<Image>>, after: Option<&Arc<Image>>, palette: &Palette) -> Div {
+pub(super) fn changed_picture(
+    before: Option<&Arc<RenderImage>>,
+    after: Option<&Arc<RenderImage>>,
+    palette: &Palette,
+) -> Div {
     let (old, new) = match (before, after) {
         (Some(_), Some(_)) => (tr!("Avant", "Before"), tr!("Après", "After")),
         _ => (tr!("Supprimée", "Removed"), tr!("Ajoutée", "Added")),
