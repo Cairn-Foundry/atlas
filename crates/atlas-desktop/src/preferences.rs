@@ -30,8 +30,6 @@ pub struct Preferences {
     pub is_code_colored: bool,
     /// When the last message the user read in the main thread was written.
     pub main_read_at: Option<String>,
-    /// What the user already saw waiting in each channel, by the id of the channel.
-    pub seen_waits: HashMap<String, String>,
     /// When the last message the user read in each channel was written, by the id of the channel.
     pub channels_read_at: HashMap<String, String>,
     /// The tasks the user already had on the sheet, by their id. None before the first list is read:
@@ -55,7 +53,6 @@ impl Default for Preferences {
             is_done_steps_open: false,
             is_code_colored: true,
             main_read_at: None,
-            seen_waits: HashMap::new(),
             channels_read_at: HashMap::new(),
             seen_tasks: None,
             folded_groups: BTreeSet::new(),

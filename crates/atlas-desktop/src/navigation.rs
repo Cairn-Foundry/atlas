@@ -19,13 +19,12 @@ use gpui_kit::{
 use crate::channel_text;
 use crate::format;
 use crate::model::{ChannelState, ChannelView, OnboardingStep};
-use crate::preferences::Preferences;
 use crate::store::{ChannelAct, LanguageChanged, Section, Store};
 use crate::text_menu;
 use crate::theme::{Palette, text};
 use crate::ui::{
-    KeyboardStop as _, context_menu, disc, dot, empty_list, menu, menu_row, nothing_found, pulsing_dot, round_button,
-    scrolling, skeleton, tip,
+    KeyboardStop as _, context_menu, disc, dot, empty_list, menu, menu_row, nothing_found, round_button, scrolling,
+    skeleton, tip,
 };
 
 /// What the sheet covers of the list, under its rounded corner.
@@ -446,8 +445,6 @@ impl ChannelList {
         let is_archived = channel.archived_at.is_some();
         let id = channel.id.clone();
         let is_shown = store.thread.as_ref() == Some(&id);
-        let is_busy = store.factory.is_busy(&Some(id.clone()));
-        let is_unseen = !is_archived && store.factory.is_unseen(channel, &Preferences::of(cx).seen_waits);
         let mark = disc(
             channel_text::icon(channel),
             32.0,
@@ -493,8 +490,6 @@ impl ChannelList {
                 cx.notify();
             }),
         )
-        .when(is_busy, |row| row.child(pulsing_dot(8.0, palette.working)))
-        .when(is_unseen, |row| row.child(news_dot(palette)))
     }
 
     fn open_channels(&self, palette: &Palette, cx: &Context<Self>) -> Div {

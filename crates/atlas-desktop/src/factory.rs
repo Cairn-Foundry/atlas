@@ -177,22 +177,6 @@ impl Factory {
         (!is_read).then_some(last.created_at.as_str())
     }
 
-    /// What names the wait of a channel, so that the next one is told apart from it; none when
-    /// the channel does not wait.
-    pub fn wait_of(&self, channel: &ChannelView) -> Option<String> {
-        is_waiting(channel).then(|| {
-            let mut cards: Vec<_> = self.open_cards(&channel.id).map(|card| card.id.as_str()).collect();
-            cards.sort_unstable();
-            format!("{:?}:{}", channel.state, cards.join(","))
-        })
-    }
-
-    /// Whether the user has yet to look at what a channel waits for.
-    pub fn is_unseen(&self, channel: &ChannelView, seen: &HashMap<String, String>) -> bool {
-        self.wait_of(channel)
-            .is_some_and(|wait| seen.get(&channel.id) != Some(&wait))
-    }
-
     /// The tasks whose fate the user must decide.
     pub fn tasks_to_decide(&self) -> impl Iterator<Item = &Arc<TaskView>> {
         self.tasks.iter().filter(|task| task.state == TaskState::Yours)
@@ -517,20 +501,21 @@ pub mod tests {
     }
 
     #[test]
-    fn a_wait_already_seen_is_marked_again_only_when_it_is_another_one() {
+    fn only_a_channel_the_user_holds_back_is_counted() {
         let mut factory = loaded();
-        let mut send = |state: &str, seen: &HashMap<String, String>| {
+        let mut is_counted = |state: &str| {
             let mut channel = channel_json("c1", "2026-01-03", None);
             channel["state"] = json!(state);
             factory.apply(event(
                 json!({ "type": "channel", "channel": channel, "archivedCount": 0 }),
             ));
-            let channel = factory.channel("c1").expect("a channel");
-            (factory.is_unseen(channel, seen), factory.wait_of(channel))
+            factory.waiting_channels().any(|channel| channel.id == "c1")
         };
-        let nothing = HashMap::new();
-        for state in ["working", "planned", "done", "merged", "quiet"] {
-            assert_eq!(send(state, &nothing), (false, None), "{state}");
+        for state in ["working", "planned", "ready", "done", "merged", "quiet"] {
+            assert!(!is_counted(state), "{state}");
+        }
+        for state in ["question", "plan", "blocked", "report"] {
+            assert!(is_counted(state), "{state}");
         }
     }
 

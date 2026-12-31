@@ -1233,10 +1233,6 @@ impl Render for ConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
         self.take_wanted_act(window, cx);
-        if let Some(id) = self.key.clone().filter(|_| window.is_window_active()) {
-            let store = self.store.clone();
-            cx.defer(move |cx| store.update(cx, |store, cx| store.see_channel(&id, cx)));
-        }
         let header = self.header(&palette, window, cx).into_any_element();
         let failure = self.failure(cx).map(|failure| {
             div()

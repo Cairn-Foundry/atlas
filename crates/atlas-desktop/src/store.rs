@@ -438,26 +438,10 @@ impl Store {
         let Some(mark) = &delivery.discussion else {
             return false;
         };
-        if !self.factory.is_unseen(channel, &Preferences::of(cx).seen_waits) {
-            return;
-        }
-        if let Some(wait) = self.factory.wait_of(channel) {
-            let id = channel_id.to_owned();
-            self.remember(cx, |preferences| {
-                preferences.seen_waits.insert(id, wait);
-            });
-        }
-    }
-
-    /// A channel that no longer waits is news again the next time it does.
-    fn forget_ended_waits(&self, cx: &mut Context<Self>) {
-        let is_ended = |id: &String| {
-            let channel = self.factory.channels.iter().find(|channel| channel.id == *id);
-            channel.is_none_or(|channel| !is_waiting(channel))
-        };
-        if Preferences::of(cx).seen_waits.keys().any(is_ended) {
-            self.remember(cx, |preferences| preferences.seen_waits.retain(|id, _| !is_ended(id)));
-        }
+        let key = Some(mark.channel_id.clone());
+        let read_at = self.read_at(&key, cx).and_then(format::parse_date);
+        let answered_at = mark.answered_at.as_deref().and_then(format::parse_date);
+        !self.is_showing(&key) && answered_at.is_some_and(|answered| read_at.is_none_or(|read| answered > read))
     }
 
     /// The user has a task on the sheet.
