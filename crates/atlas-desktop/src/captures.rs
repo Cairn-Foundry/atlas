@@ -709,7 +709,7 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 59] = [
+const SCENES: [Scene; 61] = [
     scene("discussion", "done", Section::Deliveries, None),
     after(
         scene("text-menu", "done", Section::Channels, None),
@@ -766,6 +766,15 @@ const SCENES: [Scene; 59] = [
     ),
     scene("own-fixable", "done", Section::Deliveries, None),
     scene("own-outdated", "done", Section::Deliveries, None),
+    scene("own-reviewing", "done", Section::Deliveries, None),
+    // The files scroll beside their changes, with a bar of their own.
+    after(
+        after(
+            scene("long-tree", "done", Section::Deliveries, None),
+            Gesture::Scroll((900.0, 300.0), 1720.0),
+        ),
+        Gesture::Scroll((640.0, 500.0), 300.0),
+    ),
     scene("update-offered", "done", Section::Channels, None),
     // From another tab: the button leads to the update itself.
     after(
@@ -923,9 +932,19 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
                     triage: is_read.then(|| Ok(read_triage())),
                 });
                 delivery.detail = delivery.detail.filter(|_| is_read);
+                if let ("long-tree", Some(Ok(detail))) = (scene.name, &mut delivery.detail) {
+                    let detail = Arc::make_mut(detail);
+                    let file = detail.files.last().expect("a file").clone();
+                    detail.files.extend((0..120).map(|index| {
+                        let mut file = file.clone();
+                        file.path = format!("src/export/format-{index}.ts");
+                        file
+                    }));
+                }
                 let own = match scene.name {
                     "own-fixable" => Some(FindingsState::Fixable),
                     "own-outdated" => Some(FindingsState::Outdated),
+                    "own-reviewing" => Some(FindingsState::Renewing),
                     _ => None,
                 };
                 if let Some(state) = own {

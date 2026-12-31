@@ -13,9 +13,9 @@ use gpui_kit::{
 use super::labels::{risk_color, risk_label};
 use super::{DeliveriesView, call_key, heading};
 use crate::markdown::markdown;
-use crate::model::{DeliveryDetail, DeliveryView, FindingSeverity, FindingView, FindingsState, RiskLevel};
+use crate::model::{AgentStatus, DeliveryDetail, DeliveryView, FindingSeverity, FindingView, FindingsState, RiskLevel};
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
-use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, link, tag, tip};
+use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, link, skeleton, tag, tip};
 
 const CARD_RADIUS: f32 = 18.0;
 const SEVERITIES: [FindingSeverity; 5] = [
@@ -300,18 +300,53 @@ impl DeliveriesView {
             )
     }
 
-    /// Why the findings of the last review are not shown: they are of another commit.
+    /// The place of the findings while the agent reviews.
+    fn review_under_way(palette: &Palette) -> Div {
+        let lines = [0.3, 0.75, 0.55].map(|width| skeleton(relative(width), 12.0, palette));
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_size(text::BODY)
+                    .text_color(palette.muted_foreground)
+                    .child(tr!(
+                        "L'agent relit la MR, ses retours s'afficheront ici.",
+                        "The agent is reviewing the MR, its findings will show here."
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_4()
+                    .rounded(px(CARD_RADIUS))
+                    .border_1()
+                    .border_color(palette.line)
+                    .children(lines),
+            )
+    }
+
+    /// Why no findings are shown: they are still to come, or of another commit.
     fn stale_findings(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
         let store = self.store.read(cx);
         let (why, again) = match delivery.findings_state {
             FindingsState::Current | FindingsState::Fixable => return None,
-            FindingsState::Renewing => (
-                tr!(
-                    "L'agent relit la dernière version, ses retours s'afficheront ici.",
-                    "The agent is reviewing the last version, its findings will show here."
-                ),
-                None,
-            ),
+            FindingsState::Renewing => {
+                let agent = store.factory.agent(&delivery.agent_id);
+                if agent.is_none_or(|agent| agent.status == AgentStatus::Working) {
+                    return Some(Self::review_under_way(palette));
+                }
+                (
+                    tr!(
+                        "La review n'est pas finie : l'agent est en pause.",
+                        "The review is not over: the agent is paused."
+                    ),
+                    None,
+                )
+            }
             FindingsState::Outdated => {
                 let picked = delivery.clone();
                 let again = call_pill(

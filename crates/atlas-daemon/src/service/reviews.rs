@@ -22,7 +22,7 @@ use crate::store::{
 use super::own_reviews::is_review_outdated;
 use super::{AgentService, Event};
 
-const REVIEW_BRICK: &str = "review-assigned";
+pub(super) const REVIEW_BRICK: &str = "review-assigned";
 /// The review whose findings are posted on the forge.
 const POSTED_REVIEW_BRICK: &str = "review-mr";
 /// The field of its report that names the commit it read.
@@ -466,6 +466,7 @@ pub(super) mod tests {
         env.service.poll_project_merge_requests().await.expect("reviews");
         env.service.poll_merge_requests().await.expect("poll");
         assert_eq!(progress(&env), ReviewProgress::UnderWay);
+        assert_eq!(shown(&env).findings_state, crate::contract::FindingsState::Renewing);
         // The code and the words of others: each risky action of the session is judged.
         assert_eq!(env.terminals.last().arg("--permission-mode"), Some("auto"));
         // In full: the short name is the skill of ~/.claude, out of reach of a confined session.

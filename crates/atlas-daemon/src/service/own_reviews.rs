@@ -144,14 +144,15 @@ impl AgentService {
         merge_request: &MergeRequestRecord,
     ) -> Result<FindingsState> {
         let content = self.store().delivery(&agent.id, &merge_request.url)?;
-        if content.assignment.is_some() || !has_review(agent) {
-            return Ok(FindingsState::Current);
-        }
         let is_planned = |step: &StepRecord| {
-            step.brick_id == REVIEW_BRICK && matches!(step.state, StepState::Current | StepState::Upcoming)
+            [REVIEW_BRICK, super::reviews::REVIEW_BRICK].contains(&step.brick_id.as_str())
+                && matches!(step.state, StepState::Current | StepState::Upcoming)
         };
         if agent.steps.iter().any(is_planned) {
             return Ok(FindingsState::Renewing);
+        }
+        if content.assignment.is_some() || !has_review(agent) {
+            return Ok(FindingsState::Current);
         }
         let is_unread = has_unread_fixes(agent)
             && agent.current_step().is_none()
@@ -290,6 +291,29 @@ mod tests {
         poll(&env).await;
         assert_eq!(state(&env, &delivery).await, (FindingsState::Current, Some(0)));
         assert_eq!(env.agent(&delivery.agent_id).steps.len(), steps + 2, "once for a push");
+    }
+
+    #[tokio::test]
+    async fn says_a_first_review_is_under_way_before_it_has_any_finding() {
+        let env = Env::new();
+        env.forge.set(MR, Ok(reading()));
+        env.forge.set_changes(MR, small());
+        let agent = env
+            .launch(crate::contract::CreateAgentInput {
+                steps: Some(vec![PlannedStep::from(REVIEW_BRICK.to_owned())]),
+                mr_url: Some(MR.to_owned()),
+                ..env.launch_input()
+            })
+            .await;
+        poll(&env).await;
+        let delivery = DeliveryRef {
+            agent_id: agent.id.clone(),
+            url: MR.to_owned(),
+            head_sha: Some("abc123".to_owned()),
+        };
+        assert_eq!(state(&env, &delivery).await, (FindingsState::Renewing, None));
+        review(&env, &agent.id, FINDING, 0).await;
+        assert_eq!(state(&env, &delivery).await.1, Some(1));
     }
 
     #[tokio::test]

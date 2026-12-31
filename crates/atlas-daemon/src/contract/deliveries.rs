@@ -111,7 +111,7 @@ pub enum FindingsState {
     Fixable,
     /// Something was pushed since: they are of another commit, and no longer shown.
     Outdated,
-    /// The agent is about to review again, or is doing it.
+    /// The agent is about to review, for the first time or again, or is doing it.
     Renewing,
 }
 

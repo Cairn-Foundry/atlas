@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use adret::components::tree::{Tree, TreeNode};
 use adret::icon::IconName;
 use atlas_i18n::tr;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
     Context, ElementId, Hsla, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
     prelude::FluentBuilder, px,
@@ -158,17 +159,20 @@ impl DeliveriesView {
         let list = div()
             .id("changed-files-scroll")
             .overflow_y_scroll()
+            .track_scroll(&self.tree_scroll)
             .when(sheet > px(0.0), |list| {
                 list.max_h((sheet - px(SEARCH_HEIGHT + 3.0 * MARGIN + 18.0)).max(px(120.0)))
             })
             .child(tree);
         let frame = div()
+            .relative()
             .overflow_hidden()
             .p_2()
             .rounded(px(18.0))
             .border_1()
             .border_color(palette.line)
-            .child(list);
+            .child(list)
+            .vertical_scrollbar(&self.tree_scroll);
         let paths: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
         let is_all_folded = paths.iter().all(|path| self.folded_files.contains(path));
         let (fold_icon, fold_label) = if is_all_folded {

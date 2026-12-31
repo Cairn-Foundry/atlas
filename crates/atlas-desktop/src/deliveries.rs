@@ -140,6 +140,8 @@ pub struct DeliveriesView {
     /// The merge request and the commit `files` was read for.
     read_commit: (String, Option<String>),
     scroll: ScrollHandle,
+    /// Of the changed files, beside the changes.
+    tree_scroll: ScrollHandle,
     is_hiding_tests: bool,
     is_merge_menu_open: bool,
     is_verdict_menu_open: bool,
@@ -212,6 +214,7 @@ impl DeliveriesView {
             files: Files::default(),
             read_commit: (String::new(), None),
             scroll: ScrollHandle::new(),
+            tree_scroll: ScrollHandle::new(),
             is_hiding_tests: false,
             is_merge_menu_open: false,
             is_verdict_menu_open: false,
@@ -374,6 +377,7 @@ impl DeliveriesView {
             self.picked_file = None;
             self.open_sections.clear();
             self.scroll = ScrollHandle::new();
+            self.tree_scroll = ScrollHandle::new();
             self.file_search.update(cx, |field, cx| field.set_text("", cx));
         }
         self.is_verdict_menu_open = false;
