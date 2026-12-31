@@ -1,12 +1,14 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The two MCP servers of the daemon, served over stateless Streamable HTTP with JSON answers:
-//! the workflow tools an agent pulls its work from, and the orchestrator's hands on the factory.
+//! The MCP servers of the daemon, served over stateless Streamable HTTP with JSON answers: the
+//! workflow tools an agent pulls its work from, the orchestrator's hands on the factory, and what
+//! the discussion of a merge request may read.
 //!
 //! The tools and their input schemas are the published contract in `assets/*-tools.json`.
 
 mod agent;
+mod discussion;
 mod orchestrator;
 
 use std::sync::{LazyLock, PoisonError};
@@ -20,9 +22,10 @@ use crate::error::{Error, Result, refuse};
 use crate::language::tr;
 use crate::orchestrator::{Orchestrator, RunActions, ThreadId};
 use crate::service::AgentService;
-use crate::store::{AgentRecord, Store};
+use crate::store::{AgentRecord, ChannelRecord, Store};
 
 use self::agent::call_agent_tool;
+use self::discussion::call_discussion_tool;
 use self::orchestrator::{call_orchestrator_tool, describe_action};
 
 const SERVER_NAME: &str = "atlas";
@@ -55,6 +58,8 @@ static AGENT_TOOLS: LazyLock<Value> =
     LazyLock::new(|| parse_tools(include_str!("../assets/agent-tools.json"), atlas_link::CHANNEL));
 static ORCHESTRATOR_TOOLS: LazyLock<Value> =
     LazyLock::new(|| parse_tools(ORCHESTRATOR_TOOLS_SOURCE, atlas_link::CHANNEL));
+static DISCUSSION_TOOLS: LazyLock<Value> =
+    LazyLock::new(|| parse_tools(include_str!("../assets/discussion-tools.json"), atlas_link::CHANNEL));
 
 #[derive(Clone)]
 pub enum McpServer {
@@ -67,6 +72,8 @@ pub enum McpServer {
     },
     /// Everything the orchestrator may do to the factory.
     Orchestrator(Hands),
+    /// What the discussion of a merge request may read, and its way to the channel of the work.
+    Discussion(Box<(Hands, ChannelRecord)>),
 }
 
 /// What the tools of a session of the orchestrator act on.
@@ -148,6 +155,7 @@ impl McpServer {
         match self {
             Self::Agent { .. } => &AGENT_TOOLS,
             Self::Orchestrator(_) => &ORCHESTRATOR_TOOLS,
+            Self::Discussion(_) => &DISCUSSION_TOOLS,
         }
     }
 
@@ -167,6 +175,10 @@ impl McpServer {
                     ));
                 }
                 call_agent_tool(service, agent_id, tool, input).await
+            }
+            Self::Discussion(held) => {
+                let (hands, discussion) = &**held;
+                call_discussion_tool(hands, discussion, tool, input).await
             }
             Self::Orchestrator(hands) => {
                 let answer = call_orchestrator_tool(hands, tool, input.clone()).await?;
@@ -309,7 +321,7 @@ mod tests {
 
     #[test]
     fn ships_every_tool_with_a_description_and_an_object_schema() {
-        for (tools, count) in [(&*AGENT_TOOLS, 12), (&*ORCHESTRATOR_TOOLS, 43)] {
+        for (tools, count) in [(&*AGENT_TOOLS, 12), (&*ORCHESTRATOR_TOOLS, 44), (&*DISCUSSION_TOOLS, 4)] {
             let tools = tools.as_array().expect("array");
             assert_eq!(tools.len(), count);
             for tool in tools {
@@ -342,7 +354,7 @@ mod tests {
     #[tokio::test]
     async fn words_what_every_tool_that_acts_has_done_and_nothing_for_one_that_reads() {
         // The replies offered under an answer go with it: a run that is stopped offers none.
-        const READ_ONLY: [&str; 10] = [
+        const READ_ONLY: [&str; 11] = [
             "list_habits",
             "list_tasks",
             "list_repos",

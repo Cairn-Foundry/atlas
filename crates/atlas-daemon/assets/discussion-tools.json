@@ -1,0 +1,46 @@
+[
+  {
+    "name": "read_merge_request",
+    "description": "What is known of the merge request under discussion, read now: its title, its branches, its state, its pipeline, what its agent said of the work, what the review found, and the files it changes with the number of lines.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "read_change",
+    "description": "The changes the merge request makes to one file, in unified format.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The path of the file, as read_merge_request lists it."
+        }
+      },
+      "required": ["path"]
+    }
+  },
+  {
+    "name": "read_channel",
+    "description": "The latest exchanges of the channel that carries the merge request, its cards, and the decisions taken there with their reasons.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "relay_request",
+    "description": "Hands a request of the master to the channel that carries the merge request, whose session does it. Only when he asked for a change or an action, or agreed to one: never for a question, never of your own accord.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The whole request, reworded for someone who did not read this discussion: what to do, where, why. In the language of the master."
+        }
+      },
+      "required": ["text"]
+    }
+  }
+]

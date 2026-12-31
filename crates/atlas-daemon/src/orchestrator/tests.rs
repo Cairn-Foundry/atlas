@@ -10,7 +10,7 @@ use std::time::Duration;
 use super::runner::parse_claude_output;
 use super::*;
 use crate::catalogue::LiveCatalogue;
-use crate::contract::{CreateAgentInput, MessageAction, MessageKind, StepUsage};
+use crate::contract::{CreateAgentInput, DeliveryRef, MessageAction, MessageKind, StepUsage};
 use crate::language::Language;
 use crate::mcp::{Hands, McpServer};
 use crate::service::Errand;
@@ -1489,7 +1489,7 @@ async fn brings_the_answer_of_a_channel_back_to_the_main_thread() {
     let orchestrator = orchestrator(&env, &script);
     let channel_id = open_channel(&env, "Panier");
     script.answer(said("Le total est corrigé.", "there-1"));
-    orchestrator.route(&channel_id, "Où en est-on ?").expect("route");
+    orchestrator.route(None, &channel_id, "Où en est-on ?").expect("route");
     settle().await;
     let told = orchestrator.conversation(&None).expect("main").pop().expect("answer");
     assert_eq!(told.text, "**Panier**\n\nLe total est corrigé.");
@@ -1511,7 +1511,7 @@ async fn tells_a_long_answer_of_a_channel_again_and_never_cuts_it() {
         let channel_id = open_channel(&env, "Panier");
         script.answer(said(&long, "there-1"));
         script.answer(worded);
-        orchestrator.route(&channel_id, "Où en est-on ?").expect("route");
+        orchestrator.route(None, &channel_id, "Où en est-on ?").expect("route");
         settle().await;
         let told = orchestrator.conversation(&None).expect("main").pop().expect("answer");
         assert_eq!(told.text, expected);
@@ -1552,7 +1552,6 @@ async fn keeps_its_word_on_what_it_follows() {
 #[tokio::test]
 async fn tells_a_habit_ran_even_when_its_session_says_nothing() {
     let (env, script) = (Env::new(), Script::default());
-    script.answer(said("-", "main-1"));
     let orchestrator = orchestrator(&env, &script);
     let input = serde_json::json!({ "text": "Les nouvelles MRs", "moments": [{ "type": "every", "minutes": 60 }] });
     env.service
@@ -1667,13 +1666,95 @@ async fn runs_the_threads_side_by_side_each_in_its_own_session() {
 }
 
 #[tokio::test]
+async fn a_request_handed_to_a_channel_says_who_hands_it() {
+    let (env, script) = (Env::new(), Script::default());
+    let orchestrator = orchestrator(&env, &script);
+    let (basket, export) = (open_channel(&env, "Panier"), open_channel(&env, "Export"));
+    orchestrator.route(None, &export, "Ajoute la TVA").expect("route");
+    orchestrator
+        .route(Some(&basket), &export, "Reprends l'arrondi")
+        .expect("route");
+    settle().await;
+    let thread = env.service.thread(Some(&export), None, None).expect("thread");
+    let asked = thread
+        .messages
+        .iter()
+        .filter(|message| message.role == MessageRole::User);
+    let senders: Vec<_> = asked
+        .map(|message| (message.text.as_str(), message.sender.clone()))
+        .collect();
+    let from_basket = MessageSender::Channel {
+        title: "Panier".to_owned(),
+    };
+    assert_eq!(
+        senders,
+        [
+            ("Ajoute la TVA", Some(MessageSender::MainThread)),
+            ("Reprends l'arrondi", Some(from_basket)),
+        ]
+    );
+    let prompts = prompts(&script);
+    assert!(
+        prompts
+            .iter()
+            .any(|prompt| prompt.ends_with("Channel Panier:\nReprends l'arrondi")),
+        "{prompts:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_discussion_of_a_merge_request_reads_and_relays_to_its_channel() {
+    const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
+    let (env, script) = (Env::new(), Script::default());
+    let orchestrator = orchestrator(&env, &script);
+    let channel_id = open_channel(&env, "Panier");
+    let input = CreateAgentInput {
+        steps: Some(planned(&["review", "ship"])),
+        channel_id: Some(channel_id.clone()),
+        ..env.launch_input()
+    };
+    let agent = env.launch(input).await;
+    env.forge.set(MR, Ok(crate::testing::reading()));
+    env.walk_to(&agent.id, "ship").await;
+    let fields = env.fields_for("ship", &[("mrUrl", MR), ("otherMrs", "none")]);
+    env.service.complete_step(&agent.id, fields).await.expect("ship");
+    let delivery = DeliveryRef {
+        agent_id: agent.id,
+        url: MR.to_owned(),
+        head_sha: None,
+    };
+    let discussion = env.service.discuss_delivery(&delivery).expect("discussion");
+    let question = "Pourquoi cet arrondi ?".to_owned();
+    orchestrator
+        .chat(Some(discussion.id.clone()), question, Vec::new(), Vec::new())
+        .await;
+    let run = script.runs().pop().expect("a run");
+    assert_eq!(run.scope, RunScope::Discussion(discussion.id.clone()));
+    assert!(run.role.contains(MR), "{}", run.role);
+
+    orchestrator
+        .relay(&discussion, "Arrondis au centime supérieur")
+        .expect("relay");
+    settle().await;
+    let last = |id: &str| {
+        let thread = env.service.thread(Some(id), None, None).expect("thread");
+        let mut asked = thread.messages.into_iter().filter(|message| message.sender.is_some());
+        asked.next_back()
+    };
+    let handed = last(&channel_id).expect("the request");
+    assert_eq!(handed.text, "Arrondis au centime supérieur");
+    assert!(matches!(handed.sender, Some(MessageSender::Discussion { .. })));
+    assert!(last(&discussion.id).is_none());
+}
+
+#[tokio::test]
 async fn hands_a_message_to_a_channel_and_takes_it_back_while_it_waits() {
     let (env, script) = (Env::new(), Script::gated());
     let orchestrator = orchestrator(&env, &script);
     let channel_id = open_channel(&env, "Panier");
     env.service.archive_channel(&channel_id).expect("archive");
-    orchestrator.route(&channel_id, "Premier").expect("route");
-    orchestrator.route(&channel_id, "Second").expect("route");
+    orchestrator.route(None, &channel_id, "Premier").expect("route");
+    orchestrator.route(None, &channel_id, "Second").expect("route");
     settle().await;
     assert!(
         env.store
@@ -1813,6 +1894,7 @@ async fn the_session_of_a_channel_is_told_of_what_atlas_posted_there_and_nowhere
         let message = ThreadMessage {
             channel_id: Some(channel_id.clone()),
             text: text.to_owned(),
+            sender: None,
         };
         orchestrator.say(message).expect("message");
     };

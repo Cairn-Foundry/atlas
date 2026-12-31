@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS channels (
   ticket_ref TEXT,
   summary TEXT,
   origin TEXT,
+  -- The link of the merge request a discussion is about. Such a channel is shown beside it only.
+  discusses TEXT,
   session_id TEXT,
   context_tokens INTEGER NOT NULL DEFAULT 0,
   active_at TEXT NOT NULL,
@@ -243,6 +245,8 @@ CREATE TABLE IF NOT EXISTS messages (
   channel_id TEXT,
   card_id TEXT,
   suggestions TEXT,
+  -- None is the master, or Atlas.
+  sender TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS broadcasts (
@@ -427,6 +431,8 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     add_column(db, "messages", "channel_id", "TEXT")?;
     add_column(db, "messages", "card_id", "TEXT")?;
     add_column(db, "messages", "suggestions", "TEXT")?;
+    add_column(db, "messages", "sender", "TEXT")?;
+    add_column(db, "channels", "discusses", "TEXT")?;
     add_column(db, "merge_requests", "target_branch", "TEXT")?;
     add_column(db, "merge_requests", "has_conflicts", "INTEGER NOT NULL DEFAULT 0")?;
     db.execute_batch("CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id)")?;

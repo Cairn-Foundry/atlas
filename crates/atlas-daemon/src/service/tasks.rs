@@ -12,8 +12,8 @@ use serde::Deserialize;
 
 use crate::clock::{iso, parse_iso};
 use crate::contract::{
-    AgentStatus, LaunchCondition, MergeRequestState, MessageAction, MessageKind, MessageRole, StepField, TaskAuthor,
-    TaskDecision, TaskOrigin, TaskPriority, TaskState, TaskView,
+    AgentStatus, LaunchCondition, MergeRequestState, MessageAction, MessageKind, MessageRole, MessageSender, StepField,
+    TaskAuthor, TaskDecision, TaskOrigin, TaskPriority, TaskState, TaskView,
 };
 use crate::error::{Result, refuse};
 use crate::language::tr;
@@ -498,6 +498,9 @@ impl AgentService {
         Ok(ThreadMessage {
             channel_id: Some(channel.id),
             text: words,
+            sender: Some(MessageSender::Task {
+                title: task.content.title,
+            }),
         })
     }
 

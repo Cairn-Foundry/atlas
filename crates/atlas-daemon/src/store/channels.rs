@@ -27,6 +27,8 @@ pub struct ChannelRecord {
     pub summary: Option<String>,
     /// The tracker or forge the subject comes from, none when it comes from the master.
     pub origin: Option<String>,
+    /// The merge request whose discussion it holds, none for a channel of the list.
+    pub discusses: Option<String>,
     /// The Claude Code session that holds its discussion, none until it is spoken to.
     pub session_id: Option<String>,
     pub context_tokens: u64,
@@ -90,6 +92,7 @@ fn to_channel(row: &Row<'_>) -> rusqlite::Result<ChannelRecord> {
         ticket_ref: row.get("ticket_ref")?,
         summary: row.get("summary")?,
         origin: row.get("origin")?,
+        discusses: row.get("discusses")?,
         session_id: row.get("session_id")?,
         context_tokens: row.get("context_tokens")?,
         active_at: row.get("active_at")?,
@@ -165,17 +168,52 @@ impl Store {
             .ok_or_else(|| Error::refusal(tr!("channel inconnu : {id}", "unknown channel: {id}")))
     }
 
-    /// The channels that are open, or the archived ones, the latest active first.
+    /// The channels that are open, or the archived ones, the latest active first. The discussions of
+    /// the merge requests are apart.
     pub fn list_channels(&self, is_archived: bool) -> Result<Vec<ChannelRecord>> {
-        let filter = if is_archived { "IS NOT NULL" } else { "IS NULL" };
+        self.channels_where(if is_archived {
+            "channels.archived_at IS NOT NULL AND channels.discusses IS NULL"
+        } else {
+            "channels.archived_at IS NULL AND channels.discusses IS NULL"
+        })
+    }
+
+    pub fn list_discussions(&self) -> Result<Vec<ChannelRecord>> {
+        self.channels_where("channels.discusses IS NOT NULL")
+    }
+
+    fn channels_where(&self, filter: &str) -> Result<Vec<ChannelRecord>> {
         let channels = self
             .db()
             .prepare(&format!(
-                "{SELECT_CHANNELS} WHERE channels.archived_at {filter} ORDER BY channels.active_at DESC, channels.rowid DESC"
+                "{SELECT_CHANNELS} WHERE {filter} ORDER BY channels.active_at DESC, channels.rowid DESC"
             ))?
             .query_map([], to_channel)?
             .collect::<rusqlite::Result<_>>()?;
         Ok(channels)
+    }
+
+    /// The discussion of a merge request, opened the first time it is asked for.
+    pub fn discussion_of(&self, url: &str, title: &str, repo_path: &str) -> Result<ChannelRecord> {
+        if let Some(known) = self
+            .list_discussions()?
+            .into_iter()
+            .find(|discussion| discussion.discusses.as_deref() == Some(url))
+        {
+            return Ok(known);
+        }
+        let channel = self.create_channel(&NewChannel {
+            title: title.to_owned(),
+            is_title_chosen: true,
+            repo_path: Some(repo_path.to_owned()),
+            ticket_ref: None,
+            origin: None,
+        })?;
+        self.db().execute(
+            "UPDATE channels SET discusses = ? WHERE id = ?",
+            params![url, channel.id],
+        )?;
+        self.require_channel(&channel.id)
     }
 
     pub fn update_channel(&self, id: &str, patch: ChannelPatch) -> Result<ChannelRecord> {

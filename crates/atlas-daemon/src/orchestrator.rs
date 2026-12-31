@@ -18,13 +18,16 @@ use tokio::sync::{mpsc, oneshot};
 use crate::clock::{Clock, iso};
 use crate::config::AtlasConfig;
 use crate::contract::{
-    CardContent, ChatMessage, MessageAction, MessageKind, MessageRole, ThreadActivity, ThreadView, UndoTarget,
+    CardContent, ChatMessage, MessageAction, MessageKind, MessageRole, MessageSender, ThreadActivity, ThreadView,
+    UndoTarget,
 };
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
-use crate::orchestrator_prompt::{ERRAND_ROLE, digest_role, naming_role, news_role, thread_role};
+use crate::orchestrator_prompt::{ERRAND_ROLE, digest_role, discussion_role, naming_role, news_role, thread_role};
 use crate::service::{AgentService, Anomaly, ApprovalRequest, DueHabit, Event, ThreadMessage, Wakeup};
-use crate::store::{AgentRecord, ChannelPatch, MessageExtras, OrchestratorRun, OrchestratorRunKind, Store};
+use crate::store::{
+    AgentRecord, ChannelPatch, ChannelRecord, MessageExtras, OrchestratorRun, OrchestratorRunKind, Store,
+};
 use crate::workflow::{active_step_ms, require_brick};
 
 mod errands;
@@ -66,6 +69,8 @@ pub enum RunScope {
     /// The words that tell the main thread a work moved, from facts it is handed: no tool either.
     News,
     Thread(ThreadId),
+    /// The discussion of a merge request, by the id of its thread: it reads and relays, no more.
+    Discussion(String),
 }
 
 /// What the tools of one queued run have done so far.
@@ -583,6 +588,17 @@ impl Orchestrator {
             let role = format!("{}\n\n{}", ERRAND_ROLE.trim_end(), self.0.service.preferences(None)?);
             return Ok((self.0.service.setting(key, None)?, role));
         }
+        if let RunScope::Discussion(id) = scope {
+            let service = &self.0.service;
+            let discussion = self.0.store.require_channel(id)?;
+            let role = [
+                discussion_role().trim_end(),
+                &service.describe_discussion(&discussion)?,
+                &service.preferences(Some(&discussion))?,
+            ]
+            .join("\n\n");
+            return Ok((service.setting(CHANNEL_MODEL, Some(&discussion))?, role));
+        }
         let channel = match scope {
             RunScope::Thread(Some(id)) => Some(self.0.store.require_channel(id)?),
             _ => None,
@@ -700,7 +716,8 @@ impl Orchestrator {
     /// and would go on denying what Atlas has learnt to do since.
     pub fn rotate_sessions(&self) -> Result<()> {
         self.rotate(&None)?;
-        for channel in self.0.store.list_channels(false)? {
+        let store = &self.0.store;
+        for channel in store.list_channels(false)?.into_iter().chain(store.list_discussions()?) {
             self.rotate(&Some(channel.id))?;
         }
         Ok(())
@@ -754,15 +771,12 @@ impl Orchestrator {
         let lines: Vec<String> = earlier[start..]
             .iter()
             .map(|message| {
-                format!(
-                    "{}: {}",
-                    if message.role == MessageRole::User {
-                        "Master"
-                    } else {
-                        "You"
-                    },
-                    message.text
-                )
+                let author = match &message.sender {
+                    Some(sender) => sender.describe(),
+                    None if message.role == MessageRole::User => "Master".to_owned(),
+                    None => "You".to_owned(),
+                };
+                format!("{author}: {}", message.text)
             })
             .collect();
         if lines.is_empty() {
@@ -779,31 +793,74 @@ impl Orchestrator {
         ))
     }
 
-    /// Words of the master for the session of a thread, which did not come from its composer: his
-    /// answer to a card, the correction of a choice.
+    /// Words for the session of a thread, which did not come from its composer: the answer of the
+    /// master to a card, the correction of a choice, a request another conversation hands on.
     pub fn say(&self, message: ThreadMessage) -> Result<ChatMessage> {
         if let Some(id) = &message.channel_id {
             self.0.service.take_up_channel(id)?;
         }
+        let words = match &message.sender {
+            Some(sender @ (MessageSender::Channel { .. } | MessageSender::Discussion { .. })) => {
+                format!("{}:\n{}", sender.describe(), message.text)
+            }
+            _ => message.text.clone(),
+        };
         let extras = MessageExtras {
             channel_id: message.channel_id.clone(),
+            sender: message.sender,
             ..MessageExtras::default()
         };
         let posted = self
             .0
             .service
             .post_message_as(MessageRole::User, &message.text, None, extras)?;
-        tokio::spawn(self.chat(message.channel_id, message.text, Vec::new(), Vec::new()));
+        tokio::spawn(self.chat(message.channel_id, words, Vec::new(), Vec::new()));
         Ok(posted)
     }
 
+    /// Hands a request of the master from the discussion of a merge request to the channel that
+    /// carries the work, which answers him there.
+    pub fn relay(&self, discussion: &ChannelRecord, text: &str) -> Result<String> {
+        let channel_id = self.0.service.channel_discussed(discussion)?;
+        let title = self.0.store.require_channel(&channel_id)?.title;
+        self.say(ThreadMessage {
+            channel_id: Some(channel_id.clone()),
+            text: text.to_owned(),
+            sender: Some(MessageSender::Discussion {
+                title: discussion.title.clone(),
+            }),
+        })?;
+        let extras = MessageExtras {
+            kind: Some(MessageKind::Notice),
+            channel_id: Some(discussion.id.clone()),
+            actions: vec![MessageAction::Channel { channel_id }],
+            ..MessageExtras::default()
+        };
+        self.0.service.post_message_as(
+            MessageRole::Assistant,
+            &tr!("Demande transmise à {title}", "Request passed on to {title}"),
+            None,
+            extras,
+        )?;
+        Ok(format!(
+            "Handed to the channel {title}, which does it and answers there."
+        ))
+    }
+
     /// Hands words of the master to the channel they are about, and says so in the main thread,
-    /// where he can take it back.
-    pub fn route(&self, channel_id: &str, text: &str) -> Result<String> {
+    /// where he can take it back. `from` is the thread whose session hands them on.
+    pub fn route(&self, from: Option<&str>, channel_id: &str, text: &str) -> Result<String> {
         let title = self.0.store.require_channel(channel_id)?.title;
+        let sender = match from {
+            Some(id) => MessageSender::Channel {
+                title: self.0.store.require_channel(id)?.title,
+            },
+            None => MessageSender::MainThread,
+        };
         let routed = self.say(ThreadMessage {
             channel_id: Some(channel_id.to_owned()),
             text: text.to_owned(),
+            sender: Some(sender),
         })?;
         self.relayed().insert(routed.id.clone());
         let extras = MessageExtras {
@@ -1078,7 +1135,14 @@ impl Orchestrator {
         } else {
             String::new()
         };
-        let scope = RunScope::Thread(thread.clone());
+        let channel = thread
+            .as_deref()
+            .map(|id| self.0.store.require_channel(id))
+            .transpose()?;
+        let scope = match channel.filter(|channel| channel.discusses.is_some()) {
+            Some(discussion) => RunScope::Discussion(discussion.id),
+            None => RunScope::Thread(thread.clone()),
+        };
         let result = match self
             .run(format!("{recap}{news}{words}"), resume_id, scope.clone())
             .await

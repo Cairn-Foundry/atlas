@@ -8,7 +8,7 @@ use atlas_link::settings::ADVISED;
 
 use crate::contract::{
     AgentStatus, CardAnswerInput, CardContent, CardKind, CardState, CardView, DecisionAuthor, MessageKind,
-    PlanDecision, PlanDecisionInput,
+    MessageSender, PlanDecision, PlanDecisionInput,
 };
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
@@ -22,12 +22,15 @@ pub const SUGGESTION_LIMIT: usize = 3;
 /// it waits on.
 const AGENT_CARDS: [CardKind; 4] = [CardKind::Question, CardKind::Block, CardKind::Plan, CardKind::Report];
 
-/// Words of the master for the session of a thread: his answer to a card that is no agent's.
+/// Words for the session of a thread that did not come from its composer: the answer of the master to
+/// a card that is no agent's, a task that starts, a request handed over from elsewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadMessage {
     /// None for the main thread.
     pub channel_id: Option<String>,
     pub text: String,
+    /// None for the master himself.
+    pub sender: Option<MessageSender>,
 }
 
 impl From<&str> for CardContent {
@@ -164,6 +167,7 @@ impl AgentService {
                     CardAnswerInput::Reply { .. } => Some(ThreadMessage {
                         channel_id: card.channel_id,
                         text: tr!("{} : {answer}", "{}: {answer}", card.content.title),
+                        sender: None,
                     }),
                     _ => None,
                 });
@@ -201,6 +205,7 @@ impl AgentService {
             return Ok(Some(ThreadMessage {
                 channel_id: card.channel_id,
                 text: tr!("{} : {answer}", "{}: {answer}", card.content.title),
+                sender: None,
             }));
         };
         // Settled first: the agent working again would close the card without the answer.
@@ -280,6 +285,7 @@ impl AgentService {
                     "I correct \"{}\": {correction}",
                     decision.subject
                 ),
+                sender: None,
             }));
         };
         self.send_to_agent(

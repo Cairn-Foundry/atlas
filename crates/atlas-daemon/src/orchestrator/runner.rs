@@ -215,6 +215,8 @@ struct RunFiles {
 struct ToolFiles {
     mcp_config: String,
     settings: String,
+    /// It only reads: no command, no page of the web, none of the MCP servers of the master.
+    is_reader: bool,
 }
 
 impl Runner {
@@ -241,7 +243,9 @@ impl Runner {
             RunScope::Approval => (self.dir.join("approval"), format!("{url}{ORCHESTRATOR_MCP}")),
             RunScope::Errand { .. } => (self.dir.join("errand"), format!("{url}{ORCHESTRATOR_MCP}")),
             RunScope::Thread(None) => (self.dir.join(MAIN_THREAD), format!("{url}{MAIN_THREAD_MCP}")),
-            RunScope::Thread(Some(id)) => (self.dir.join("channels").join(id), format!("{url}{CHANNEL_MCP}{id}")),
+            RunScope::Thread(Some(id)) | RunScope::Discussion(id) => {
+                (self.dir.join("channels").join(id), format!("{url}{CHANNEL_MCP}{id}"))
+            }
         };
         std::fs::create_dir_all(&dir)?;
         let (mcp_config, system_prompt, settings) = (
@@ -250,17 +254,21 @@ impl Runner {
             dir.join("settings.json"),
         );
         write_atlas_mcp_config(&mcp_config, &endpoint, &self.link.token)?;
+        let is_reader = matches!(run.scope, RunScope::Discussion(_));
+        let role = if is_reader {
+            run.role.clone()
+        } else {
+            build_orchestrator_prompt(self.catalogue.current().values(), &run.role)
+        };
         // Two validations may start at once: the file changes in one step.
-        write_whole(
-            &system_prompt,
-            build_orchestrator_prompt(self.catalogue.current().values(), &run.role),
-        )?;
+        write_whole(&system_prompt, role)?;
         write_orchestrator_settings(&settings, &self.link.hook_executable, &self.home)?;
         Ok(RunFiles {
             system_prompt: text(system_prompt),
             tools: Some(ToolFiles {
                 mcp_config: text(mcp_config),
                 settings: text(settings),
+                is_reader,
             }),
         })
     }
@@ -275,7 +283,7 @@ async fn run_claude(runner: &Runner, run: ClaudeRun) -> std::result::Result<Clau
         )
     })?;
     let thread = match &run.scope {
-        RunScope::Thread(Some(id)) => id.as_str(),
+        RunScope::Thread(Some(id)) | RunScope::Discussion(id) => id.as_str(),
         _ => MAIN_THREAD,
     };
     let environment = claude_env(
@@ -304,11 +312,18 @@ async fn run_claude(runner: &Runner, run: ClaudeRun) -> std::result::Result<Clau
             &tools.mcp_config,
             "--settings",
             &tools.settings,
-            "--tools",
-            "ToolSearch,Read,Glob,Grep,Bash,WebFetch",
             "--permission-mode",
             "auto",
-        ],
+            "--tools",
+            if tools.is_reader {
+                "Read,Glob,Grep"
+            } else {
+                "ToolSearch,Read,Glob,Grep,Bash,WebFetch"
+            },
+        ]
+        .into_iter()
+        .chain(tools.is_reader.then_some("--strict-mcp-config"))
+        .collect(),
     };
     // The prompt goes through stdin and the system prompt through a file: no free text in the
     // command line for cmd.exe to reinterpret when Windows runs `claude` through its shim.

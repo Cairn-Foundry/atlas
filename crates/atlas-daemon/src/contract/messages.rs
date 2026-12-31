@@ -236,12 +236,46 @@ impl MessageRole {
     }
 }
 
+/// Who hands a request to a thread in place of the master.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum MessageSender {
+    MainThread,
+    /// The session of another channel.
+    Channel {
+        title: String,
+    },
+    /// A task that starts.
+    Task {
+        title: String,
+    },
+    /// The discussion of a merge request.
+    Discussion {
+        title: String,
+    },
+}
+
+impl MessageSender {
+    /// As a session reads it before the words.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::MainThread => "Main thread, for the master".to_owned(),
+            Self::Channel { title } => format!("Channel {title}"),
+            Self::Task { title } => format!("Task {title}"),
+            Self::Discussion { title } => format!("Discussion of the merge request {title}, for the master"),
+        }
+    }
+}
+
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
     pub id: String,
     pub role: MessageRole,
+    /// Set on a request, whose role is `user`, that the master did not write himself.
+    pub sender: Option<MessageSender>,
     pub kind: MessageKind,
     /// The message itself; for a card, the reason the orchestrator gave.
     pub text: String,

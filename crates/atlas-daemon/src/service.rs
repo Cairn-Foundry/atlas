@@ -50,6 +50,7 @@ mod cards;
 mod channels;
 mod connections;
 mod deliveries;
+mod discussions;
 mod feedback;
 mod follow_ups;
 mod habits;

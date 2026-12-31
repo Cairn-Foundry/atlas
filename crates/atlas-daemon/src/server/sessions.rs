@@ -191,7 +191,20 @@ async fn serve_orchestrator_mcp(
         thread,
         actions,
     };
-    serve_mcp(McpServer::Orchestrator(hands), body).await
+    let channel = match hands
+        .thread
+        .as_deref()
+        .map(|id| state.store.get_channel(id))
+        .transpose()
+    {
+        Ok(channel) => channel.flatten(),
+        Err(error) => return internal(error),
+    };
+    let server = match channel.filter(|channel| channel.discusses.is_some()) {
+        Some(discussion) => McpServer::Discussion(Box::new((hands, discussion))),
+        None => McpServer::Orchestrator(hands),
+    };
+    serve_mcp(server, body).await
 }
 
 pub(super) async fn orchestrator_mcp(State(state): State<AppState>, body: Bytes) -> Response {

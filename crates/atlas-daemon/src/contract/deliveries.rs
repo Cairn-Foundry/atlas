@@ -381,14 +381,13 @@ pub struct VerdictInput {
     pub has_findings: bool,
 }
 
-/// Body of `POST /api/deliveries/change`.
+/// Answer of `POST /api/deliveries/discussion`: the thread that holds the questions of the master
+/// about a merge request.
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DeliveryChangeInput {
-    #[serde(flatten)]
-    pub delivery: DeliveryRef,
-    pub text: String,
+pub struct DiscussionView {
+    pub channel_id: String,
 }
 
 /// Someone a merge request can be given to.

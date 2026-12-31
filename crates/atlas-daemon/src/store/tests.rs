@@ -252,6 +252,38 @@ fn takes_back_the_tickets_an_earlier_version_made_up() {
 }
 
 #[test]
+fn opens_a_registry_from_before_the_senders_and_the_discussions() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    let store = Store::open(&path, TestClock::new().clock()).expect("store");
+    let post = |store: &Store, sender: Option<MessageSender>| {
+        let extras = MessageExtras {
+            sender,
+            ..MessageExtras::default()
+        };
+        store
+            .add_message(MessageRole::User, "Bonjour", None, extras)
+            .expect("message");
+    };
+    post(&store, None);
+    drop(store);
+    Connection::open(&path)
+        .expect("db")
+        .execute_batch("ALTER TABLE messages DROP COLUMN sender; ALTER TABLE channels DROP COLUMN discusses")
+        .expect("earlier schema");
+    let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
+    post(&store, Some(MessageSender::MainThread));
+    let senders: Vec<_> = store
+        .list_messages(None)
+        .expect("messages")
+        .into_iter()
+        .map(|message| message.sender)
+        .collect();
+    assert_eq!(senders, [None, Some(MessageSender::MainThread)]);
+    assert!(store.list_discussions().expect("discussions").is_empty());
+}
+
+#[test]
 fn opens_a_registry_whose_merge_requests_never_named_their_target() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("atlas.db");

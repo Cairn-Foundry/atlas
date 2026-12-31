@@ -222,15 +222,17 @@ pub(super) async fn approve_delivery(State(state): State<AppState>, body: Bytes)
     }
 }
 
-pub(super) async fn change_delivery(State(state): State<AppState>, body: Bytes) -> Response {
-    let input: DeliveryChangeInput = match parse_body(&body, Ok) {
-        Ok(input) => input,
+pub(super) async fn discuss_delivery(State(state): State<AppState>, body: Bytes) -> Response {
+    let delivery: DeliveryRef = match parse_body(&body, Ok) {
+        Ok(delivery) => delivery,
         Err(response) => return *response,
     };
-    let service = state.service.clone();
-    match tokio::spawn(async move { service.change_delivery(&input.delivery, &input.text).await }).await {
-        Ok(outcome) => done(outcome),
-        Err(error) => internal(Error::internal(error.to_string())),
+    match state.service.discuss_delivery(&delivery) {
+        Ok(discussion) => axum::Json(DiscussionView {
+            channel_id: discussion.id,
+        })
+        .into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
     }
 }
 

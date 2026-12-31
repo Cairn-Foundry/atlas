@@ -18,7 +18,7 @@ use crate::risk::is_test;
 const READ: &str = "query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      title state isDraft mergeable baseRefName headRefOid headRefName headRepository { nameWithOwner }
+      title state mergedBy { login } isDraft mergeable baseRefName headRefOid headRefName headRepository { nameWithOwner }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
         __typename
         ... on CheckRun { name status conclusion detailsUrl }
@@ -72,15 +72,23 @@ pub async fn changes(api: &Api, pull: &MergeRequestRef) -> Result<Changes, Strin
 pub async fn merge(api: &Api, pull: &MergeRequestRef, head_sha: &str, is_draft: bool) -> Result<(), String> {
     let pull_path = pull_path(pull);
     if is_draft {
-        let details = api.get(&pull_path).await?;
         let id = text_at(&details, "/node_id").ok_or_else(|| api.unexpected_answer())?;
         api.graphql(READY, json!({ "id": id })).await?;
     }
-    let method = merge_method(&api.get(&repository_path(pull)).await?);
     let request = json!({ "sha": head_sha, "merge_method": method });
     let path = format!("{pull_path}/merge");
     api.call("PUT", &path, Some(request)).await?;
     Ok(())
+}
+
+/// Where the source branch of a pull request is deleted; none for the branch of a fork, which is
+/// not the master's to delete.
+pub(super) fn branch_to_delete(details: &Value) -> Option<String> {
+    let repository = text_at(details, "/head/repo/full_name")?;
+    let is_same = text_at(details, "/base/repo/full_name").as_ref() == Some(&repository);
+    let branch = text_at(details, "/head/ref").filter(|_| is_same)?;
+    let branch: Vec<String> = branch.split('/').map(|part| encoded(part).to_string()).collect();
+    Some(format!("repos/{repository}/git/refs/heads/{}", branch.join("/")))
 }
 
 /// Approves the pull request at `head_sha`, or dismisses the approvals of the account.
@@ -122,8 +130,8 @@ pub(super) fn merge_method(repository: &Value) -> &'static str {
         ("allow_rebase_merge", "rebase"),
     ]
     .into_iter()
-    .find_map(|(key, method)| (repository[key] == true).then_some(method))
-    .unwrap_or("merge")
+    .find_map(|(key, method)| (repository[key] == true).then_some(method));
+    Some(allowed.unwrap_or("merge"))
 }
 
 /// The latest updates of the source branch, which only the REST API dates.

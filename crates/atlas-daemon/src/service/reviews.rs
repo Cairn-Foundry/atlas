@@ -58,7 +58,7 @@ pub(super) fn assigned_view(
     let is_outdated = merge_request
         .head_sha
         .as_ref()
-        .is_some_and(|head| *head != assignment.reviewed_sha && read_sha.is_none_or(|sha| sha.trim() != head));
+        .is_some_and(|head| *head != assignment.reviewed_sha && read_sha.is_none_or(|sha| sha != head));
     let review = if agent.status != AgentStatus::Done {
         ReviewProgress::UnderWay
     } else if is_outdated {

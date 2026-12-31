@@ -296,13 +296,13 @@ fn describe_channel_line(channel: &ChannelView) -> String {
 }
 
 /// The latest exchanges of a channel, its cards, what was decided and what waits.
-fn describe_thread(thread: &ThreadView) -> String {
+pub(super) fn describe_thread(thread: &ThreadView) -> String {
     let mut lines = Vec::new();
     for message in &thread.messages {
-        let author = if message.role == MessageRole::User {
-            "Master"
-        } else {
-            "Atlas"
+        let author = match &message.sender {
+            Some(sender) => sender.describe(),
+            None if message.role == MessageRole::User => "Master".to_owned(),
+            None => "Atlas".to_owned(),
         };
         let card = message
             .card_id
@@ -476,7 +476,7 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
                     "this message is already in this channel"
                 );
             }
-            hands.orchestrator.route(&input.channel_id, &input.text)?
+            hands.orchestrator.route(thread, &input.channel_id, &input.text)?
         }
         "describe_channel" => {
             let input: DescribeChannel = arguments(tool, input)?;

@@ -411,7 +411,7 @@ impl ForgeClient for FakeForge {
         if let Some(Ok(reading)) = self.readings.lock().expect("readings").get_mut(&key) {
             reading.state = MergeRequestState::Merged;
         }
-        self.merged.lock().expect("merged").push((key, head_sha));
+        self.merged.lock().expect("merged").push((key, head_sha, options));
         Box::pin(async { Ok(()) })
     }
     fn approve(&self, merge_request: MergeRequestRef, head_sha: String, is_approved: bool) -> ForgeFuture<()> {

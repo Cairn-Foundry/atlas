@@ -192,7 +192,8 @@ impl AgentService {
 
     /// Tells the clients where a channel stands now.
     pub(super) fn emit_channel(&self, channel_id: Option<&str>) -> Result<()> {
-        let Some(channel) = channel_id.map(|id| self.store().get_channel(id)).transpose()?.flatten() else {
+        let channel = channel_id.map(|id| self.store().get_channel(id)).transpose()?.flatten();
+        let Some(channel) = channel.filter(|channel| channel.discusses.is_none()) else {
             return Ok(());
         };
         self.emit(Event::Channel(Box::new(self.channel_view(&channel)?)));
@@ -302,7 +303,8 @@ impl AgentService {
     pub fn start_naming(&self, channel_id: &str) -> Result<bool> {
         let channel = self.store().require_channel(channel_id)?;
         // The main session reads the summaries: none is drawn from a text of someone outside.
-        if channel.summary.is_some() || channel.origin.is_some() || !self.naming().insert(channel.id.clone()) {
+        let is_named = channel.summary.is_some() || channel.origin.is_some() || channel.discusses.is_some();
+        if is_named || !self.naming().insert(channel.id.clone()) {
             return Ok(false);
         }
         self.emit_channel(Some(channel_id))?;
@@ -547,6 +549,11 @@ impl AgentService {
     pub fn sweep_channels(&self) -> Result<()> {
         let days = |key| -> Result<Duration> { Ok(Duration::days(self.number_setting(key)?.into())) };
         let (merged_for, quiet_for) = (days(MERGED_DAYS)?, days(QUIET_DAYS)?);
+        for discussion in self.store().list_discussions()? {
+            if parse_iso(&discussion.active_at).is_some_and(|active_at| self.now() - active_at >= quiet_for) {
+                self.store().delete_channel(&discussion.id)?;
+            }
+        }
         for channel in self.store().list_channels(false)? {
             let Some(active_at) = parse_iso(&channel.active_at) else {
                 continue;

@@ -19,6 +19,12 @@ pub const ERRAND_ROLE: &str = include_str!("../assets/errand-role.txt");
 const DIGEST_ROLE: &str = include_str!("../assets/digest-role.txt");
 const NAMING_ROLE: &str = include_str!("../assets/naming-role.txt");
 const NEWS_ROLE: &str = include_str!("../assets/news-role.txt");
+const DISCUSSION_ROLE: &str = include_str!("../assets/discussion-role.txt");
+
+/// What a session is there for when it answers about one merge request.
+pub fn discussion_role() -> String {
+    format!("{}\n\n{}", DISCUSSION_ROLE.trim_end(), language_rule())
+}
 
 /// The whole system prompt of a session that only reads a text of someone outside.
 pub fn digest_role() -> String {

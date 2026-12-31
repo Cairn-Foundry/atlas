@@ -636,7 +636,7 @@ impl AgentService {
         self.store()
             .save_delivery(&delivery.agent_id, &delivery.url, &content)?;
         self.emit(Event::Deliveries);
-        self.take_forge_approval_back(delivery).await
+        Ok(())
     }
 
     /// Merges at the commit Atlas last read, one after the other. A refusal of the forge does not
@@ -776,6 +776,11 @@ pub(super) mod tests {
             [("gitlab.com/team/shop#7".to_owned(), "abc123".to_owned())]
         );
         assert!(env.service.delivery_views().expect("views").is_empty());
+        // He merged it: the main thread does not tell him.
+        crate::testing::settle().await;
+        let told = env.messages().into_iter().filter(|message| message.agent_id.is_none());
+        let told: Vec<String> = told.map(|message| message.text).collect();
+        assert!(!told.iter().any(|text| text.contains("mergé")), "{told:?}");
     }
 
     #[tokio::test]
@@ -1000,13 +1005,9 @@ pub(super) mod tests {
     async fn sends_the_agent_back_to_work_and_counts_the_disagreement() {
         let env = Env::new();
         let delivery = delivered(&env, small()).await;
-        assert!(refusal(env.service.change_delivery(&delivery, "  ").await).contains("changer"));
         env.service
-            .change_delivery(&delivery, "Un accent manque")
-            .await
-            .expect("change");
-        assert_eq!(env.agent(&delivery.agent_id).status, AgentStatus::Working);
-        assert_eq!(env.service.approval_record().expect("record").disagreed, 1);
+            .send_to_agent(&delivery.agent_id, "Un accent manque")
+            .expect("message");
         let merged = env.service.merge_deliveries(&[delivery]).await;
         assert!(refusal(merged).contains("travaille encore"));
         assert!(env.forge.merged().is_empty());

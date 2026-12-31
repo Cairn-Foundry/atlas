@@ -587,6 +587,7 @@ mod tests {
         let message = ChatMessage {
             id: "message-1".into(),
             role: MessageRole::Assistant,
+            sender: None,
             kind: MessageKind::Launch,
             text: "Lancé avec le parcours par défaut.".into(),
             card: Some(MessageCard {
@@ -669,6 +670,7 @@ mod tests {
         let plain = ChatMessage {
             id: "message-2".into(),
             role: MessageRole::User,
+            sender: Some(MessageSender::Channel { title: "Panier".into() }),
             kind: MessageKind::Text,
             text: "Bonjour".into(),
             card: None,
@@ -1014,6 +1016,13 @@ mod tests {
                 launches: vec![launch.clone()],
                 has_more: true,
             },
+            "messageSenders": [
+                MessageSender::MainThread,
+                MessageSender::Channel { title: "Panier".into() },
+                MessageSender::Task { title: "Export".into() },
+                MessageSender::Discussion { title: "feat: export".into() },
+            ],
+            "deliveryDiscussion": DiscussionView { channel_id: "discussion-1".into() },
             "deliveryDetail": delivery_detail,
             "deliveryJobs": [JobView {
                 name: "lint".into(),

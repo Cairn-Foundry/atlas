@@ -494,8 +494,8 @@ impl ForgeClient for RealForge {
         Box::pin(async move {
             let api = api?;
             match merge_request.forge {
-                Forge::Github => github::merge(&api, &merge_request, &head_sha, is_draft).await,
-                Forge::Gitlab => gitlab::merge(&api, &merge_request, &head_sha, is_draft).await,
+                Forge::Github => github::merge(&api, &merge_request, &head_sha, is_draft, options).await,
+                Forge::Gitlab => gitlab::merge(&api, &merge_request, &head_sha, is_draft, options).await,
             }
         })
     }
@@ -1002,6 +1002,21 @@ mod tests {
         assert_eq!(github::merge_method(&allowed), "squash");
         assert_eq!(gitlab::without_draft_prefix("Draft: feat: export"), "feat: export");
         assert_eq!(gitlab::without_draft_prefix("feat: Draft"), "feat: Draft");
+    }
+
+    #[test]
+    fn never_deletes_the_branch_of_a_fork() {
+        let pull = |head: &str| {
+            json!({
+                "head": { "ref": "feat/export csv", "repo": { "full_name": head } },
+                "base": { "repo": { "full_name": "team/shop" } },
+            })
+        };
+        assert_eq!(
+            github::branch_to_delete(&pull("team/shop")).as_deref(),
+            Some("repos/team/shop/git/refs/heads/feat/export%20csv")
+        );
+        assert_eq!(github::branch_to_delete(&pull("someone/shop")), None);
     }
 
     #[test]

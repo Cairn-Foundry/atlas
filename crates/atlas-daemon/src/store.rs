@@ -20,7 +20,7 @@ use crate::brick::Effort;
 use crate::clock::{Clock, iso};
 use crate::contract::{
     AgentStatus, ChannelRef, ChatMessage, MergeRequestState, MessageAction, MessageCard, MessageKind, MessageRole,
-    PipelineState, RepoView, SessionView, StepOutput, StepState, StepUsage,
+    MessageSender, PipelineState, RepoView, SessionView, StepOutput, StepState, StepUsage,
 };
 use crate::error::{Error, Result};
 use crate::forge::{FailedJob, ForgeReading, ForgeThread};
@@ -159,6 +159,7 @@ pub struct ThreadAnswer {
 #[derive(Debug, Clone, Default)]
 pub struct MessageExtras {
     pub kind: Option<MessageKind>,
+    pub sender: Option<MessageSender>,
     pub card: Option<MessageCard>,
     pub actions: Vec<MessageAction>,
     /// The channel it goes to; the one of its agent when none is given, else the main thread.
@@ -1024,8 +1025,8 @@ impl Store {
         let id = new_id();
         let db = self.db();
         db.execute(
-            "INSERT INTO messages (id, role, text, agent_id, kind, card, actions, channel_id, card_id, suggestions, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, (SELECT channel_id FROM agents WHERE id = ?4)), ?9, ?10, ?11)",
+            "INSERT INTO messages (id, role, text, agent_id, kind, card, actions, channel_id, card_id, suggestions, sender, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, (SELECT channel_id FROM agents WHERE id = ?4)), ?9, ?10, ?11, ?12)",
             params![
                 id,
                 role.as_str(),
@@ -1037,6 +1038,10 @@ impl Store {
                 extras.channel_id,
                 extras.card_id,
                 serde_json::to_string(&extras.suggestions)?,
+                extras
+                    .sender
+                    .map(|sender| serde_json::to_string(&sender))
+                    .transpose()?,
                 self.stamp()
             ],
         )?;

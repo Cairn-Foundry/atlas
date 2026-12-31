@@ -205,6 +205,7 @@
       {
         "id": "message-1",
         "role": "assistant",
+        "sender": null,
         "kind": "launch",
         "text": "Lancé avec le parcours par défaut.",
         "card": {
@@ -664,6 +665,26 @@
     ],
     "hasMore": true
   },
+  "messageSenders": [
+    {
+      "kind": "main-thread"
+    },
+    {
+      "kind": "channel",
+      "title": "Panier"
+    },
+    {
+      "kind": "task",
+      "title": "Export"
+    },
+    {
+      "kind": "discussion",
+      "title": "feat: export"
+    }
+  ],
+  "deliveryDiscussion": {
+    "channelId": "discussion-1"
+  },
   "deliveryDetail": {
     "sections": [
       {
@@ -1080,6 +1101,7 @@
           {
             "id": "message-1",
             "role": "assistant",
+            "sender": null,
             "kind": "launch",
             "text": "Lancé avec le parcours par défaut.",
             "card": {
@@ -1223,6 +1245,10 @@
           {
             "id": "message-2",
             "role": "user",
+            "sender": {
+              "kind": "channel",
+              "title": "Panier"
+            },
             "kind": "text",
             "text": "Bonjour",
             "card": null,
@@ -1875,6 +1901,7 @@
       "message": {
         "id": "message-1",
         "role": "assistant",
+        "sender": null,
         "kind": "launch",
         "text": "Lancé avec le parcours par défaut.",
         "card": {
