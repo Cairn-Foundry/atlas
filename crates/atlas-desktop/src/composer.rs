@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Where the master writes in a thread: mentions, history on the arrows, broadcast, and the stop of a run.
+//! Where the user writes in a thread: mentions, history on the arrows, broadcast, and the stop of a run.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -26,7 +26,7 @@ use crate::model::{MessageRole, OnboardingStep};
 use crate::store::{LanguageChanged, Store};
 use crate::text_menu;
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
-use crate::thread::is_from_master;
+use crate::thread::is_from_user;
 use crate::ui::{KeyboardStop as _, link, send_button, tip};
 
 const TEXT_SIZE: Pixels = px(15.0);
@@ -207,7 +207,7 @@ impl Composer {
         !self.is_sending && self.set_aside.is_empty() && self.text(cx).trim().is_empty()
     }
 
-    /// Writes what the master wants to talk about, after what he already typed.
+    /// Writes what the user wants to talk about, after what he already typed.
     pub fn quote(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.text(cx);
         let text = if typed.trim().is_empty() {
@@ -276,7 +276,7 @@ impl Composer {
             .thread(&self.key)
             .into_iter()
             .flat_map(|thread| &thread.messages)
-            .filter(|message| is_from_master(message))
+            .filter(|message| is_from_user(message))
             .map(|message| message.text.clone())
             .collect();
         // An edit, a picked mention or a cleared field all end browsing: the text is no longer the recalled one.
@@ -330,7 +330,7 @@ impl Composer {
         self.send_text(&text, window, cx);
     }
 
-    /// Sends words of the master: those of the field, or a reply that was offered.
+    /// Sends words of the user: those of the field, or a reply that was offered.
     pub fn send_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.trim().to_owned();
         if text.is_empty() || self.is_sending {
@@ -386,7 +386,7 @@ impl Composer {
             message.role == MessageRole::User && queued.is_none_or(|queued| !queued.contains(&message.id))
         })?;
         // The words of another conversation are not his to take back.
-        is_from_master(message).then(|| message.text.clone())
+        is_from_user(message).then(|| message.text.clone())
     }
 
     fn stop(&mut self, run_id: &str, window: &mut Window, cx: &mut Context<Self>) {

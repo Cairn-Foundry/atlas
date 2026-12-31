@@ -55,7 +55,7 @@ pub fn describe_brick(brick: &Brick) -> String {
     }
     match brick.approval {
         BrickApproval::None => {}
-        BrickApproval::Master => facts.push("validated by the master".to_owned()),
+        BrickApproval::User => facts.push("validated by the user".to_owned()),
         BrickApproval::Orchestrator => facts.push("validated by you".to_owned()),
     }
     format!(
@@ -66,12 +66,12 @@ pub fn describe_brick(brick: &Brick) -> String {
     )
 }
 
-/// The prompt is in English whatever the master speaks: this line is what makes the orchestrator
+/// The prompt is in English whatever the user speaks: this line is what makes the orchestrator
 /// answer him in his language.
 fn language_rule() -> String {
     let language = language::name();
     format!(
-        "The master reads {language}. Everything he reads is written in {language}: your answers, each reason, each notify_master. What you write for an agent (note, send_to_agent) keeps the words of the master."
+        "The user reads {language}. Everything he reads is written in {language}: your answers, each reason, each notify_user. What you write for an agent (note, send_to_agent) keeps the words of the user."
     )
 }
 
@@ -93,7 +93,7 @@ pub fn thread_role(channel: Option<&ChannelRecord>) -> String {
     )
 }
 
-/// `role` is what the session is there for and how the master wants it to speak.
+/// `role` is what the session is there for and how the user wants it to speak.
 pub fn build_orchestrator_prompt<'a>(bricks: impl IntoIterator<Item = &'a Brick>, role: &str) -> String {
     let mut catalogue = vec!["The catalogue of bricks:".to_owned()];
     catalogue.extend(
@@ -128,12 +128,12 @@ mod tests {
     }
 
     #[test]
-    fn tells_the_orchestrator_to_speak_the_language_of_the_master_whatever_the_prompt_is_written_in() {
+    fn tells_the_orchestrator_to_speak_the_language_of_the_user_whatever_the_prompt_is_written_in() {
         let catalogue = shipped_catalogue();
         assert!(build_orchestrator_prompt(catalogue.values(), "").ends_with(&language_rule()));
-        assert!(language_rule().starts_with("The master reads French."));
+        assert!(language_rule().starts_with("The user reads French."));
         let _english = atlas_i18n::scoped(Language::En);
-        assert!(language_rule().starts_with("The master reads English."));
+        assert!(language_rule().starts_with("The user reads English."));
     }
 
     #[test]

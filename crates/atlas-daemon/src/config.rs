@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `~/.atlas/config.yml`: what the master tunes.
+//! `~/.atlas/config.yml`: what the user tunes.
 
 use crate::language::{self, Language, tr};
 use std::path::{Path, PathBuf};
@@ -69,7 +69,7 @@ fn default_config_yaml(channel: Channel, language: Language) -> String {
 /// The longest delay a setting may ask for: thirty days.
 const MAX_DELAY_SECONDS: u64 = 30 * 24 * 3600;
 
-/// A problem in a file the master edits, worded so a typo is fixed without reading a stack trace.
+/// A problem in a file the user edits, worded so a typo is fixed without reading a stack trace.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct ConfigError(pub String);
@@ -241,7 +241,7 @@ impl AtlasConfig {
     }
 }
 
-/// Parses a YAML file the master edits, then checks it with `validate`. Every problem becomes a
+/// Parses a YAML file the user edits, then checks it with `validate`. Every problem becomes a
 /// `ConfigError` naming the file and each invalid key.
 pub fn parse_yaml_file<T: DeserializeOwned>(
     source: &str,
@@ -304,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn replaces_the_default_workflow_of_an_earlier_version_but_not_one_the_master_chose() {
+    fn replaces_the_default_workflow_of_an_earlier_version_but_not_one_the_user_chose() {
         let home = tempfile::tempdir().expect("home");
         let steps_of = |steps: &str| {
             std::fs::write(home.path().join("config.yml"), format!("defaultSteps: [{steps}]\n")).expect("file");

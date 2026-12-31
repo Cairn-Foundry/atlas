@@ -128,7 +128,7 @@ impl AgentService {
                 };
                 let extras = MessageExtras::notice(MessageTopic::Merge);
                 self.post_message(&text, Some(&fresh.id), extras)?;
-                // Merged by the master himself, he has nothing to learn from it.
+                // Merged by the user himself, he has nothing to learn from it.
                 let is_his_doing = reading.as_ref().is_ok_and(|reading| reading.is_merged_by_viewer);
                 if !is_his_doing && !self.is_reviewing(&fresh)? {
                     self.announce(&fresh, NewsEvent::Merged)?;
@@ -199,7 +199,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// Says why the feedback is not gathered yet; once `is_overdue`, stops the agent for the master.
+    /// Says why the feedback is not gathered yet; once `is_overdue`, stops the agent for the user.
     /// Resumed, it tries again without a second alert.
     fn wait_for_reading(&self, agent: &AgentRecord, reason: String, is_overdue: bool) -> Result<()> {
         if !is_overdue && agent.status_reason.as_ref() == Some(&reason) {
@@ -222,7 +222,7 @@ impl AgentService {
                 agent.ticket_ref
             );
             let alert = Alert::new(MessageKind::Hold, vec![MessageAction::Session]).with_detail(&reason);
-            self.alert_master(&text, Some(agent), alert)?;
+            self.alert_user(&text, Some(agent), alert)?;
         }
         Ok(())
     }
@@ -244,7 +244,7 @@ impl AgentService {
             .map(String::as_str)
     }
 
-    /// What the master reads once Atlas stops handling the feedback by itself, after `summary`: the
+    /// What the user reads once Atlas stops handling the feedback by itself, after `summary`: the
     /// threads still waiting, the jobs still failing, what each pass tried and what he can do.
     pub(super) fn watch_hand_over(&self, agent: &AgentRecord, summary: &str) -> String {
         let open = open_merge_requests(agent);

@@ -2,10 +2,10 @@ id: review-mr
 name: MR review
 description: >
   Review of an existing merge request with the deep-review skill, and publication of the
-  feedback on the MR. A single pass, no correction. To use alone when the master gives the
+  feedback on the MR. A single pass, no correction. To use alone when the user gives the
   link of an MR to review. Followed by correction, tests, review and ship when he also asks to
   fix the feedback.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Revue de MR

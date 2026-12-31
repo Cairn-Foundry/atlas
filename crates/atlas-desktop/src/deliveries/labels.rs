@@ -69,11 +69,11 @@ pub fn by_author(assigned: &AssignedView) -> String {
 pub fn is_approved(delivery: &DeliveryView) -> bool {
     matches!(
         delivery.approval,
-        Some(DeliveryApproval::Master | DeliveryApproval::Atlas)
+        Some(DeliveryApproval::User | DeliveryApproval::Atlas)
     )
 }
 
-/// Whether nothing holds the merge back. One the master approved only waits for its author, who may
+/// Whether nothing holds the merge back. One the user approved only waits for its author, who may
 /// also leave the merge to him.
 pub fn is_mergeable(delivery: &DeliveryView) -> bool {
     let is_held = matches!(delivery.pipeline, PipelineState::Running | PipelineState::Failed);
@@ -81,7 +81,7 @@ pub fn is_mergeable(delivery: &DeliveryView) -> bool {
     delivery.blocker.is_none() || (is_only_answered && !is_held && !delivery.has_conflicts)
 }
 
-/// What the master answered to the author, on the last commit.
+/// What the user answered to the author, on the last commit.
 pub fn verdict_label(verdict: Verdict) -> String {
     match verdict {
         Verdict::Comment => tr!("Commentée", "Commented"),

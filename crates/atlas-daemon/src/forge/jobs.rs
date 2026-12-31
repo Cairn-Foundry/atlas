@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The jobs of the pipeline of a commit, one by one, for the master who watches them.
+//! The jobs of the pipeline of a commit, one by one, for the user who watches them.
 
 use serde_json::{Value, json};
 

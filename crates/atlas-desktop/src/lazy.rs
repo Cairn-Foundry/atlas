@@ -120,7 +120,7 @@ impl Element for Held {
         }
         let scroll = self.scroll.clone();
         window.on_next_frame(move |window, _| {
-            // What the master reads stays under his eyes when what is above it is drawn at last.
+            // What the user reads stays under his eyes when what is above it is drawn at last.
             scroll.set_offset(scroll.offset() - point(px(0.0), shift));
             window.refresh();
         });

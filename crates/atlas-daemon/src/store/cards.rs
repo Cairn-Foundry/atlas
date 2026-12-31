@@ -76,7 +76,7 @@ impl Store {
         self.require_card(id)
     }
 
-    /// Moves a card on; `answer` is what the master said, kept as it was when none.
+    /// Moves a card on; `answer` is what the user said, kept as it was when none.
     pub fn set_card_state(&self, id: &str, state: CardState, answer: Option<&str>) -> Result<CardView> {
         self.db().execute(
             "UPDATE cards SET state = ?, answer = COALESCE(?, answer), updated_at = ? WHERE id = ?",

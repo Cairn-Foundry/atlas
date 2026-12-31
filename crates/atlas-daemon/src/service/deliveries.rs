@@ -25,7 +25,7 @@ use crate::store::{AgentRecord, DeliveryContent, MergeRequestRecord, StepRecord}
 use super::reviews::assigned_view;
 use super::{AgentService, Event};
 
-/// Merge requests read at the same time when the master asks for all of them.
+/// Merge requests read at the same time when the user asks for all of them.
 const READ_TOGETHER: usize = 6;
 /// The step of an agent launched to resolve conflicts.
 const RESOLVING_BRICK: &str = "implementation";
@@ -127,7 +127,7 @@ fn approval_of(merge_request: &MergeRequestRecord, content: &DeliveryContent) ->
         Some(if content.is_approved_by_atlas {
             DeliveryApproval::Atlas
         } else {
-            DeliveryApproval::Master
+            DeliveryApproval::User
         })
     } else {
         (content.suggested_sha.as_ref() == Some(head)).then_some(DeliveryApproval::Suggested)
@@ -191,7 +191,7 @@ impl AgentService {
         let assigned = assigned_view(agent, merge_request, &content);
         let findings_state = self.findings_state(agent, merge_request)?;
         let approval = approval_of(merge_request, &content);
-        let is_answered = approval == Some(DeliveryApproval::Master)
+        let is_answered = approval == Some(DeliveryApproval::User)
             || assigned.as_ref().is_some_and(|assigned| assigned.verdict.is_some());
         let changed = || tr!("modifiée depuis la dernière review", "changed since the last review");
         Ok(DeliveryView {
@@ -274,7 +274,7 @@ impl AgentService {
             match self.0.deps.forge.changes(reference).await {
                 Ok(changes) => {
                     let title = merge_request.title.as_deref().unwrap_or_default();
-                    // Read again: the master may have decided meanwhile.
+                    // Read again: the user may have decided meanwhile.
                     let content = DeliveryContent {
                         kind: Some(kind_of(title, &changes.files)),
                         assessment: Some(assess(&changes.files, changes.is_whole)),
@@ -291,7 +291,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// Approves what Atlas may approve by itself, or notes that it would have while the master has
+    /// Approves what Atlas may approve by itself, or notes that it would have while the user has
     /// not turned it on.
     pub(super) fn suggest_approvals(&self) -> Result<()> {
         for view in self.delivery_views()? {
@@ -342,7 +342,7 @@ impl AgentService {
         }
     }
 
-    /// What the master reads before he decides: what the agent said of its work, and the changes.
+    /// What the user reads before he decides: what the agent said of its work, and the changes.
     pub async fn delivery_detail(&self, delivery: &DeliveryRef) -> Result<DeliveryDetail> {
         let (agent, merge_request, reference) = self.require_delivery(delivery)?;
         let is_stale = self.findings_state(&agent, &merge_request)?.is_stale();
@@ -464,11 +464,11 @@ impl AgentService {
         }
         let target = merge_request.target_branch.unwrap_or_default();
         let words = format!(
-            "The merge request {} conflicts with its target branch `{target}`, and the master asks for the conflicts to \
+            "The merge request {} conflicts with its target branch `{target}`, and the user asks for the conflicts to \
              be resolved.\nOn the branch of the merge request, up to date with its remote: fetch, merge \
              `origin/{target}` into it, and resolve each conflict so that what both sides meant still holds: read the \
              commits behind each side before you choose. Never drop a change to make a conflict go away. A conflict \
-             only the master can settle: ask him, with the two readings and the one you recommend.\nThen build, run \
+             only the user can settle: ask him, with the two readings and the one you recommend.\nThen build, run \
              the tests of what the conflicts touched, commit and push on the same branch, without forcing. Change \
              nothing else, and do not merge the merge request.",
             merge_request.url
@@ -506,7 +506,7 @@ impl AgentService {
         }
     }
 
-    /// The master sets who a delivery is given to, its labels or its target branch, on its forge.
+    /// The user sets who a delivery is given to, its labels or its target branch, on its forge.
     /// Answers what the forge then has: it may keep one assignee out of several.
     pub async fn set_triage(&self, input: TriageInput) -> Result<TriageView> {
         let (agent, merge_request, reference) = self.require_delivery(&input.delivery)?;
@@ -520,7 +520,7 @@ impl AgentService {
         self.triage(&input.delivery).await
     }
 
-    /// Reads every open merge request again, then looks for those given to the master meanwhile.
+    /// Reads every open merge request again, then looks for those given to the user meanwhile.
     pub async fn refresh_deliveries(&self) -> Result<()> {
         let mut open = Vec::new();
         for agent in self.store().list_agents(false)? {
@@ -543,7 +543,7 @@ impl AgentService {
         self.poll_project_merge_requests().await
     }
 
-    /// The master approves, or takes his approval back, in Atlas and on the forge. A forge that
+    /// The user approves, or takes his approval back, in Atlas and on the forge. A forge that
     /// refuses the approval, as GitHub does on one's own work, leaves it in Atlas.
     pub async fn approve_delivery(&self, delivery: &DeliveryRef, is_approved: bool) -> Result<()> {
         if !is_approved {
@@ -605,7 +605,7 @@ impl AgentService {
         self.note_forge_approval(delivery, None)
     }
 
-    /// What merging does to the branch and to its commits: what the master chose for this merge
+    /// What merging does to the branch and to its commits: what the user chose for this merge
     /// request, else what his settings say for its project.
     fn merge_options(&self, agent: &AgentRecord, content: &DeliveryContent) -> Result<MergeOptions> {
         let chosen = |choice: Option<bool>, key| match choice {
@@ -713,7 +713,7 @@ impl AgentService {
     }
 }
 
-/// Notes whether the master decided as Atlas would have on what it would have approved.
+/// Notes whether the user decided as Atlas would have on what it would have approved.
 pub(super) fn decide(content: &mut DeliveryContent, is_accepted: bool) {
     if content.suggested_sha == content.assessed_sha
         && let Some(sha) = content.suggested_sha.clone()
@@ -788,12 +788,12 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn only_notes_what_it_would_approve_until_the_master_turns_it_on() {
+    async fn only_notes_what_it_would_approve_until_the_user_turns_it_on() {
         let env = Env::new();
         let delivery = delivered(&env, small()).await;
         assert_eq!(view(&env).approval, Some(DeliveryApproval::Suggested));
         env.service.approve_delivery(&delivery, true).await.expect("approve");
-        assert_eq!(view(&env).approval, Some(DeliveryApproval::Master));
+        assert_eq!(view(&env).approval, Some(DeliveryApproval::User));
         let agreed = ApprovalRecord {
             agreed: 1,
             disagreed: 0,
@@ -825,8 +825,8 @@ pub(super) mod tests {
         env.service.poll_merge_requests().await.expect("poll");
         assert_eq!(view(&env).approval, Some(DeliveryApproval::Atlas));
         assert!(!view(&env).is_approved_on_forge);
-        assert_eq!(env.forge.approvals().len(), 1, "only the master approves in his name");
-        // The master still has the first commit in front of him.
+        assert_eq!(env.forge.approvals().len(), 1, "only the user approves in his name");
+        // The user still has the first commit in front of him.
         assert!(refusal(env.service.approve_delivery(&delivery, true).await).contains("changer"));
         assert!(refusal(env.service.merge_deliveries(&[delivery]).await).contains("changer"));
         assert!(env.forge.merged().is_empty());
@@ -841,7 +841,7 @@ pub(super) mod tests {
         let shown = view(&env);
         assert_eq!(
             (shown.approval, shown.is_approved_on_forge),
-            (Some(DeliveryApproval::Master), false)
+            (Some(DeliveryApproval::User), false)
         );
         // Nothing was given there: nothing is taken back.
         env.service.approve_delivery(&delivery, false).await.expect("back");
@@ -855,7 +855,7 @@ pub(super) mod tests {
         env.forge.fail_with(None);
         env.service.approve_delivery(&delivery, false).await.expect("back");
         let shown = view(&env);
-        assert!(shown.approval != Some(DeliveryApproval::Master) && !shown.is_approved_on_forge);
+        assert!(shown.approval != Some(DeliveryApproval::User) && !shown.is_approved_on_forge);
         let asked = |is_approved| ("gitlab.com/team/shop#7".to_owned(), "abc123".to_owned(), is_approved);
         assert_eq!(env.forge.approvals(), [asked(true), asked(false)]);
     }
@@ -1006,7 +1006,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn merges_with_the_settings_until_the_master_chooses_on_the_merge_request() {
+    async fn merges_with_the_settings_until_the_user_chooses_on_the_merge_request() {
         let env = Env::new();
         let delivery = delivered(&env, small()).await;
         assert_eq!(view(&env).merge_options, MergeOptions::default());

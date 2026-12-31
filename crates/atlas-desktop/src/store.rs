@@ -93,7 +93,7 @@ pub struct ReadDelivery {
     pub detail: Option<Result<Arc<DeliveryDetail>, String>>,
 }
 
-/// What the menu of a channel begins in its view, where the master goes on.
+/// What the menu of a channel begins in its view, where the user goes on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelAct {
     Rename,
@@ -173,7 +173,7 @@ pub struct Store {
     /// What was read of the deliveries that left the sheet, by address: it is shown at once when
     /// they come back, while it is read again.
     aside: HashMap<String, Aside>,
-    /// The channels the master opened himself and did nothing with yet.
+    /// The channels the user opened himself and did nothing with yet.
     begun: HashSet<String>,
     client: Option<DaemonClient>,
     calls: HashMap<String, Call>,
@@ -302,7 +302,7 @@ impl Store {
         }
     }
 
-    /// Looks for the daemon, then follows it; called again when the master retries after a failure.
+    /// Looks for the daemon, then follows it; called again when the user retries after a failure.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.gate = Gate::Connecting;
         cx.notify();
@@ -353,13 +353,13 @@ impl Store {
         cx.notify();
     }
 
-    /// Whether Atlas said something in the main thread that the master did not read.
+    /// Whether Atlas said something in the main thread that the user did not read.
     pub fn is_main_unread(&self, cx: &App) -> bool {
         let read_at = Preferences::of(cx).main_read_at.as_deref();
         self.factory.unread_main(read_at).is_some()
     }
 
-    /// The master has the end of the main thread under his eyes.
+    /// The user has the end of the main thread under his eyes.
     pub fn read_main_thread(&mut self, cx: &mut Context<Self>) {
         let read_at = Preferences::of(cx).main_read_at.clone();
         let Some(at) = self.factory.unread_main(read_at.as_deref()).map(str::to_owned) else {
@@ -379,7 +379,7 @@ impl Store {
             && self.thread == *key
     }
 
-    /// When the last message the master read in a thread was written; none when he never read it.
+    /// When the last message the user read in a thread was written; none when he never read it.
     pub fn read_at<'a>(&self, key: &ThreadKey, cx: &'a App) -> Option<&'a str> {
         let preferences = Preferences::of(cx);
         match key {
@@ -388,7 +388,7 @@ impl Store {
         }
     }
 
-    /// The master has the end of a channel under his eyes.
+    /// The user has the end of a channel under his eyes.
     pub fn read_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
         let key = Some(channel_id.to_owned());
         let last = self.factory.thread(&key).and_then(|thread| thread.messages.last());
@@ -403,7 +403,7 @@ impl Store {
         }
     }
 
-    /// The master looks at a channel: what it waits for is no longer news to him.
+    /// The user looks at a channel: what it waits for is no longer news to him.
     pub fn see_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
         let Some(channel) = self.factory.channel(channel_id) else {
             return;
@@ -430,7 +430,7 @@ impl Store {
         }
     }
 
-    /// The master has a task on the sheet.
+    /// The user has a task on the sheet.
     pub fn see_task(&mut self, id: &str, cx: &mut Context<Self>) {
         let seen = Preferences::of(cx).seen_tasks.as_ref();
         if seen.is_some_and(|seen| !seen.contains(id)) {
@@ -544,7 +544,7 @@ impl Store {
         self.open_channel(channel_id, cx);
     }
 
-    /// Opens the discussion of a merge request, with these words in its field for the master to go on from.
+    /// Opens the discussion of a merge request, with these words in its field for the user to go on from.
     pub fn open_discussion(&mut self, delivery: &DeliveryView, words: Option<String>, cx: &mut Context<Self>) {
         self.wanted_words = words;
         if self.discussion.as_ref().is_some_and(|(url, _)| *url == delivery.url) {
@@ -729,14 +729,14 @@ impl Store {
         .detach();
     }
 
-    /// Keeps a channel the master opened, now that he did something with it.
+    /// Keeps a channel the user opened, now that he did something with it.
     pub fn keep_channel(&mut self, key: &ThreadKey) {
         if let Some(id) = key {
             self.begun.remove(id);
         }
     }
 
-    /// Whether the master opened that channel for nothing: no word, no agent, no name given.
+    /// Whether the user opened that channel for nothing: no word, no agent, no name given.
     pub fn is_blank_channel(&self, id: &str) -> bool {
         // What is said in a thread that was never read is not known here.
         let is_silent =
@@ -932,7 +932,7 @@ impl Store {
                 let is_shown = this.update(cx, |this, _| {
                     let is_shown = this.section == Section::Deliveries;
                     if !is_shown {
-                        // Read afresh when the master comes back.
+                        // Read afresh when the user comes back.
                         this.put_jobs_aside();
                     }
                     is_shown

@@ -108,7 +108,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// The steps of these bricks, none when the master took one of them out of service.
+    /// The steps of these bricks, none when the user took one of them out of service.
     fn planned_round(&self, bricks: &[&str]) -> Option<Vec<PlannedStep>> {
         let is_on = |id: &&str| self.brick(id).is_ok_and(|brick| !brick.is_disabled);
         let steps = bricks.iter().map(|id| PlannedStep::from((*id).to_owned()));
@@ -174,7 +174,7 @@ impl AgentService {
         })
     }
 
-    /// The master has the agent fix what its review left open and push it. The review of the fixes
+    /// The user has the agent fix what its review left open and push it. The review of the fixes
     /// is `renew_own_review`, once they are on the forge and their pipeline passed.
     pub fn fix_findings(&self, delivery: &DeliveryRef) -> Result<()> {
         let (agent, merge_request, _) = self.require_delivery(delivery)?;

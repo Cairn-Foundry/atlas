@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The forges Atlas works with, GitHub and GitLab: through the account the master connected for the
+//! The forges Atlas works with, GitHub and GitLab: through the account the user connected for the
 //! host, else through the `gh` and `glab` tools already set up on the machine.
 
 use std::future::Future;
@@ -156,7 +156,7 @@ pub struct ForgeReading {
     pub target_branch: String,
     /// None while the forge is still working it out.
     pub has_conflicts: Option<bool>,
-    /// The master merged it himself, in Atlas or on the forge.
+    /// The user merged it himself, in Atlas or on the forge.
     pub is_merged_by_viewer: bool,
 }
 
@@ -191,13 +191,13 @@ pub trait ForgeClient: Send + Sync {
         is_draft: bool,
         options: MergeOptions,
     ) -> ForgeFuture<()>;
-    /// Approves the commit `head_sha` in the name of the master, or takes his approval back.
+    /// Approves the commit `head_sha` in the name of the user, or takes his approval back.
     fn approve(&self, merge_request: MergeRequestRef, head_sha: String, is_approved: bool) -> ForgeFuture<()>;
-    /// Posts what the master says of the commit `head_sha`, as one review.
+    /// Posts what the user says of the commit `head_sha`, as one review.
     fn post_verdict(&self, merge_request: MergeRequestRef, head_sha: String, verdict: ForgeVerdict) -> ForgeFuture<()>;
-    /// The open issues of a project assigned to the master.
+    /// The open issues of a project assigned to the user.
     fn issues(&self, project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>>;
-    /// The open merge requests of a project, drafts apart, assigned to the master, that wait for
+    /// The open merge requests of a project, drafts apart, assigned to the user, that wait for
     /// his review or that he opened.
     fn assigned(&self, project: ForgeProject) -> ForgeFuture<Vec<AssignedMergeRequest>>;
     /// Moves an issue to a stage, never backwards; returns the name of its new status, none when it
@@ -217,12 +217,12 @@ pub trait ForgeClient: Send + Sync {
     fn set_triage(&self, merge_request: MergeRequestRef, field: TriageField, names: Vec<String>) -> ForgeFuture<()>;
 }
 
-/// A merge request that concerns the master: given to him, or his own.
+/// A merge request that concerns the user: given to him, or his own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssignedMergeRequest {
     /// `shop#7` on GitHub, `shop!7` on GitLab.
     pub reference: String,
-    /// Where it comes from, as the master reads it.
+    /// Where it comes from, as the user reads it.
     pub label: String,
     pub url: String,
     pub author: String,
@@ -249,7 +249,7 @@ pub struct ForgeIssue {
     pub title: String,
     pub body: String,
     pub url: String,
-    /// Where it comes from, as the master reads it.
+    /// Where it comes from, as the user reads it.
     pub label: String,
 }
 
@@ -437,7 +437,7 @@ impl Api {
 
 /// The forges of the outside.
 pub struct RealForge {
-    /// Where the accounts the master connected are kept, read at each call: a new one holds at once.
+    /// Where the accounts the user connected are kept, read at each call: a new one holds at once.
     pub home: PathBuf,
     /// The one the agents get, which the tools of the machine run with.
     pub environment: Vec<(String, String)>,
@@ -1320,7 +1320,7 @@ mod tests {
         );
         assert_pending(&[(Viewer, AFTER)], Some(PUSH), Some("1"), false);
         assert_pending(&[(Viewer, AFTER), (Viewer, AFTER)], Some(PUSH), Some("1"), false);
-        // The master opened it: nothing answered it yet.
+        // The user opened it: nothing answered it yet.
         assert_pending(&[(Viewer, AFTER)], Some(PUSH), None, true);
         assert_pending(&[(Viewer, AFTER), (Viewer, AFTER)], Some(PUSH), None, true);
         assert_pending(&[(Viewer, AFTER), (Human, AFTER)], Some(PUSH), None, true);

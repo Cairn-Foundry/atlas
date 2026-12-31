@@ -28,7 +28,7 @@ pub fn main_title() -> String {
     tr!("Atlas - Fil principal", "Atlas - Main thread")
 }
 
-/// What the main thread says of itself: what calls for the master, never what the agents are doing.
+/// What the main thread says of itself: what calls for the user, never what the agents are doing.
 pub fn main_note(factory: &Factory) -> String {
     match factory.waiting_channels().count() {
         0 => tr!("Tout est à jour", "All caught up"),
@@ -61,7 +61,7 @@ pub fn live_state(channel: &ChannelView, factory: &Factory) -> String {
     }
 }
 
-/// The states a list can be narrowed to, those that wait for the master first.
+/// The states a list can be narrowed to, those that wait for the user first.
 pub const STATES: [ChannelState; 11] = [
     ChannelState::Question,
     ChannelState::Plan,

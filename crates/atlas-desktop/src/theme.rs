@@ -27,7 +27,7 @@ pub mod text {
     /// Controls, rows and secondary text.
     pub const LABEL: Pixels = px(13.0);
     pub const BODY: Pixels = px(14.0);
-    /// What Atlas and the master say to each other.
+    /// What Atlas and the user say to each other.
     pub const PROSE: Pixels = px(15.0);
     pub const HEADING: Pixels = px(16.0);
     pub const TITLE: Pixels = px(28.0);

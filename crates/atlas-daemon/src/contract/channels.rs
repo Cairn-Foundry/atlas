@@ -38,19 +38,19 @@ pub enum ChannelState {
     Quiet,
     /// An agent is at work.
     Working,
-    /// A question, or a permission, waits for the master.
+    /// A question, or a permission, waits for the user.
     Question,
-    /// A plan waits for the master.
+    /// A plan waits for the user.
     Plan,
     /// An agent is stopped by something it cannot remove.
     Blocked,
     /// A launch waits for its conditions.
     Planned,
-    /// A report waits for what the master makes of it.
+    /// A report waits for what the user makes of it.
     Report,
-    /// The work is done and waits for the review of the master.
+    /// The work is done and waits for the review of the user.
     Ready,
-    /// The merge request of someone else has the answer of the master: its author goes on.
+    /// The merge request of someone else has the answer of the user: its author goes on.
     Answered,
     /// The work is done and leaves nothing to review.
     Done,
@@ -64,7 +64,7 @@ pub enum ChannelState {
 pub struct ChannelView {
     pub id: String,
     pub title: String,
-    /// Whether its name is being drawn from what the master just wrote.
+    /// Whether its name is being drawn from what the user just wrote.
     pub is_naming: bool,
     /// Name of its project, none for a subject that has none yet.
     pub project: Option<String>,
@@ -72,12 +72,12 @@ pub struct ChannelView {
     pub ticket_ref: Option<String>,
     /// What it is about and where it stands, in one or two sentences.
     pub summary: Option<String>,
-    /// Where the subject comes from when it is not the master: the name of the tracker or forge.
+    /// Where the subject comes from when it is not the user: the name of the tracker or forge.
     pub origin: Option<String>,
     pub state: ChannelState,
     /// What the state is about, in a few words: a launch says what it waits for.
     pub state_detail: Option<String>,
-    /// Cards that wait for the master.
+    /// Cards that wait for the user.
     pub waiting_count: u32,
     /// Agents whose work is not over.
     pub agent_count: u32,
@@ -101,7 +101,7 @@ pub enum CardKind {
     Confirmation,
     /// A setting that would widen what Atlas may do alone.
     Setting,
-    /// A text written for the master to use elsewhere, copied in one click.
+    /// A text written for the user to use elsewhere, copied in one click.
     Content,
     /// What an audit or an analysis found, drawn as a board, which waits for what he makes of it.
     Report,
@@ -121,7 +121,7 @@ named!(CardKind {
 });
 
 impl CardKind {
-    /// Whether an open card of this kind waits for the master.
+    /// Whether an open card of this kind waits for the user.
     pub fn is_awaiting(self) -> bool {
         matches!(
             self,
@@ -135,7 +135,7 @@ impl CardKind {
 #[serde(rename_all = "kebab-case")]
 pub enum CardState {
     Open,
-    /// The master answered it.
+    /// The user answered it.
     Answered,
     /// It is no longer up to date: the work went on without an answer.
     Closed,
@@ -250,7 +250,7 @@ pub struct CardView {
     pub kind: CardKind,
     pub state: CardState,
     pub content: CardContent,
-    /// What the master answered.
+    /// What the user answered.
     pub answer: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -261,7 +261,7 @@ pub struct CardView {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum CardAnswerInput {
-    /// Words of the master, or the label of the option he picked.
+    /// Words of the user, or the label of the option he picked.
     Reply { text: String },
     /// Approves a plan, allows an action, accepts a setting.
     Approve,
@@ -275,14 +275,14 @@ pub enum CardAnswerInput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DecisionAuthor {
-    Master,
+    User,
     Agent,
     Orchestrator,
 }
 
-named!(DecisionAuthor { Master => "master", Agent => "agent", Orchestrator => "orchestrator" });
+named!(DecisionAuthor { User => "user", Agent => "agent", Orchestrator => "orchestrator" });
 
-/// A choice made in a channel, by the master or for him.
+/// A choice made in a channel, by the user or for him.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -294,7 +294,7 @@ pub struct DecisionView {
     pub subject: String,
     pub choice: String,
     pub reason: Option<String>,
-    /// What the master said to do instead, once he corrected it.
+    /// What the user said to do instead, once he corrected it.
     pub correction: Option<String>,
     pub created_at: String,
 }
@@ -323,7 +323,7 @@ pub enum LaunchCondition {
     /// Until a script of Atlas has something to tell.
     #[serde(rename_all = "camelCase")]
     Check {
-        /// What it looks for, as the master reads it.
+        /// What it looks for, as the user reads it.
         about: String,
         script: String,
         #[serde(default)]
@@ -371,13 +371,13 @@ pub struct ThreadView {
 pub struct ThreadActivity {
     pub channel_id: Option<String>,
     pub is_busy: bool,
-    /// The messages of the master whose run has not started, in the order they will run.
+    /// The messages of the user whose run has not started, in the order they will run.
     pub queued_message_ids: Vec<String>,
-    /// The run the master may stop.
+    /// The run the user may stop.
     pub stoppable_run_id: Option<String>,
 }
 
-/// Body of `POST /api/channels`: the master opens a channel.
+/// Body of `POST /api/channels`: the user opens a channel.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -394,7 +394,7 @@ pub struct ChannelTitleInput {
     pub title: String,
 }
 
-/// What deleting a channel would lose, shown before the master confirms it.
+/// What deleting a channel would lose, shown before the user confirms it.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

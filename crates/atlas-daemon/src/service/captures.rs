@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The pictures an agent hands in of the screens it changes, before and after, for the master to
+//! The pictures an agent hands in of the screens it changes, before and after, for the user to
 //! see in the delivery.
 
 use std::path::{Path, PathBuf};
@@ -110,7 +110,7 @@ impl AgentService {
             let _ = std::fs::remove_file(dir.join(&replaced.file));
         }
         self.emit(Event::Deliveries);
-        Ok("Capture kept: the master sees it with the merge request.".to_owned())
+        Ok("Capture kept: the user sees it with the merge request.".to_owned())
     }
 
     fn captures_dir(&self, agent_id: &str) -> Result<PathBuf> {

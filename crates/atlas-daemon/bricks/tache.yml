@@ -2,9 +2,9 @@ id: tache
 name: Task
 description: >
   Free work that fits no other brick: data analysis, research, audit, writing. The
-  orchestrator provides the goal and the completion criterion in the master's words, and
+  orchestrator provides the goal and the completion criterion in the user's words, and
   picks the model. Can be followed by review and ship when it produces code.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Tâche
@@ -30,7 +30,7 @@ writes:
   method: "What was done to get it, commands included."
   limits: "What could not be checked, empty list when there is nothing."
 instructions: |
-  Goal: the one the master's note gives, above. The completion criterion is there too.
+  Goal: the one the user's note gives, above. The completion criterion is there too.
 
   To do:
   - The goal or the completion criterion is ambiguous: ask_user before starting, once.
@@ -42,8 +42,8 @@ instructions: |
   - The change shows on a screen you can open: picture it before and after, outside the
     repository, and hand both with add_capture.
 
-  Pushing: only if the master's note asks for it. Then push the branch to its remote, with
-  --force-with-lease after a rebase, without asking the master again: the note already gives
+  Pushing: only if the user's note asks for it. Then push the branch to its remote, with
+  --force-with-lease after a rebase, without asking the user again: the note already gives
   his agreement. Without that request, push and publish nothing.
 
   Forbidden: leaving the scope of the note, launching a subagent.

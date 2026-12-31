@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The report of an audit or of an analysis, shown as a board that waits for what the master makes
+//! The report of an audit or of an analysis, shown as a board that waits for what the user makes
 //! of it.
 
 use serde::Deserialize;
@@ -102,7 +102,7 @@ impl AgentService {
         self.post_card_message(card, "").map(drop)
     }
 
-    /// An agent shows the master the board of its report.
+    /// An agent shows the user the board of its report.
     pub fn show_report(&self, agent_id: &str, input: ShowReportInput) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
         let content = CardContent {
@@ -119,7 +119,7 @@ impl AgentService {
             ..CardContent::default()
         };
         self.post_report(&agent, content)?;
-        Ok("The master sees the board in the channel and decides what comes next there. Close your step: do not wait for his answer.".to_owned())
+        Ok("The user sees the board in the channel and decides what comes next there. Close your step: do not wait for his answer.".to_owned())
     }
 
     /// The agent is done: puts its whole report behind its board, drawn from the text when it drew
@@ -147,7 +147,7 @@ impl AgentService {
         Ok(true)
     }
 
-    /// The master wrote in the channel: its reports have his answer.
+    /// The user wrote in the channel: its reports have his answer.
     pub(super) fn settle_reports(&self, channel_id: &str) -> Result<()> {
         for card in self.store().open_cards()? {
             if card.kind == CardKind::Report && card.channel_id.as_deref() == Some(channel_id) {
@@ -226,7 +226,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_report_waits_for_the_master_until_he_answers_in_the_channel() {
+    async fn a_report_waits_for_the_user_until_he_answers_in_the_channel() {
         let env = Env::new();
         let card = reported(&env, None).await;
         assert_eq!(state(&env), (ChannelState::Report, 1));

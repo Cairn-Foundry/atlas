@@ -176,7 +176,7 @@ value, whatever the daemon inherited, and without `FORCE_PROMPT_CACHING_5M`,
 than a one hour one, but a pause of more than 5 minutes loses it. Two steps whose sessions do not
 run with the same TTL never share a live process: a later step of the same session group still
 resumes the conversation, in a new process with its own TTL. The orchestrator is not concerned.
-The master can pick the TTL of any brick that opens sessions in the settings, under the bricks: the
+The user can pick the TTL of any brick that opens sessions in the settings, under the bricks: the
 choice is kept in `~/.atlas/bricks/.cache-ttl.json`, goes over the brick's file, which is not
 rewritten and so keeps following the updates, and counts from the next session of the brick.
 
@@ -229,7 +229,7 @@ skip the warning of bypassPermissions, which would otherwise stop it before it s
 
 The orchestrator runs `claude -p` in `--permission-mode auto`, with `Read`, `Glob`, `Grep`, `Bash`
 and `WebFetch` to explore the machine for context: Claude Code's classifier turns down what the
-master did not ask for, and its prompt tells it to change nothing unless he asks.
+user did not ask for, and its prompt tells it to change nothing unless he asks.
 
 The review starts each pass with `/deep-review`: that skill can only be triggered as a command, not
 by the model. It ships with Atlas in `~/.atlas/skills/deep-review`, with the `minos` subagent it

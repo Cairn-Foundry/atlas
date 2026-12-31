@@ -23,7 +23,7 @@ use crate::store::MessageExtras;
 
 use super::{AppState, ServerDeps, done, failure, internal, parse_body};
 
-/// The master applies or refuses the change to the catalogue a message of the orchestrator proposes.
+/// The user applies or refuses the change to the catalogue a message of the orchestrator proposes.
 pub(super) async fn decide_catalogue_change(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -46,7 +46,7 @@ pub(super) async fn reset_orchestrator(State(state): State<AppState>) -> Respons
     }
 }
 
-/// The master gives up the request under way.
+/// The user gives up the request under way.
 pub(super) async fn stop_orchestrator_run(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.orchestrator.stop_run(&id) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -54,7 +54,7 @@ pub(super) async fn stop_orchestrator_run(State(state): State<AppState>, Path(id
     }
 }
 
-/// The master takes back a message that waits its turn.
+/// The user takes back a message that waits its turn.
 pub(super) async fn withdraw_message(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.orchestrator.withdraw(&id) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -199,7 +199,7 @@ pub(super) async fn set_triage(State(state): State<AppState>, body: Bytes) -> Re
     }
 }
 
-/// The master does not wait for the next look at the forges.
+/// The user does not wait for the next look at the forges.
 pub(super) async fn refresh_deliveries(State(state): State<AppState>) -> Response {
     // Apart from the request: a client that hangs up must not leave a review half launched.
     let service = state.service.clone();
@@ -375,7 +375,7 @@ pub(super) async fn delete_channel(State(state): State<AppState>, Path(id): Path
     done(state.service.delete_channel(&id))
 }
 
-/// Hands on words of the master meant for the session of a thread, when there are any.
+/// Hands on words of the user meant for the session of a thread, when there are any.
 fn pass_on(state: &ServerDeps, outcome: Result<Option<ThreadMessage>>) -> Response {
     done(outcome.and_then(|message| match message {
         Some(message) => state.orchestrator.say(message).map(drop),
@@ -410,7 +410,7 @@ pub(super) async fn correct_decision(State(state): State<AppState>, Path(id): Pa
     pass_on(&state, state.service.correct_decision(&id, &input.text))
 }
 
-/// The master takes back what a message tells: a hand-over, an archiving, a setting.
+/// The user takes back what a message tells: a hand-over, an archiving, a setting.
 pub(super) async fn undo_message(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     done(state.orchestrator.undo(&id))
 }

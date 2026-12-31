@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the master chose for this window and read in it, kept in the folder of Atlas: theme, language, folded sections.
+//! What the user chose for this window and read in it, kept in the folder of Atlas: theme, language, folded sections.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -26,20 +26,20 @@ pub struct Preferences {
     pub is_usage_open: bool,
     pub is_done_steps_open: bool,
     /// The colours of the languages in the changes of a merge request.
-    /// Not `isCodeHighlighted`: files hold a false there that the master never picked.
+    /// Not `isCodeHighlighted`: files hold a false there that the user never picked.
     pub is_code_colored: bool,
-    /// When the last message the master read in the main thread was written.
+    /// When the last message the user read in the main thread was written.
     pub main_read_at: Option<String>,
-    /// What the master already saw waiting in each channel, by the id of the channel.
+    /// What the user already saw waiting in each channel, by the id of the channel.
     pub seen_waits: HashMap<String, String>,
-    /// When the last message the master read in each channel was written, by the id of the channel.
+    /// When the last message the user read in each channel was written, by the id of the channel.
     pub channels_read_at: HashMap<String, String>,
-    /// The tasks the master already had on the sheet, by their id. None before the first list is read:
+    /// The tasks the user already had on the sheet, by their id. None before the first list is read:
     /// what was there already is no news.
     pub seen_tasks: Option<BTreeSet<String>>,
     /// The groups folded in the lists of tasks and of merge requests.
     pub folded_groups: BTreeSet<String>,
-    /// The sections of each list the master put in another order, by the name of the list.
+    /// The sections of each list the user put in another order, by the name of the list.
     pub section_order: HashMap<String, Vec<String>>,
 }
 

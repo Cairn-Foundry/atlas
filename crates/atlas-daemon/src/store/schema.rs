@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS agent_steps (
   session_id TEXT,
   head_sha TEXT,
   findings INTEGER,
-  -- Set while what the step submitted waits for the decision of the master.
+  -- Set while what the step submitted waits for the decision of the user.
   submitted_at TEXT,
   submissions INTEGER NOT NULL DEFAULT 0
 );
@@ -245,7 +245,7 @@ CREATE TABLE IF NOT EXISTS messages (
   channel_id TEXT,
   card_id TEXT,
   suggestions TEXT,
-  -- None is the master, or Atlas.
+  -- None is the user, or Atlas.
   sender TEXT,
   topic TEXT,
   created_at TEXT NOT NULL
@@ -441,12 +441,23 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     forget_made_up_tickets(db)?;
     retire_upkeep_channels(db)?;
     plan_older_tasks(db)?;
+    name_the_user(db)?;
     migrate_legacy_agents(db)
+}
+
+/// An earlier version called the user `master`. The quotes of a text are escaped in JSON: only the
+/// field itself matches.
+fn name_the_user(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        r#"UPDATE decisions SET author = 'user' WHERE author = 'master';
+           UPDATE tasks SET content = replace(content, '"author":"master"', '"author":"user"')
+             WHERE content LIKE '%"author":"master"%';"#,
+    )
 }
 
 /// An earlier version put a task off without saying until when, and kept apart those an agent found,
 /// those that came back and those Atlas could do. The plan sorts them all, but for the words of
-/// someone outside, which wait for the master.
+/// someone outside, which wait for the user.
 fn plan_older_tasks(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
         "UPDATE tasks SET content = json_set(json_remove(content, '$.isSmall'), '$.kind', 'fix')

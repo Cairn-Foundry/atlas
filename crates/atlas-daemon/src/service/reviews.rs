@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The merge requests of others given to the master: each gets a channel and a review as soon as it
+//! The merge requests of others given to the user: each gets a channel and a review as soon as it
 //! is seen, and another review when something is pushed on it. The report stays in Atlas.
 
 use atlas_link::settings::{FEEDBACK, REVIEWER, REVIEWS};
@@ -33,7 +33,7 @@ const NEWS_DAYS: i64 = 30;
 /// How long a merge request must stay as it is before it is reviewed again: pushes come in bursts.
 const SETTLED_MINUTES: i64 = 10;
 
-/// The setting that lets Atlas review what the master was given, by what is expected of him.
+/// The setting that lets Atlas review what the user was given, by what is expected of him.
 fn setting_of(is_reviewer: bool) -> &'static str {
     if is_reviewer { REVIEWER } else { REVIEWS }
 }
@@ -81,7 +81,7 @@ pub(super) fn assigned_view(
 }
 
 impl AgentService {
-    /// Looks for the merge requests that concern the master: those he was given are reviewed, and
+    /// Looks for the merge requests that concern the user: those he was given are reviewed, and
     /// the feedback of those he opened himself becomes tasks.
     pub async fn poll_project_merge_requests(&self) -> Result<()> {
         let _alone = self.0.assigning.lock().await;
@@ -124,7 +124,7 @@ impl AgentService {
         parse_iso(&merge_request.updated_at).is_some_and(|updated| self.now() - updated <= Duration::days(NEWS_DAYS))
     }
 
-    /// Whether no agent ever followed it, those the master archived included.
+    /// Whether no agent ever followed it, those the user archived included.
     fn is_new_assignment(&self, merge_request: &AssignedMergeRequest) -> Result<bool> {
         if !self.is_recent(merge_request) || parse_merge_request_url(&merge_request.url).is_none() {
             return Ok(false);
@@ -252,7 +252,7 @@ impl AgentService {
             "La MR a changé depuis ma dernière review : je relis ce qui est nouveau.",
             "The MR changed since my last review: I am reading what is new."
         );
-        // Written first: a review that cannot start tells the master, and is not tried again by itself.
+        // Written first: a review that cannot start tells the user, and is not tried again by itself.
         let mut content = self.store().delivery(&agent.id, url)?;
         if let Some(assignment) = &mut content.assignment {
             head.clone_into(&mut assignment.reviewed_sha);
@@ -264,7 +264,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// The master asks for another review, without waiting for the merge request to settle.
+    /// The user asks for another review, without waiting for the merge request to settle.
     pub fn review_delivery(&self, delivery: &DeliveryRef) -> Result<()> {
         let (agent, merge_request, _) = self.require_delivery(delivery)?;
         let content = self.store().delivery(&agent.id, &merge_request.url)?;
@@ -284,7 +284,7 @@ impl AgentService {
         self.review_again(&agent, &merge_request.url, &head)
     }
 
-    /// Whether one of the agents follows a merge request given to the master that is still open.
+    /// Whether one of the agents follows a merge request given to the user that is still open.
     pub(super) fn is_following_assigned(&self, agents: &[AgentRecord]) -> Result<bool> {
         for agent in agents {
             let has_open = agent
@@ -298,7 +298,7 @@ impl AgentService {
         Ok(false)
     }
 
-    /// Whether the agent only reviews merge requests it did not write, given to the master or named by him.
+    /// Whether the agent only reviews merge requests it did not write, given to the user or named by him.
     pub(super) fn is_reviewing(&self, agent: &AgentRecord) -> Result<bool> {
         let is_reviewer = |step: &StepRecord| [REVIEW_BRICK, POSTED_REVIEW_BRICK].contains(&step.brick_id.as_str());
         // Those of a forge Atlas does not read are not among the deliveries.
@@ -310,7 +310,7 @@ impl AgentService {
         Ok(has_reviewed || self.is_reviewing_assigned(agent)?)
     }
 
-    /// Whether a merge request the agent reviewed has the answer of the master on its last commit, or
+    /// Whether a merge request the agent reviewed has the answer of the user on its last commit, or
     /// the findings of the review itself: nothing is left to do before its author moves.
     pub(super) fn is_for_its_author(&self, agent: &AgentRecord, merge_request: &MergeRequestRecord) -> Result<bool> {
         if !self.is_reviewing(agent)? {
@@ -325,7 +325,7 @@ impl AgentService {
             || is_last(answered_sha))
     }
 
-    /// Whether the agent reviews a merge request given to the master.
+    /// Whether the agent reviews a merge request given to the user.
     pub(super) fn is_reviewing_assigned(&self, agent: &AgentRecord) -> Result<bool> {
         for merge_request in &agent.merge_requests {
             let content = self.store().delivery(&agent.id, &merge_request.url)?;
@@ -363,7 +363,7 @@ pub(super) mod tests {
         }
     }
 
-    /// A project on GitHub with one merge request given to the master.
+    /// A project on GitHub with one merge request given to the user.
     pub(in crate::service) async fn factory() -> Env {
         let env = Env::new();
         let path = env.repo_path();
@@ -422,7 +422,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn looks_at_the_forges_at_once_when_the_master_asks_and_reviews_nothing_twice() {
+    async fn looks_at_the_forges_at_once_when_the_user_asks_and_reviews_nothing_twice() {
         let env = factory().await;
         let (first, second) = tokio::join!(env.service.refresh_deliveries(), env.service.refresh_deliveries());
         first.expect("refresh");
@@ -433,7 +433,7 @@ pub(super) mod tests {
         };
         env.service.refresh_deliveries().await.expect("read");
         assert!(shown(&env).assigned.is_some());
-        // Read a moment ago: only the master asking makes it due.
+        // Read a moment ago: only the user asking makes it due.
         env.forge.set(MR, Ok(merged));
         env.service.poll_merge_requests().await.expect("poll");
         assert_eq!(env.service.delivery_views().expect("views").len(), 1);
@@ -461,7 +461,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn reviews_what_the_master_is_given_once_and_files_the_report() {
+    async fn reviews_what_the_user_is_given_once_and_files_the_report() {
         let env = factory().await;
         env.service.poll_project_merge_requests().await.expect("reviews");
         env.service.poll_merge_requests().await.expect("poll");
@@ -490,7 +490,7 @@ pub(super) mod tests {
         assert_eq!(told.merge_requests, [MR]);
         assert!(env.last_message().actions.contains(&MessageAction::Deliveries));
 
-        // The same for a merge request the master named himself.
+        // The same for a merge request the user named himself.
         let env = factory().await;
         let input = CreateAgentInput {
             steps: Some(vec![PlannedStep::from(POSTED_REVIEW_BRICK.to_owned())]),
@@ -545,7 +545,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn reviews_again_at_the_request_of_the_master() {
+    async fn reviews_again_at_the_request_of_the_user() {
         let env = factory().await;
         env.service.poll_project_merge_requests().await.expect("reviews");
         env.service.poll_merge_requests().await.expect("poll");
@@ -577,7 +577,7 @@ pub(super) mod tests {
         env.service.poll_project_merge_requests().await.expect("reviews");
         assert_eq!(env.terminals.count(), 0);
 
-        // A review asked of the master has a setting of its own, still on.
+        // A review asked of the user has a setting of its own, still on.
         let asked = AssignedMergeRequest {
             updated_at: iso(env.service.now()),
             is_reviewer: true,
@@ -632,7 +632,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn has_nothing_left_to_review_once_the_master_approved() {
+    async fn has_nothing_left_to_review_once_the_user_approved() {
         let env = factory().await;
         let delivery = reviewed(&env).await;
         assert_eq!(channel_state(&env), ChannelState::Ready);

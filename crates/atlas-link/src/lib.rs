@@ -57,7 +57,7 @@ impl Channel {
         }
     }
 
-    /// Name the master reads, on the window, the tray and the notifications.
+    /// Name the user reads, on the window, the tray and the notifications.
     pub const fn app_name(self) -> &'static str {
         match self {
             Self::Stable => "Atlas",

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The issues assigned to the master on the forges and on Jira, kept as tasks he decides about.
+//! The issues assigned to the user on the forges and on Jira, kept as tasks he decides about.
 //! Their text is written by others: a session without any tool puts it in its own words, and the
 //! others read that digest only.
 
@@ -18,7 +18,7 @@ use crate::store::{AgentRecord, MessageExtras, TaskNews};
 use super::tasks::{Errand, TEXT_MAX_CHARS, TITLE_MAX_CHARS, new_content};
 use super::{AgentService, blocking};
 
-/// A text no session manages to put in words of its own is left to the master.
+/// A text no session manages to put in words of its own is left to the user.
 const DIGEST_TRIES: u8 = 3;
 
 fn cut(text: &str, most: usize) -> String {
@@ -57,7 +57,7 @@ fn parse_digest(answer: &str) -> Option<Digest> {
 }
 
 impl AgentService {
-    /// Reads the issues of the projects whose setting asks for it, and tells the master once of the
+    /// Reads the issues of the projects whose setting asks for it, and tells the user once of the
     /// new ones.
     pub async fn poll_issues(&self) -> Result<()> {
         let count = self.poll_forge_issues().await? + self.poll_jira().await?;
@@ -131,7 +131,7 @@ impl AgentService {
     }
 
     /// The project whose tickets start with `prefix`: the one that declares it, else the one its
-    /// agents already worked in. None when several do: the master, or the launch, says which one.
+    /// agents already worked in. None when several do: the user, or the launch, says which one.
     fn repo_of_prefix(&self, prefix: &str) -> Result<Option<String>> {
         let repos = self.projects().list()?;
         let mut paths: Vec<String> = repos
@@ -152,7 +152,7 @@ impl AgentService {
         Ok(paths.pop().filter(|_| paths.is_empty()))
     }
 
-    /// Whether the issue is new: one the master dropped or finished does not come back.
+    /// Whether the issue is new: one the user dropped or finished does not come back.
     fn keep_issue(&self, repo_path: Option<&str>, issue: ForgeIssue) -> Result<bool> {
         if self.store().has_task_from(&issue.url)? {
             return Ok(false);
@@ -170,7 +170,7 @@ impl AgentService {
         // An exploration would have the main session, which can do a lot, work from a text of others.
         content.is_explored = true;
         content.is_sorted = true;
-        // The master hears of the new ones together.
+        // The user hears of the new ones together.
         content.told = Some(TaskNews::Asked);
         let task = self.store().add_task(TaskState::Yours, repo_path, &content)?;
         self.tell_task(&task)?;
@@ -311,7 +311,7 @@ mod tests {
         env.service.explore_next_task().expect("explore");
         let tasks = env.service.task_views().expect("tasks");
         assert_eq!((tasks.len(), tasks[0].state), (1, TaskState::Yours));
-        assert_eq!(tasks[0].summary, RAW, "the master reads it meanwhile");
+        assert_eq!(tasks[0].summary, RAW, "the user reads it meanwhile");
         let task_id = tasks[0].id.clone();
         assert_eq!(
             wakeups.try_recv().expect("digest"),

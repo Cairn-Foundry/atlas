@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! What the clients see of the deliveries: the open merge requests of the agents, how risky it is
-//! to merge them, and what the master reads before he decides.
+//! to merge them, and what the user reads before he decides.
 
 use serde::{Deserialize, Serialize};
 
@@ -32,15 +32,15 @@ pub enum DeliveryKind {
     Other,
 }
 
-/// An approval holds for the commit it was given on. The master's own is given on the forge too.
+/// An approval holds for the commit it was given on. The user's own is given on the forge too.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeliveryApproval {
-    Master,
+    User,
     /// Atlas approved it by itself.
     Atlas,
-    /// Atlas would have, and does not as long as the master has not turned it on.
+    /// Atlas would have, and does not as long as the user has not turned it on.
     Suggested,
 }
 
@@ -66,11 +66,11 @@ pub struct DeliveryView {
     /// What must end before it is merged without a look, none when nothing does.
     pub blocker: Option<String>,
     pub approval: Option<DeliveryApproval>,
-    /// Whether the forge took the approval of the master for this commit.
+    /// Whether the forge took the approval of the user for this commit.
     pub is_approved_on_forge: bool,
-    /// Whether Atlas runs the application of the agent, for the master to try it.
+    /// Whether Atlas runs the application of the agent, for the user to try it.
     pub is_environment_open: bool,
-    /// Set for a merge request of someone else, given to the master: Atlas only reviews it.
+    /// Set for a merge request of someone else, given to the user: Atlas only reviews it.
     pub assigned: Option<AssignedView>,
     /// None until its forge was read.
     pub target_branch: Option<String>,
@@ -82,7 +82,7 @@ pub struct DeliveryView {
     pub merge_options: MergeOptions,
 }
 
-/// What merging does besides: the choice of the master on this merge request, else his settings.
+/// What merging does besides: the choice of the user on this merge request, else his settings.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,7 +101,7 @@ pub struct MergeOptionsInput {
     pub options: MergeOptions,
 }
 
-/// What the findings of a merge request of an agent are worth now.
+/// What the findings of a merge request are worth now.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -127,7 +127,7 @@ impl FindingsState {
 pub struct AssignedView {
     pub author: String,
     pub review: ReviewProgress,
-    /// What the master said on the forge of the last commit: it is for the author to go on.
+    /// What the user said on the forge of the last commit: it is for the author to go on.
     pub verdict: Option<Verdict>,
     /// Whether the findings of the report were posted on the forge for the last commit.
     pub is_published: bool,
@@ -180,14 +180,14 @@ pub struct FileChange {
     pub is_test: bool,
 }
 
-/// What the agent said of its work, under a title for the master.
+/// What the agent said of its work, under a title for the user.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliverySection {
     pub title: String,
     pub text: String,
-    /// To read first; the others are details the master opens when he wants them.
+    /// To read first; the others are details the user opens when he wants them.
     pub is_main: bool,
 }
 
@@ -358,7 +358,7 @@ pub struct EnvironmentAddress {
     pub url: String,
 }
 
-/// How often the master decided as Atlas would have.
+/// How often the user decided as Atlas would have.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ApprovalRecord {
@@ -372,7 +372,7 @@ pub struct ApprovalRecord {
 pub struct DeliveryRef {
     pub agent_id: String,
     pub url: String,
-    /// The commit the master has in front of him: what he decides holds for that one only.
+    /// The commit the user has in front of him: what he decides holds for that one only.
     pub head_sha: Option<String>,
 }
 
@@ -401,7 +401,7 @@ pub struct VerdictInput {
     pub has_findings: bool,
 }
 
-/// Answer of `POST /api/deliveries/discussion`: the thread that holds the questions of the master
+/// Answer of `POST /api/deliveries/discussion`: the thread that holds the questions of the user
 /// about a merge request.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -442,7 +442,7 @@ pub struct TriageView {
     pub chosen_labels: Vec<String>,
     pub branches: Vec<String>,
     pub target: String,
-    /// The account of the master on the forge, none when it does not say it.
+    /// The account of the user on the forge, none when it does not say it.
     pub viewer: Option<String>,
 }
 

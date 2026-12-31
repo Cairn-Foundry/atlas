@@ -17,7 +17,7 @@ use super::{Store, agent_of, new_id, skip_unreadable};
 pub struct ChannelRecord {
     pub id: String,
     pub title: String,
-    /// The master picked the name: nothing changes it any more.
+    /// The user picked the name: nothing changes it any more.
     pub is_title_chosen: bool,
     /// The main repository of its work, none for a subject that has none yet.
     pub repo_path: Option<String>,
@@ -25,7 +25,7 @@ pub struct ChannelRecord {
     pub project: Option<String>,
     pub ticket_ref: Option<String>,
     pub summary: Option<String>,
-    /// The tracker or forge the subject comes from, none when it comes from the master.
+    /// The tracker or forge the subject comes from, none when it comes from the user.
     pub origin: Option<String>,
     /// The merge request whose discussion it holds, none for a channel of the list.
     pub discusses: Option<String>,

@@ -35,7 +35,7 @@ pub struct ClaudeRun {
     pub resume_id: Option<String>,
     pub scope: RunScope,
     pub model: String,
-    /// What the session is there for and how the master wants it to speak, part of its system prompt.
+    /// What the session is there for and how the user wants it to speak, part of its system prompt.
     pub role: String,
 }
 
@@ -80,7 +80,7 @@ struct RawResult {
 #[derive(Debug, Deserialize)]
 struct RawTurn {
     message: RawMessage,
-    /// Set on what a subagent of the session says, which is not said to the master.
+    /// Set on what a subagent of the session says, which is not said to the user.
     parent_tool_use_id: Option<String>,
 }
 
@@ -191,7 +191,7 @@ pub(super) fn parse_claude_output(stdout: &str, has_succeeded: bool) -> Option<C
 #[derive(Clone)]
 pub struct RunnerLink {
     pub daemon_url: String,
-    /// The limited secret of these sessions, never the one of the master.
+    /// The limited secret of these sessions, never the one of the user.
     pub token: String,
     /// Executable whose `hook` command holds their sensitive actions.
     pub hook_executable: String,
@@ -215,7 +215,7 @@ struct RunFiles {
 struct ToolFiles {
     mcp_config: String,
     settings: String,
-    /// It only reads: no command, no page of the web, none of the MCP servers of the master.
+    /// It only reads: no command, no page of the web, none of the MCP servers of the user.
     is_reader: bool,
 }
 
@@ -302,11 +302,11 @@ async fn run_claude(runner: &Runner, run: ClaudeRun) -> std::result::Result<Clau
         environment.iter().map(|(key, value)| (key.as_str(), value.as_str())),
     );
     let tools = match &files.tools {
-        // No built-in tool, and no MCP server either, those of the master included.
+        // No built-in tool, and no MCP server either, those of the user included.
         None => vec!["--tools", "", "--strict-mcp-config"],
         // Built-in tools to explore the machine for context, and the search that loads the MCP tools,
-        // Atlas's and the master's (the forge). No prompt can be answered in a headless run: in auto
-        // mode a classifier decides instead, and turns down what the master did not ask for.
+        // Atlas's and the user's (the forge). No prompt can be answered in a headless run: in auto
+        // mode a classifier decides instead, and turns down what the user did not ask for.
         Some(tools) => vec![
             "--mcp-config",
             &tools.mcp_config,
@@ -386,8 +386,8 @@ async fn run_claude(runner: &Runner, run: ClaudeRun) -> std::result::Result<Clau
     })
 }
 
-/// Runs `claude -p` on the master's subscription, no API key. The session is a light one:
-/// Atlas's own system prompt and no built-in tool but the tool search, which keeps the master's
+/// Runs `claude -p` on the user's subscription, no API key. The session is a light one:
+/// Atlas's own system prompt and no built-in tool but the tool search, which keeps the user's
 /// MCP servers reachable (to read a ticket) without loading their schemas on every run.
 pub fn create_claude_runner(
     config: &AtlasConfig,

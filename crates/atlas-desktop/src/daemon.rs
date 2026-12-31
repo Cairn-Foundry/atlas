@@ -91,9 +91,9 @@ pub fn spawn_detached(binary: &Path, home: &Path) -> io::Result<Child> {
         .map_err(|error| io::Error::new(error.kind(), format!("{} : {error}", binary.display())))
 }
 
-/// The path of the master's interactive login shell. Started from the Finder or a desktop menu, the
+/// The path of the user's interactive login shell. Started from the Finder or a desktop menu, the
 /// shell gets the bare path of the session (`/usr/bin:/bin:...`), where neither Claude Code nor the
-/// forge CLIs are, while the master's terminal finds them.
+/// forge CLIs are, while the user's terminal finds them.
 #[cfg(unix)]
 fn login_shell_path() -> Option<String> {
     let shell = std::env::var_os("SHELL").filter(|shell| !shell.is_empty())?;

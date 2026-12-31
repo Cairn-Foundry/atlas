@@ -27,7 +27,7 @@ pub fn is_permission(event: &str) -> bool {
 }
 
 /// Asks the daemon about the tool call of `payload` when it is a sensitive one, and waits for the
-/// master. What Claude Code must read to refuse it, none to let it run; the error is why nobody
+/// user. What Claude Code must read to refuse it, none to let it run; the error is why nobody
 /// could be asked, and the action must not run.
 pub fn ask_permission(environment: impl Fn(&str) -> Option<String>, payload: &str) -> Result<Option<String>, String> {
     let call: Value = serde_json::from_str(payload).map_err(|error| error.to_string())?;

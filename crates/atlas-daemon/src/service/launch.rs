@@ -136,7 +136,7 @@ impl AgentService {
             new_worktree_path: self.new_worktree_path(&[&input.ticket_ref])?,
             new_branch: self.new_branch_name(&input, &repo.path)?,
             branch: input.branch.clone(),
-            // A base named at launch says where a branch found nowhere starts: the master chose
+            // A base named at launch says where a branch found nowhere starts: the user chose
             // its name, often the same across several repositories.
             create_missing_branch: input.base_branch.is_some(),
             worktree_path: input.worktree_path.clone(),

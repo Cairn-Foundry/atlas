@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Keeps the machine awake with the command of its system, when the master wants it.
+//! Keeps the machine awake with the command of its system, when the user wants it.
 
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -86,7 +86,7 @@ pub fn installed_program(path: &str) -> Option<PathBuf> {
     find_installed(assertion_commands(0), path).map(|(program, _)| program)
 }
 
-/// Holds the machine awake from now on as the master chose: when he says so, or as long as something
+/// Holds the machine awake from now on as the user chose: when he says so, or as long as something
 /// runs.
 pub fn keep_awake_as_chosen(service: AgentService) {
     let mut commands = assertion_commands(std::process::id());

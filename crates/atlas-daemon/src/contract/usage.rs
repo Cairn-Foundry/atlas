@@ -31,9 +31,9 @@ impl std::ops::AddAssign for StepUsage {
 #[serde(rename_all = "camelCase")]
 pub struct UsageTotals {
     pub tokens: StepUsage,
-    /// Milliseconds the steps worked, their wait for the master excluded.
+    /// Milliseconds the steps worked, their wait for the user excluded.
     pub active_ms: u64,
-    /// Milliseconds spent waiting for the master.
+    /// Milliseconds spent waiting for the user.
     pub wait_ms: u64,
     /// Distinct agents the steps belong to.
     pub agent_count: u64,

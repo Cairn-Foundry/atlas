@@ -27,7 +27,7 @@ use crate::thread_card::{agent_dot, agent_state, progress_text};
 use crate::ui::{Pill, drag_area, empty_list, icon_button, pill, round_button, scrolling, segments};
 use crate::workflow::elapsed_label;
 
-/// The step after which the master may go on without waiting for the threads.
+/// The step after which the user may go on without waiting for the threads.
 const SKIPPABLE_BRICK: &str = "address-threads";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +47,7 @@ struct Keyed<V> {
 pub struct SessionView {
     pub(crate) store: Entity<Store>,
     agent_id: String,
-    /// The pane the master picked, none until then.
+    /// The pane the user picked, none until then.
     chosen_pane: Option<Pane>,
     selected_step_id: Option<String>,
     terminal: Option<Keyed<TerminalView>>,

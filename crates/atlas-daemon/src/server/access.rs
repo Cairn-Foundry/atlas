@@ -53,7 +53,7 @@ fn is_shell_origin(headers: &HeaderMap) -> bool {
 }
 
 /// The secret of one agent's sessions. It opens that agent's hooks and MCP endpoint and nothing
-/// else, so an agent, or a script it runs, can neither act as the master nor as another agent.
+/// else, so an agent, or a script it runs, can neither act as the user nor as another agent.
 pub(crate) fn agent_token(token: &str, agent_id: &str) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(format!("atlas-agent\n{token}\n{agent_id}"))
@@ -64,7 +64,7 @@ pub(crate) fn agent_token(token: &str, agent_id: &str) -> String {
 
 /// The secret of the sessions of the orchestrator. It opens their tools and the hook that holds
 /// their sensitive actions, and nothing else: a session that reads something hostile can neither
-/// answer a card nor change a setting as the master.
+/// answer a card nor change a setting as the user.
 pub(crate) fn orchestrator_token(token: &str) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(format!("atlas-orchestrator\n{token}"))

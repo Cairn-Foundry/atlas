@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the master answers to a merge request: an approval, or, when it is someone else's, a request
+//! What the user answers to a merge request: an approval, or, when it is someone else's, a request
 //! for changes or a comment on the forge.
 
 use adret::components::choice::Switch;
@@ -21,7 +21,7 @@ use crate::text_menu;
 use crate::theme::{Palette, text};
 use crate::ui::{Pill, bare_pill, call_pill, menu, menu_row, pill};
 
-/// What the master is writing about the merge request on the sheet.
+/// What the user is writing about the merge request on the sheet.
 pub(super) struct Writing {
     field: Entity<TextInput>,
     verdict: Verdict,

@@ -35,7 +35,7 @@ pub struct TaskContent {
     /// Its place in the plan, the smallest first; a new one goes last.
     #[serde(default = "last_rank")]
     pub rank: u32,
-    /// The master gave it its place: the plan of Atlas leaves it there.
+    /// The user gave it its place: the plan of Atlas leaves it there.
     #[serde(default)]
     pub is_placed: bool,
     /// The plan of Atlas took it in.
@@ -43,10 +43,10 @@ pub struct TaskContent {
     pub is_sorted: bool,
     #[serde(default)]
     pub is_outdated: bool,
-    /// What the master was last told of it.
+    /// What the user was last told of it.
     #[serde(default)]
     pub told: Option<TaskNews>,
-    /// The words of what came out of it, until the master is told.
+    /// The words of what came out of it, until the user is told.
     #[serde(default)]
     pub news: Option<String>,
     /// Atlas already looked into it by itself.
@@ -62,7 +62,7 @@ pub struct TaskContent {
     /// The channel it was found in, where its work goes on; none when it deserves its own.
     #[serde(default)]
     pub source_channel_id: Option<String>,
-    /// What only the master can give for it to be done.
+    /// What only the user can give for it to be done.
     #[serde(default)]
     pub missing: Option<String>,
     /// Atlas started it by itself.
@@ -74,7 +74,7 @@ const fn last_rank() -> u32 {
     u32::MAX
 }
 
-/// What there is to tell the master of a task.
+/// What there is to tell the user of a task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskNews {

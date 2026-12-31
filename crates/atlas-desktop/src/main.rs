@@ -108,7 +108,7 @@ fn start(preferences: Preferences, launches: Receiver<()>, cx: &mut App) {
         resident::keep_window(shell.clone(), window, cx);
         window
             .observe_window_appearance(|window, cx| {
-                // The theme the master picked holds, whatever the system shows.
+                // The theme the user picked holds, whatever the system shows.
                 if Preferences::of(cx).is_dark.is_none() {
                     theme::show(theme::is_dark(window.appearance()), cx);
                 }

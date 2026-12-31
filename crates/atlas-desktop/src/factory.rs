@@ -75,15 +75,15 @@ pub fn count_with(agents: &[Arc<AgentView>], status: AgentStatus) -> usize {
     agents.iter().filter(|agent| agent.status == status).count()
 }
 
-/// Whether the master never had this task on the sheet. The ones he wrote are no news to him, nor
+/// Whether the user never had this task on the sheet. The ones he wrote are no news to him, nor
 /// those that are over.
 pub fn is_new_task(task: &TaskView, seen: Option<&BTreeSet<String>>) -> bool {
-    let is_from_master = task.origins.iter().any(|origin| origin.author == TaskAuthor::Master);
+    let is_from_user = task.origins.iter().any(|origin| origin.author == TaskAuthor::User);
     let is_over = matches!(task.state, TaskState::Done | TaskState::Dropped);
-    !is_from_master && !is_over && seen.is_some_and(|seen| !seen.contains(&task.id))
+    !is_from_user && !is_over && seen.is_some_and(|seen| !seen.contains(&task.id))
 }
 
-/// Whether the channel waits for the master.
+/// Whether the channel waits for the user.
 pub fn is_waiting(channel: &ChannelView) -> bool {
     matches!(
         channel.state,
@@ -156,7 +156,7 @@ impl Factory {
             .map(|setting| setting.value.as_str())
     }
 
-    /// The channels that wait for the master, in the order of the list.
+    /// The channels that wait for the user, in the order of the list.
     pub fn waiting_channels(&self) -> impl Iterator<Item = &Arc<ChannelView>> {
         self.channels.iter().filter(|channel| is_waiting(channel))
     }
@@ -184,13 +184,13 @@ impl Factory {
         })
     }
 
-    /// Whether the master has yet to look at what a channel waits for.
+    /// Whether the user has yet to look at what a channel waits for.
     pub fn is_unseen(&self, channel: &ChannelView, seen: &HashMap<String, String>) -> bool {
         self.wait_of(channel)
             .is_some_and(|wait| seen.get(&channel.id) != Some(&wait))
     }
 
-    /// The tasks whose fate the master must decide.
+    /// The tasks whose fate the user must decide.
     pub fn tasks_to_decide(&self) -> impl Iterator<Item = &Arc<TaskView>> {
         self.tasks.iter().filter(|task| task.state == TaskState::Yours)
     }
@@ -207,12 +207,12 @@ impl Factory {
         })
     }
 
-    /// The merge requests nothing holds back any more: only the master is missing.
+    /// The merge requests nothing holds back any more: only the user is missing.
     pub fn deliveries_to_handle(&self) -> impl Iterator<Item = &DeliveryView> {
         self.deliveries.iter().filter(|delivery| delivery.blocker.is_none())
     }
 
-    /// The cards of a channel that wait for the master, those that only inform left out.
+    /// The cards of a channel that wait for the user, those that only inform left out.
     pub fn open_cards(&self, channel_id: &str) -> impl Iterator<Item = &Arc<CardView>> {
         self.cards.values().filter(move |card| {
             let is_informing = matches!(
@@ -315,7 +315,7 @@ impl Factory {
                 upsert(&mut self.agents, Arc::new(*agent), |one, other| one.id == other.id);
             }
             ServerEvent::Archived { agent_id } => self.forget_agent(&agent_id),
-            // The daemon sends a message again when it changes, such as a proposal the master decided.
+            // The daemon sends a message again when it changes, such as a proposal the user decided.
             ServerEvent::Message { message } => {
                 if let Some(thread) = self.threads.get_mut(&message.channel_id) {
                     if !thread.is_loaded {
@@ -537,7 +537,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_task_is_new_until_it_was_on_the_sheet_unless_the_master_wrote_it() {
+    fn a_task_is_new_until_it_was_on_the_sheet_unless_the_user_wrote_it() {
         let task = |author: &str, state: &str| -> TaskView {
             let task = json!({ "id": "t", "title": "Task", "summary": "", "sections": [], "state": state,
                 "kind": "fix", "rank": 0, "isSorted": true, "isOutdated": false,
@@ -548,7 +548,7 @@ pub mod tests {
         let (nothing, seen) = (BTreeSet::new(), BTreeSet::from(["t".to_owned()]));
         assert!(is_new_task(&task("orchestrator", "waiting"), Some(&nothing)));
         assert!(!is_new_task(&task("orchestrator", "waiting"), Some(&seen)));
-        assert!(!is_new_task(&task("master", "waiting"), Some(&nothing)));
+        assert!(!is_new_task(&task("user", "waiting"), Some(&nothing)));
         assert!(!is_new_task(&task("orchestrator", "done"), Some(&nothing)));
         assert!(!is_new_task(&task("orchestrator", "waiting"), None));
     }

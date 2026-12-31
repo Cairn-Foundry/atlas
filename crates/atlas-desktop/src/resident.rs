@@ -49,7 +49,7 @@ pub fn show_factory(cx: &mut App) {
 }
 
 /// Stops the daemon, then quits. A daemon that would not stop keeps the window open on the factory:
-/// quitting would tell the master that their agents stopped while they carry on.
+/// quitting would tell the user that their agents stopped while they carry on.
 pub fn stop_daemon_and_quit(cx: &mut App) {
     let stopping = cx.background_spawn(async { connection::stop_daemon() });
     cx.spawn(async move |cx| {

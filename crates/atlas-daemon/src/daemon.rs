@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Running the daemon: loading what the master configured, serving the factory, stopping cleanly.
+//! Running the daemon: loading what the user configured, serving the factory, stopping cleanly.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ use crate::workflow::default_workflow_issues;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 /// How often the daemon looks for merge requests due for a reading; each has its own pace.
 const MERGE_REQUEST_TICK: Duration = Duration::from_secs(10);
-/// How often the issues and the merge requests assigned to the master are looked for.
+/// How often the issues and the merge requests assigned to the user are looked for.
 const ASSIGNED_TICK: Duration = Duration::from_secs(5 * 60);
 /// How often Claude Code is asked what is used of the subscription.
 const QUOTA_TICK: Duration = Duration::from_secs(60);

@@ -129,7 +129,7 @@ impl WorkflowLoop<'_> {
     }
 }
 
-/// Milliseconds the agent actually worked on a step, its wait for the master excluded; none while it has not ended.
+/// Milliseconds the agent actually worked on a step, its wait for the user excluded; none while it has not ended.
 pub fn active_ms(step: &AgentStepView) -> Option<i64> {
     let at = |date: &Option<String>| crate::format::parse_date(date.as_deref()?);
     let span = at(&step.ended_at)? - at(&step.started_at)?;
@@ -234,7 +234,7 @@ pub mod tests {
     }
 
     #[test]
-    fn the_wait_for_the_master_is_not_active_time() {
+    fn the_wait_for_the_user_is_not_active_time() {
         let mut ended = step("1", "code", "done", 1);
         ended.started_at = Some("2026-01-01T10:00:00Z".to_owned());
         assert_eq!(active_ms(&ended), None);

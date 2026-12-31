@@ -45,7 +45,7 @@ impl AgentService {
 
     /// Installs the project's dependencies in a worktree Atlas just created, in the background: the
     /// agent starts on what needs no build (qualification, plan) meanwhile. A folder that already
-    /// existed has its dependencies already, or the master's own.
+    /// existed has its dependencies already, or the user's own.
     pub(super) fn start_setup(
         &self,
         agent_id: &str,

@@ -167,7 +167,7 @@ fn main_run(prompt: &str) -> ClaudeRun {
     }
 }
 
-/// A message of the master as the daemon takes it: stored, then its run sent without waiting for it.
+/// A message of the user as the daemon takes it: stored, then its run sent without waiting for it.
 fn post(env: &Env, orchestrator: &Orchestrator, text: &str) -> tokio::task::JoinHandle<()> {
     env.clock.advance_ms(10);
     env.store
@@ -418,7 +418,7 @@ async fn interleaves_anomalies_in_arrival_order_and_runs_validations_apart() {
     assert_eq!(validation.resume_id, None);
     assert_eq!(validation.scope, RunScope::Approval);
 
-    env.service.warn_master("Un avertissement.", None).expect("warning");
+    env.service.warn_user("Un avertissement.", None).expect("warning");
     env.launch(CreateAgentInput {
         ticket_ref: "PROJ-226".to_owned(),
         mr_url: Some("https://github.com/acme/shop/pull/7".to_owned()),
@@ -488,9 +488,8 @@ async fn recaps_earlier_replies_for_a_queued_message_in_a_fresh_session() {
     let run = script.runs().remove(2);
     assert_eq!(run.resume_id, None);
     assert!(
-        run.prompt.ends_with(
-            "Master: zéro\nYou: Réponse à zéro.\nMaster: un\nYou: Réponse à un.\n\nMessage of the master:\ndeux"
-        ),
+        run.prompt
+            .ends_with("User: zéro\nYou: Réponse à zéro.\nUser: un\nYou: Réponse à un.\n\nMessage of the user:\ndeux"),
         "{}",
         run.prompt
     );
@@ -557,7 +556,7 @@ async fn never_marks_a_message_that_runs_at_once_as_queued() {
 }
 
 #[tokio::test]
-async fn warns_the_master_when_a_run_fails_instead_of_crashing() {
+async fn warns_the_user_when_a_run_fails_instead_of_crashing() {
     let (env, script) = (Env::new(), Script::default());
     script.fail("claude -p a échoué (code 1) : not logged in");
     let orchestrator = orchestrator(&env, &script);
@@ -654,7 +653,7 @@ async fn moves_the_chat_to_a_fresh_session_once_its_context_has_grown_too_large_
     assert!(
         rotated
             .prompt
-            .contains("Master: Lance PROJ-1\nYou: Réponse.\n\nMessage of the master:\nEt maintenant ?")
+            .contains("User: Lance PROJ-1\nYou: Réponse.\n\nMessage of the user:\nEt maintenant ?")
     );
     // What the run cost is kept, and its context size is the tokens of one turn.
     assert_eq!(
@@ -698,7 +697,7 @@ async fn decides_on_a_qualification_in_a_run_of_its_own_from_the_fields_the_agen
     settle().await;
     let prompt = script.runs().remove(0).prompt;
     assert!(prompt.starts_with(&format!(
-        "Validation requested: the agent {} on PROJ-224 (Relances par e-mail) hands in its step Qualification.\nNote of the master at launch: délai de 7 jours\nFields handed in:\n- need: need de qualification",
+        "Validation requested: the agent {} on PROJ-224 (Relances par e-mail) hands in its step Qualification.\nNote of the user at launch: délai de 7 jours\nFields handed in:\n- need: need de qualification",
         agent.id
     )));
     assert!(prompt.contains("- size: petit"));
@@ -856,7 +855,7 @@ async fn gives_up_a_run_that_never_answers() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn describes_to_the_orchestrator_the_bricks_as_the_master_last_edited_them() {
+async fn describes_to_the_orchestrator_the_bricks_as_the_user_last_edited_them() {
     use std::os::unix::fs::PermissionsExt;
 
     let home = tempfile::tempdir().expect("home");
@@ -883,11 +882,11 @@ async fn describes_to_the_orchestrator_the_bricks_as_the_master_last_edited_them
     catalogue.refresh();
     let _ = runner(main_run("bonjour")).await;
     assert!(prompt().contains("Écrit le code demandé"));
-    // The same file tells the orchestrator which language to speak: it follows the one the master picks.
-    assert!(prompt().contains("The master reads French."));
+    // The same file tells the orchestrator which language to speak: it follows the one the user picks.
+    assert!(prompt().contains("The user reads French."));
     crate::language::speak(crate::language::Language::En);
     let _ = runner(main_run("hello")).await;
-    assert!(prompt().contains("The master reads English."));
+    assert!(prompt().contains("The user reads English."));
 }
 
 #[tokio::test]
@@ -954,7 +953,7 @@ async fn recaps_only_what_came_before_the_message_it_answers() {
     assert!(
         rotated
             .prompt
-            .ends_with("Master: Lance PROJ-1\nYou: Réponse.\n\nMessage of the master:\nDiffuse ceci"),
+            .ends_with("User: Lance PROJ-1\nYou: Réponse.\n\nMessage of the user:\nDiffuse ceci"),
         "{}",
         rotated.prompt
     );
@@ -1051,7 +1050,7 @@ async fn never_stops_a_validation_nor_approves_its_step() {
     );
     let closing = tokio::spawn(async move { service.complete_step(&agent_id, input).await });
     settle().await;
-    // A validation alone is nothing the master may stop.
+    // A validation alone is nothing the user may stop.
     assert!(orchestrator.is_busy());
     assert_eq!(orchestrator.stoppable_run_id(), None);
 
@@ -1291,7 +1290,7 @@ async fn says_what_a_stopped_run_had_already_done_and_keeps_it() {
         settle().await;
         let actions = orchestrator.main_run_actions();
         let warning = serde_json::json!({ "text": "Attention." });
-        use_tool(&env, &orchestrator, actions.clone(), "notify_master", warning.clone()).await;
+        use_tool(&env, &orchestrator, actions.clone(), "notify_user", warning.clone()).await;
         // Neither a tool that only reads, nor one that fails, nor a validation's is its doing.
         use_tool(
             &env,
@@ -1386,7 +1385,7 @@ async fn withdraws_a_queued_message_whose_run_never_starts_the_others_keeping_th
     script.release(1);
     post(&env, &orchestrator, "cinq").await.expect("fifth");
     let recap = prompts(&script).remove(3);
-    assert!(recap.contains("Master: quatre"), "{recap}");
+    assert!(recap.contains("User: quatre"), "{recap}");
     assert!(
         !recap.contains("deux") && !recap.contains("Aucun agent actif"),
         "{recap}"
@@ -1870,9 +1869,7 @@ async fn the_main_session_is_told_once_of_all_that_atlas_posted_without_it() {
     let (env, script) = (Env::new(), Script::gated());
     let orchestrator = orchestrator(&env, &script);
     let report = |text: &str| {
-        env.service
-            .report_to_master(text, MessageKind::Notice)
-            .expect("a report");
+        env.service.report_to_user(text, MessageKind::Notice).expect("a report");
     };
     report("Avant tout message.");
     let first = post(&env, &orchestrator, "Bonjour");
@@ -1930,12 +1927,12 @@ async fn the_session_of_a_channel_is_told_of_what_atlas_posted_there_and_nowhere
 }
 
 #[tokio::test]
-async fn a_restart_loses_nothing_of_what_came_since_the_master_wrote() {
+async fn a_restart_loses_nothing_of_what_came_since_the_user_wrote() {
     let (env, script) = (Env::new(), Script::default());
     post(&env, &orchestrator(&env, &script), "Bonjour").await.expect("run");
     for index in 0..10 {
         env.service
-            .report_to_master(&format!("Nouvelle {index}."), MessageKind::Notice)
+            .report_to_user(&format!("Nouvelle {index}."), MessageKind::Notice)
             .expect("a report");
     }
     let restarted = orchestrator(&env, &script);
@@ -1943,7 +1940,7 @@ async fn a_restart_loses_nothing_of_what_came_since_the_master_wrote() {
     post(&env, &restarted, "La première ?").await.expect("run");
     let prompt = prompts(&script).remove(1);
     assert!(
-        prompt.contains("Master: Bonjour\n") && prompt.contains("You: Nouvelle 0."),
+        prompt.contains("User: Bonjour\n") && prompt.contains("You: Nouvelle 0."),
         "{prompt}"
     );
 }
@@ -2017,7 +2014,7 @@ async fn tells_at_the_point_of_the_day_what_was_kept_for_it_and_only_then_counts
 }
 
 #[tokio::test]
-async fn asks_the_master_about_a_habit_whose_reading_understood_nothing() {
+async fn asks_the_user_about_a_habit_whose_reading_understood_nothing() {
     let (env, script) = (Env::new(), Script::default());
     script.answer(said("-", "errand-1"));
     let orchestrator = orchestrator(&env, &script);
@@ -2034,7 +2031,7 @@ async fn says_in_english_that_a_stopped_run_had_done_nothing() {
     crate::language::speak(Language::En);
     let (env, script) = (Env::new(), Script::gated());
     let orchestrator = orchestrator(&env, &script);
-    // No message of the master to give back: the stop is told.
+    // No message of the user to give back: the stop is told.
     let run = tokio::spawn(orchestrator.handle_habits(Vec::new()));
     settle().await;
     stop_current(&orchestrator);

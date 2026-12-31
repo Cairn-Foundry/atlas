@@ -192,7 +192,7 @@ mod tests {
         factory.agents = vec![of_channel("a", "c1"), of_channel("b", "c1"), of_channel("c", "c2")];
         let task = json!({ "id": "t", "title": "Check the number", "summary": "", "sections": [], "state": "running",
             "kind": "fix", "rank": 0, "isSorted": true, "isOutdated": false, "project": null, "channelId": "c1",
-            "origins": [{ "author": "master", "label": "APP-1", "url": "https://example.com/APP-1" }],
+            "origins": [{ "author": "user", "label": "APP-1", "url": "https://example.com/APP-1" }],
             "reason": null, "conditions": [], "priority": "normal", "priorityReason": null, "comments": [],
             "isAnswering": false, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z" });
         factory.tasks = vec![std::sync::Arc::new(serde_json::from_value(task).expect("a task"))];

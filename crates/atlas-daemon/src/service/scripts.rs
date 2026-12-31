@@ -61,7 +61,7 @@ pub enum ScriptCall {
     Remember { memory: Value },
 }
 
-/// A merge request of someone else that concerns the master, as a script reads it. Without its title:
+/// A merge request of someone else that concerns the user, as a script reads it. Without its title:
 /// it is written by others, and what a script tells is read by a session that has tools.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,7 +75,7 @@ struct ScriptMergeRequest {
     is_reviewer: bool,
     is_assignee: bool,
     is_author: bool,
-    /// Whether a review by Atlas or an answer of the master is about its last commit.
+    /// Whether a review by Atlas or an answer of the user is about its last commit.
     is_reviewed: bool,
     /// Whether an agent is reading it now.
     is_under_review: bool,
@@ -97,7 +97,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// Runs a script for its author to judge: nothing it tells reaches the master, and what it wants
+    /// Runs a script for its author to judge: nothing it tells reaches the user, and what it wants
     /// to keep is not kept.
     pub async fn try_habit_script(&self, script: &str) -> Result<String> {
         let script = script.trim();
@@ -109,7 +109,7 @@ impl AgentService {
         }
         let (run, printed) = self.run_script(script, None, &[]).await?;
         self.scripts().tried.insert(script.to_owned());
-        let mut lines = vec!["The script ran to its end. The master was told nothing.".to_owned()];
+        let mut lines = vec!["The script ran to its end. The user was told nothing.".to_owned()];
         lines.push(if run.told.is_empty() {
             "It told nothing: no session would have been woken.".to_owned()
         } else {
@@ -275,7 +275,7 @@ impl AgentService {
         Ok(Some(answer))
     }
 
-    /// The merge requests of others that concern the master, read on the forges now.
+    /// The merge requests of others that concern the user, read on the forges now.
     async fn merge_requests_for_script(&self) -> Result<Vec<ScriptMergeRequest>> {
         let accounts = self.forge_accounts()?;
         let mut merge_requests = Vec::new();

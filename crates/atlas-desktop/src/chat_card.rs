@@ -234,7 +234,7 @@ struct Copy {
     text: Option<String>,
     /// A command, a path or an error, in the code font.
     code: Option<String>,
-    /// What the master is asked to keep, set apart from the question.
+    /// What the user is asked to keep, set apart from the question.
     quote: Option<String>,
     /// Whether the message itself, in Markdown, is what the card says.
     has_message: bool,
@@ -358,7 +358,7 @@ fn report_key(message_id: &str) -> String {
     format!("report:{message_id}")
 }
 
-/// What came out of a work, whole when it is short, else its start until the master unfolds it.
+/// What came out of a work, whole when it is short, else its start until the user unfolds it.
 fn report_view(
     message_id: &str,
     text: Div,
@@ -398,7 +398,7 @@ fn report_view(
         .into_any_element()
 }
 
-/// What the card asks to do in the session, for the kinds that call the master into it.
+/// What the card asks to do in the session, for the kinds that call the user into it.
 fn session_call(kind: MessageKind) -> Option<String> {
     match kind {
         MessageKind::Question => Some(tr!("Répondre", "Answer")),
@@ -408,7 +408,7 @@ fn session_call(kind: MessageKind) -> Option<String> {
 }
 
 /// The actions at the foot of a card, the one that moves forward last and set apart. Opening the
-/// session is the header's, except where the card calls the master into it.
+/// session is the header's, except where the card calls the user into it.
 fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: &App) -> Vec<AnyElement> {
     let mut shown: Vec<_> = message
         .actions
@@ -627,7 +627,7 @@ fn change_title(change: &CatalogueChange) -> String {
     }
 }
 
-/// The files the change writes, by path, so the master reads what they validate.
+/// The files the change writes, by path, so the user reads what they validate.
 fn change_files(change: &CatalogueChange) -> Vec<(String, &str)> {
     match change {
         CatalogueChange::Brick { id, content } => vec![(format!("bricks/{id}.yml"), content)],
@@ -701,7 +701,7 @@ fn file_view(
         .into_any_element()
 }
 
-/// A change to the catalogue the orchestrator proposes. Nothing is written before the master
+/// A change to the catalogue the orchestrator proposes. Nothing is written before the user
 /// validates; the daemon keeps the decision on the message.
 fn catalogue_card(
     message: &ChatMessage,

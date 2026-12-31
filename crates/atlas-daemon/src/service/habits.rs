@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The habits: what the master wants Atlas to do by itself, the moments it watches for them, and
+//! The habits: what the user wants Atlas to do by itself, the moments it watches for them, and
 //! the ones whose moment came. A habit gives no permission: its run asks like any other.
 
 use chrono::Duration;
@@ -24,7 +24,7 @@ use super::points::{detail_of, name_of, point_view};
 use super::{AgentService, Event, Wakeup};
 
 const TEXT_MAX_CHARS: usize = 1000;
-/// Past it, a moment was missed: the machine was off or asleep, and the master is told so.
+/// Past it, a moment was missed: the machine was off or asleep, and the user is told so.
 const LATE_AFTER: Duration = Duration::minutes(30);
 
 /// A habit as a session writes it: a field left out keeps its value.
@@ -56,7 +56,7 @@ pub struct DueHabit {
 }
 
 impl DueHabit {
-    /// Whether the master expects to hear nothing when it found nothing.
+    /// Whether the user expects to hear nothing when it found nothing.
     pub fn is_watching(&self) -> bool {
         is_watching(&self.content)
     }
@@ -126,7 +126,7 @@ impl AgentService {
         self.send_wakeup(Wakeup::Habit(habit_id.to_owned()));
     }
 
-    /// The master writes a habit in his words; the main session works out when it applies.
+    /// The user writes a habit in his words; the main session works out when it applies.
     pub fn write_habit(&self, words: &str) -> Result<HabitView> {
         let content = HabitContent::new(clean_text(words)?, HabitState::Reading);
         let habit = self.store().add_habit(content)?;
@@ -135,7 +135,7 @@ impl AgentService {
         self.habit_view(habit)
     }
 
-    /// The master changes the words of a habit, or turns it on or off.
+    /// The user changes the words of a habit, or turns it on or off.
     pub fn change_habit(&self, id: &str, text: Option<&str>, is_on: Option<bool>) -> Result<()> {
         let mut habit = self.store().require_habit(id)?;
         if text.is_some() && habit.content.point.is_some() {
@@ -191,7 +191,7 @@ impl AgentService {
     }
 
     /// A session of the orchestrator writes a habit, or what it understood of the one it names. In
-    /// a conversation, the master is shown what Atlas will do, with an undo for a new one.
+    /// a conversation, the user is shown what Atlas will do, with an undo for a new one.
     pub fn save_habit(
         &self,
         habit_id: Option<&str>,
@@ -394,7 +394,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// The habits whose moment came, all together: the master hears of them in one message. Each
+    /// The habits whose moment came, all together: the user hears of them in one message. Each
     /// moves on to its next time, so several missed times count for one.
     pub fn take_due_habits(&self) -> Result<Vec<DueHabit>> {
         // Left due, so they are caught up in one go once Atlas may act by itself again.
@@ -584,7 +584,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn asks_the_master_to_clarify_a_habit_nobody_could_read() {
+    async fn asks_the_user_to_clarify_a_habit_nobody_could_read() {
         let env = Env::new();
         let mut wakeups = env.wakeups();
         let habit = env.service.write_habit("Fais au mieux").expect("habit");

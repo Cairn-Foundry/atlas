@@ -68,7 +68,7 @@ pub struct ServerDeps {
     pub store: Store,
     pub service: AgentService,
     pub orchestrator: Orchestrator,
-    /// Secret of the master, held by the desktop shell and the orchestrator; keeps other local
+    /// Secret of the user, held by the desktop shell and the orchestrator; keeps other local
     /// programs and any browser out. The agents get one derived from it (`agent_token`).
     pub token: String,
     /// Told when a client that owns the token asks the daemon to stop, such as the desktop shell.
@@ -252,7 +252,7 @@ async fn list_projects(State(state): State<AppState>) -> Response {
         .map_or_else(internal, |projects| axum::Json(projects).into_response())
 }
 
-/// The repositories the master may want to declare.
+/// The repositories the user may want to declare.
 async fn found_projects(State(state): State<AppState>) -> Response {
     state
         .service
@@ -318,7 +318,7 @@ async fn add_global_note(State(state): State<AppState>, body: Bytes) -> Response
     }
 }
 
-/// The master adds a brick of his own to the catalogue; every client is told with a new snapshot.
+/// The user adds a brick of his own to the catalogue; every client is told with a new snapshot.
 async fn create_brick(State(state): State<AppState>, body: Bytes) -> Response {
     let input: BrickInput = match parse_body(&body, Ok) {
         Ok(input) => input,
@@ -327,7 +327,7 @@ async fn create_brick(State(state): State<AppState>, body: Bytes) -> Response {
     done(state.service.create_brick(&input))
 }
 
-/// The master puts a brick out of service or back in; every client is told with a new snapshot.
+/// The user puts a brick out of service or back in; every client is told with a new snapshot.
 async fn set_brick_enabled(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
     let input: BrickEnabledInput = match parse_body(&body, Ok) {
         Ok(input) => input,
@@ -339,7 +339,7 @@ async fn set_brick_enabled(State(state): State<AppState>, Path(id): Path<String>
     }
 }
 
-/// The master picks the prompt cache TTL of a brick; every client is told with a new snapshot.
+/// The user picks the prompt cache TTL of a brick; every client is told with a new snapshot.
 async fn set_brick_cache_ttl(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> Response {
     let input: BrickCacheTtlInput = match parse_body(&body, Ok) {
         Ok(input) => input,
@@ -351,7 +351,7 @@ async fn set_brick_cache_ttl(State(state): State<AppState>, Path(id): Path<Strin
     }
 }
 
-/// The master picks the language of the factory; every client is told with a new snapshot.
+/// The user picks the language of the factory; every client is told with a new snapshot.
 async fn set_language(State(state): State<AppState>, body: Bytes) -> Response {
     let input: LanguageInput = match parse_body(&body, Ok) {
         Ok(input) => input,
@@ -363,7 +363,7 @@ async fn set_language(State(state): State<AppState>, body: Bytes) -> Response {
     }
 }
 
-/// 204 when an action of the master is done, 422 with the reason when Atlas refuses it.
+/// 204 when an action of the user is done, 422 with the reason when Atlas refuses it.
 fn done(outcome: Result<()>) -> Response {
     match outcome {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),

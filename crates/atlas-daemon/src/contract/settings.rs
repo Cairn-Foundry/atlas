@@ -30,7 +30,7 @@ pub struct SettingView {
     pub scope: SettingScope,
 }
 
-/// Body of `POST /api/settings`: the master sets a value himself.
+/// Body of `POST /api/settings`: the user sets a value himself.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingInput {
@@ -40,7 +40,7 @@ pub struct SettingInput {
     pub scope: SettingScope,
 }
 
-/// Where the master stands in the welcome.
+/// Where the user stands in the welcome.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

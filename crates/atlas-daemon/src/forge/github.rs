@@ -103,7 +103,7 @@ pub async fn merge(
 }
 
 /// Where the source branch of a pull request is deleted; none for the branch of a fork, which is
-/// not the master's to delete.
+/// not the user's to delete.
 pub(super) fn branch_to_delete(details: &Value) -> Option<String> {
     let repository = text_at(details, "/head/repo/full_name")?;
     let is_same = text_at(details, "/base/repo/full_name").as_ref() == Some(&repository);

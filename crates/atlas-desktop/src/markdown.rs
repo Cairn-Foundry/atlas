@@ -368,7 +368,7 @@ fn escape_but_mentions(text: &str, agents: &[Arc<AgentView>], projects: &[Projec
     escaped
 }
 
-/// What the master typed, shown as typed: only its mentions stand out.
+/// What the user typed, shown as typed: only its mentions stand out.
 pub fn plain_text(
     id: impl Into<SharedString>,
     text: &str,

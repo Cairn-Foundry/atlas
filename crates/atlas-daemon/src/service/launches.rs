@@ -22,7 +22,7 @@ use crate::store::{AgentRecord, MessageExtras, NewCard, PlannedLaunch};
 use super::AgentService;
 use super::scripts::MOST_FAILURES;
 
-/// Readings of a merge request that may fail in a row before the master is asked: a forge down for
+/// Readings of a merge request that may fail in a row before the user is asked: a forge down for
 /// a moment is not a problem of the launch.
 const MAX_FAILED_READINGS: u32 = 10;
 /// Between two runs of the script a condition waits for.
@@ -132,7 +132,7 @@ impl AgentService {
         Ok(kept)
     }
 
-    /// Holds a big launch until the master agrees, unless a setting lets it go: none then.
+    /// Holds a big launch until the user agrees, unless a setting lets it go: none then.
     pub fn hold_launch(&self, input: &Value) -> Result<Option<String>> {
         let launch = read_launch(input)?;
         let channel = match &launch.channel_id {
@@ -169,12 +169,12 @@ impl AgentService {
         )?;
         self.emit_notes(&kept.view.channel_id)?;
         Ok(Some(
-            "A big piece of work waits for the master: a card asks him, and Atlas launches it once he accepts. Do not announce it as launched."
+            "A big piece of work waits for the user: a card asks him, and Atlas launches it once he accepts. Do not announce it as launched."
                 .to_owned(),
         ))
     }
 
-    /// What the master answered to a launch held for him.
+    /// What the user answered to a launch held for him.
     pub(super) async fn answer_launch(&self, card: &CardView, input: &CardAnswerInput) -> Result<()> {
         let Some(launch_id) = &card.content.launch_id else {
             return Ok(());
@@ -228,7 +228,7 @@ impl AgentService {
         }
     }
 
-    /// Starts a launch now, whatever its conditions: they hold, or the master said so.
+    /// Starts a launch now, whatever its conditions: they hold, or the user said so.
     pub async fn start_launch(&self, launch_id: &str) -> Result<()> {
         let launch = self.require_launch(launch_id)?;
         // Out of the registry before the first await: it leaves once.
@@ -249,7 +249,7 @@ impl AgentService {
         started.map(drop)
     }
 
-    /// Asks the master about a launch that cannot leave by itself any more.
+    /// Asks the user about a launch that cannot leave by itself any more.
     fn report_launch(&self, launch: &PlannedLaunch, problem: &str) -> Result<()> {
         self.store()
             .update_launch(&launch.view.id, &launch.view.conditions, Some(problem))?;
@@ -304,7 +304,7 @@ impl AgentService {
                 && self.has_room()?
                 && let Err(error) = self.start_launch(&launch.view.id).await
             {
-                // The master was asked about it already: the other launches still get their turn.
+                // The user was asked about it already: the other launches still get their turn.
                 tracing::warn!("{}", tr!("lancement prévu : {error}", "planned launch: {error}"));
             }
         }
@@ -418,7 +418,7 @@ impl AgentService {
         }
     }
 
-    /// Whether Atlas may open one more session by itself. What the master asks for never waits.
+    /// Whether Atlas may open one more session by itself. What the user asks for never waits.
     pub(super) fn has_room(&self) -> Result<bool> {
         Ok(!self.is_quota_spent()? && self.working_sessions()? < self.session_limit()?)
     }
@@ -446,7 +446,7 @@ impl AgentService {
             let Some(agent) = self.store().get_agent(&agent_id)? else {
                 continue;
             };
-            // The master may have resumed, stopped or archived it since.
+            // The user may have resumed, stopped or archived it since.
             let is_waiting = agent.archived_at.is_none()
                 && agent.status == AgentStatus::Blocked
                 && !self.has_live_session(&agent_id);

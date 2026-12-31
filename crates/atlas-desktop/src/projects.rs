@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The card where the master picks the folders Atlas may work in, from those Claude Code already knows.
+//! The card where the user picks the folders Atlas may work in, from those Claude Code already knows.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -35,7 +35,7 @@ pub struct ProjectPicker {
     reading: Task<()>,
 }
 
-/// Asks the master for a folder, none when he gives up.
+/// Asks the user for a folder, none when he gives up.
 #[cfg(not(target_os = "linux"))]
 fn ask_folder(cx: &App) -> impl Future<Output = Option<PathBuf>> + use<> {
     let chosen = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
@@ -97,7 +97,7 @@ impl ProjectPicker {
         tr!("Rechercher un projet", "Search a project")
     }
 
-    /// What the master looks for, in lower case.
+    /// What the user looks for, in lower case.
     fn query(&self, cx: &App) -> String {
         self.search.read(cx).text().trim().to_lowercase()
     }
@@ -121,7 +121,7 @@ impl ProjectPicker {
         }
         let answer = store.request(cx, |client| client.get::<Vec<ProjectSummary>>(routes::FOUND_REPOS));
         self.reading = cx.spawn(async move |this, cx| {
-            // Without them the master still picks a folder by hand.
+            // Without them the user still picks a folder by hand.
             let found = answer.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 this.suggested = found;

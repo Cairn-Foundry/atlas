@@ -23,7 +23,7 @@ const MOST_HOURS: i64 = 48;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FollowUp {
     pub id: String,
-    /// What is followed, in the words the master reads.
+    /// What is followed, in the words the user reads.
     pub about: String,
     /// How to know where it stands.
     pub check: String,
@@ -91,7 +91,7 @@ impl AgentService {
         });
         self.keep_follow_ups(&follow_ups)?;
         Ok(format!(
-            "Followed every {every_minutes} minutes, id {id}. Atlas tells the master by itself once it ends: tell him you will, and do not wait for it."
+            "Followed every {every_minutes} minutes, id {id}. Atlas tells the user by itself once it ends: tell him you will, and do not wait for it."
         ))
     }
 
@@ -140,7 +140,7 @@ impl AgentService {
         Ok(due)
     }
 
-    /// Tells the master how it ended, where it was promised and in the main thread.
+    /// Tells the user how it ended, where it was promised and in the main thread.
     pub fn tell_follow_up(&self, follow_up: &FollowUp, words: &str) -> Result<()> {
         let channel = match &follow_up.channel_id {
             Some(id) => self.store().get_channel(id)?,

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Changes to the catalogue the orchestrator proposes: checked before the master sees them, and again when he applies them.
+//! Changes to the catalogue the orchestrator proposes: checked before the user sees them, and again when he applies them.
 
 use crate::language::tr;
 use std::path::{Component, Path};
@@ -23,12 +23,12 @@ use super::{
 
 /// Past this, a skill is not text a model wrote or copied: it is refused rather than shown.
 const MAX_SKILL_BYTES: usize = 512 * 1024;
-/// What a brick the master describes is handed of the work done before it.
+/// What a brick the user describes is handed of the work done before it.
 const DESCRIBED_READS: [&str; 3] = ["qualification", "plan", "implementation"];
 /// How long such a brick runs before Atlas finds it long.
 const DESCRIBED_THRESHOLD_MINUTES: u32 = 20;
 
-/// What the change does, as the master reads it in the chat: "ajouter la brique plan".
+/// What the change does, as the user reads it in the chat: "ajouter la brique plan".
 pub fn describe_change(home: &Path, catalogue: &Catalogue, change: &CatalogueChange) -> String {
     match change {
         CatalogueChange::Brick { id, .. } if catalogue.contains_key(id) => {
@@ -92,7 +92,7 @@ fn require_known<'a>(catalogue: &'a Catalogue, id: &str) -> Result<&'a Brick> {
 }
 
 /// Refuses the catalogue `bricks` would make, with every reason. The skills and subagents a brick
-/// names are only required when it is applied: an import proposes them alongside, and the master
+/// names are only required when it is applied: an import proposes them alongside, and the user
 /// validates them first.
 fn require_sound_catalogue(home: &Path, bricks: &[Brick], is_applying: bool) -> Result<()> {
     let mut issues = catalogue_issues(bricks);
@@ -232,7 +232,7 @@ fn require_default_workflow(bricks: Vec<Brick>, default_steps: &[String]) -> Res
     Ok(())
 }
 
-/// The file of a brick the master describes in the settings, under an id made from its name.
+/// The file of a brick the user describes in the settings, under an id made from its name.
 pub fn described_brick(catalogue: &Catalogue, input: &BrickInput) -> Result<CatalogueChange> {
     let id = slugify(&without_accents(&input.name));
     if input.name.trim().is_empty() || !is_brick_id(&id) {
@@ -258,7 +258,7 @@ pub fn described_brick(catalogue: &Catalogue, input: &BrickInput) -> Result<Cata
         "session": id,
         "thresholdMinutes": DESCRIBED_THRESHOLD_MINUTES,
         "reads": reads,
-        "approval": if input.needs_approval { "master" } else { "none" },
+        "approval": if input.needs_approval { "user" } else { "none" },
         "requiresCleanTree": true,
         "writes": { "result": input.result.trim() },
         "instructions": input.instructions.trim(),
@@ -300,7 +300,7 @@ fn write_disabled(home: &Path, change: impl FnOnce(&mut Vec<String>)) -> Result<
     )
 }
 
-/// Records the prompt cache TTL the master picks for the sessions of a brick. Not a change of the
+/// Records the prompt cache TTL the user picks for the sessions of a brick. Not a change of the
 /// catalogue: the orchestrator does not propose it.
 pub fn set_cache_ttl(home: &Path, catalogue: &Catalogue, id: &str, cache_ttl: CacheTtl) -> Result<()> {
     if require_known(catalogue, id)?.watch.is_some() {

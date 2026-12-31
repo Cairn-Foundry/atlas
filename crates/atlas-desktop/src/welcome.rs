@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The welcome: five steps in the main thread that fit Atlas to the way the master works.
+//! The welcome: five steps in the main thread that fit Atlas to the way the user works.
 
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;

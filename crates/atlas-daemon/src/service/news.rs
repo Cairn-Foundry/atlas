@@ -31,15 +31,15 @@ pub enum NewsEvent {
     Done {
         report: Option<String>,
     },
-    /// An audit or an analysis is over: its board waits for what the master makes of it.
+    /// An audit or an analysis is over: its board waits for what the user makes of it.
     Reported,
-    /// The work is over, but for this reason the master must decide.
+    /// The work is over, but for this reason the user must decide.
     Held {
         reason: String,
     },
 }
 
-/// A work moved, and the master must learn it in the main thread.
+/// A work moved, and the user must learn it in the main thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct News {
     pub agent_id: String,
@@ -129,7 +129,7 @@ impl NewsEvent {
 
 impl AgentService {
     /// Tells the main thread that a work moved, in the words of a session when one can write them:
-    /// the master need not open the channels one by one to learn what is over.
+    /// the user need not open the channels one by one to learn what is over.
     pub(super) fn announce(&self, agent: &AgentRecord, event: NewsEvent) -> Result<()> {
         let title = &agent.title;
         match event {
@@ -311,7 +311,7 @@ mod tests {
     async fn only_the_problems_the_agent_noticed_itself_are_told() {
         let env = Env::new();
         let agent = env.launch_default().await;
-        env.service.write_task("Une idée du maître").expect("task");
+        env.service.write_task("Une idée de l'utilisateur").expect("task");
         let found = TaskInput {
             title: Some("Accents perdus dans les devis".to_owned()),
             ..TaskInput::default()
@@ -326,7 +326,7 @@ mod tests {
             facts.contains("wrote down as a task: Accents perdus dans les devis"),
             "{facts}"
         );
-        assert!(!facts.contains("Une idée du maître"), "{facts}");
+        assert!(!facts.contains("Une idée de l'utilisateur"), "{facts}");
         let told = env.service.tell_news(&news, None).expect("news");
         assert!(
             told.ends_with("j'ai aussi noté dans vos tâches : Accents perdus dans les devis."),

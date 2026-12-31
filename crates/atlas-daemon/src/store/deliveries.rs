@@ -25,22 +25,22 @@ pub struct DeliveryContent {
     pub kind: Option<DeliveryKind>,
     pub approved_sha: Option<String>,
     pub is_approved_by_atlas: bool,
-    /// The commit the master approved on the forge too.
+    /// The commit the user approved on the forge too.
     pub forge_approved_sha: Option<String>,
     /// The commit Atlas would have approved.
     pub suggested_sha: Option<String>,
-    /// For each commit Atlas would have approved, whether the master decided the same.
+    /// For each commit Atlas would have approved, whether the user decided the same.
     pub agreements: BTreeMap<String, bool>,
-    /// The failed pipelines and the comments its agent, or the master, was already told of.
+    /// The failed pipelines and the comments its agent, or the user, was already told of.
     pub handed_over: BTreeSet<String>,
-    /// Someone else's, given to the master: none for one an agent opened.
+    /// Someone else's, given to the user: none for one an agent opened.
     pub assignment: Option<Assignment>,
     pub settled: Option<SettledCommit>,
-    /// What the master last said on the forge of someone else's, and the commit it was about.
+    /// What the user last said on the forge of someone else's, and the commit it was about.
     pub answered: Option<(String, Verdict)>,
     /// The commit whose findings were posted on the forge.
     pub published_sha: Option<String>,
-    /// What the master chose for this merge, none as long as the settings say it.
+    /// What the user chose for this merge, none as long as the settings say it.
     pub deletes_branch: Option<bool>,
     pub squashes: Option<bool>,
 }
@@ -54,7 +54,7 @@ pub struct SettledCommit {
     pub sha: String,
 }
 
-/// Where Atlas stands in the review of a merge request given to the master.
+/// Where Atlas stands in the review of a merge request given to the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Assignment {

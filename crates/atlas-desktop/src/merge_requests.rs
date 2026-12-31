@@ -109,7 +109,7 @@ pub struct FeedbackLoop {
     /// The pass read or fixed.
     pub pass: u32,
     pub max_passes: Option<u32>,
-    /// Why the master is needed.
+    /// Why the user is needed.
     pub reason: Option<String>,
 }
 

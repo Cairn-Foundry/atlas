@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Native notifications: how the master learns that an agent needs him while Atlas is out of sight.
+//! Native notifications: how the user learns that an agent needs him while Atlas is out of sight.
 
 use crate::language::tr;
 

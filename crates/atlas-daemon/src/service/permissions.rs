@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The sensitive actions of a session: held until the master decides, unless a setting lets them go.
+//! The sensitive actions of a session: held until the user decides, unless a setting lets them go.
 
 use atlas_link::settings::ALLOW;
 use tokio::sync::oneshot;
@@ -74,7 +74,7 @@ impl Drop for Asked {
 }
 
 impl AgentService {
-    /// Whether a session may run `command`. Waits for the master as long as it takes: only this
+    /// Whether a session may run `command`. Waits for the user as long as it takes: only this
     /// session is held.
     pub async fn ask_permission(&self, requester: Requester, kind: Sensitive, command: &str) -> Result<Permission> {
         let key = setting_of(kind);
@@ -152,11 +152,11 @@ impl AgentService {
             self.update(&agent.id, self.back_to_work_patch(&now))?;
         }
         Ok(answer.unwrap_or_else(|_| {
-            Permission::Denied("Atlas stopped waiting for the master: this action was not run.".to_owned())
+            Permission::Denied("Atlas stopped waiting for the user: this action was not run.".to_owned())
         }))
     }
 
-    /// Hands the decision of the master to the session that waits for it.
+    /// Hands the decision of the user to the session that waits for it.
     pub(super) fn answer_confirmation(&self, card: &CardView, input: &CardAnswerInput) -> Result<()> {
         let Some(settle) = self.confirmations().remove(&card.id) else {
             refuse!(
@@ -170,13 +170,12 @@ impl AgentService {
         let permission = match input {
             CardAnswerInput::Approve | CardAnswerInput::ApproveAlways => Permission::Allowed,
             CardAnswerInput::Refuse => Permission::Denied(
-                "The master refuses this action. Do not try it another way: go on without it, or ask him what he wants."
+                "The user refuses this action. Do not try it another way: go on without it, or ask him what he wants."
                     .to_owned(),
             ),
-            CardAnswerInput::Reply { text } => Permission::Denied(format!(
-                "The master did not allow this action. He says: {}",
-                text.trim()
-            )),
+            CardAnswerInput::Reply { text } => {
+                Permission::Denied(format!("The user did not allow this action. He says: {}", text.trim()))
+            }
         };
         // The session may have gone a moment ago: its card closes all the same.
         let _ = settle.send(permission);

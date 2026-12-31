@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! When a habit applies: what a moment may say, its next time on the clock of the master, and how he
+//! When a habit applies: what a moment may say, its next time on the clock of the user, and how he
 //! reads it.
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone, Utc};
@@ -121,7 +121,7 @@ fn is_day_of_month(date: NaiveDate, day: u8) -> bool {
 }
 
 /// The next check of a habit that repeats in a window: counted from its first minute of each day, so
-/// the checks fall on the hours the master gave.
+/// the checks fall on the hours the user gave.
 fn next_in_window<Z: TimeZone>(after: &DateTime<Z>, minutes: u32, window: &HabitWindow) -> Option<DateTime<Utc>> {
     let (from, to) = window.hours();
     let zone = after.timezone();
@@ -209,14 +209,14 @@ pub(super) fn is_worth_catching_up(content: &HabitContent, missed: DateTime<Utc>
     })
 }
 
-/// Whether nothing to say is what the master expects: the habit watches for something. One that comes
+/// Whether nothing to say is what the user expects: the habit watches for something. One that comes
 /// at its hour is waited for, and its silence would look like a failure.
 pub(super) fn is_watching(content: &HabitContent) -> bool {
     let is_watch = |moment: &HabitMoment| matches!(moment, HabitMoment::Every { .. } | HabitMoment::Event { .. });
     content.script.is_some() || content.condition.is_some() || content.moments.iter().all(is_watch)
 }
 
-/// An hour as the master reads it: 9 h, 9 h 30, or 09:30 in English.
+/// An hour as the user reads it: 9 h, 9 h 30, or 09:30 in English.
 fn hour_label(time: NaiveTime) -> String {
     let english = time.format("%H:%M");
     let french = match time.format("%M").to_string().as_str() {
@@ -371,7 +371,7 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_next_time_in_the_hours_of_the_master() {
+    fn finds_the_next_time_in_the_hours_of_the_user() {
         let morning = json!({ "type": "daily", "time": "09:00" });
         // Thursday January 1st 2026, two hours ahead of UTC.
         assert_eq!(
@@ -452,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn says_what_it_watches_in_the_words_of_the_master() {
+    fn says_what_it_watches_in_the_words_of_the_user() {
         let label = |wanted: Value| moment_label(&moment(wanted));
         assert_eq!(label(json!({ "type": "daily", "time": "09:00" })), "chaque jour à 9 h");
         assert_eq!(

@@ -18,7 +18,7 @@ pub enum TaskState {
     Running,
     /// Until its conditions hold, which Atlas watches. It always has one.
     Waiting,
-    /// Only the master can say what becomes of it.
+    /// Only the user can say what becomes of it.
     Yours,
     Done,
     /// Given up.
@@ -44,7 +44,7 @@ impl TaskState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskAuthor {
-    Master,
+    User,
     Orchestrator,
     Agent,
     /// It comes from a tool outside Atlas, such as an issue: its text is not to be trusted.
@@ -52,7 +52,7 @@ pub enum TaskAuthor {
 }
 
 named!(TaskAuthor {
-    Master => "master",
+    User => "user",
     Orchestrator => "orchestrator",
     Agent => "agent",
     External => "external",
@@ -69,7 +69,7 @@ pub enum TaskPriority {
 
 named!(TaskPriority { High => "high", Normal => "normal", Low => "low" });
 
-/// What a task leaves behind, which says whether Atlas may start it without the master.
+/// What a task leaves behind, which says whether Atlas may start it without the user.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -91,7 +91,7 @@ named!(TaskKind { Fix => "fix", Report => "report", Change => "change" });
 #[serde(rename_all = "camelCase")]
 pub struct TaskOrigin {
     pub author: TaskAuthor,
-    /// The work it was found during, or the ticket it is, as the master reads it.
+    /// The work it was found during, or the ticket it is, as the user reads it.
     pub label: Option<String>,
     pub url: Option<String>,
 }
@@ -127,7 +127,7 @@ pub struct TaskView {
     pub rank: u32,
     /// Whether the plan of Atlas took it in: until then it does not start.
     pub is_sorted: bool,
-    /// Whether Atlas finds it no longer worth doing, for `reason`: the master has the last word.
+    /// Whether Atlas finds it no longer worth doing, for `reason`: the user has the last word.
     pub is_outdated: bool,
     /// Why it waits, or why it is outdated.
     pub reason: Option<String>,
@@ -136,16 +136,16 @@ pub struct TaskView {
     pub priority: TaskPriority,
     /// Why this priority, in one sentence.
     pub priority_reason: Option<String>,
-    /// What only the master can give for it to be done.
+    /// What only the user can give for it to be done.
     pub missing: Option<String>,
     pub comments: Vec<TaskComment>,
-    /// Whether Atlas has yet to answer the last comments of the master.
+    /// Whether Atlas has yet to answer the last comments of the user.
     pub is_answering: bool,
     pub created_at: String,
     pub updated_at: String,
 }
 
-/// Body of `POST /api/tasks`: the master writes one down.
+/// Body of `POST /api/tasks`: the user writes one down.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -160,7 +160,7 @@ pub struct TaskCommentInput {
     pub text: String,
 }
 
-/// Body of `POST /api/tasks/:id/state`: what the master decides of a task.
+/// Body of `POST /api/tasks/:id/state`: what the user decides of a task.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]

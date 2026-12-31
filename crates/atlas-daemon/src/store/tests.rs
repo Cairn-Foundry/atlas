@@ -340,17 +340,17 @@ fn hands_the_tasks_of_an_earlier_version_to_the_plan_but_for_those_from_outside(
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("atlas.db");
     drop(Store::open(&path, TestClock::new().clock()).expect("store"));
-    let master = r#"[{"author":"master"}]"#;
+    let asked = r#"[{"author":"master"}]"#;
     let outside = r#"[{"author":"agent"},{"author":"external","label":"GitHub, team/shop 12"}]"#;
     let date = r#"[{"type":"date","at":"2099-01-01T09:00:00.000Z"}]"#;
     let rows = [
-        ("proposed", master, "[]", TaskState::Planned),
+        ("proposed", asked, "[]", TaskState::Planned),
         ("due", outside, "[]", TaskState::Yours),
-        ("pool", master, "[]", TaskState::Planned),
-        ("waiting", master, "[]", TaskState::Planned),
-        ("waiting", master, date, TaskState::Waiting),
+        ("pool", asked, "[]", TaskState::Planned),
+        ("waiting", asked, "[]", TaskState::Planned),
+        ("waiting", asked, date, TaskState::Waiting),
         ("running", outside, "[]", TaskState::Running),
-        ("done", master, "[]", TaskState::Done),
+        ("done", asked, "[]", TaskState::Done),
     ];
     let db = Connection::open(&path).expect("db");
     for (index, (state, origins, conditions, _)) in rows.iter().enumerate() {
@@ -375,6 +375,28 @@ fn hands_the_tasks_of_an_earlier_version_to_the_plan_but_for_those_from_outside(
             assert_eq!((task.content.kind, task.content.is_sorted), (kind, false));
         }
     }
+}
+
+#[test]
+fn reads_the_decisions_an_earlier_version_kept_under_another_name_of_the_user() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    drop(Store::open(&path, TestClock::new().clock()).expect("store"));
+    let db = Connection::open(&path).expect("db");
+    db.execute_batch(
+        "INSERT INTO decisions (id, channel_id, author, subject, choice, created_at)
+         VALUES ('1', 'c', 'master', 'Format', 'CSV', '2026-01-01')",
+    )
+    .expect("earlier decision");
+    drop(db);
+    let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
+    let authors: Vec<_> = store
+        .list_decisions("c")
+        .expect("decisions")
+        .iter()
+        .map(|decision| decision.author)
+        .collect();
+    assert_eq!(authors, [crate::contract::DecisionAuthor::User]);
 }
 
 #[test]
@@ -902,7 +924,7 @@ fn turns_the_board_of_an_earlier_version_into_channels_and_keeps_a_copy() {
         .into_iter()
         .map(|message| message.text)
         .collect();
-    assert_eq!(texts, ["proposition"], "only what the master has not decided is kept");
+    assert_eq!(texts, ["proposition"], "only what the user has not decided is kept");
     assert!(store.get_value(CONVERTED_KEY).expect("value").is_some());
 
     let copy = Connection::open(dir.path().join("atlas-before-channels.db")).expect("copy");

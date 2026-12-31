@@ -7,7 +7,7 @@ use crate::language::tr;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// An expected refusal, worded for whoever asked (an agent, the orchestrator, the master).
+    /// An expected refusal, worded for whoever asked (an agent, the orchestrator, the user).
     #[error("{0}")]
     Refusal(String),
     /// Anything else is a bug or a broken environment.

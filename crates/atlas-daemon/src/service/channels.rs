@@ -75,7 +75,7 @@ pub(super) fn short_title(title: &str) -> String {
     cut_at_word(title, TITLE_MAX_CHARS)
 }
 
-/// The name of a channel nobody named yet, in the language of the master.
+/// The name of a channel nobody named yet, in the language of the user.
 fn unnamed_title() -> String {
     tr!("Nouveau channel", "New channel")
 }
@@ -85,7 +85,7 @@ fn is_unnamed(title: &str) -> bool {
     matches!(title, "Nouveau channel" | "New channel")
 }
 
-/// The field of a plan that says what the master gets.
+/// The field of a plan that says what the user gets.
 const PLAN_GOAL: &str = "goal";
 
 /// What a session draws from the first words of a channel.
@@ -282,7 +282,7 @@ impl AgentService {
         Ok(channel)
     }
 
-    /// The master opens a channel; without a name, the discussion will give it one.
+    /// The user opens a channel; without a name, the discussion will give it one.
     pub fn open_channel(&self, input: &CreateChannelInput) -> Result<ChannelView> {
         let chosen = input.title.as_deref().map(str::trim).filter(|title| !title.is_empty());
         let channel = self.create_channel(
@@ -369,7 +369,7 @@ impl AgentService {
         Ok(channel.id)
     }
 
-    /// The master names a channel: nothing changes that name any more.
+    /// The user names a channel: nothing changes that name any more.
     pub fn rename_channel(&self, channel_id: &str, title: &str) -> Result<()> {
         self.store().require_channel(channel_id)?;
         let patch = ChannelPatch {
@@ -381,7 +381,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// A session names a channel and sums it up. A name the master chose stays.
+    /// A session names a channel and sums it up. A name the user chose stays.
     pub fn describe_channel(
         &self,
         channel_id: &str,
@@ -408,7 +408,7 @@ impl AgentService {
         };
         self.patch_channel(channel_id, patch)?;
         Ok(if title.is_some() && is_kept {
-            "The master chose the name of this channel: it stays. The rest is recorded.".to_owned()
+            "The user chose the name of this channel: it stays. The rest is recorded.".to_owned()
         } else {
             "Channel updated.".to_owned()
         })
@@ -458,7 +458,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// The master writes in a channel: it is back on the board, and its reports have his answer.
+    /// The user writes in a channel: it is back on the board, and its reports have his answer.
     pub fn take_up_channel(&self, channel_id: &str) -> Result<()> {
         self.reopen_channel(channel_id)?;
         self.settle_reports(channel_id)
@@ -524,7 +524,7 @@ impl AgentService {
         Ok(ChannelDeletionView { refusal, dependents })
     }
 
-    /// Deletes a channel for good, once the master confirmed it in the interface.
+    /// Deletes a channel for good, once the user confirmed it in the interface.
     pub fn delete_channel(&self, channel_id: &str) -> Result<()> {
         if let Some(refusal) = self.channel_deletion(channel_id)?.refusal {
             refuse!("suppression refusée. {refusal}", "deletion refused. {refusal}");
@@ -697,7 +697,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// The card of an agent that already waited for the master before cards existed.
+    /// The card of an agent that already waited for the user before cards existed.
     fn card_what_waits(&self, agent: &AgentRecord) -> Result<()> {
         let reason = agent.status_reason.clone().unwrap_or_default();
         let plan = agent.current_step().filter(|step| step.submitted_at.is_some());

@@ -140,7 +140,7 @@ impl Tab {
         }
     }
 
-    /// What the master may look for in the tab, by the name it has there.
+    /// What the user may look for in the tab, by the name it has there.
     fn settings(self, store: &Store) -> Vec<String> {
         let named = |keys: &[&str]| keys.iter().map(|key| label(key)).collect();
         match self {
@@ -197,7 +197,7 @@ pub struct SettingsView {
     tab: Tab,
     search: Entity<TextInput>,
     brick_search: Entity<TextInput>,
-    /// The brick the master describes, while he does.
+    /// The brick the user describes, while he does.
     brick_form: Option<Entity<BrickForm>>,
     version: Loaded<DaemonHealth>,
     tools: Loaded<Vec<ToolView>>,

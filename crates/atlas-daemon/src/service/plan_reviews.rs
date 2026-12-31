@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Steps the master validates: what the agent submits waits in the registry until he decides in the interface.
+//! Steps the user validates: what the agent submits waits in the registry until he decides in the interface.
 
 use crate::clock::iso;
 use crate::contract::{AgentStatus, CardKind, MessageKind, PlanDecision, PlanDecisionInput, StepOutput};
@@ -12,19 +12,19 @@ use crate::store::{AgentPatch, AgentRecord, StepPatch, StepRecord};
 use super::channels::plan_card;
 use super::{AgentService, Alert};
 
-/// Refuses an agent that hands its step over again while the master has not decided.
+/// Refuses an agent that hands its step over again while the user has not decided.
 pub(super) fn require_no_pending_plan(agent: &AgentRecord) -> Result<()> {
     if agent.current_step().is_some_and(|step| step.submitted_at.is_some()) {
         refuse!(
-            "ton plan attend la décision du maître dans l'interface : termine ton tour",
-            "your plan waits for the decision of the master in the interface: end your turn"
+            "ton plan attend la décision de l'utilisateur dans l'interface : termine ton tour",
+            "your plan waits for the decision of the user in the interface: end your turn"
         );
     }
     Ok(())
 }
 
 impl AgentService {
-    /// Keeps what the step hands over until the master decides. The call is not held and nothing
+    /// Keeps what the step hands over until the user decides. The call is not held and nothing
     /// times out: he may answer hours later, after a restart of the daemon.
     pub(super) fn submit_plan(
         &self,
@@ -70,19 +70,19 @@ impl AgentService {
             agent.ticket_ref
         );
         let content = plan_card(&agent, self.require_current(&agent)?);
-        self.alert_master(
+        self.alert_user(
             &text,
             Some(&agent),
             Alert::new(MessageKind::Plan, Vec::new()).with_card(CardKind::Plan, content),
         )?;
         Ok(
-            "Plan submitted to the master in the interface. End your turn now without any other action; \
+            "Plan submitted to the user in the interface. End your turn now without any other action; \
             his decision reaches you here or in a new session."
                 .to_owned(),
         )
     }
 
-    /// The master approves the plan he read, which closes its step, or sends it back with a comment.
+    /// The user approves the plan he read, which closes its step, or sends it back with a comment.
     pub async fn decide_plan(&self, agent_id: &str, input: PlanDecisionInput) -> Result<()> {
         let agent = self.store().require_agent(agent_id)?;
         let step = pending_step(&agent, &input)?.clone();
@@ -100,7 +100,7 @@ impl AgentService {
                 self.send_to_agent(
                     agent_id,
                     &format!(
-                        "The master requests changes to your plan: {comment}\n\
+                        "The user requests changes to your plan: {comment}\n\
                          Revise it, then submit it again with complete_step."
                     ),
                 )?;
@@ -116,7 +116,7 @@ impl AgentService {
         let reply = match self.close_step(agent_id, &step.id, output, step.findings).await {
             Ok(reply) => reply,
             Err(error) => {
-                // The master can decide again once what refused the step is mended.
+                // The user can decide again once what refused the step is mended.
                 self.store().update_step(
                     &step.id,
                     StepPatch {
@@ -130,7 +130,7 @@ impl AgentService {
         };
         // A session still open carries on with the next step: nobody else would hand it its brief.
         if self.has_live_session(agent_id) {
-            self.send_to_agent(agent_id, &format!("The master approved your plan. {reply}"))?;
+            self.send_to_agent(agent_id, &format!("The user approved your plan. {reply}"))?;
         }
         Ok(())
     }

@@ -51,7 +51,7 @@ const ORB_SIDE: f32 = 22.0;
 const SHIMMER_MS: f64 = 1800.0;
 const ARRIVAL_MS: f64 = 300.0;
 const COPIED_NOTICE: Duration = Duration::from_millis(1500);
-/// How long a card the master was led to stays lit, and how much of it is the light going out.
+/// How long a card the user was led to stays lit, and how much of it is the light going out.
 const HIGHLIGHT: Duration = Duration::from_millis(3000);
 const HIGHLIGHT_FADE_MS: f64 = 900.0;
 const CLOCK_TICK: Duration = Duration::from_secs(1);
@@ -117,7 +117,7 @@ impl Render for ThinkingLabel {
     }
 }
 
-/// The master takes back a message that waits its turn.
+/// The user takes back a message that waits its turn.
 pub struct Withdraw(pub Arc<ChatMessage>);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -125,9 +125,9 @@ enum Row {
     /// Offers the messages before the first one held.
     Older,
     Message(String),
-    /// Stands before the first message that came since the master last read the thread.
+    /// Stands before the first message that came since the user last read the thread.
     New,
-    /// The channels that wait for the master, in the main thread.
+    /// The channels that wait for the user, in the main thread.
     Waiting,
     /// The step of the welcome under way, in the main thread too.
     Welcome,
@@ -141,12 +141,12 @@ pub struct Thread {
     welcome: Entity<Welcome>,
     rows: Vec<Row>,
     list: ListState,
-    /// How many messages came at the end while the master was reading higher.
+    /// How many messages came at the end while the user was reading higher.
     unseen: usize,
     /// When the last message read before the new ones was written. It holds for the whole visit:
     /// what is new does not stop being marked as soon as it is in sight.
     new_since: Option<String>,
-    /// Whether the end of the thread was under the eyes of the master when it was last drawn.
+    /// Whether the end of the thread was under the eyes of the user when it was last drawn.
     is_read: bool,
     _activation: Option<Subscription>,
     orb: Entity<Orb>,
@@ -173,8 +173,8 @@ pub struct Thread {
 
 impl EventEmitter<Withdraw> for Thread {}
 
-/// Whether the master wrote it himself: other conversations of Atlas write on his side too.
-pub fn is_from_master(message: &ChatMessage) -> bool {
+/// Whether the user wrote it himself: other conversations of Atlas write on his side too.
+pub fn is_from_user(message: &ChatMessage) -> bool {
     message.role == MessageRole::User && message.sender.is_none()
 }
 
@@ -187,7 +187,7 @@ fn first_new(messages: &[Arc<ChatMessage>], since: &str) -> Option<usize> {
 }
 
 /// The rows of a thread. What is `live`, the welcome or what waits, comes after what was said, but before the messages of the
-/// master that have no answer yet: his words and their answer stay together.
+/// user that have no answer yet: his words and their answer stay together.
 fn rows(
     messages: &[Arc<ChatMessage>],
     has_more: bool,
@@ -283,7 +283,7 @@ impl Thread {
         self
     }
 
-    /// Keeps up with what is new to the master: all that came while he did not have the end of the
+    /// Keeps up with what is new to the user: all that came while he did not have the end of the
     /// thread under his eyes, until he leaves it or answers.
     fn mark_new(&mut self, cx: &Context<Self>) {
         let store = self.store.read(cx);
@@ -296,8 +296,8 @@ impl Thread {
             return;
         };
         let last = thread.messages.last();
-        let has_answered = last
-            .is_some_and(|message| is_from_master(message) && !self.rows.contains(&Row::Message(message.id.clone())));
+        let has_answered =
+            last.is_some_and(|message| is_from_user(message) && !self.rows.contains(&Row::Message(message.id.clone())));
         if is_shown && !self.rows.is_empty() && has_answered {
             self.new_since = None;
             self.is_read = true;
@@ -342,7 +342,7 @@ impl Thread {
             self.rows = new;
             if has_new_end {
                 let last = self.last_message(cx);
-                if last.is_some_and(|message| is_from_master(message)) || self.is_at_end() {
+                if last.is_some_and(|message| is_from_user(message)) || self.is_at_end() {
                     self.show_end();
                 } else {
                     self.unseen += came;
@@ -472,7 +472,7 @@ impl Thread {
         )
     }
 
-    /// Whether the master has the last message under his eyes. A thread that fits has no end to
+    /// Whether the user has the last message under his eyes. A thread that fits has no end to
     /// scroll to: nothing of it can be out of sight.
     fn is_end_read(&self) -> bool {
         self.is_at_end() || (self.list.is_scrolled_to_end().is_none() && self.unseen == 0)
@@ -537,7 +537,7 @@ impl Thread {
         cx.notify();
     }
 
-    /// Opens, on the card of a plan, the field where the master writes what to change of it.
+    /// Opens, on the card of a plan, the field where the user writes what to change of it.
     pub fn ask_changes(&mut self, card_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let label = tr!("Ce qu'il faut changer", "What to change");
         let field = cx.new(|cx| TextInput::new(label.clone(), cx).placeholder(label).submit_on_enter());
@@ -714,7 +714,7 @@ impl Thread {
             .children(channels)
     }
 
-    /// Something Atlas did, told in a line, that the master can undo.
+    /// Something Atlas did, told in a line, that the user can undo.
     fn notice(&self, message: &ChatMessage, words: String, palette: &Palette, cx: &Context<Self>) -> Div {
         let undo = message.actions.iter().find_map(|action| match action {
             MessageAction::Undo { is_undone } => Some(*is_undone),
@@ -1028,7 +1028,7 @@ fn has_card(message: &ChatMessage, factory: &Factory) -> bool {
     is_known || !(is_plain_text(message) || message.kind == MessageKind::Card)
 }
 
-/// Which conversation wrote a request in the place of the master.
+/// Which conversation wrote a request in the place of the user.
 fn sender_line(sender: &MessageSender, palette: &Palette) -> Div {
     let (name, title) = match sender {
         MessageSender::MainThread => (IconName::Agent, channel_text::main_title()),
@@ -1295,7 +1295,7 @@ mod tests {
         });
         assert_eq!(shown(cx), [at("a"), at("b"), at("c"), at("d"), Row::New, at("e")]);
 
-        // An answer of the master tells he read it all.
+        // An answer of the user tells he read it all.
         receive("f", "user", 6, cx);
         assert!(!shown(cx).contains(&Row::New));
     }

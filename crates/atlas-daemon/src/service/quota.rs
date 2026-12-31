@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The usage limits of the Claude subscription: what the sessions tell of them, what Atlas keeps for
-//! the master, and the agents that wait for a reset.
+//! the user, and the agents that wait for a reset.
 
 use atlas_link::settings::{QUOTA_FIVE_HOUR, QUOTA_WEEK_MAX, QUOTA_WEEK_START, RESUME};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone, Utc};
@@ -30,7 +30,7 @@ const NEARLY_SPENT: f64 = 95.0;
 /// Left to a session that carries on by itself once the limit is over.
 const RESUME_DELAY: Duration = Duration::minutes(2);
 /// `/usage` is answered by Claude Code itself: no model reads it, and no token is spent. Without the
-/// hooks, the servers nor the history of the master.
+/// hooks, the servers nor the history of the user.
 const ASK_USAGE: [&str; 7] = [
     "-p",
     "--tools",
@@ -149,7 +149,7 @@ fn latest(held: Option<Window>, told: Option<Window>) -> Option<Window> {
     }
 }
 
-/// Atlas keeps more for the master early in the week, when what is left must last.
+/// Atlas keeps more for the user early in the week, when what is left must last.
 fn week_limit(start: u32, most: u32, resets_at: DateTime<Utc>, now: DateTime<Utc>) -> u32 {
     let elapsed_days = (WEEK_DAYS - (resets_at - now).num_days() - 1).clamp(0, WEEK_DAYS - 1);
     let raised_days = u32::try_from(elapsed_days + 1 - STEADY_DAYS).unwrap_or(0);
@@ -429,7 +429,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stops_acting_by_itself_at_the_limit_the_master_set() {
+    async fn stops_acting_by_itself_at_the_limit_the_user_set() {
         let env = Env::new();
         tell(&env, (80.0, in_minutes(&env, 60)), (10.0, in_minutes(&env, 9000)));
         assert!(!env.service.has_quota().expect("at the limit"));
@@ -442,7 +442,7 @@ mod tests {
         assert!(env.service.has_quota().expect("raised"));
         assert!(
             env.service.has_room().expect("room"),
-            "what the master asked for still goes"
+            "what the user asked for still goes"
         );
     }
 

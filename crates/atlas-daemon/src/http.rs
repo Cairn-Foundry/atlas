@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Calls to the servers the master connected with a token: Jira and the forges. Every call blocks.
+//! Calls to the servers the user connected with a token: Jira and the forges. Every call blocks.
 
 use std::time::Duration;
 
@@ -47,7 +47,7 @@ pub fn clean_token(token: &str) -> Result<String> {
     Ok(token.to_owned())
 }
 
-/// Calls `url` with the master's token. A redirection is followed `redirects` times at most, and
+/// Calls `url` with the user's token. A redirection is followed `redirects` times at most, and
 /// the token never leaves the host it was given for.
 pub fn call(
     method: &str,

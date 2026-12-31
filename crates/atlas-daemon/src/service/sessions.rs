@@ -59,7 +59,7 @@ const OVERRIDING_CACHE_VARIABLES: [&str; 3] = [
     "ENABLE_PROMPT_CACHING_1H",
 ];
 
-/// The master's `agentArgs`, followed or not by the effort of the step: a declared one replaces
+/// The user's `agentArgs`, followed or not by the effort of the step: a declared one replaces
 /// theirs, so the session is told a single effort.
 pub(super) fn session_agent_args(agent_args: &[String], effort: Option<Effort>) -> Vec<String> {
     let Some(effort) = effort else {
@@ -529,9 +529,9 @@ impl AgentService {
         Ok((live.command_line.clone(), screen))
     }
 
-    /// Types a message into the agent's session, as the master would: it is queued if the agent is
+    /// Types a message into the agent's session, as the user would: it is queued if the agent is
     /// busy. Without an open session, the session reopens and gets the message as it starts. An
-    /// agent waiting for an answer or held gets one: it is back to work, as when the master types.
+    /// agent waiting for an answer or held gets one: it is back to work, as when the user types.
     pub fn send_to_agent(&self, agent_id: &str, text: &str) -> Result<AgentRecord> {
         let text = strip_terminal_escapes(text);
         let mut agent = self.store().require_agent(agent_id)?;
@@ -557,7 +557,7 @@ impl AgentService {
     }
 
     /// Opens the current step's session where a refusal has nobody to go back to (a timer) or would
-    /// leave the agent half made (its launch): the agent is blocked and the master told instead.
+    /// leave the agent half made (its launch): the agent is blocked and the user told instead.
     pub(super) fn open_step_session_safely(&self, agent_id: &str) -> Result<()> {
         // A workflow change or a resume may have opened the session while the timer was pending.
         if self.has_live_session(agent_id) {
@@ -577,7 +577,7 @@ impl AgentService {
             agent.ticket_ref
         );
         let alert = Alert::new(MessageKind::SessionFailed, vec![MessageAction::Resume]).with_detail(&error.to_string());
-        self.alert_master(&text, Some(&agent), alert)?;
+        self.alert_user(&text, Some(&agent), alert)?;
         Ok(())
     }
 
@@ -603,7 +603,7 @@ impl AgentService {
                     waiting_since: Some(Some(agent.waiting_since.unwrap_or_else(|| iso(self.now())))),
                     ..AgentPatch::default()
                 },
-            )?;
+            );
         }
         Err(error)
     }
@@ -675,12 +675,12 @@ impl AgentService {
         self.open_step_session_or_block(agent_id, true, None)
     }
 
-    /// Closes the session at the master's request. An agent at work is shown stopped: nothing
+    /// Closes the session at the user's request. An agent at work is shown stopped: nothing
     /// would move it on, and its exit is no longer reported once Atlas closed the session itself.
     pub fn close(&self, agent_id: &str) -> Result<()> {
         let agent = self.store().require_agent(agent_id)?;
         let has_session = self.has_live_session(agent_id);
-        self.close_session(agent_id, "closed by the master", Duration::ZERO)?;
+        self.close_session(agent_id, "closed by the user", Duration::ZERO)?;
         if agent.is_reopened() {
             self.delivered_again(agent_id)?;
         } else if has_session && agent.status == AgentStatus::Working && agent.current_step().is_some() {
@@ -689,8 +689,8 @@ impl AgentService {
                 AgentPatch {
                     status: Some(AgentStatus::Blocked),
                     status_reason: Some(Some(tr!(
-                        "session fermée par le maître : rouvrez-la pour qu'il reprenne",
-                        "session closed by the master: reopen it so that it resumes"
+                        "session fermée à votre demande : rouvrez-la pour qu'il reprenne",
+                        "session closed at your request: reopen it so that it resumes"
                     ))),
                     waiting_since: Some(Some(agent.waiting_since.clone().unwrap_or_else(|| iso(self.now())))),
                     ..AgentPatch::default()
@@ -722,7 +722,7 @@ impl AgentService {
             patch.live_session_id = Some(None);
             self.update(&agent.id, patch)?;
         }
-        // The calls that waited for the master ended with the daemon that held them.
+        // The calls that waited for the user ended with the daemon that held them.
         self.close_lost_confirmations()
     }
 

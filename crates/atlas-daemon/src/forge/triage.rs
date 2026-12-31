@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Who a merge request is given to, how it is labelled and what it merges into, as the master sets
+//! Who a merge request is given to, how it is labelled and what it merges into, as the user sets
 //! them from Atlas.
 
 use serde_json::{Value, json};

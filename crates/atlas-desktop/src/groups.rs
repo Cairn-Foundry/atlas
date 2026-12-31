@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The sections that fold, in the order the master gives them by dragging one over another.
+//! The sections that fold, in the order the user gives them by dragging one over another.
 
 use gpui_kit::{
     AppContext as _, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -79,13 +79,13 @@ fn moved(mut order: Vec<String>, key: &str, target: &str) -> Vec<String> {
     order
 }
 
-/// The keys of the sections, in the order the master gave them.
+/// The keys of the sections, in the order the user gave them.
 pub fn order(sections: Sections, usual: &[String], preferences: &Preferences) -> Vec<String> {
     let stored = preferences.section_order.get(sections.key());
     ordered(stored.map_or(&[], Vec::as_slice), usual)
 }
 
-/// Lets the master drag a section by its header, and drop another one on it.
+/// Lets the user drag a section by its header, and drop another one on it.
 pub fn movable<V: 'static>(
     header: Stateful<Div>,
     sections: Sections,

@@ -48,7 +48,7 @@ const HEAD_HEIGHT: f32 = 44.0;
 /// What the sheet keeps of the files it shows, for one commit.
 #[derive(Default)]
 pub(super) struct Files {
-    /// What the master opened between the hunks, by file.
+    /// What the user opened between the hunks, by file.
     revealed: HashMap<String, HashMap<usize, Revealed>>,
     /// The whole files, read to fill what the patches leave out.
     texts: HashMap<String, Whole>,
@@ -244,7 +244,7 @@ impl DeliveriesView {
         }
     }
 
-    /// Brings a file to the top of the sheet, folded if the master folded it.
+    /// Brings a file to the top of the sheet, folded if the user folded it.
     pub(super) fn go_to_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.picked_file = Some(path.to_owned());
         if let Some(anchor) = self.files.anchors.get(path) {

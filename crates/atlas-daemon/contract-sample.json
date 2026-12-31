@@ -121,7 +121,7 @@
       "closed"
     ],
     "decisionAuthor": [
-      "master",
+      "user",
       "agent",
       "orchestrator"
     ],
@@ -152,7 +152,7 @@
       "evening"
     ],
     "taskAuthor": [
-      "master",
+      "user",
       "orchestrator",
       "agent",
       "external"
@@ -183,7 +183,7 @@
       "other"
     ],
     "deliveryApproval": [
-      "master",
+      "user",
       "atlas",
       "suggested"
     ],

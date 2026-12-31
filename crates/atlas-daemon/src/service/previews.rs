@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Where the master tries a delivery: the environment its forge deployed, else the application of
+//! Where the user tries a delivery: the environment its forge deployed, else the application of
 //! the project, started from the folder of the agent.
 
 use std::collections::HashMap;

@@ -34,19 +34,19 @@ fn brick_schema() -> String {
         serde_json::to_string_pretty(&schema).expect("a schema is plain JSON")
     )
 }
-/// Hash of each default brick as Atlas last wrote it: tells a brick the master edited from one he did not.
+/// Hash of each default brick as Atlas last wrote it: tells a brick the user edited from one he did not.
 const DEFAULTS_FILE: &str = ".defaults.json";
-/// Recorded in place of the hash of a default file the master's own version left out: it stays out.
+/// Recorded in place of the hash of a default file the user's own version left out: it stays out.
 const LEFT_OUT: &str = "left-out";
 /// Ids of the bricks taken out of service, in the bricks folder: a brick is disabled, never deleted,
 /// so a shipped one does not come back with the next update.
 const DISABLED_FILE: &str = ".disabled.json";
-/// The prompt cache TTL the master picked for a brick from the settings, by id, in the bricks
+/// The prompt cache TTL the user picked for a brick from the settings, by id, in the bricks
 /// folder: it goes over the one of the brick's file, which is not rewritten and so keeps following
 /// the updates.
 const CACHE_TTL_FILE: &str = ".cache-ttl.json";
 /// The shipped bricks a workflow no longer needs: what they imposed, the other steps do by
-/// themselves. Each is put out of service once, and stays in service if the master puts it back.
+/// themselves. Each is put out of service once, and stays in service if the user puts it back.
 const RETIRED_BRICKS: [&str; 2] = ["qualification", "tests"];
 /// The retired bricks already put out of service, in the bricks folder.
 const RETIRED_FILE: &str = ".retired.json";
@@ -145,7 +145,7 @@ fn write_ids(path: &Path, ids: &[String]) -> Result<(), ConfigError> {
     write_whole(path, format!("{listing}\n")).map_err(|error| io_error(path, error))
 }
 
-/// Puts out of service the retired bricks that never were. One a brick of the master cannot do
+/// Puts out of service the retired bricks that never were. One a brick of the user cannot do
 /// without stays, and is tried again at the next start.
 fn retire_bricks(home: &Path) -> Result<(), ConfigError> {
     let dir = home.join(BRICKS_DIR);
@@ -236,7 +236,7 @@ pub fn read_catalogue(home: &Path) -> Result<Catalogue, ConfigError> {
 fn read_defaults(defaults_path: &Path) -> BTreeMap<String, String> {
     match std::fs::read_to_string(defaults_path) {
         Ok(source) => serde_json::from_str(&source).unwrap_or_else(|error| {
-            // Without it every default brick reads as edited by the master and stops following updates.
+            // Without it every default brick reads as edited by the user and stops following updates.
             tracing::warn!(
                 "{}",
                 tr!(
@@ -251,7 +251,7 @@ fn read_defaults(defaults_path: &Path) -> BTreeMap<String, String> {
     }
 }
 
-/// Keeps out the default files under `folder` of `dir` that are gone: the master replaced that
+/// Keeps out the default files under `folder` of `dir` that are gone: the user replaced that
 /// folder with his own version, and an update must not mix the two back together.
 pub(crate) fn leave_out_missing_defaults(dir: &Path, folder: &str) -> std::io::Result<()> {
     let defaults_path = dir.join(DEFAULTS_FILE);
@@ -272,7 +272,7 @@ pub(crate) fn leave_out_missing_defaults(dir: &Path, folder: &str) -> std::io::R
 }
 
 /// Brings the default files of `dir` up to date with `shipped`, by path relative to `dir`. A default
-/// file arrives when it is missing, and follows the shipped one as long as the master has not edited
+/// file arrives when it is missing, and follows the shipped one as long as the user has not edited
 /// his copy; an edited file is never touched.
 fn sync_defaults(dir: &Path, shipped: &[(&str, &[u8])]) -> Result<(), ConfigError> {
     let defaults_path = dir.join(DEFAULTS_FILE);
@@ -295,7 +295,7 @@ fn sync_defaults(dir: &Path, shipped: &[(&str, &[u8])]) -> Result<(), ConfigErro
         }
         written.insert((*file).to_owned(), shipped_hash);
     }
-    // A default brick Atlas no longer ships: its file goes if the master never edited it, since it
+    // A default brick Atlas no longer ships: its file goes if the user never edited it, since it
     // may cite bricks that are gone too and would keep the whole catalogue from loading. An edited
     // one is his own brick from now on.
     let retired: Vec<String> = written
@@ -392,7 +392,7 @@ struct LiveState {
     read: Stamp,
 }
 
-/// The catalogue in service, which follows the bricks folder: a brick the master adds or edits
+/// The catalogue in service, which follows the bricks folder: a brick the user adds or edits
 /// counts from the next step that needs the catalogue, without restarting the daemon. Cheap to
 /// clone: every clone follows the same folder.
 #[derive(Clone)]
@@ -475,7 +475,7 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(catalogue["review"].fixed_by, ["correction"]);
-        // The master reads every shipped brick in his language.
+        // The user reads every shipped brick in his language.
         let unlabelled: Vec<&str> = catalogue
             .values()
             .filter(|brick| brick.labels.is_none())
@@ -512,7 +512,7 @@ pub(crate) mod tests {
         assert_eq!(schema["properties"]["thresholdMinutes"]["minimum"], 1);
     }
 
-    /// A folder where the retired bricks are still in service, as the master may put them back.
+    /// A folder where the retired bricks are still in service, as the user may put them back.
     pub(crate) fn keep_retired_bricks(home: &Path) {
         std::fs::create_dir_all(home.join(BRICKS_DIR)).expect("folder");
         write_ids(
@@ -528,7 +528,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn retires_a_brick_once_and_leaves_it_to_the_master_afterwards() {
+    fn retires_a_brick_once_and_leaves_it_to_the_user_afterwards() {
         let home = tempfile::tempdir().expect("home");
         let catalogue = load_catalogue(home.path()).expect("catalogue");
         assert_eq!(disabled(&catalogue), RETIRED_BRICKS);
@@ -539,7 +539,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn keeps_in_service_a_retired_brick_another_one_of_the_master_needs() {
+    fn keeps_in_service_a_retired_brick_another_one_of_the_user_needs() {
         let home = tempfile::tempdir().expect("home");
         keep_retired_bricks(home.path());
         load_catalogue(home.path()).expect("before");
@@ -583,7 +583,7 @@ pub(crate) mod tests {
     const NEW: &[u8] = b"new default";
 
     #[test]
-    fn follows_a_default_the_master_did_not_edit() {
+    fn follows_a_default_the_user_did_not_edit() {
         let dir = tempfile::tempdir().expect("dir");
         sync_defaults(dir.path(), &[("plan.yml", OLD)]).expect("first");
         sync_defaults(dir.path(), &[("plan.yml", NEW)]).expect("second");
@@ -591,7 +591,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn never_touches_a_brick_the_master_edited() {
+    fn never_touches_a_brick_the_user_edited() {
         let dir = tempfile::tempdir().expect("dir");
         sync_defaults(dir.path(), &[("plan.yml", OLD)]).expect("first");
         std::fs::write(dir.path().join("plan.yml"), "mine").expect("edit");
@@ -677,7 +677,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn removes_a_default_atlas_no_longer_ships_unless_the_master_edited_it() {
+    fn removes_a_default_atlas_no_longer_ships_unless_the_user_edited_it() {
         let dir = tempfile::tempdir().expect("dir");
         let all = [("plan.yml", OLD), ("retired.yml", OLD), ("kept.yml", OLD)];
         sync_defaults(dir.path(), &all).expect("first");
@@ -689,7 +689,7 @@ pub(crate) mod tests {
             std::fs::read_to_string(dir.path().join("kept.yml")).expect("file"),
             "mine"
         );
-        // The edited brick is the master's own from now on: a later sync leaves it alone.
+        // The edited brick is the user's own from now on: a later sync leaves it alone.
         sync_defaults(dir.path(), &[("plan.yml", OLD)]).expect("third");
         assert!(dir.path().join("kept.yml").exists());
     }
@@ -722,7 +722,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn puts_the_cache_ttl_the_master_picked_over_the_one_of_the_brick_file() {
+    fn puts_the_cache_ttl_the_user_picked_over_the_one_of_the_brick_file() {
         let home = tempfile::tempdir().expect("home");
         let live = LiveCatalogue::load(home.path()).expect("catalogue");
         let plan = home.path().join("bricks/plan.yml");
@@ -746,7 +746,7 @@ pub(crate) mod tests {
             panic!("an unknown TTL was taken");
         };
         assert!(reason.contains("TTL de cache (5m ou 1h)"), "{reason}");
-        // A file Atlas cannot read is not written over: what the master has in it stays.
+        // A file Atlas cannot read is not written over: what the user has in it stays.
         let refused = set_cache_ttl(home.path(), &live.current(), "plan", CacheTtl::FiveMinutes).expect_err("refused");
         assert!(refused.to_string().contains("TTL de cache (5m ou 1h)"), "{refused}");
         let kept = std::fs::read_to_string(home.path().join("bricks").join(CACHE_TTL_FILE)).expect("file");
@@ -760,7 +760,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn follows_the_bricks_the_master_edits_and_keeps_the_catalogue_when_an_edit_does_not_hold() {
+    fn follows_the_bricks_the_user_edits_and_keeps_the_catalogue_when_an_edit_does_not_hold() {
         let home = tempfile::tempdir().expect("home");
         let live = LiveCatalogue::load(home.path()).expect("catalogue");
         let plan = home.path().join("bricks/plan.yml");
@@ -776,7 +776,7 @@ pub(crate) mod tests {
             panic!("an invalid brick was taken");
         };
         assert!(reason.contains("plan.yml"), "{reason}");
-        // Refused once: the catalogue the master had stays in service, and he is not told again.
+        // Refused once: the catalogue the user had stays in service, and he is not told again.
         assert_eq!(live.current()["plan"].name, "Plan détaillé");
         assert_eq!(live.refresh(), Refresh::Unchanged);
 

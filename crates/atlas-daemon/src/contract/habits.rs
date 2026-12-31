@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the clients see of the habits: what Atlas does by itself, in the words of the master, and
+//! What the clients see of the habits: what Atlas does by itself, in the words of the user, and
 //! what it understood of them.
 
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ pub enum HabitState {
     /// Its words were just written: Atlas is working out when it applies.
     Reading,
     On,
-    /// Turned off by the master, or a single date that is past.
+    /// Turned off by the user, or a single date that is past.
     Off,
     /// Atlas cannot tell when it applies, or has no way to know it.
     Unclear,
@@ -24,7 +24,7 @@ pub enum HabitState {
 #[serde(rename_all = "camelCase")]
 pub struct HabitView {
     pub id: String,
-    /// The words of the master.
+    /// The words of the user.
     pub text: String,
     pub state: HabitState,
     /// When it applies, written from what the daemon will really watch.
@@ -41,11 +41,11 @@ pub struct HabitView {
     /// The Python Atlas wrote to check it, which only wakes it when there is something to tell.
     pub script: Option<String>,
     pub last_run_at: Option<String>,
-    /// None for a habit of the master.
+    /// None for a habit of the user.
     pub point: Option<PointView>,
 }
 
-/// The points of the day, which every master has, turned on or not.
+/// The points of the day, which every user has, turned on or not.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -65,7 +65,7 @@ pub struct PointView {
     pub days: Vec<u8>,
 }
 
-/// Body of `POST /api/habits`: the master writes one in his words.
+/// Body of `POST /api/habits`: the user writes one in his words.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct CreateHabitInput {

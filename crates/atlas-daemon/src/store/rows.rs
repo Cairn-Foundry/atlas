@@ -246,7 +246,7 @@ fn delivered_fields(step: &StepRecord) -> Vec<StepField> {
         .collect()
 }
 
-/// The plan of the current step while it waits for the master; an agent off the board waits for nothing.
+/// The plan of the current step while it waits for the user; an agent off the board waits for nothing.
 fn pending_plan(agent: &AgentRecord) -> Option<PendingPlanView> {
     let step = agent.current_step().filter(|_| agent.archived_at.is_none())?;
     Some(PendingPlanView {

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The tools of the orchestrator: their inputs, what each one does and how the master reads it.
+//! The tools of the orchestrator: their inputs, what each one does and how the user reads it.
 
 use std::sync::PoisonError;
 
@@ -103,7 +103,7 @@ struct SendToAgent {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct NotifyMaster {
+struct NotifyUser {
     text: String,
     agent_id: Option<String>,
 }
@@ -155,7 +155,7 @@ struct NewChannelInput {
     project: Option<String>,
     ticket_ref: Option<String>,
     #[serde(default)]
-    is_asked_by_master: bool,
+    is_asked_by_user: bool,
 }
 
 #[derive(Deserialize)]
@@ -220,7 +220,7 @@ struct MergeTasks {
 struct PlanTasks {
     tasks: Vec<PlanEntry>,
     #[serde(default)]
-    is_order_of_master: bool,
+    is_order_of_user: bool,
 }
 
 #[derive(Deserialize)]
@@ -265,8 +265,8 @@ fn describe_task_line(service: &AgentService, task: &TaskView) -> String {
         TaskState::Planned => "you do it, in this order",
         TaskState::Running => "under way",
         TaskState::Waiting => "waiting",
-        TaskState::Yours if task.is_outdated => "outdated for you, the master has not said",
-        TaskState::Yours => "waits for the master",
+        TaskState::Yours if task.is_outdated => "outdated for you, the user has not said",
+        TaskState::Yours => "waits for the user",
         TaskState::Done | TaskState::Dropped => task.state.as_str(),
     };
     let mut facts = vec![
@@ -299,7 +299,7 @@ fn describe_channel_line(channel: &ChannelView) -> String {
     };
     let state = serde_json::to_value(channel.state).unwrap_or_default();
     format!(
-        "{}{}{} | {}{} | {} agent(s) at work, {} card(s) waiting for the master | last activity {}{} | channelId {}",
+        "{}{}{} | {}{} | {} agent(s) at work, {} card(s) waiting for the user | last activity {}{} | channelId {}",
         channel.title,
         optional("project", &channel.project),
         optional("ticket", &channel.ticket_ref),
@@ -319,7 +319,7 @@ pub(super) fn describe_thread(thread: &ThreadView) -> String {
     for message in &thread.messages {
         let author = match &message.sender {
             Some(sender) => sender.describe(),
-            None if message.role == MessageRole::User => "Master".to_owned(),
+            None if message.role == MessageRole::User => "User".to_owned(),
             None => "Atlas".to_owned(),
         };
         let card = message
@@ -398,7 +398,7 @@ fn require_branch_name(hands: &Hands, launch: &CreateAgentInput) -> Result<()> {
         return Ok(());
     }
     Err(Error::refusal(
-        "This work creates a branch: give branchType (feat, fix, refactor, chore, docs...) and branchName, two to four English words in camelCase that say what changes, for example fix and roundCartTotal. Both in English, whatever language the master speaks.",
+        "This work creates a branch: give branchType (feat, fix, refactor, chore, docs...) and branchName, two to four English words in camelCase that say what changes, for example fix and roundCartTotal. Both in English, whatever language the user speaks.",
     ))
 }
 
@@ -468,9 +468,9 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
         }
         "create_channel" => {
             let input: NewChannelInput = arguments(tool, input)?;
-            if thread.is_some() && !input.is_asked_by_master {
+            if thread.is_some() && !input.is_asked_by_user {
                 return Err(Error::refusal(
-                    "The work agreed on in this channel stays in it, however many tasks or agents it takes: launch_agent without a channelId, once per piece of work. Another channel only when the master asks for one in words: isAskedByMaster.",
+                    "The work agreed on in this channel stays in it, however many tasks or agents it takes: launch_agent without a channelId, once per piece of work. Another channel only when the user asks for one in words: isAskedByUser.",
                 ));
             }
             let channel = service.create_channel(
@@ -508,7 +508,7 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
         "archive_channel" => {
             let input: ChannelOnly = arguments(tool, input)?;
             service.archive_channel_aloud(&channel_of(hands, input.channel_id)?, thread)?;
-            "Channel archived, and shown to the master with an undo.".to_owned()
+            "Channel archived, and shown to the user with an undo.".to_owned()
         }
         "list_settings" => to_json(&service.setting_views()?)?,
         "change_setting" => {
@@ -576,11 +576,10 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
             )?;
             if is_content {
                 return Ok(Some(
-                    "The master sees the text with a button that copies it: do not repeat it in your answer."
-                        .to_owned(),
+                    "The user sees the text with a button that copies it: do not repeat it in your answer.".to_owned(),
                 ));
             }
-            "The master sees the card: do not repeat it. His answer comes back as his next message.".to_owned()
+            "The user sees the card: do not repeat it. His answer comes back as his next message.".to_owned()
         }
         "suggest_replies" => {
             let input: SuggestReplies = arguments(tool, input)?;
@@ -617,13 +616,13 @@ fn call_thread_tool(hands: &Hands, tool: &str, input: Value) -> Result<Option<St
         }
         "save_task" => {
             let id = input.get("taskId").and_then(Value::as_str).map(str::to_owned);
-            // The master said it, or a session that talks with him did.
+            // The user said it, or a session that talks with him did.
             let is_in_conversation = hands.actions.is_some();
             service.save_task(id.as_deref(), arguments(tool, input)?, thread, is_in_conversation)?
         }
         "plan_tasks" => {
             let input: PlanTasks = arguments(tool, input)?;
-            let is_order = input.is_order_of_master && hands.actions.is_some();
+            let is_order = input.is_order_of_user && hands.actions.is_some();
             service.apply_plan(input.tasks, is_order)?
         }
         "merge_tasks" => {
@@ -743,9 +742,9 @@ pub(super) async fn call_orchestrator_tool(hands: &Hands, tool: &str, input: Val
             let agent = require_agent(store, &input.agent_id)?;
             let mut detail = serde_json::to_value(to_agent_view(&agent, &service.catalogue()))?;
             if let Some(fields) = detail.as_object_mut() {
-                // The report is for the master: the orchestrator reads the step fields it needs elsewhere, not twice.
+                // The report is for the user: the orchestrator reads the step fields it needs elsewhere, not twice.
                 fields.remove("report");
-                // The sums are for the master's popover: the steps already tell the orchestrator.
+                // The sums are for the user's popover: the steps already tell the orchestrator.
                 fields.remove("summary");
                 fields.insert("note".to_owned(), json!(agent.note));
                 fields.insert(
@@ -859,8 +858,8 @@ pub(super) async fn call_orchestrator_tool(hands: &Hands, tool: &str, input: Val
             let input: ProposeCatalogueChange = arguments(tool, input)?;
             service.propose_catalogue_change(input.change, &input.reason)
         }
-        "notify_master" => {
-            let input: NotifyMaster = arguments(tool, input)?;
+        "notify_user" => {
+            let input: NotifyUser = arguments(tool, input)?;
             required("text", &input.text)?;
             let is_habit = |notes: &RunActions| notes.lock().unwrap_or_else(PoisonError::into_inner).is_habit;
             if hands.actions.as_ref().is_some_and(is_habit) {
@@ -868,8 +867,8 @@ pub(super) async fn call_orchestrator_tool(hands: &Hands, tool: &str, input: Val
                     "A habit speaks once, when it is done: write this in your answer, which notifies him.",
                 ));
             }
-            service.warn_master(&input.text, input.agent_id.as_deref())?;
-            Ok("Master warned.".to_owned())
+            service.warn_user(&input.text, input.agent_id.as_deref())?;
+            Ok("User warned.".to_owned())
         }
         "broadcast" => {
             let input: Broadcast = arguments(tool, input)?;
@@ -883,7 +882,7 @@ pub(super) async fn call_orchestrator_tool(hands: &Hands, tool: &str, input: Val
     }
 }
 
-/// What a tool of the orchestrator that succeeded has done, as the master reads it; none for one
+/// What a tool of the orchestrator that succeeded has done, as the user reads it; none for one
 /// that only reads.
 pub(super) fn describe_action(tool: &str, input: &Value, store: &Store) -> Result<Option<String>> {
     let text = |field: &str| input.get(field).and_then(Value::as_str).unwrap_or_default();
@@ -975,7 +974,7 @@ pub(super) fn describe_action(tool: &str, input: &Value, store: &Store) -> Resul
         "restart_agent" => tr!("Nouvelle session pour {}", "New session for {}", ticket()?),
         "send_to_agent" => tr!("Message envoyé à {}", "Message sent to {}", ticket()?),
         "propose_catalogue_change" => tr!("Changement du catalogue proposé", "Change to the catalogue proposed"),
-        "notify_master" => tr!("Avertissement posté dans le fil", "Warning posted in the thread"),
+        "notify_user" => tr!("Avertissement posté dans le fil", "Warning posted in the thread"),
         "broadcast" => tr!(
             "Message diffusé aux agents actifs",
             "Message broadcast to the active agents"

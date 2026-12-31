@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The form where the master describes a brick of his own.
+//! The form where the user describes a brick of his own.
 
 use adret::components::choice::Switch;
 use adret::components::text_input::{InputEvent, TextInput};

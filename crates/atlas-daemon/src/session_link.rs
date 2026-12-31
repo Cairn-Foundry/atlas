@@ -16,7 +16,7 @@ pub const SESSION_HEADER: &str = "X-Atlas-Session";
 pub const THREAD_HEADER: &str = "X-Atlas-Thread";
 
 pub const HOOKS: &str = "/hooks/";
-/// Where the hook of `PERMISSION_HOOK` waits for the master.
+/// Where the hook of `PERMISSION_HOOK` waits for the user.
 pub const PERMISSION_ROUTE: &str = "/hooks/pre-tool-use";
 /// What the script of a habit asks Atlas, under the id of its run.
 pub const SCRIPTS: &str = "/scripts/";

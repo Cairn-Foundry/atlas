@@ -7,7 +7,7 @@ description: >
   these three by itself on a delivered agent as soon as its merge requests got feedback. To have
   the feedback of a merge request Atlas did not open handled, launch an agent with its link in
   mrUrl and these three steps.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Retours de MR
@@ -22,13 +22,13 @@ labels:
       threads for the agent to handle. No agent waits for it. Disable it so that Atlas leaves
       them alone.
 session: watch
-# Past this, a merge request that could never be read goes to the master.
+# Past this, a merge request that could never be read goes to the user.
 thresholdMinutes: 10
 requires: []
 watch:
   # Reviewers write several comments in a row, bots included: a round starts once they are done.
   quietMinutes: 5
-# Rounds Atlas starts by itself on the work of an agent; the master grants the others.
+# Rounds Atlas starts by itself on the work of an agent; the user grants the others.
 maxPasses: 5
 # The fix, then the push.
 fixedBy: [address-threads, ship]

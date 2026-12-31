@@ -2,9 +2,9 @@ id: tests
 name: Tests
 description: >
   Runs the full suite once and checks that the tests protect the changed code. The
-  implementation already writes and runs its tests: only when the master asks for a full run
+  implementation already writes and runs its tests: only when the user asks for a full run
   apart, or for a project whose suite no pipeline runs.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Tests

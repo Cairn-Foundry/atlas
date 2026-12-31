@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The forges connected with a token, as the settings show them and as the master gives them.
+//! The forges connected with a token, as the settings show them and as the user gives them.
 
 use serde::{Deserialize, Serialize};
 

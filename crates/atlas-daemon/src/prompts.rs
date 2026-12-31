@@ -16,7 +16,7 @@ use crate::workflow::{describe_path, looping_review, render_command};
 pub const NO_BRANCH_NOTICE: &str = "You have no branch yet: this work is about code that already exists elsewhere. Before reading or changing the code, find the branch to take over (for a merge request: its source branch, and its target branch as the base) then call work_on_branch. Atlas settles you there.";
 /// An agent asked for the reference of its ticket would otherwise make one up, down to the title of
 /// the merge request.
-const NO_TICKET_NOTICE: &str = "This work has no ticket: no reference in the commits, the branch or the title of the merge request, even when the convention of the repository ends with one, unless the master or the code gives you a real one. Never make one up, and do not mention its absence.";
+const NO_TICKET_NOTICE: &str = "This work has no ticket: no reference in the commits, the branch or the title of the merge request, even when the convention of the repository ends with one, unless the user or the code gives you a real one. Never make one up, and do not mention its absence.";
 pub const NEW_STEP_PROMPT: &str =
     "New Atlas step: call next_step of the atlas MCP server for its instructions, then do it.";
 /// First prompt of a session reopened to hand it a message: the message itself comes through the
@@ -33,13 +33,13 @@ fn working_rules(channel: Channel) -> String {
     WORKING_RULES.trim_end().replace("{home}", &channel.home_path())
 }
 
-/// The briefs are in English whatever the master speaks: this line is what makes the agent write
+/// The briefs are in English whatever the user speaks: this line is what makes the agent write
 /// to him in his language. Given at the start of a session and again with each step, since the
-/// master can change language while a session is open.
+/// user can change language while a session is open.
 fn language_rule() -> String {
     let language = language::name();
     format!(
-        "The master reads {language}: write to him in {language} (what you say in this terminal, your questions, a plan or a report he reads). Code, commits and merge requests follow the conventions of the repository."
+        "The user reads {language}: write to him in {language} (what you say in this terminal, your questions, a plan or a report he reads). Code, commits and merge requests follow the conventions of the repository."
     )
 }
 
@@ -160,7 +160,7 @@ pub(crate) fn previous_review_head<'a>(agent: &'a AgentRecord, step: &StepRecord
     previous_pass(agent, step)?.head_sha.as_deref()
 }
 
-/// The slash command a brick starts from, as if the master had typed it. `reviewed_head` is the
+/// The slash command a brick starts from, as if the user had typed it. `reviewed_head` is the
 /// `previous_review_head` the history still holds: without it, a later pass reads the whole work.
 pub fn command_prompt(
     agent: &AgentRecord,
@@ -236,9 +236,9 @@ pub const SECTION_HELD_NOTICE: &str = "Already in this conversation: given or wr
 
 /// The case file of a step; a section of `held` is named but not repeated.
 fn dossier_lines(agent: &AgentRecord, brick: &Brick, held: &[String]) -> Vec<String> {
-    // The master's own words go to every step: no brick can do its work against them.
+    // The user's own words go to every step: no brick can do its work against them.
     let mut lines: Vec<String> = match agent.note.as_deref().filter(|note| !note.is_empty()) {
-        Some(note) => vec!["## Note of the master".to_owned(), note.to_owned()],
+        Some(note) => vec!["## Note of the user".to_owned(), note.to_owned()],
         None => Vec::new(),
     };
     for section in brick.reads.iter().filter(|section| *section != NOTE_SECTION) {
@@ -263,7 +263,7 @@ fn dossier_lines(agent: &AgentRecord, brick: &Brick, held: &[String]) -> Vec<Str
         match &source.output {
             Some(output) => lines.extend(output.iter().map(|(field, value)| format!("{field}: {value}"))),
             None => lines.push(
-                "Done outside Atlas: its result is to be read where it is, according to the note of the master (the merge request, its comments, the code)."
+                "Done outside Atlas: its result is to be read where it is, according to the note of the user (the merge request, its comments, the code)."
                     .to_owned(),
             ),
         }
@@ -352,7 +352,7 @@ pub fn step_brief(agent: &AgentRecord, step: &StepRecord, brick: &Brick, held: &
 fn project_memory_lines(agent: &AgentRecord, global_notes: &[String], repos: &[RepoView]) -> Vec<String> {
     let mut lines = Vec::new();
     if !global_notes.is_empty() {
-        lines.push("To know for all the projects, at the request of the master:".to_owned());
+        lines.push("To know for all the projects, at the request of the user:".to_owned());
         lines.extend(global_notes.iter().map(|note| format!("- {note}")));
     }
     let is_agent_repo = |repo: &RepoView| {

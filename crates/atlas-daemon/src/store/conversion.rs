@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Bringing a registry made before the channels to them: a copy first, then everything at once or
-//! nothing. No text is written here, for the language of the master is not known yet: the service
+//! nothing. No text is written here, for the language of the user is not known yet: the service
 //! introduces each channel once it is.
 
 use std::path::{Path, PathBuf};
@@ -152,7 +152,7 @@ fn add_channel(db: &Connection, id: &str, work: &Work, stamp: &str) -> rusqlite:
     Ok(())
 }
 
-/// The old conversation goes, except the changes of the catalogue the master has not decided.
+/// The old conversation goes, except the changes of the catalogue the user has not decided.
 fn empty_the_thread(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
         "DELETE FROM messages WHERE kind != 'catalogue' OR actions IS NULL OR actions NOT LIKE '%\"decision\":null%'

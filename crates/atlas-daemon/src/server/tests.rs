@@ -389,7 +389,7 @@ mod rest_api {
                 .expect("brick")["isDisabled"]
                 .clone()
         };
-        // A brick another one in service depends on stays: the master is told why.
+        // A brick another one in service depends on stays: the user is told why.
         let refused = factory
             .post(
                 "/api/bricks/address-threads/enabled",
@@ -416,7 +416,7 @@ mod rest_api {
     }
 
     #[tokio::test]
-    async fn adds_a_brick_the_master_describes_once() {
+    async fn adds_a_brick_the_user_describes_once() {
         let factory = factory();
         let input = json!({ "name": "Vérifier l'accessibilité", "description": "Après l'implémentation: \"écrans\" # modifiés",
             "instructions": "Vérifie:\n  - le contraste\n", "result": "Ce qui bloque", "model": "sonnet", "needsApproval": true });
@@ -774,7 +774,7 @@ mod rest_api {
     }
 
     #[tokio::test]
-    async fn keeps_a_note_in_the_memory_of_a_project_when_the_master_accepts_it() {
+    async fn keeps_a_note_in_the_memory_of_a_project_when_the_user_accepts_it() {
         let factory = factory();
         let project = RepoInput {
             name: "shop".to_owned(),
@@ -835,7 +835,7 @@ mod rest_api {
     }
 
     #[tokio::test]
-    async fn takes_the_decision_of_the_master_on_a_pending_plan_and_says_why_it_refuses_one() {
+    async fn takes_the_decision_of_the_user_on_a_pending_plan_and_says_why_it_refuses_one() {
         let factory = factory();
         let agent = factory.launched().await;
         factory.env.walk_to(&agent.id, "plan").await;
@@ -847,10 +847,7 @@ mod rest_api {
                 json!({ "fields": { "goal": "Des relances.", "steps": ["un"], "choices": "none", "notes": "none" } }),
             )
             .await;
-        assert!(
-            !is_error && reply.starts_with("Plan submitted to the master"),
-            "{reply}"
-        );
+        assert!(!is_error && reply.starts_with("Plan submitted to the user"), "{reply}");
         let path = format!("/api/agents/{}/plan-decision", agent.id);
         let plan = factory.get("/api/state").await.json()["agents"][0]["pendingPlan"].clone();
         assert_eq!(
@@ -1170,7 +1167,7 @@ mod rest_api {
         // What the queued run does through its own route is told; a validation's calls are not.
         let warning = json!({ "text": "Attention." });
         factory
-            .call_tool("/mcp/orchestrator/queue", "notify_master", warning)
+            .call_tool("/mcp/orchestrator/queue", "notify_user", warning)
             .await;
         let channel = json!({ "title": "Panier" });
         factory.call_tool("/mcp/orchestrator", "create_channel", channel).await;
@@ -1238,7 +1235,7 @@ mod rest_api {
         let factory = factory();
         let call = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "notify_master", "arguments": { "text": "Attention." } },
+            "params": { "name": "notify_user", "arguments": { "text": "Attention." } },
         });
         let answer = factory.post("/mcp/orchestrator/queue", Some(call)).await;
         assert_eq!(answer.status, StatusCode::CONFLICT);
@@ -1461,7 +1458,7 @@ mod the_limited_secret_of_the_orchestrator {
     }
 
     #[tokio::test]
-    async fn opens_its_tools_and_none_of_the_routes_of_the_master() {
+    async fn opens_its_tools_and_none_of_the_routes_of_the_user() {
         let factory = factory();
         let agent = factory.launched().await;
         let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
@@ -1492,7 +1489,7 @@ mod the_limited_secret_of_the_orchestrator {
     }
 
     #[tokio::test]
-    async fn holds_a_sensitive_action_until_the_master_decides() {
+    async fn holds_a_sensitive_action_until_the_user_decides() {
         let factory = factory();
         let main = [("x-atlas-thread", "main")];
         let call = |command: &str| json!({ "tool_name": "Bash", "tool_input": { "command": command }, "cwd": "/work" });
@@ -1697,7 +1694,7 @@ mod mcp_servers {
         let (asked, _) = factory
             .call_tool(&path, "ask_user", json!({ "question": "Quel délai ?" }))
             .await;
-        assert!(asked.starts_with("The master sees your question on a card"));
+        assert!(asked.starts_with("The user sees your question on a card"));
         assert_eq!(factory.env.agent(&agent.id).status, AgentStatus::Waiting);
     }
 
@@ -1808,7 +1805,7 @@ mod mcp_servers {
         );
 
         let mut launch = json!({ "ticketRef": "PROJ-7", "title": "Corriger l'export", "steps": ["qualification", "implementation", "tests"], "reason": "Petit correctif." });
-        // A new branch is named by who launches, in English: its title is in the language of the master.
+        // A new branch is named by who launches, in English: its title is in the language of the user.
         for name in [None, Some("corrigé l'export")] {
             launch["branchType"] = json!("fix");
             launch["branchName"] = json!(name);
@@ -1849,7 +1846,7 @@ mod mcp_servers {
         assert!(detail.get("report").is_none() && detail.get("note").is_some());
         assert!(detail.get("summary").is_none() && detail.get("steps").is_some());
 
-        let change = json!({ "agentId": agent.id, "steps": ["implementation", "tests", "review", "ship"], "reason": "Le maître veut une MR." });
+        let change = json!({ "agentId": agent.id, "steps": ["implementation", "tests", "review", "ship"], "reason": "L'utilisateur veut une MR." });
         let (changed, _) = factory.call_tool(path, "set_workflow", change).await;
         assert!(
             changed.starts_with("Workflow changed. PROJ-7")

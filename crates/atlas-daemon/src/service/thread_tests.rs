@@ -134,13 +134,13 @@ mod cards {
         let agent = env.launch_default().await;
         env.service.ask_user(&agent.id, "Quel délai ?").expect("ask");
         let card = open_card(&env, CardKind::Question);
-        // The master answered in the session itself.
+        // The user answered in the session itself.
         env.service.send_to_agent(&agent.id, "7 jours").expect("answer");
         assert_eq!(env.store.require_card(&card.id).expect("card").state, CardState::Closed);
     }
 
     #[tokio::test]
-    async fn records_a_routine_choice_the_master_can_correct() {
+    async fn records_a_routine_choice_the_user_can_correct() {
         let env = Env::new();
         let agent = env.launch_default().await;
         let channel_id = agent.channel.clone().expect("channel").id;
@@ -278,7 +278,7 @@ mod permissions {
     }
 
     #[tokio::test]
-    async fn never_asks_again_once_the_master_said_always() {
+    async fn never_asks_again_once_the_user_said_always() {
         let env = Env::new();
         let ask = || {
             let service = env.service.clone();
@@ -379,7 +379,7 @@ mod archiving {
     }
 
     #[tokio::test]
-    async fn keeps_a_name_the_master_chose() {
+    async fn keeps_a_name_the_user_chose() {
         let env = Env::new();
         let channel = env.service.create_channel("Idée", false, None, None).expect("channel");
         let title = || env.store.require_channel(&channel.id).expect("channel").title;
@@ -503,7 +503,7 @@ mod launches {
     }
 
     #[tokio::test]
-    async fn opens_no_more_sessions_by_itself_than_the_master_allows() {
+    async fn opens_no_more_sessions_by_itself_than_the_user_allows() {
         let env = Env::new();
         env.service.set_setting(&everywhere(SESSIONS, "1")).expect("setting");
         env.launch_default().await;
@@ -516,14 +516,14 @@ mod launches {
             .expect("plan");
         env.service.advance_launches().await.expect("full");
         assert_eq!(agent_count(&env), 1);
-        // The master asking for it is not held by that limit.
+        // The user asking for it is not held by that limit.
         let launch = env.store.list_launches().expect("launches").remove(0);
         env.service.start_launch(&launch.view.id).await.expect("start");
         assert_eq!(agent_count(&env), 2);
     }
 
     #[tokio::test]
-    async fn holds_a_big_launch_until_the_master_accepts_it() {
+    async fn holds_a_big_launch_until_the_user_accepts_it() {
         let env = Env::new();
         for (answer, count) in [(CardAnswerInput::Refuse, 0), (CardAnswerInput::Approve, 1)] {
             env.service.hold_launch(&input(&env, "Refonte")).expect("hold");
@@ -537,7 +537,7 @@ mod launches {
     }
 
     #[tokio::test]
-    async fn resumes_what_a_restart_interrupted_but_not_what_waits_for_the_master() {
+    async fn resumes_what_a_restart_interrupted_but_not_what_waits_for_the_user() {
         let env = Env::new();
         let working = env.launch_default().await;
         let waiting = env

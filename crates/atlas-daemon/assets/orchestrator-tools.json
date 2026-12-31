@@ -71,7 +71,7 @@
   },
   {
     "name": "set_repo_preview",
-    "description": "Records the command that runs the application of a project (for example \"npm run dev -- --port {port}\"). Atlas runs it in the folder of an agent when the master asks to try a delivery, and stops it after the merge. Without command: removes it.",
+    "description": "Records the command that runs the application of a project (for example \"npm run dev -- --port {port}\"). Atlas runs it in the folder of an agent when the user asks to try a delivery, and stops it after the merge. Without command: removes it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -114,7 +114,7 @@
         "path": {
           "type": "string",
           "minLength": 1,
-          "description": "Absolute path of the repository on the master's machine."
+          "description": "Absolute path of the repository on the user's machine."
         },
         "ticketPrefixes": {
           "description": "Ticket prefixes of this project, for example [\"CAIRN\"].",
@@ -227,7 +227,7 @@
         "reason": {
           "type": "string",
           "minLength": 1,
-          "description": "Why this workflow, in one sentence: shown to the master in the chat."
+          "description": "Why this workflow, in one sentence: shown to the user in the chat."
         },
         "startAt": {
           "description": "Brick where the agent starts; the ones before are marked done outside Atlas.",
@@ -244,10 +244,10 @@
         "title": {
           "type": "string",
           "minLength": 1,
-          "description": "Short title of the task, three to eight words in the language of the master, without the reference: the board names the workflow ticketRef: title."
+          "description": "Short title of the task, three to eight words in the language of the user, without the reference: the board names the workflow ticketRef: title."
         },
         "note": {
-          "description": "All the agent knows of the conversation: the need, what was decided and refused, how to tell it is done, the links, in the master's words where he said it.",
+          "description": "All the agent knows of the conversation: the need, what was decided and refused, how to tell it is done, the links, in the user's words where he said it.",
           "type": "string"
         },
         "branchType": {
@@ -255,11 +255,11 @@
           "type": "string"
         },
         "branchName": {
-          "description": "New branch: what the work changes, two to four words in camelCase, always in English whatever the language of the master, for example renameShopAccount. Neither the ticket nor the project, which Atlas adds.",
+          "description": "New branch: what the work changes, two to four words in camelCase, always in English whatever the language of the user, for example renameShopAccount. Neither the ticket nor the project, which Atlas adds.",
           "type": "string"
         },
         "branch": {
-          "description": "Existing branch to work on, local or remote. With baseBranch, it is created from that base when it exists nowhere: for a name the master chose.",
+          "description": "Existing branch to work on, local or remote. With baseBranch, it is created from that base when it exists nowhere: for a name the user chose.",
           "type": "string"
         },
         "baseBranch": {
@@ -271,7 +271,7 @@
           "type": "string"
         },
         "inPlace": {
-          "description": "Work in the main folder of the project. Only if the master explicitly asks for it.",
+          "description": "Work in the main folder of the project. Only if the user explicitly asks for it.",
           "type": "boolean"
         },
         "mrUrl": {
@@ -283,7 +283,7 @@
           "type": "string"
         },
         "size": {
-          "description": "Size of the work. large (several days for a person, several repositories, or a change that is hard to go back on) waits for the master to accept it.",
+          "description": "Size of the work. large (several days for a person, several repositories, or a change that is hard to go back on) waits for the user to accept it.",
           "type": "string",
           "enum": [
             "small",
@@ -320,7 +320,7 @@
   },
   {
     "name": "start_launch",
-    "description": "Starts a planned launch now, without waiting for its conditions. Only when the master asks for it.",
+    "description": "Starts a planned launch now, without waiting for its conditions. Only when the user asks for it.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -364,7 +364,7 @@
   },
   {
     "name": "list_habits",
-    "description": "The habits of the master: what you do by yourself, when, and the ones that are off or unclear.",
+    "description": "The habits of the user: what you do by yourself, when, and the ones that are off or unclear.",
     "inputSchema": {
       "type": "object",
       "properties": {}
@@ -372,7 +372,7 @@
   },
   {
     "name": "try_habit_script",
-    "description": "Runs the Python script of a habit once, for you to judge: nothing reaches the master, nothing is remembered. Answers what it would have told you, or the line it fails on. Standard library, 60 seconds, no command, no file written, no network but Atlas. `import atlas` gives: atlas.merge_requests(), those of others that concern the master, read on the forges now (url, reference, project, author, headSha, updatedAt, isReviewer, isAssignee, isAuthor, isReviewed: already reviewed at this commit, isUnderReview); atlas.deliveries(), those that wait in Atlas (url, title, project, agentId, channelId, headSha, pipeline, risk, blocker, hasConflicts, hasFeedback, isApproved, isMine); atlas.tasks(), as list_tasks; atlas.channels(), as list_channels; all lists of dictionaries. atlas.tell(text) wakes you with that text. atlas.memory is a dictionary kept from one run to the next: put there what you told, so as not to tell it twice. atlas.events lists what happened, for a moment of type event.",
+    "description": "Runs the Python script of a habit once, for you to judge: nothing reaches the user, nothing is remembered. Answers what it would have told you, or the line it fails on. Standard library, 60 seconds, no command, no file written, no network but Atlas. `import atlas` gives: atlas.merge_requests(), those of others that concern the user, read on the forges now (url, reference, project, author, headSha, updatedAt, isReviewer, isAssignee, isAuthor, isReviewed: already reviewed at this commit, isUnderReview); atlas.deliveries(), those that wait in Atlas (url, title, project, agentId, channelId, headSha, pipeline, risk, blocker, hasConflicts, hasFeedback, isApproved, isMine); atlas.tasks(), as list_tasks; atlas.channels(), as list_channels; all lists of dictionaries. atlas.tell(text) wakes you with that text. atlas.memory is a dictionary kept from one run to the next: put there what you told, so as not to tell it twice. atlas.events lists what happened, for a moment of type event.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -389,7 +389,7 @@
   },
   {
     "name": "save_habit",
-    "description": "Writes down a habit the master asked for or accepted, with habitId absent, or changes the one it names: a field left out keeps its value, an empty one is taken away. Atlas wakes you when its moment comes. Write it in the language of the master.",
+    "description": "Writes down a habit the user asked for or accepted, with habitId absent, or changes the one it names: a field left out keeps its value, an empty one is taken away. Atlas wakes you when its moment comes. Write it in the language of the user.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -400,7 +400,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1000,
-          "description": "The habit in the words of the master. Required for a new one."
+          "description": "The habit in the words of the user. Required for a new one."
         },
         "moments": {
           "type": "array",
@@ -422,7 +422,7 @@
               "time": {
                 "type": "string",
                 "pattern": "^[0-2][0-9]:[0-5][0-9]$",
-                "description": "daily and monthly: the hour of the master, HH:MM."
+                "description": "daily and monthly: the hour of the user, HH:MM."
               },
               "days": {
                 "type": "array",
@@ -517,14 +517,14 @@
   },
   {
     "name": "follow_up",
-    "description": "Follows something under way outside Atlas that ends by itself, such as a deployment, a pipeline of another repository or an import: Atlas has it looked at now and then, and tells the master when it ends, fails or gets stuck. Call it before you promise to tell him. Not for the agents nor for the merge requests of Atlas, which already tell their own end.",
+    "description": "Follows something under way outside Atlas that ends by itself, such as a deployment, a pipeline of another repository or an import: Atlas has it looked at now and then, and tells the user when it ends, fails or gets stuck. Call it before you promise to tell him. Not for the agents nor for the merge requests of Atlas, which already tell their own end.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "about": {
           "type": "string",
           "minLength": 1,
-          "description": "What is followed, in a few words, in the language of the master."
+          "description": "What is followed, in a few words, in the language of the user."
         },
         "check": {
           "type": "string",
@@ -541,7 +541,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 48,
-          "description": "When to stop looking if it never ends: the master is then told where it stands."
+          "description": "When to stop looking if it never ends: the user is then told where it stands."
         }
       },
       "required": [
@@ -554,7 +554,7 @@
   },
   {
     "name": "stop_follow_up",
-    "description": "Stops following what follow_up follows, once the master no longer cares or already knows how it ended.",
+    "description": "Stops following what follow_up follows, once the user no longer cares or already knows how it ended.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -569,7 +569,7 @@
   },
   {
     "name": "remove_habit",
-    "description": "Removes a habit the master no longer wants. To pause it, save_habit with isOn false.",
+    "description": "Removes a habit the user no longer wants. To pause it, save_habit with isOn false.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -584,7 +584,7 @@
   },
   {
     "name": "save_task",
-    "description": "Writes down something useful that is not for now, with taskId absent, or changes the task it names: a field left out keeps its value. Write it in the language of the master.",
+    "description": "Writes down something useful that is not for now, with taskId absent, or changes the task it names: a field left out keeps its value. Write it in the language of the user.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -651,7 +651,7 @@
                 "properties": {
                   "about": {
                     "type": "string",
-                    "description": "What it looks for, in a few words the master reads."
+                    "description": "What it looks for, in a few words the user reads."
                   },
                   "script": {
                     "type": "string",
@@ -689,13 +689,13 @@
           ],
           "description": "fix: a bug or a small correction. report: an audit, an analysis, an answer, which changes no code. change: anything else that changes the code, such as a feature, a refactor or an idea."
         },
-        "isAskedByMaster": {
+        "isAskedByUser": {
           "type": "boolean",
-          "description": "For a new task: true when the master asked for it in this conversation, false when the idea is yours."
+          "description": "For a new task: true when the user asked for it in this conversation, false when the idea is yours."
         },
         "canDoAlone": {
           "type": "boolean",
-          "description": "Whether you can do it whole without the master: what is asked is clear, all it takes is known or can be found, and it can be taken back. A change he did not ask for waits for his agreement all the same, and so does what comes from outside. Left out, the plan judges it."
+          "description": "Whether you can do it whole without the user: what is asked is clear, all it takes is known or can be found, and it can be taken back. A change he did not ask for waits for his agreement all the same, and so does what comes from outside. Left out, the plan judges it."
         },
         "missing": {
           "type": "string",
@@ -727,7 +727,7 @@
   },
   {
     "name": "plan_tasks",
-    "description": "Says what becomes of the open tasks and in which order Atlas does them: the first of the list first. The tasks left out keep their state and come after. Those the master placed or put off himself stay as he said.",
+    "description": "Says what becomes of the open tasks and in which order Atlas does them: the first of the list first. The tasks left out keep their state and come after. Those the user placed or put off himself stay as he said.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -744,17 +744,17 @@
                 "type": "string",
                 "enum": [
                   "atlas",
-                  "master",
+                  "user",
                   "wait",
                   "outdated",
                   "duplicate",
                   "done"
                 ],
-                "description": "atlas: you do it, at this place. master: he must give missing. wait: until after holds. outdated: no longer worth doing, for reason; he has the last word. duplicate: goes into the task of into. done: already done, checked."
+                "description": "atlas: you do it, at this place. user: he must give missing. wait: until after holds. outdated: no longer worth doing, for reason; he has the last word. duplicate: goes into the task of into. done: already done, checked."
               },
               "missing": {
                 "type": "string",
-                "description": "For master: the one thing only he can give, asked in one short sentence he can answer at once."
+                "description": "For user: the one thing only he can give, asked in one short sentence he can answer at once."
               },
               "after": {
                 "type": "array",
@@ -813,7 +813,7 @@
             "additionalProperties": false
           }
         },
-        "isOrderOfMaster": {
+        "isOrderOfUser": {
           "type": "boolean",
           "description": "True only when he gave this order in the conversation: the tasks listed then come before all the others, and later plans keep them there."
         }
@@ -846,7 +846,7 @@
   },
   {
     "name": "decide_task",
-    "description": "What the master decided of a task: start, from a channel, means it is done in that channel; from the main thread, it goes to the channel it was found in, or to a new one, whose session does it. later puts it off; done, drop and reopen say what they mean. Only on his word, or for done when its work is delivered.",
+    "description": "What the user decided of a task: start, from a channel, means it is done in that channel; from the main thread, it goes to the channel it was found in, or to a new one, whose session does it. later puts it off; done, drop and reopen say what they mean. Only on his word, or for done when its work is delivered.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -909,11 +909,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 60,
-          "description": "Name of the subject, two to six words in the language of the master."
+          "description": "Name of the subject, two to six words in the language of the user."
         },
         "summary": {
           "type": "string",
-          "description": "What it is about, in one sentence in the language of the master: he reads it under the name."
+          "description": "What it is about, in one sentence in the language of the user: he reads it under the name."
         },
         "project": {
           "type": "string",
@@ -923,9 +923,9 @@
           "type": "string",
           "description": "Reference of its ticket or epic, when there is one."
         },
-        "isAskedByMaster": {
+        "isAskedByUser": {
           "type": "boolean",
-          "description": "Needed from a channel only: true when the master asked in words for another channel. Tasks agreed on in a channel are never a reason to open one."
+          "description": "Needed from a channel only: true when the user asked in words for another channel. Tasks agreed on in a channel are never a reason to open one."
         }
       },
       "required": [
@@ -936,7 +936,7 @@
   },
   {
     "name": "route_message",
-    "description": "Hands words of the master to the channel they are about: its session answers them there. The master sees where they went and can take them back.",
+    "description": "Hands words of the user to the channel they are about: its session answers them there. The user sees where they went and can take them back.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -946,7 +946,7 @@
         "text": {
           "type": "string",
           "minLength": 1,
-          "description": "What the master said, in his words, with what is needed to understand it alone."
+          "description": "What the user said, in his words, with what is needed to understand it alone."
         }
       },
       "required": [
@@ -957,7 +957,7 @@
   },
   {
     "name": "describe_channel",
-    "description": "Names a channel, sums it up, or gives it its ticket. A name the master chose stays. Without channelId: the channel of this session.",
+    "description": "Names a channel, sums it up, or gives it its ticket. A name the user chose stays. Without channelId: the channel of this session.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -972,7 +972,7 @@
         "summary": {
           "type": "string",
           "maxLength": 300,
-          "description": "What it is about and where it stands, in one or two sentences in the language of the master."
+          "description": "What it is about and where it stands, in one or two sentences in the language of the user."
         },
         "ticketRef": {
           "type": "string"
@@ -982,7 +982,7 @@
   },
   {
     "name": "archive_channel",
-    "description": "Puts a channel away with its agents; the master is told and can undo it. Refused while one of its agents works. Without channelId: the channel of this session.",
+    "description": "Puts a channel away with its agents; the user is told and can undo it. Refused while one of its agents works. Without channelId: the channel of this session.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1002,7 +1002,7 @@
   },
   {
     "name": "change_setting",
-    "description": "Changes a setting the master asked to change, everywhere or for one project or channel. One that lets Atlas do more without asking only applies once he accepts a card. A lasting instruction of his about how you work or speak goes in the setting instructions, which you rewrite whole.",
+    "description": "Changes a setting the user asked to change, everywhere or for one project or channel. One that lets Atlas do more without asking only applies once he accepts a card. A lasting instruction of his about how you work or speak goes in the setting instructions, which you rewrite whole.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1030,7 +1030,7 @@
   },
   {
     "name": "show_card",
-    "description": "Shows the master a card in this thread. question: a choice that is his, with its options. plan: what you propose to do, with why do it, why not do it and what you are not sure of in sections. result: what was found or delivered. exploration: the conclusion of a reading of the code. content: a text you wrote for him to use elsewhere (code, command, mail, message, ticket), shown whole with a button that copies it. report: what an audit, a comparison or an analysis found, drawn as a board of cards (its conclusion in body, the board in board), which waits for his decision. Use one when it reads better than a paragraph, always for a content, and do not repeat it in your answer.",
+    "description": "Shows the user a card in this thread. question: a choice that is his, with its options. plan: what you propose to do, with why do it, why not do it and what you are not sure of in sections. result: what was found or delivered. exploration: the conclusion of a reading of the code. content: a text you wrote for him to use elsewhere (code, command, mail, message, ticket), shown whole with a button that copies it. report: what an audit, a comparison or an analysis found, drawn as a board of cards (its conclusion in body, the board in board), which waits for his decision. Use one when it reads better than a paragraph, always for a content, and do not repeat it in your answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1140,7 +1140,7 @@
         },
         "body": {
           "type": "string",
-          "description": "What the master needs to decide or to understand, in Markdown, short. For content: the text exactly as he will paste it, with no code fence and no word of yours."
+          "description": "What the user needs to decide or to understand, in Markdown, short. For content: the text exactly as he will paste it, with no code fence and no word of yours."
         },
         "language": {
           "type": "string",
@@ -1209,7 +1209,7 @@
   },
   {
     "name": "suggest_replies",
-    "description": "Offers the master replies under your answer, which he can send with one click: three at most, a few words each, in his voice, one of them calling what you say into question. Only when an answer of his is likely. Call it before you write your answer: he only reads your last message.",
+    "description": "Offers the user replies under your answer, which he can send with one click: three at most, a few words each, in his voice, one of them calling what you say into question. Only when an answer of his is likely. Call it before you write your answer: he only reads your last message.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1244,7 +1244,7 @@
         "reason": {
           "type": "string",
           "minLength": 1,
-          "description": "The reason, in one sentence: shown to the master. When sending back, what is missing."
+          "description": "The reason, in one sentence: shown to the user. When sending back, what is missing."
         },
         "steps": {
           "description": "The bricks that remain after this step, in order, each an id or an object with its model or effort. They replace the steps to come, with their model and effort. Absent: workflow unchanged.",
@@ -1343,7 +1343,7 @@
         "reason": {
           "type": "string",
           "minLength": 1,
-          "description": "Why, in one sentence: shown to the master."
+          "description": "Why, in one sentence: shown to the user."
         }
       },
       "required": [
@@ -1376,7 +1376,7 @@
   },
   {
     "name": "jump_to_step",
-    "description": "Gives up the current step of an agent (kept in the history as skipped) and makes it go on, in a new session, with the bricks given. For example [\"ship\"] when the master wants to deliver without waiting for the end of a review.",
+    "description": "Gives up the current step of an agent (kept in the history as skipped) and makes it go on, in a new session, with the bricks given. For example [\"ship\"] when the user wants to deliver without waiting for the end of a review.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1426,7 +1426,7 @@
         "reason": {
           "type": "string",
           "minLength": 1,
-          "description": "Why, in one sentence: shown to the master."
+          "description": "Why, in one sentence: shown to the user."
         }
       },
       "required": [
@@ -1508,7 +1508,7 @@
   },
   {
     "name": "send_to_agent",
-    "description": "Writes a message in the session of an agent, as if the master typed it: an instruction, a piece of information learnt since its launch. Agent busy: the message waits for the end of its turn. Session closed: it reopens with this message. An agent waiting for an answer or held takes it as one and goes back to work.",
+    "description": "Writes a message in the session of an agent, as if the user typed it: an instruction, a piece of information learnt since its launch. Agent busy: the message waits for the end of its turn. Session closed: it reopens with this message. An agent waiting for an answer or held takes it as one and goes back to work.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1529,7 +1529,7 @@
   },
   {
     "name": "propose_catalogue_change",
-    "description": "Proposes to the master a change of his catalogue ({home}): adding or replacing a brick, installing a skill or a subagent, disabling or enabling a brick again. Atlas checks the change, shows it to the master in a card and only applies it if he validates it. One proposal per item; a brick is never deleted, it is disabled.",
+    "description": "Proposes to the user a change of his catalogue ({home}): adding or replacing a brick, installing a skill or a subagent, disabling or enabling a brick again. Atlas checks the change, shows it to the user in a card and only applies it if he validates it. One proposal per item; a brick is never deleted, it is disabled.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1652,8 +1652,8 @@
     }
   },
   {
-    "name": "notify_master",
-    "description": "Warns the master (Atlas chat and system notification). Warn, do not relay: do not sum up the question of an agent.",
+    "name": "notify_user",
+    "description": "Warns the user (Atlas chat and system notification). Warn, do not relay: do not sum up the question of an agent.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1672,7 +1672,7 @@
   },
   {
     "name": "broadcast",
-    "description": "Broadcasts a message of the master to all the active agents.",
+    "description": "Broadcasts a message of the user to all the active agents.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -43,7 +43,7 @@ pub enum Row {
     Gap(Gap),
 }
 
-/// What the master opened of a gap.
+/// What the user opened of a gap.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Revealed {
     /// Lines following those above.

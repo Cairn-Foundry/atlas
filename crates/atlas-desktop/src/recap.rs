@@ -36,7 +36,7 @@ pub fn pass_label(pass: u32) -> Option<String> {
     (pass > 1).then(|| tr!("passe {pass}", "pass {pass}"))
 }
 
-/// The title of a field the shipped bricks deliver; a field of a brick the master wrote keeps its own name.
+/// The title of a field the shipped bricks deliver; a field of a brick the user wrote keeps its own name.
 pub fn field_title(name: &str) -> String {
     match name {
         "added" => tr!("Tests ajoutés", "Tests added"),
@@ -159,7 +159,7 @@ pub fn step_recap(agent: &Arc<AgentView>, step: &AgentStepView, store: &Entity<S
                 ))
                 .when(step.wait_ms > 0, |rows| {
                     rows.child(row(
-                        tr!("Attente du maître", "Waiting for the master"),
+                        tr!("Attente de votre réponse", "Waiting for you"),
                         format::duration(step.wait_ms),
                     ))
                 })
@@ -203,17 +203,17 @@ pub fn pipeline_dot(pipeline: PipelineState, side: f32, palette: &Palette) -> An
     dot(side, color).into_any_element()
 }
 
-/// What the loop of an agent on the feedback of its merge requests is doing; in red only when the master is needed.
+/// What the loop of an agent on the feedback of its merge requests is doing; in red only when the user is needed.
 pub fn feedback_loop_line(found: &FeedbackLoop, palette: &Palette) -> Div {
     let pass = match found.max_passes {
         Some(max_passes) => tr!("passe {}/{max_passes}", "pass {}/{max_passes}", found.pass),
         None => tr!("passe {}", "pass {}", found.pass),
     };
-    let needs_master = found.phase == LoopPhase::Held;
+    let needs_user = found.phase == LoopPhase::Held;
     let label = found.reason.clone().unwrap_or_else(|| found.phase.label());
     div()
         .text_size(text::SMALL)
-        .text_color(if needs_master {
+        .text_color(if needs_user {
             palette.blocked_text
         } else {
             palette.muted_foreground

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! One thread on the sheet: its header and menu, what calls for the master, its messages, and where he writes.
+//! One thread on the sheet: its header and menu, what calls for the user, its messages, and where he writes.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -49,7 +49,7 @@ const MAX_SUGGESTIONS: usize = 3;
 /// Agents whose progress is shown above the field: the others are one click away.
 const MAX_PROGRESS: usize = 2;
 
-/// What a dialog says over the window until the master answers.
+/// What a dialog says over the window until the user answers.
 enum Notice {
     /// Asks before a channel is deleted for good.
     Delete {
@@ -160,7 +160,7 @@ impl ConversationView {
         }
     }
 
-    /// Whether leaving this thread loses nothing the master was doing there.
+    /// Whether leaving this thread loses nothing the user was doing there.
     pub fn is_untouched(&self, cx: &App) -> bool {
         self.renaming.is_none() && self.composer.read(cx).is_untouched(cx)
     }
@@ -234,7 +234,7 @@ impl ConversationView {
         cx.notify();
     }
 
-    /// Asks the daemon what deleting would take away, then the master.
+    /// Asks the daemon what deleting would take away, then the user.
     fn ask_deletion(&mut self, cx: &mut Context<Self>) {
         let path = self.channel_path(routes::CHANNEL_DELETION);
         let answer = self
@@ -571,7 +571,7 @@ impl ConversationView {
         drag_area(bar, "conversation-header", window, cx)
     }
 
-    /// What stops the master before something that cannot be undone, or tells why it was refused.
+    /// What stops the user before something that cannot be undone, or tells why it was refused.
     fn dialog(&self, cx: &Context<Self>) -> Option<Dialog> {
         let (title, words, action) = match self.notice.as_ref()? {
             Notice::Refused(reason) => (
@@ -725,7 +725,7 @@ impl ConversationView {
         }
         let (live, _) = self.agents(cx);
         let mut at_work: Vec<_> = live.iter().filter(|agent| agent.status != AgentStatus::Done).collect();
-        // Those that wait for the master are never the ones left out.
+        // Those that wait for the user are never the ones left out.
         at_work.sort_by_key(|agent| agent.status == AgentStatus::Working);
         let hidden = at_work.len().saturating_sub(MAX_PROGRESS);
         let others = (hidden > 0).then(|| {
@@ -1172,7 +1172,7 @@ impl ConversationView {
         self.panel_frame(tr!("Références", "References"), content, palette, cx)
     }
 
-    /// What stands beside the messages, under its title, until the master closes it.
+    /// What stands beside the messages, under its title, until the user closes it.
     fn panel_frame(&self, title: String, content: Div, palette: &Palette, cx: &Context<Self>) -> Div {
         let id = SharedString::from(format!("panel:{title}"));
         div().flex_none().h_full().p_3().child(

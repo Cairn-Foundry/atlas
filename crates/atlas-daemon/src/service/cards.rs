@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The cards the master answers in the interface: what they ask, what his answer does, and when
+//! The cards the user answers in the interface: what they ask, what his answer does, and when
 //! the work moving on without him closes them.
 
 use atlas_link::settings::ADVISED;
@@ -22,14 +22,14 @@ pub const SUGGESTION_LIMIT: usize = 3;
 /// it waits on.
 const AGENT_CARDS: [CardKind; 4] = [CardKind::Question, CardKind::Block, CardKind::Plan, CardKind::Report];
 
-/// Words for the session of a thread that did not come from its composer: the answer of the master to
+/// Words for the session of a thread that did not come from its composer: the answer of the user to
 /// a card that is no agent's, a task that starts, a request handed over from elsewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadMessage {
     /// None for the main thread.
     pub channel_id: Option<String>,
     pub text: String,
-    /// None for the master himself.
+    /// None for the user himself.
     pub sender: Option<MessageSender>,
 }
 
@@ -48,7 +48,7 @@ impl AgentService {
         self.emit_channel(card.channel_id.as_deref())
     }
 
-    /// Shows a card in its thread, with `text` above it when there is one, and tells the master
+    /// Shows a card in its thread, with `text` above it when there is one, and tells the user
     /// when it waits for him.
     pub fn post_card_message(&self, mut card: NewCard, text: &str) -> Result<CardView> {
         card.content.suggestions.truncate(SUGGESTION_LIMIT);
@@ -108,7 +108,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// Settles a card with what the master answered, and keeps his choice among the decisions.
+    /// Settles a card with what the user answered, and keeps his choice among the decisions.
     fn settle_card(&self, card: &CardView, answer: &str) -> Result<()> {
         let card = self
             .store()
@@ -118,7 +118,7 @@ impl AgentService {
             self.store().add_decision(&NewDecision {
                 channel_id,
                 agent_id: card.agent_id.as_deref(),
-                author: DecisionAuthor::Master,
+                author: DecisionAuthor::User,
                 subject: &card.content.title,
                 choice: answer,
                 reason: None,
@@ -128,13 +128,13 @@ impl AgentService {
         Ok(())
     }
 
-    /// Puts a card back to the master when what his answer was to do failed.
+    /// Puts a card back to the user when what his answer was to do failed.
     fn reopen_card(&self, card_id: &str) -> Result<()> {
         let card = self.store().set_card_state(card_id, CardState::Open, None)?;
         self.emit_card(&card)
     }
 
-    /// The master answers a card. What it does depends on whose card it is: an agent receives his
+    /// The user answers a card. What it does depends on whose card it is: an agent receives his
     /// words, an action goes on or not, a setting changes. The answer to a card of a thread itself
     /// is returned, for its session.
     pub async fn answer_card(&self, card_id: &str, input: CardAnswerInput) -> Result<Option<ThreadMessage>> {
@@ -215,7 +215,7 @@ impl AgentService {
                 let decision = match input {
                     CardAnswerInput::Reply { .. } => PlanDecision::RequestChanges { comment: answer },
                     CardAnswerInput::Refuse => PlanDecision::RequestChanges {
-                        comment: "The master refuses this plan: propose another approach.".to_owned(),
+                        comment: "The user refuses this plan: propose another approach.".to_owned(),
                     },
                     _ => PlanDecision::Approve,
                 };
@@ -235,12 +235,12 @@ impl AgentService {
         Ok(None)
     }
 
-    /// An agent took a routine choice for the master, who can correct it later.
+    /// An agent took a routine choice for the user, who can correct it later.
     pub fn record_decision(&self, agent_id: &str, subject: &str, choice: &str, reason: Option<&str>) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
         if !self.is_on_for(ADVISED, &agent)? {
             return Err(Error::refusal(
-                "The master makes every choice himself on this work: ask him with ask_user before going on.",
+                "The user makes every choice himself on this work: ask him with ask_user before going on.",
             ));
         }
         let (subject, choice) = (subject.trim(), choice.trim());
@@ -259,10 +259,10 @@ impl AgentService {
             reason: reason.map(str::trim).filter(|reason| !reason.is_empty()),
         })?;
         self.emit_notes(&channel.id)?;
-        Ok("Recorded, the master can correct it. Go on without waiting.".to_owned())
+        Ok("Recorded, the user can correct it. Go on without waiting.".to_owned())
     }
 
-    /// The master corrects a choice made for him: whoever made it is told.
+    /// The user corrects a choice made for him: whoever made it is told.
     pub fn correct_decision(&self, decision_id: &str, correction: &str) -> Result<Option<ThreadMessage>> {
         let correction = correction.trim();
         if correction.is_empty() {
@@ -291,7 +291,7 @@ impl AgentService {
         self.send_to_agent(
             &agent.id,
             &format!(
-                "The master corrects a choice you made. {}: you chose \"{}\". What he wants: {correction}",
+                "The user corrects a choice you made. {}: you chose \"{}\". What he wants: {correction}",
                 decision.subject, decision.choice
             ),
         )?;

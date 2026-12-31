@@ -22,13 +22,13 @@ pub enum MessageKind {
     Workflow,
     /// An agent opened merge requests, or was given one to work on: the card follows them live.
     MergeRequest,
-    /// An agent waits for the master's answer in its terminal.
+    /// An agent waits for the user's answer in its terminal.
     Question,
     /// An agent cannot move forward alone.
     Blocked,
-    /// A plan waits for the master's validation.
+    /// A plan waits for the user's validation.
     Plan,
-    /// A loop stopped: the master says what comes next.
+    /// A loop stopped: the user says what comes next.
     Hold,
     SessionFailed,
     /// An agent needs a repository that is not a declared project.
@@ -42,7 +42,7 @@ pub enum MessageKind {
     InstallFailed,
     OrchestratorError,
     CatalogueRejected,
-    /// What became of a message the master broadcast.
+    /// What became of a message the user broadcast.
     Broadcast,
     /// The message shows the card `card_id` names.
     Card,
@@ -126,13 +126,13 @@ pub struct MessageCard {
     /// of a repository. The sentences around it are the client's.
     #[serde(default)]
     pub detail: Option<String>,
-    /// What a work that opened no merge request leaves the master to read, in Markdown.
+    /// What a work that opened no merge request leaves the user to read, in Markdown.
     #[serde(default)]
     pub report: Option<String>,
 }
 
-/// A change to the master's catalogue in `~/.atlas`, proposed by the orchestrator and applied only
-/// once the master validates it.
+/// A change to the user's catalogue in `~/.atlas`, proposed by the orchestrator and applied only
+/// once the user validates it.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -152,7 +152,7 @@ pub enum CatalogueChange {
     Enable { id: String },
 }
 
-/// What the master made of a change to the catalogue the orchestrator proposed.
+/// What the user made of a change to the catalogue the orchestrator proposed.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -161,14 +161,14 @@ pub enum CatalogueDecision {
     Refused,
 }
 
-/// Body of `POST /api/messages/:id/catalogue-change`: the master's decision on the change the message proposes.
+/// Body of `POST /api/messages/:id/catalogue-change`: the user's decision on the change the message proposes.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogueDecisionInput {
     pub decision: CatalogueDecision,
 }
 
-/// What the master can do straight from a message: the buttons under it.
+/// What the user can do straight from a message: the buttons under it.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -184,7 +184,7 @@ pub enum MessageAction {
     /// Keep `note` in the memory of the project `repo`, or of every project when `repo` is none.
     SaveNote { repo: Option<String>, note: String },
     /// Apply or refuse a change to the catalogue the orchestrator proposed; `decision` is set once
-    /// the master made it, and the message keeps it.
+    /// the user made it, and the message keeps it.
     ApplyCatalogueChange {
         change: CatalogueChange,
         #[serde(default)]
@@ -236,7 +236,7 @@ impl MessageRole {
     }
 }
 
-/// Who hands a request to a thread in place of the master.
+/// Who hands a request to a thread in place of the user.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -260,10 +260,10 @@ impl MessageSender {
     /// As a session reads it before the words.
     pub fn describe(&self) -> String {
         match self {
-            Self::MainThread => "Main thread, for the master".to_owned(),
+            Self::MainThread => "Main thread, for the user".to_owned(),
             Self::Channel { title } => format!("Channel {title}"),
             Self::Task { title } => format!("Task {title}"),
-            Self::Discussion { title } => format!("Discussion of the merge request {title}, for the master"),
+            Self::Discussion { title } => format!("Discussion of the merge request {title}, for the user"),
         }
     }
 }
@@ -291,7 +291,7 @@ pub enum MessageTopic {
 pub struct ChatMessage {
     pub id: String,
     pub role: MessageRole,
-    /// Set on a request, whose role is `user`, that the master did not write himself.
+    /// Set on a request, whose role is `user`, that the user did not write himself.
     pub sender: Option<MessageSender>,
     pub kind: MessageKind,
     /// None on what is no notice, and on those of an earlier version.
@@ -306,7 +306,7 @@ pub struct ChatMessage {
     pub channel_id: Option<String>,
     /// The card it shows.
     pub card_id: Option<String>,
-    /// Replies to offer the master, three at most.
+    /// Replies to offer the user, three at most.
     pub suggestions: Vec<String>,
     pub created_at: String,
 }

@@ -121,7 +121,7 @@ pub enum Pill {
     /// The main action: one per card.
     Accent,
     Quiet,
-    /// Something waits for the master behind it.
+    /// Something waits for the user behind it.
     Waiting,
     /// A reply that is offered.
     Outline,

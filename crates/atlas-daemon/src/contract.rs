@@ -48,7 +48,7 @@ pub const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Lines of history the daemon keeps for a session's terminal.
 pub const TERMINAL_SCROLLBACK_LINES: usize = 5000;
 
-/// Field of `complete_step` that holds a rendering for the master, in Markdown.
+/// Field of `complete_step` that holds a rendering for the user, in Markdown.
 pub const REPORT_FIELD: &str = "report";
 
 /// The channel of an agent, as its view names it.
@@ -77,7 +77,7 @@ pub struct BrickSummary {
     pub is_disabled: bool,
     /// Run by the daemon itself: the watch of the merge requests.
     pub is_watch: bool,
-    /// Review and watch bricks: passes allowed before the master is asked.
+    /// Review and watch bricks: passes allowed before the user is asked.
     pub max_passes: Option<u32>,
     /// Review and watch bricks: the bricks that alternate with their passes, in order; empty for the others.
     pub fixed_by: Vec<String>,
@@ -91,7 +91,7 @@ pub struct Snapshot {
     pub language: Language,
     /// The catalogue, for the names of the steps.
     pub bricks: Vec<BrickSummary>,
-    /// The declared projects, which the master can mention with @.
+    /// The declared projects, which the user can mention with @.
     pub projects: Vec<ProjectSummary>,
     /// Agents on the board: archived ones are left out.
     pub agents: Vec<AgentView>,
@@ -118,7 +118,7 @@ pub struct Snapshot {
     pub is_keeping_awake: bool,
 }
 
-/// Body of `POST /api/bricks`: a brick the master describes in the settings.
+/// Body of `POST /api/bricks`: a brick the user describes in the settings.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -130,11 +130,11 @@ pub struct BrickInput {
     /// What the agent hands back at its end.
     pub result: String,
     pub model: String,
-    /// Whether its end waits for the master.
+    /// Whether its end waits for the user.
     pub needs_approval: bool,
 }
 
-/// Body of `POST /api/bricks/:id/enabled`:the master puts a brick out of service or back in.
+/// Body of `POST /api/bricks/:id/enabled`:the user puts a brick out of service or back in.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,7 +142,7 @@ pub struct BrickEnabledInput {
     pub is_enabled: bool,
 }
 
-/// Body of `POST /api/bricks/:id/cache-ttl`: the master picks the prompt cache TTL of a brick.
+/// Body of `POST /api/bricks/:id/cache-ttl`: the user picks the prompt cache TTL of a brick.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -150,7 +150,7 @@ pub struct BrickCacheTtlInput {
     pub cache_ttl: CacheTtl,
 }
 
-/// Body of `POST /api/language`: the language the master picks for the whole factory.
+/// Body of `POST /api/language`: the language the user picks for the whole factory.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct LanguageInput {
@@ -227,7 +227,7 @@ pub enum ServerEvent {
     Onboarding {
         step: OnboardingStep,
     },
-    /// Messages left the thread, withdrawn by the master.
+    /// Messages left the thread, withdrawn by the user.
     #[serde(rename = "messagesRemoved")]
     MessagesRemoved {
         #[serde(rename = "messageIds")]
@@ -239,7 +239,7 @@ pub enum ServerEvent {
         #[serde(rename = "isKeepingAwake")]
         is_keeping_awake: bool,
     },
-    /// The master started a new conversation: the client empties the chat thread.
+    /// The user started a new conversation: the client empties the chat thread.
     Reset,
 }
 

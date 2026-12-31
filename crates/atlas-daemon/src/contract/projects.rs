@@ -30,11 +30,11 @@ pub struct RepoView {
     pub ticket_prefixes: Vec<String>,
     /// Branch new work starts from, fetched from origin first; none means the branch checked out.
     pub base_branch: Option<String>,
-    /// The project's memory: what the master taught an agent once and every later agent should know.
+    /// The project's memory: what the user taught an agent once and every later agent should know.
     pub notes: Vec<String>,
     /// Shell command that installs the dependencies, run in each worktree Atlas creates.
     pub setup: Option<String>,
-    /// Shell command that runs the application, for the master to try the work of an agent.
+    /// Shell command that runs the application, for the user to try the work of an agent.
     pub preview: Option<String>,
 }
 
@@ -51,7 +51,7 @@ pub struct ProjectView {
     pub base_branch: Option<String>,
     /// Agents on the board that work in the project, as their main repository or another one.
     pub agent_count: u32,
-    /// The project's memory: what the master taught an agent once and every later agent should know.
+    /// The project's memory: what the user taught an agent once and every later agent should know.
     pub notes: Vec<String>,
 }
 
@@ -71,13 +71,13 @@ fn is_ticket_prefix(value: &str) -> bool {
         && chars.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
-/// Body of `POST /api/repos`: a folder the master picked.
+/// Body of `POST /api/repos`: a folder the user picked.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProjectFolderInput {
     pub path: String,
 }
 
-/// A project as the master or the orchestrator declares it.
+/// A project as the user or the orchestrator declares it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoInput {
@@ -93,7 +93,7 @@ pub struct RepoInput {
     /// Command that installs the dependencies in a new worktree; absent keeps the current one, null removes it.
     #[serde(default, deserialize_with = "present")]
     pub setup: Option<Option<String>>,
-    /// Command that runs the application, for the master to try the work of an agent; as `setup`.
+    /// Command that runs the application, for the user to try the work of an agent; as `setup`.
     #[serde(default, deserialize_with = "present")]
     pub preview: Option<Option<String>>,
 }

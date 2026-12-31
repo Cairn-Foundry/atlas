@@ -84,7 +84,7 @@ pub struct AgentStepView {
     pub effort: Option<Effort>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
-    /// Milliseconds spent waiting for the master during the step.
+    /// Milliseconds spent waiting for the user during the step.
     pub wait_ms: i64,
     pub usage: Option<StepUsage>,
     /// Tools called during the step, its subagents included; none until the step is closed.
@@ -116,7 +116,7 @@ pub struct AgentReport {
     pub written_at: String,
 }
 
-/// A plan an agent handed to the master, waiting for his decision.
+/// A plan an agent handed to the user, waiting for his decision.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -137,9 +137,9 @@ pub struct PendingPlanView {
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowSummary {
     pub tokens: Option<StepUsage>,
-    /// Milliseconds the steps worked, their wait for the master excluded.
+    /// Milliseconds the steps worked, their wait for the user excluded.
     pub active_ms: Option<u64>,
-    /// Milliseconds spent waiting for the master.
+    /// Milliseconds spent waiting for the user.
     pub wait_ms: Option<u64>,
     pub tool_calls: Option<u64>,
     /// Steps done, those done outside Atlas included.
@@ -194,11 +194,11 @@ pub struct AgentView {
     pub merge_requests: Vec<MergeRequestView>,
     /// Session currently attached to the agent's terminal, none when closed.
     pub live_session_id: Option<String>,
-    /// Latest rendering written for the master, shown without reopening the session.
+    /// Latest rendering written for the user, shown without reopening the session.
     pub report: Option<AgentReport>,
     /// The channel the agent works for, none once it was deleted.
     pub channel: Option<ChannelRef>,
-    /// The plan waiting for the master's decision, none when no decision is awaited.
+    /// The plan waiting for the user's decision, none when no decision is awaited.
     pub pending_plan: Option<PendingPlanView>,
     pub created_at: String,
     pub updated_at: String,
@@ -220,7 +220,7 @@ pub struct SessionView {
     pub outcome: Option<String>,
 }
 
-/// What the master decides about a plan.
+/// What the user decides about a plan.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -232,7 +232,7 @@ pub enum PlanDecision {
     },
 }
 
-/// Body of `POST /api/agents/:id/plan-decision`: the master's decision on the plan he read.
+/// Body of `POST /api/agents/:id/plan-decision`: the user's decision on the plan he read.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

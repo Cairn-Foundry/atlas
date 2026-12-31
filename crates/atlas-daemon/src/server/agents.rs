@@ -65,7 +65,7 @@ pub(super) async fn archive_agent(State(state): State<AppState>, Path(agent_id):
     agent_action(&state, &agent_id, |service| service.archive(&agent_id))
 }
 
-/// The master closes a step that addresses MR feedback without waiting for the agent.
+/// The user closes a step that addresses MR feedback without waiting for the agent.
 pub(super) async fn skip_step(State(state): State<AppState>, Path(agent_id): Path<String>) -> Response {
     match state.store.get_agent(&agent_id) {
         Ok(None) => unknown_agent(),
@@ -88,7 +88,7 @@ pub(super) async fn get_archived_workflows(State(state): State<AppState>) -> Res
     })
 }
 
-/// The master approves the plan an agent submitted, or asks it for changes.
+/// The user approves the plan an agent submitted, or asks it for changes.
 pub(super) async fn decide_plan(State(state): State<AppState>, Path(agent_id): Path<String>, body: Bytes) -> Response {
     let input: PlanDecisionInput = match parse_body(&body, Ok) {
         Ok(input) => input,

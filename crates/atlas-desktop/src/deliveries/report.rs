@@ -383,7 +383,7 @@ impl DeliveriesView {
                 .child(text)
         };
         let approval = delivery.approval.map(|approval| match approval {
-            DeliveryApproval::Master => chip(
+            DeliveryApproval::User => chip(
                 IconName::Check,
                 if delivery.is_approved_on_forge {
                     tr!("Approuvée par vous", "Approved by you")

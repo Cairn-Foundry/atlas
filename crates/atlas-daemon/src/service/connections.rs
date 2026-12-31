@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The accounts the master connected with a token, on Jira and on the forges, and what goes wrong
+//! The accounts the user connected with a token, on Jira and on the forges, and what goes wrong
 //! with them.
 
 use std::collections::HashMap;
@@ -26,7 +26,7 @@ impl AgentService {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Tells the master once of a server that stops answering, not at each reading. `server` is
+    /// Tells the user once of a server that stops answering, not at each reading. `server` is
     /// its address or its host.
     pub(super) fn report_connection(&self, server: &str, problem: String) -> Result<()> {
         let is_new = self
@@ -60,7 +60,7 @@ impl AgentService {
     }
 
     /// Connects a Jira once it answered, in place of the account its site had, and follows its
-    /// issues: that is what the master connects it for.
+    /// issues: that is what the user connects it for.
     pub async fn connect_jira(&self, input: JiraInput) -> Result<()> {
         let connection = blocking(move || JiraConnection::open(&input)).await??;
         self.settle_connection(&connection.site);

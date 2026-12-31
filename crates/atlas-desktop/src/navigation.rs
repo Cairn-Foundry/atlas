@@ -128,7 +128,7 @@ pub fn list_row(
         )
 }
 
-/// Marks a row that holds something the master did not see yet.
+/// Marks a row that holds something the user did not see yet.
 pub fn news_dot(palette: &Palette) -> Stateful<Div> {
     dot(9.0, palette.accent)
         .id("news")

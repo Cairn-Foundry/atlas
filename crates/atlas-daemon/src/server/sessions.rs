@@ -21,7 +21,7 @@ use crate::session_link::{AGENT_HEADER, SESSION_HEADER, THREAD_HEADER};
 
 use super::{AppState, ServerDeps, error_response, failure, internal, parse_body, unknown_agent};
 
-/// Holds a sensitive action of a session until the master decides. The hook classified it already,
+/// Holds a sensitive action of a session until the user decides. The hook classified it already,
 /// and only what is worked out here is trusted.
 pub(super) async fn hold_action(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     let header = |name: &str| {

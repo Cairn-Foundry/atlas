@@ -1,10 +1,10 @@
 id: rapport
 name: Report
 description: >
-  Writes the rendering meant for the master, shown as Markdown in Atlas without reopening the
+  Writes the rendering meant for the user, shown as Markdown in Atlas without reopening the
   session: conclusions of a review, result of an analysis or of a task. Goes after the step it
   reports on, at the end of the workflow. Useless when the work comes down to a merge request.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Rapport
@@ -25,9 +25,9 @@ reads: [note, qualification, plan, implementation, correction, review, review-mr
 approval: none
 subagents: false
 writes:
-  report: "The full rendering in Markdown, as the master will read it."
+  report: "The full rendering in Markdown, as the user will read it."
 instructions: |
-  Goal: hand the master a rendering he reads on its own, without opening the terminal or the
+  Goal: hand the user a rendering he reads on its own, without opening the terminal or the
   case file.
 
   First, draw the board with show_report: it is what he sees and what he decides on. The

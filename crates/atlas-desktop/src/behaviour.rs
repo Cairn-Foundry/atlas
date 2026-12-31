@@ -142,7 +142,7 @@ pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
         }))
 }
 
-/// Never, when the master says so, or as long as something runs.
+/// Never, when the user says so, or as long as something runs.
 pub fn awake_choice(store: &Entity<Store>, cx: &App) -> AnyElement {
     let mode = value(store, KEEP_AWAKE, cx);
     let store = store.clone();
@@ -188,7 +188,7 @@ pub fn awake_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Option<
     Some(frame(palette).child(row.border_t_0()))
 }
 
-/// How far the master can trust the approvals of Atlas, from those it only noted.
+/// How far the user can trust the approvals of Atlas, from those it only noted.
 fn approval_text(record: ApprovalRecord) -> String {
     let (agreed, count) = (record.agreed, record.agreed + record.disagreed);
     if count == 0 {
@@ -204,7 +204,7 @@ fn approval_text(record: ApprovalRecord) -> String {
     }
 }
 
-/// What always waits for the master, as it is until he decides otherwise.
+/// What always waits for the user, as it is until he decides otherwise.
 pub fn always_asked(palette: &Palette) -> Div {
     div()
         .flex()
@@ -232,7 +232,7 @@ pub fn always_asked(palette: &Palette) -> Div {
         })))
 }
 
-/// The same actions, with what the master decided for each of them.
+/// The same actions, with what the user decided for each of them.
 pub fn permissions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
     frame(palette)
         .child(card_title(tr!(
@@ -247,7 +247,7 @@ pub fn permissions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> D
         }))
 }
 
-/// What a merge does besides, until the master picks otherwise on a merge request.
+/// What a merge does besides, until the user picks otherwise on a merge request.
 pub fn merge_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
     let rows = [
         (
@@ -357,7 +357,7 @@ pub fn limits_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
         }))
 }
 
-/// Which model answers where; none is picked when the master named another one.
+/// Which model answers where; none is picked when the user named another one.
 pub fn models_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
     let rows = [
         (

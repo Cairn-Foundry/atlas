@@ -55,7 +55,7 @@ pub fn workflow_issues(catalogue: &Catalogue, brick_ids: &[String], before: &[St
     issues
 }
 
-/// The bricks of `default_steps` an agent goes through: those the master disabled are left out.
+/// The bricks of `default_steps` an agent goes through: those the user disabled are left out.
 pub fn default_workflow(catalogue: &Catalogue, default_steps: &[String]) -> Vec<String> {
     let is_in_service = |id: &&String| catalogue.get(*id).is_none_or(|brick| !brick.is_disabled);
     default_steps.iter().filter(is_in_service).cloned().collect()
@@ -76,7 +76,7 @@ pub fn default_workflow_issues(catalogue: &Catalogue, default_steps: &[String]) 
 pub struct LoopingReview<'a> {
     /// Severities an agent's review counts; none for the feedback of a merge request, which all counts.
     pub fail_on: &'a [Severity],
-    /// Passes before the master is asked; none to go on until nothing is left.
+    /// Passes before the user is asked; none to go on until nothing is left.
     pub max_passes: Option<u32>,
     /// The bricks that fix the findings, in order, before the next pass.
     pub fixed_by: &'a [String],
@@ -139,7 +139,7 @@ pub enum ReviewOutcome {
     ReportOnly,
     /// Findings to fix, then a fresh pass on the fixes.
     FixAndReview,
-    /// Findings left after the last pass: the master decides.
+    /// Findings left after the last pass: the user decides.
     Exhausted,
 }
 
@@ -240,7 +240,7 @@ pub fn command_placeholders(template: &str) -> Vec<&str> {
     placeholders(template).into_iter().map(|(_, name)| name).collect()
 }
 
-/// Milliseconds the agent has actively spent in its step: waiting for the master does not count.
+/// Milliseconds the agent has actively spent in its step: waiting for the user does not count.
 pub fn active_step_ms(agent: &AgentRecord, now: DateTime<Utc>) -> i64 {
     let total = crate::clock::parse_iso(&agent.step_started_at).map_or(0, |start| (now - start).num_milliseconds());
     let current_wait = agent.waiting_since.as_deref().map_or(0, |since| elapsed_ms(since, now));

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The cards the master answers in a thread, the progress of an agent, and the channels that wait for him.
+//! The cards the user answers in a thread, the progress of an agent, and the channels that wait for him.
 
 mod report;
 
@@ -34,7 +34,7 @@ pub const CARD_WIDTH: f32 = 600.0;
 pub const ZOOMED_WIDTH: f32 = 860.0;
 /// The corners of what lies against the outline of a card, inside it.
 pub const FRAME_INNER_RADIUS: Pixels = px(19.0);
-/// What is shown of a long text before the master unfolds it.
+/// What is shown of a long text before the user unfolds it.
 pub const FOLDED_HEIGHT: f32 = 220.0;
 /// Past that many characters a text is folded.
 pub const LONG_TEXT: usize = 500;
@@ -148,7 +148,7 @@ pub struct CardUse {
     pub is_unfolded: bool,
     /// Whether its content was copied a moment ago.
     pub is_copied: bool,
-    /// Where the master writes what to change of a plan.
+    /// Where the user writes what to change of a plan.
     pub changes: Option<Entity<TextInput>>,
     /// Whether it is drawn over the window, whole and wide, on top of its place in the thread.
     pub is_zoomed: bool,
@@ -205,7 +205,7 @@ fn fenced(text: &str, language: &str) -> String {
     format!("{fence}{language}\n{}\n{fence}", text.trim_end_matches('\n'))
 }
 
-/// The option shown as picked until the master picks one: the advised one, else the first.
+/// The option shown as picked until the user picks one: the advised one, else the first.
 fn default_option(options: &[CardOption]) -> usize {
     options.iter().position(|option| option.is_advised).unwrap_or_default()
 }
@@ -378,7 +378,7 @@ impl Drawing<'_> {
         div().flex().flex_col().children(rows)
     }
 
-    /// What Atlas settled for the master in a plan, each choice with its answer.
+    /// What Atlas settled for the user in a plan, each choice with its answer.
     fn plan_choices(&self, choices: &[PlanLine]) -> Div {
         let palette = self.palette;
         let rows = choices.iter().map(|choice| {
@@ -447,7 +447,7 @@ impl Drawing<'_> {
         Some((plan, closed))
     }
 
-    /// Something written for the master to take elsewhere: shown exactly as it is copied.
+    /// Something written for the user to take elsewhere: shown exactly as it is copied.
     fn content(&self, content: &CardContent, held: &CardUse) -> Div {
         let palette = self.palette;
         let body = content.body.clone().unwrap_or_default();
@@ -518,7 +518,7 @@ impl Drawing<'_> {
             })
     }
 
-    /// Where the master writes what to change of a plan, once he asked to.
+    /// Where the user writes what to change of a plan, once he asked to.
     fn changes(&self, field: &Entity<TextInput>) -> Div {
         let act = |id: &'static str, label: String, look, act: fn(&mut Thread, &str, &mut Context<Thread>)| {
             let (thread, card_id) = (self.thread.clone(), self.card.id.clone());
@@ -724,7 +724,7 @@ impl Drawing<'_> {
         self.store.read(self.cx).failure(&answer_key(&self.card.id), words)
     }
 
-    /// What the card became: the answer of the master, or that it no longer waits.
+    /// What the card became: the answer of the user, or that it no longer waits.
     fn settled(&self) -> Div {
         let (name, text) = match (self.card.state, &self.card.answer) {
             (CardState::Answered, Some(answer)) => (
@@ -1000,7 +1000,7 @@ pub fn progress_row(agent: &Arc<AgentView>, store: &Entity<Store>, palette: &Pal
         .child(step_bar(agent, palette))
 }
 
-/// The channels that wait for the master, followed live in the main thread.
+/// The channels that wait for the user, followed live in the main thread.
 pub fn waiting_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Option<AnyElement> {
     let factory = &store.read(cx).factory;
     let count = factory.waiting_channels().count();
@@ -1134,7 +1134,7 @@ mod tests {
     }
 
     #[test]
-    fn the_advised_option_is_picked_until_the_master_picks() {
+    fn the_advised_option_is_picked_until_the_user_picks() {
         let option = |is_advised| CardOption {
             label: "one".to_owned(),
             detail: None,

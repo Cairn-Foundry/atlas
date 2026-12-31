@@ -12,9 +12,9 @@ This step stands for the stage in progress (the work on the ticket has started) 
 Never move it to a done or closed status: only the merge closes a ticket. Change nothing else of the ticket.
 
 Instructions:
-Goal: deliver in full what the master asked for, tested.
+Goal: deliver in full what the user asked for, tested.
 
-Your source is the case file above: the master's note holds what was decided with him, the
+Your source is the case file above: the user's note holds what was decided with him, the
 plan what he validated. A ticket is named: read it with the MCP server of the forge. What is
 still missing is in the code; what only he can decide goes through ask_user, once.
 
@@ -46,4 +46,4 @@ To hand in through fields of complete_step, once the step is done and checked:
 - checks: The commands run and their result, tests included.
 - ticketStatus: The status the ticket was moved to and from which one, or why it was left as it is (no forge server, ticket not found, no single matching status, already at this stage or past it).
 
-The master reads French: write to him in French (what you say in this terminal, your questions, a plan or a report he reads). Code, commits and merge requests follow the conventions of the repository.
+The user reads French: write to him in French (what you say in this terminal, your questions, a plan or a report he reads). Code, commits and merge requests follow the conventions of the repository.

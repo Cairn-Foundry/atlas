@@ -2,9 +2,9 @@ id: correction
 name: Correction
 description: >
   Fixes the findings at the threshold that a review returned. Inserted by the daemon after a
-  review that found some, or added by the orchestrator when the master asks to fix the
+  review that found some, or added by the orchestrator when the user asks to fix the
   feedback of an MR.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Correction
@@ -35,19 +35,19 @@ writes:
   checks: "The commands run and their result."
 instructions: |
   Goal: close, at its root, each finding of the review section of the case file. Without a
-  review section, the feedback to handle is the one the master's note points to: read it at
+  review section, the feedback to handle is the one the user's note points to: read it at
   its source (the comments of the merge request) before touching the code.
 
   To do:
   - Read the code of each finding again before fixing it. It looks wrong to you: do not fix
     it, write why in refused, the next reviewer will decide.
-  - A finding that only closes with a decision of the master (choice of approach, secret or
+  - A finding that only closes with a decision of the user (choice of approach, secret or
     access to create, trade-off on the need): ask_user right away, with the options and your
     recommendation. Do not leave it in refused: the next pass would find it still open and
     the review loop would turn for nothing.
   - A test that would have caught the finding, when possible. Atomic commits, with the
     ticket reference of the case file: the next reviewer will read these commits only.
-  - A fix changes a screen the master has a picture of: hand the new one with add_capture.
+  - A fix changes a screen the user has a picture of: hand the new one with add_capture.
   - Before closing: build, typecheck, lint, and the tests of what you touched.
   - Several working folders: fix each finding in the repository it belongs to, with the
     commits and the checks of that repository.

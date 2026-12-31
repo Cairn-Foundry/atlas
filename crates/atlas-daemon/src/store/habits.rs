@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The habits of the registry: the words of the master, and the moments Atlas watches for them.
+//! The habits of the registry: the words of the user, and the moments Atlas watches for them.
 
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -95,7 +95,7 @@ pub struct HabitContent {
     pub script_failures: u8,
     #[serde(default)]
     pub last_run_at: Option<String>,
-    /// Which point of the day it is, none for a habit of the master.
+    /// Which point of the day it is, none for a habit of the user.
     #[serde(default)]
     pub point: Option<DayPoint>,
 }

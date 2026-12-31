@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Going back to the open merge requests by itself: an agent whose work is delivered handles what
-//! they got back since, and those the master opened without Atlas become tasks he decides about.
+//! they got back since, and those the user opened without Atlas become tasks he decides about.
 
 use atlas_link::settings::FEEDBACK;
 use chrono::Duration;
@@ -56,7 +56,7 @@ fn planned_round(brick: &Brick) -> Vec<PlannedStep> {
 }
 
 impl AgentService {
-    /// None once the master took it out of service: Atlas then leaves the feedback alone.
+    /// None once the user took it out of service: Atlas then leaves the feedback alone.
     fn feedback_brick(&self) -> Option<Brick> {
         self.brick(FEEDBACK_BRICK)
             .ok()
@@ -75,7 +75,7 @@ impl AgentService {
             && !self.is_reviewing_assigned(agent)?)
     }
 
-    /// Whether the master can send the agent back on what this merge request waits for.
+    /// Whether the user can send the agent back on what this merge request waits for.
     pub(super) fn has_feedback(&self, agent: &AgentRecord, merge_request: &MergeRequestRecord) -> Result<bool> {
         Ok(feedback_keys(merge_request).next().is_some()
             && self.feedback_brick().is_some()
@@ -127,7 +127,7 @@ impl AgentService {
         if let (Some(rounds), Some(most)) = (rounds, brick.max_passes)
             && rounds >= most
         {
-            return self.hand_feedback_to_master(&agent, rounds);
+            return self.hand_feedback_to_user(&agent, rounds);
         }
         if !self.has_quota()? || !self.has_room()? {
             return Ok(());
@@ -145,8 +145,8 @@ impl AgentService {
         Ok(())
     }
 
-    /// Round after round, feedback still comes: the master is told once of what is new, and decides.
-    fn hand_feedback_to_master(&self, agent: &AgentRecord, rounds: u32) -> Result<()> {
+    /// Round after round, feedback still comes: the user is told once of what is new, and decides.
+    fn hand_feedback_to_user(&self, agent: &AgentRecord, rounds: u32) -> Result<()> {
         self.note_handed_over(agent)?;
         let reason = tr!(
             "{rounds} séries de retours déjà traitées sur la MR, et il en reste",
@@ -162,10 +162,10 @@ impl AgentService {
             vec![MessageAction::Deliveries, MessageAction::Session],
         )
         .with_detail(&self.watch_hand_over(agent, &reason));
-        self.alert_master(&text, Some(agent), alert)
+        self.alert_user(&text, Some(agent), alert)
     }
 
-    /// The master sends the agent back on what its merge requests wait for, whatever was handed
+    /// The user sends the agent back on what its merge requests wait for, whatever was handed
     /// over before.
     pub async fn address_delivery(&self, delivery: &DeliveryRef) -> Result<()> {
         self.require_delivery(delivery)?;
@@ -193,7 +193,7 @@ impl AgentService {
         self.advance_watch(&agent.id).await
     }
 
-    /// Proposes a task for each merge request the master opened without Atlas that waits for something.
+    /// Proposes a task for each merge request the user opened without Atlas that waits for something.
     pub(super) async fn propose_feedback_tasks(
         &self,
         project: &ProjectView,
@@ -239,7 +239,7 @@ impl AgentService {
             threads: reading.threads,
             ..MergeRequestRecord::default()
         };
-        // A thread where only the master wrote is a note to his reviewers.
+        // A thread where only the user wrote is a note to his reviewers.
         let is_own_note =
             |thread: &&ForgeThread| !thread.notes.is_empty() && thread.notes.iter().all(|note| note.is_viewer);
         let pending: Vec<&ForgeThread> = read.pending_threads().filter(|thread| !is_own_note(thread)).collect();
@@ -247,7 +247,7 @@ impl AgentService {
         if is_running || !is_quiet(pending.iter().copied(), brick, self.now()) {
             return Ok(());
         }
-        // The link tells one piece of feedback from the next: a task the master dropped does not come back.
+        // The link tells one piece of feedback from the next: a task the user dropped does not come back.
         let url = match pending.iter().max_by_key(|thread| parse_iso(&thread.last_note_at)) {
             Some(thread) => thread.url.clone(),
             None if is_failed => format!("{}#{head_sha}", merge_request.url),
@@ -328,7 +328,7 @@ mod tests {
     use crate::testing::{Env, reading, thread};
     use atlas_link::settings::OFF;
 
-    /// A project whose only open merge request is one the master opened by himself.
+    /// A project whose only open merge request is one the user opened by himself.
     async fn own_merge_request() -> Env {
         let env = factory().await;
         // Long after the comments of the tests.
@@ -355,7 +355,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn proposes_the_feedback_of_a_merge_request_the_master_opened_himself_once() {
+    async fn proposes_the_feedback_of_a_merge_request_the_user_opened_himself_once() {
         let env = own_merge_request().await;
         assert!(look(&env).await.is_empty(), "nothing to handle yet");
         env.forge.set(MR, Ok(commented("d1")));
@@ -369,7 +369,7 @@ mod tests {
             !task.content.summary.contains("Remarque"),
             "the words of others stay out"
         );
-        assert_eq!(env.terminals.count(), 0, "the master decides");
+        assert_eq!(env.terminals.count(), 0, "the user decides");
 
         // More of it while the task waits is still the same work.
         env.forge.set(MR, Ok(commented("d2")));
@@ -386,7 +386,7 @@ mod tests {
         fresh.threads[0].last_note_at = iso(env.service.now());
         env.forge.set(MR, Ok(fresh));
         assert!(look(&env).await.is_empty(), "the reviewer may still be writing");
-        // The master alone wrote in it: a note for his reviewers.
+        // The user alone wrote in it: a note for his reviewers.
         let mut own = commented("d1");
         own.threads[0].notes = vec![ThreadNote {
             id: "d1".to_owned(),
@@ -401,7 +401,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn proposes_nothing_once_turned_off_nor_for_what_the_master_was_only_given() {
+    async fn proposes_nothing_once_turned_off_nor_for_what_the_user_was_only_given() {
         let env = own_merge_request().await;
         env.forge.set(MR, Ok(commented("d1")));
         let input = SettingInput {

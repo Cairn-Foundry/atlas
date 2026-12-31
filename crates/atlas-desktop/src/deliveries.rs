@@ -62,7 +62,7 @@ fn call_key(delivery: &DeliveryView) -> String {
     format!("delivery:{}", delivery.url)
 }
 
-/// The group those given to the master are listed in; the others are listed by their risk.
+/// The group those given to the user are listed in; the others are listed by their risk.
 const ASSIGNED: &str = "assigned";
 
 /// The group a merge request is listed in, as its place and its fold are stored.
@@ -79,7 +79,7 @@ fn group_names() -> Vec<String> {
     std::iter::once(ASSIGNED.to_owned()).chain(by_risk).collect()
 }
 
-/// What the count of the rail counts: nothing holds it back, the master is waited for.
+/// What the count of the rail counts: nothing holds it back, the user is waited for.
 fn ready_dot(palette: &Palette) -> Div {
     dot(9.0, palette.accent)
 }
@@ -115,7 +115,7 @@ fn heading(text: String) -> Div {
 
 pub struct DeliveriesView {
     store: Entity<Store>,
-    /// The merge request on the sheet, when the master picked one.
+    /// The merge request on the sheet, when the user picked one.
     shown_url: Option<String>,
     search: Entity<TextInput>,
     /// The only project whose merge requests are listed, none for all of them.
@@ -123,7 +123,7 @@ pub struct DeliveriesView {
     is_project_menu_open: bool,
     project_search: Entity<TextInput>,
     file_search: Entity<TextInput>,
-    /// What the master is writing about the merge request on the sheet.
+    /// What the user is writing about the merge request on the sheet.
     change: Option<Writing>,
     discussion: Option<Discussion>,
     /// The merge requests picked one by one, while they are.
@@ -261,7 +261,7 @@ impl DeliveriesView {
             .map_or_else(|| subject(&delivery.title), |channel| channel_text::title(channel))
     }
 
-    /// The merge requests of the project the master picked, as long as it has some.
+    /// The merge requests of the project the user picked, as long as it has some.
     fn in_project<'a>(&self, deliveries: &'a [DeliveryView]) -> impl Iterator<Item = &'a DeliveryView> {
         let project = self.project.clone();
         let project = project.filter(|project| deliveries.iter().any(|delivery| delivery.project == *project));
@@ -309,7 +309,7 @@ impl DeliveriesView {
         found
     }
 
-    /// The one the master picked, else the first of the list.
+    /// The one the user picked, else the first of the list.
     fn shown(&self, cx: &App) -> Option<DeliveryView> {
         let deliveries = &self.store.read(cx).factory.deliveries;
         self.shown_url

@@ -58,7 +58,7 @@ fn workspace_error_text(error: &WorkspaceError) -> String {
     }
 }
 
-/// A git refusal in the words of Atlas: what the master must ask for when the main folder is involved.
+/// A git refusal in the words of Atlas: what the user must ask for when the main folder is involved.
 fn describe_workspace_error(error: &WorkspaceError) -> String {
     let what = workspace_error_text(error);
     match error {
@@ -67,12 +67,12 @@ fn describe_workspace_error(error: &WorkspaceError) -> String {
             "{what}: Atlas does not change branch there"
         ),
         WorkspaceError::WorktreeIsMain => tr!(
-            "{what} : le maître doit le demander explicitement (inPlace)",
-            "{what}: the master must explicitly ask for it (inPlace)"
+            "{what} : l'utilisateur doit le demander explicitement (inPlace)",
+            "{what}: the user must explicitly ask for it (inPlace)"
         ),
         WorkspaceError::BranchOpenInMain { .. } => tr!(
-            "{what} : le maître doit demander explicitement d'y travailler (inPlace)",
-            "{what}: the master must explicitly ask to work there (inPlace)"
+            "{what} : l'utilisateur doit demander explicitement d'y travailler (inPlace)",
+            "{what}: the user must explicitly ask to work there (inPlace)"
         ),
         _ => what,
     }
@@ -387,7 +387,7 @@ impl AgentService {
                 agent.ticket_ref
             );
             let alert = Alert::new(MessageKind::RepoUndeclared, vec![MessageAction::Session]).with_detail(repo_name);
-            self.alert_master(&text, Some(&agent), alert)?;
+            self.alert_user(&text, Some(&agent), alert)?;
             let names: Vec<String> = self
                 .projects()
                 .list()?
@@ -395,8 +395,8 @@ impl AgentService {
                 .map(|candidate| candidate.name)
                 .collect();
             refuse!(
-                "projet inconnu : {repo_name}. Projets déclarés : {}. Le maître est prévenu : appelle ask_user, puis rappelle request_repo quand il a ajouté le projet.",
-                "unknown project: {repo_name}. Declared projects: {}. The master is told: call ask_user, then call request_repo again once he has added the project.",
+                "projet inconnu : {repo_name}. Projets déclarés : {}. L'utilisateur est prévenu : appelle ask_user, puis rappelle request_repo quand il a ajouté le projet.",
+                "unknown project: {repo_name}. Declared projects: {}. The user is told: call ask_user, then call request_repo again once he has added the project.",
                 if names.is_empty() {
                     tr!("aucun", "none")
                 } else {

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the master answers, on its forge, to the author of a merge request he was given to review.
+//! What the user answers, on its forge, to the author of a merge request he was given to review.
 
 use std::collections::{HashMap, HashSet};
 
@@ -105,7 +105,7 @@ fn compose(verdict: Verdict, text: &str, findings: &[FindingView], files: &[File
 }
 
 impl AgentService {
-    /// Posts the words of the master on the forge, with the findings of the report when he wants
+    /// Posts the words of the user on the forge, with the findings of the report when he wants
     /// them. It then waits for its author, until something is pushed.
     pub async fn give_verdict(&self, input: VerdictInput) -> Result<()> {
         let VerdictInput {

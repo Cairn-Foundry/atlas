@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The settings the master changes by asking or with a click: their names, their bounds, the scope
+//! The settings the user changes by asking or with a click: their names, their bounds, the scope
 //! that wins, and the ones only his click may widen.
 
 use std::ops::RangeInclusive;
@@ -94,13 +94,13 @@ const SETTINGS: [Setting; 34] = [
     freedom(settings::POOL),
     freedom(settings::ADVISED),
     freedom(settings::RESUME),
-    // Off, Atlas only notes what it would have approved: the master compares before he turns it on.
+    // Off, Atlas only notes what it would have approved: the user compares before he turns it on.
     Setting {
         default: OFF,
         ..freedom(settings::APPROVE)
     },
     freedom(settings::FEEDBACK),
-    // Off, no text written by others comes in without the master asking for it.
+    // Off, no text written by others comes in without the user asking for it.
     Setting {
         default: OFF,
         ..freedom(settings::ISSUES)
@@ -277,7 +277,7 @@ impl AgentService {
         Ok(views)
     }
 
-    /// The master sets a value himself: it holds at once.
+    /// The user sets a value himself: it holds at once.
     pub fn set_setting(&self, input: &SettingInput) -> Result<SettingChange> {
         let setting = find(&input.key)?;
         let value = input
@@ -310,7 +310,7 @@ impl AgentService {
         })
     }
 
-    /// The main session, or the session of a channel, changes a setting the master asked for. One
+    /// The main session, or the session of a channel, changes a setting the user asked for. One
     /// that lets Atlas do more waits for his click on a card.
     pub fn ask_setting(&self, input: SettingInput, thread: Option<&str>) -> Result<String> {
         let setting = find(&input.key)?;
@@ -344,7 +344,7 @@ impl AgentService {
                 },
             };
             self.post_card_message(card, "")?;
-            return Ok("This lets Atlas do more without asking: a card was shown to the master, only his click applies it. Say so, do not announce it as done.".to_owned());
+            return Ok("This lets Atlas do more without asking: a card was shown to the user, only his click applies it. Say so, do not announce it as done.".to_owned());
         }
         let change = self.set_setting(&SettingInput { value, ..input })?;
         let extras = MessageExtras {
@@ -356,9 +356,7 @@ impl AgentService {
             ..MessageExtras::notice(MessageTopic::Setting)
         };
         self.post_message(&title, None, extras)?;
-        Ok(format!(
-            "Setting changed, and shown to the master with an undo: {title}"
-        ))
+        Ok(format!("Setting changed, and shown to the user with an undo: {title}"))
     }
 
     /// Goes back to the value a change replaced, unless the setting changed again since.
@@ -384,7 +382,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// How the master wants to be spoken to, in English for the sessions that answer him.
+    /// How the user wants to be spoken to, in English for the sessions that answer him.
     pub fn preferences(&self, channel: Option<&ChannelRecord>) -> Result<String> {
         let style = match self.setting(settings::TONE_STYLE, channel)?.as_str() {
             settings::DETAILED => "Give the reasons and what was checked, still without filler.",
@@ -394,13 +392,13 @@ impl AgentService {
             }
         };
         let address = match self.setting(settings::TONE_ADDRESS, channel)?.as_str() {
-            settings::INFORMAL => "In French, say \"tu\" to the master.",
-            _ => "In French, say \"vous\" to the master.",
+            settings::INFORMAL => "In French, say \"tu\" to the user.",
+            _ => "In French, say \"vous\" to the user.",
         };
-        let mut lines = format!("How the master wants you to speak: {style} {address}");
+        let mut lines = format!("How the user wants you to speak: {style} {address}");
         let instructions = self.setting(settings::INSTRUCTIONS, channel)?;
         if !instructions.is_empty() {
-            lines.push_str(&format!("\nStanding instructions of the master:\n{instructions}"));
+            lines.push_str(&format!("\nStanding instructions of the user:\n{instructions}"));
         }
         Ok(lines)
     }
@@ -422,7 +420,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// Tells the master once what became of his board, after the welcome.
+    /// Tells the user once what became of his board, after the welcome.
     fn sum_up_conversion(&self) -> Result<()> {
         if self.store().get_value(CONVERTED_KEY)?.is_none() {
             return Ok(());

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::contract::{Issue, is_brick_id};
 
-/// Section of the agent's file that is not written by a brick: the master's note at launch.
+/// Section of the agent's file that is not written by a brick: the user's note at launch.
 pub const NOTE_SECTION: &str = "note";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -23,7 +23,9 @@ pub const NOTE_SECTION: &str = "note";
 pub enum BrickApproval {
     #[default]
     None,
-    Master,
+    /// The bricks edited under an earlier version still say `master`.
+    #[serde(alias = "master")]
+    User,
     Orchestrator,
 }
 
@@ -131,7 +133,7 @@ pub struct Brick {
     /// What the brick does and when to use it: all the orchestrator reads to assemble a workflow.
     #[schemars(length(min = 1))]
     pub description: String,
-    /// What the master reads of the brick in the settings, in his language; without it he reads
+    /// What the user reads of the brick in the settings, in his language; without it he reads
     /// `name` and `description`, written for the orchestrator.
     #[serde(default)]
     pub labels: Option<BrickLabels>,
@@ -154,7 +156,7 @@ pub struct Brick {
     #[serde(default)]
     #[schemars(inner(regex(pattern = "^[a-z][a-z0-9-]*$")))]
     pub requires: Vec<String>,
-    /// Sections of the agent's file handed to the brick: brick ids, or `note` for the master's note.
+    /// Sections of the agent's file handed to the brick: brick ids, or `note` for the user's note.
     #[serde(default)]
     #[schemars(inner(regex(pattern = "^[a-z][a-z0-9-]*$")))]
     pub reads: Vec<String>,
@@ -191,7 +193,7 @@ pub struct Brick {
     #[serde(default)]
     #[schemars(length(min = 1))]
     pub command: Option<String>,
-    /// Review bricks: passes allowed before the master is asked; without it, a review goes on until
+    /// Review bricks: passes allowed before the user is asked; without it, a review goes on until
     /// nothing is left at the threshold.
     #[serde(default)]
     #[schemars(range(min = 1))]
@@ -214,7 +216,7 @@ pub struct Brick {
     #[serde(default)]
     pub watch: Option<WatchSettings>,
     /// Bricks after which the daemon adds this one by itself, as long as it is in service: the
-    /// master turns it off by disabling the brick. Without effect on a `watch` brick.
+    /// user turns it off by disabling the brick. Without effect on a `watch` brick.
     #[serde(default)]
     #[schemars(inner(regex(pattern = "^[a-z][a-z0-9-]*$")))]
     pub follows: Vec<String>,
@@ -256,7 +258,7 @@ impl Brick {
     }
 }
 
-/// The name and the description of a brick as the master reads them.
+/// The name and the description of a brick as the user reads them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BrickLabels {
@@ -339,14 +341,14 @@ fn id_rule() -> String {
 }
 
 impl Brick {
-    /// The name the master reads, in `language`.
+    /// The name the user reads, in `language`.
     pub fn label_name(&self, language: Language) -> &str {
         self.labels
             .as_ref()
             .map_or(&self.name, |labels| labels.name.get(language))
     }
 
-    /// The description the master reads, in `language`.
+    /// The description the user reads, in `language`.
     pub fn label_description(&self, language: Language) -> &str {
         self.labels
             .as_ref()
@@ -597,7 +599,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn speaks_to_the_master_in_his_language_and_falls_back_on_the_name() {
+    fn reads_the_approval_of_a_brick_edited_under_an_earlier_version() {
+        let brick = brick(&format!("{MINIMAL}approval: master\n")).expect("brick");
+        assert_eq!(brick.approval, BrickApproval::User);
+    }
+
+    #[test]
+    fn speaks_to_the_user_in_his_language_and_falls_back_on_the_name() {
         assert_eq!(brick(MINIMAL).expect("brick").label_name(Language::Fr), "Plan");
         let labelled = brick(&format!(
             "{MINIMAL}labels:\n  name: {{ fr: ' Plan détaillé ', en: Detailed plan }}\n  description: {{ fr: Un plan, en: A plan }}\n"

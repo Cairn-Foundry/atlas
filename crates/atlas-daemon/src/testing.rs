@@ -771,7 +771,7 @@ impl Env {
         reply
     }
 
-    /// The decision of the master on the plan the agent waits on, as the interface sends it.
+    /// The decision of the user on the plan the agent waits on, as the interface sends it.
     pub(crate) fn plan_decision(&self, agent_id: &str, decision: PlanDecision) -> PlanDecisionInput {
         let plan = to_agent_view(&self.agent(agent_id), &self.catalogue())
             .pending_plan

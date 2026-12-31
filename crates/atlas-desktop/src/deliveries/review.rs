@@ -7,7 +7,7 @@ use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative,
 };
 
 use super::labels::{risk_color, risk_label};
@@ -140,7 +140,7 @@ pub(super) fn is_about(finding: &FindingView, file: &str) -> bool {
         .is_some_and(|path| file == path || file.ends_with(&format!("/{path}")))
 }
 
-/// The finding as the master quotes it to talk about it.
+/// The finding as the user quotes it to talk about it.
 fn quote(finding: &FindingView, url: &str) -> String {
     let place = finding.path.as_ref().map(|path| match finding.line {
         Some(line) => format!(" (`{path}:{line}`)"),

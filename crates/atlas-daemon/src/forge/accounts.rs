@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The forges the master connected with a token, one account for each host: github.com, gitlab.com
+//! The forges the user connected with a token, one account for each host: github.com, gitlab.com
 //! and a self-hosted instance live side by side.
 
 use std::path::{Path, PathBuf};
@@ -57,7 +57,7 @@ fn without_port(host: &str) -> &str {
 }
 
 impl ForgeAccount {
-    /// Checks what the master gave by asking the forge whose token it is, whatever page of it was
+    /// Checks what the user gave by asking the forge whose token it is, whatever page of it was
     /// pasted. Blocks.
     pub fn open(input: &ForgeAccountInput) -> Result<Self> {
         let Some(address) = safe_address(&input.address) else {

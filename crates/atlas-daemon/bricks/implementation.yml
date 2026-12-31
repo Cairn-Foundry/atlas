@@ -3,7 +3,7 @@ name: Implementation
 description: >
   Understands the need, writes the code with its tests and runs them. To put in any work that
   produces new code; it needs no brick before it.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Implémentation
@@ -35,9 +35,9 @@ writes:
   commits: "The commits created (short hash and subject)."
   checks: "The commands run and their result, tests included."
 instructions: |
-  Goal: deliver in full what the master asked for, tested.
+  Goal: deliver in full what the user asked for, tested.
 
-  Your source is the case file above: the master's note holds what was decided with him, the
+  Your source is the case file above: the user's note holds what was decided with him, the
   plan what he validated. A ticket is named: read it with the MCP server of the forge. What is
   still missing is in the code; what only he can decide goes through ask_user, once.
 

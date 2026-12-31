@@ -22,7 +22,7 @@ fn answer_hook(event: &str) -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                eprintln!("Atlas could not ask the master about this action, so it was not run: {error}");
+                eprintln!("Atlas could not ask the user about this action, so it was not run: {error}");
                 ExitCode::FAILURE
             }
         };
@@ -56,7 +56,7 @@ fn run_daemon() -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    // The language of the system until the daemon reads the one the master picked.
+    // The language of the system until the daemon reads the one the user picked.
     atlas_i18n::set_current(Language::system());
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {

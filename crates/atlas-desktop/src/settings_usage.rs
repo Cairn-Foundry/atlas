@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the factory consumed over a period the master picks, added up by the daemon.
+//! What the factory consumed over a period the user picks, added up by the daemon.
 
 use adret::metrics::radius;
 use atlas_i18n::tr;

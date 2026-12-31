@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The habits: where the master writes what Atlas must do by itself, and what Atlas understood of
+//! The habits: where the user writes what Atlas must do by itself, and what Atlas understood of
 //! it. The settings and the welcome show the same.
 
 use adret::components::choice::Switch;
@@ -38,7 +38,7 @@ pub struct HabitsView {
     unfolded_id: Option<String>,
 }
 
-/// Words to start from, under a short name: the master changes them before he adds them.
+/// Words to start from, under a short name: the user changes them before he adds them.
 fn examples() -> [(String, String); 3] {
     [
         (

@@ -17,7 +17,7 @@ pub const ALLOW_DELETE: &str = "allow.delete";
 pub const ALLOW_LAUNCH: &str = "allow.launch";
 pub const EXPLORE: &str = "autonomy.explore";
 pub const FIXES: &str = "autonomy.fixes";
-/// Doing the tasks that need nothing from the master.
+/// Doing the tasks that need nothing from the user.
 pub const POOL: &str = "autonomy.pool";
 /// How many of them may wait for his review: what opens no merge request does not count.
 pub const TO_REVIEW: &str = "autonomy.toReview";
@@ -39,20 +39,20 @@ pub const QUIET_DAYS: &str = "archive.quietDays";
 pub const QUOTA_FIVE_HOUR: &str = "quota.fiveHour";
 pub const QUOTA_WEEK_START: &str = "quota.weekStart";
 pub const QUOTA_WEEK_MAX: &str = "quota.weekMax";
-/// What a merge does to a branch, unless the master says otherwise on the merge request.
+/// What a merge does to a branch, unless the user says otherwise on the merge request.
 pub const DELETE_BRANCH: &str = "merge.deleteBranch";
 pub const SQUASH: &str = "merge.squash";
 pub const NOTIFICATIONS: &str = "notifications";
-/// Never, when the master says so, or as long as something runs.
+/// Never, when the user says so, or as long as something runs.
 pub const KEEP_AWAKE: &str = "machine.keepAwake";
-/// What the master said last, for when `KEEP_AWAKE` is his to say.
+/// What the user said last, for when `KEEP_AWAKE` is his to say.
 pub const KEEP_AWAKE_NOW: &str = "machine.keepAwakeNow";
 
-/// What Atlas does without the master.
+/// What Atlas does without the user.
 pub const FREEDOMS: [&str; 11] = [
     EXPLORE, FIXES, POOL, ADVISED, RESUME, APPROVE, FEEDBACK, REVIEWER, REVIEWS, ISSUES, TICKETS,
 ];
-/// What the master may let Atlas do without asking, the most used first.
+/// What the user may let Atlas do without asking, the most used first.
 pub const PERMISSIONS: [&str; 5] = [ALLOW_MERGE, ALLOW_WRITE, ALLOW_INSTALL, ALLOW_DELETE, ALLOW_LAUNCH];
 
 pub const ON: &str = "on";
@@ -79,7 +79,7 @@ pub const TO_REVIEW_BOUNDS: RangeInclusive<u32> = 1..=20;
 /// In percent of the subscription.
 pub const QUOTA_BOUNDS: RangeInclusive<u32> = 10..=100;
 
-/// The name of a setting, as the master reads it.
+/// The name of a setting, as the user reads it.
 pub fn label(key: &str) -> String {
     match key {
         TONE_STYLE => tr!("Ton", "Tone"),

@@ -108,7 +108,7 @@ fn choices(triage: &TriageView, field: TriageField, query: &str) -> Vec<Choice> 
     offered
 }
 
-/// Whether picking this name is the master taking the merge request on.
+/// Whether picking this name is the user taking the merge request on.
 fn is_oneself(triage: &TriageView, field: TriageField, name: &str) -> bool {
     field == TriageField::Assignees
         && triage.viewer.as_deref() == Some(name)
@@ -316,7 +316,7 @@ impl DeliveriesView {
             .children(is_open.then(|| self.triage_menu(delivery, triage, field, palette, cx)))
     }
 
-    /// What the merge does besides: the settings decide until the master picks for this one.
+    /// What the merge does besides: the settings decide until the user picks for this one.
     fn options_selector(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Div {
         let options = delivery.merge_options;
         let deletes = (
@@ -478,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn offers_the_master_to_take_it_first_until_it_is_his() {
+    fn offers_the_user_to_take_it_first_until_it_is_his() {
         let mut triage = TriageView {
             viewer: Some("sam".to_owned()),
             ..triage()

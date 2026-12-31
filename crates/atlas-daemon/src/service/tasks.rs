@@ -25,12 +25,12 @@ use super::{AgentService, ConditionInput, Event, ThreadMessage, Wakeup};
 pub(super) const TITLE_MAX_CHARS: usize = 80;
 pub(super) const TEXT_MAX_CHARS: usize = 4000;
 
-/// Work of the main session on the tasks, apart from its thread: the master is not interrupted.
+/// Work of the main session on the tasks, apart from its thread: the user is not interrupted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Errand {
     /// Sort all the open tasks together: who does each, what it waits for, in which order.
     Plan,
-    /// Answer what the master wrote under a task.
+    /// Answer what the user wrote under a task.
     Comment { task_id: String },
     /// Look into a task, without changing anything.
     Explore { task_id: String },
@@ -51,11 +51,11 @@ pub struct TaskInput {
     pub priority: Option<TaskPriority>,
     pub priority_reason: Option<String>,
     pub kind: Option<TaskKind>,
-    /// Whether the master asked for it, for a new one.
-    pub is_asked_by_master: bool,
-    /// Whether Atlas can do it whole without the master.
+    /// Whether the user asked for it, for a new one.
+    pub is_asked_by_user: bool,
+    /// Whether Atlas can do it whole without the user.
     pub can_do_alone: Option<bool>,
-    /// What only the master can give, when it cannot.
+    /// What only the user can give, when it cannot.
     pub missing: Option<String>,
     /// Whether it deserves a channel of its own rather than the one it was found in.
     pub is_apart: Option<bool>,
@@ -126,7 +126,7 @@ impl TaskRecord {
         if self.content.is_raw {
             let label = self.content.origins[0].label.clone().unwrap_or_default();
             self.content.title = label;
-            self.content.summary = "(not digested yet, only the master sees its text)".to_owned();
+            self.content.summary = "(not digested yet, only the user sees its text)".to_owned();
         }
         self
     }
@@ -194,7 +194,7 @@ impl AgentService {
         self.send_wakeup(Wakeup::Errand(errand));
     }
 
-    /// The master writes a task down; the plan takes it in behind him.
+    /// The user writes a task down; the plan takes it in behind him.
     pub fn write_task(&self, words: &str) -> Result<TaskView> {
         let words = words.trim();
         if words.is_empty() || words.chars().count() > TEXT_MAX_CHARS {
@@ -213,7 +213,7 @@ impl AgentService {
         let mut content = new_content(
             title,
             TaskOrigin {
-                author: TaskAuthor::Master,
+                author: TaskAuthor::User,
                 label: None,
                 url: None,
             },
@@ -249,7 +249,7 @@ impl AgentService {
         self.fill_task(&mut task, input)?;
         self.save_and_tell(&task)?;
         self.ask_for_plan();
-        Ok("Task kept: Atlas sorts it and decides with the master. Go on with your work, without doing it.".to_owned())
+        Ok("Task kept: Atlas sorts it and decides with the user. Go on with your work, without doing it.".to_owned())
     }
 
     /// Writes on a task what a session gives of it, and works out who it waits for.
@@ -297,8 +297,8 @@ impl AgentService {
             let missing = text(input.missing).filter(|_| !can_do_alone);
             if !can_do_alone && missing.is_none() {
                 refuse!(
-                    "missing : la seule chose que le master doit donner",
-                    "missing: the one thing the master must give"
+                    "missing : la seule chose que l'utilisateur doit donner",
+                    "missing: the one thing the user must give"
                 );
             }
             if missing != content.missing {
@@ -342,10 +342,10 @@ impl AgentService {
                 let Some(title) = text(input.title.clone()) else {
                     refuse!("title : texte vide", "title: empty text");
                 };
-                let is_asked = input.is_asked_by_master && is_in_conversation;
+                let is_asked = input.is_asked_by_user && is_in_conversation;
                 let origin = TaskOrigin {
                     author: if is_asked {
-                        TaskAuthor::Master
+                        TaskAuthor::User
                     } else {
                         TaskAuthor::Orchestrator
                     },
@@ -414,7 +414,7 @@ impl AgentService {
         Ok("Tasks merged: the one that stays keeps where both came from.".to_owned())
     }
 
-    /// The master writes under a task: the main session answers there.
+    /// The user writes under a task: the main session answers there.
     pub fn comment_task(&self, task_id: &str, words: &str) -> Result<()> {
         let words = words.trim();
         if words.is_empty() || words.chars().count() > TEXT_MAX_CHARS {
@@ -432,7 +432,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// A comment of the master was handled, whether or not it got an answer.
+    /// A comment of the user was handled, whether or not it got an answer.
     pub fn end_answer(&self, task_id: &str) -> Result<()> {
         {
             let mut unanswered = self.unanswered();
@@ -458,7 +458,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// What the master decides of a task. The words that start its work are returned, for the
+    /// What the user decides of a task. The words that start its work are returned, for the
     /// session of its channel.
     pub fn decide_task(&self, task_id: &str, decision: &TaskDecision) -> Result<Option<ThreadMessage>> {
         let mut task = self.store().require_task(task_id)?;
@@ -500,7 +500,7 @@ impl AgentService {
     }
 
     /// Puts a task back among those to do, for the plan to look at as if it were new. The words of
-    /// someone outside wait for the master.
+    /// someone outside wait for the user.
     fn bring_back(&self, task: &mut TaskRecord) {
         let is_from_outside = task.is_from_outside();
         let content = &mut task.content;
@@ -597,7 +597,7 @@ impl AgentService {
     async fn read_waiting_task(&self, task: TaskRecord) -> Result<()> {
         let mut read = task.clone();
         let is_back = self.is_task_back(&mut read).await?;
-        // The master or a session may have changed it while its conditions were read.
+        // The user or a session may have changed it while its conditions were read.
         if self.store().get_task(&task.id)?.as_ref() != Some(&task) {
             return Ok(());
         }
@@ -664,7 +664,7 @@ impl AgentService {
         Ok(agents)
     }
 
-    /// Has the main session look into the next idea that waits for the master and that nobody looked
+    /// Has the main session look into the next idea that waits for the user and that nobody looked
     /// into, when he lets it and there is room for it.
     pub fn explore_next_task(&self) -> Result<()> {
         if !self.has_quota()? || !self.has_room()? {
@@ -898,7 +898,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn looks_once_into_each_idea_of_a_project_that_waits_for_the_master() {
+    async fn looks_once_into_each_idea_of_a_project_that_waits_for_the_user() {
         let env = env_with_project().await;
         save(&env, json!({ "title": "Sans projet", "canDoAlone": true }));
         save(&env, json!({ "title": "Pas encore triée", "project": "shop" }));

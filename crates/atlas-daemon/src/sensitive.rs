@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The actions a session never takes without the master: told from the tool call alone, before it
+//! The actions a session never takes without the user: told from the tool call alone, before it
 //! runs. A command is read word by word, never executed. This recognises the usual ways to do these
 //! things; it is a safeguard against a session going too far, not a sandbox against a hostile one.
 
@@ -14,7 +14,7 @@ use serde_json::Value;
 pub enum Sensitive {
     /// Merge or deploy.
     Merge,
-    /// Write to someone in the name of the master.
+    /// Write to someone in the name of the user.
     Write,
     /// Install a package or change the system.
     Install,
@@ -352,7 +352,7 @@ fn classify_words(words: &[String], cwd: &Path) -> Option<Sensitive> {
 }
 
 /// The commands of `gh`, and of `glab` with its merge requests under the same name. Opening a
-/// merge request is the work itself; what others read in the name of the master is not.
+/// merge request is the work itself; what others read in the name of the user is not.
 fn classify_forge(noun: &str, verb: &str, rest: &[&str]) -> Option<Sensitive> {
     match (noun, verb) {
         ("pr", "merge") | ("release", "create" | "upload" | "edit") | ("workflow" | "ci", "run") => {
@@ -606,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_tools_of_the_servers_of_the_master_by_their_name() {
+    fn reads_the_tools_of_the_servers_of_the_user_by_their_name() {
         let tool = |name: &str, input: Value| classify(name, &input, Path::new("/work"));
         assert_eq!(tool("mcp__jira__addCommentToIssue", json!({})), Some(Sensitive::Write));
         assert_eq!(

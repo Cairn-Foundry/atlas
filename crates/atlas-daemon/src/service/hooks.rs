@@ -16,7 +16,7 @@ use super::{AgentService, Anomaly, Event, Wakeup};
 const MAX_STOP_BLOCKS: u32 = 3;
 
 impl AgentService {
-    /// The agent back at work after waiting for the master: the wait is counted apart from the step.
+    /// The agent back at work after waiting for the user: the wait is counted apart from the step.
     pub(super) fn back_to_work_patch(&self, agent: &AgentRecord) -> AgentPatch {
         let waited = agent
             .waiting_since
@@ -31,7 +31,7 @@ impl AgentService {
         }
     }
 
-    /// UserPromptSubmit: the master answered in the terminal, the agent is back to work.
+    /// UserPromptSubmit: the user answered in the terminal, the agent is back to work.
     pub fn on_user_prompt(&self, agent_id: &str, prompt: Option<&str>) -> Result<()> {
         if let (Some(live), Some(prompt)) = (self.live(agent_id), prompt) {
             let mut state = live.state();
@@ -47,7 +47,7 @@ impl AgentService {
         let agent = self.store().require_agent(agent_id)?;
         match agent.status {
             AgentStatus::Waiting | AgentStatus::Blocked => {
-                // A plan the master discusses here is no longer the one to decide on.
+                // A plan the user discusses here is no longer the one to decide on.
                 self.withdraw_plan(agent_id)?;
                 self.update(agent_id, self.back_to_work_patch(&agent))?;
             }
@@ -92,11 +92,11 @@ impl AgentService {
             "Your Atlas step is not closed, and nobody will take your work over if you stop here. \
              If you have not read its instructions yet or are unsure what is expected, call next_step. \
              If work is left, carry on with it. If the step is finished and checked, call complete_step. \
-             If you need a decision from the master, call ask_user; if you cannot move on, call block.",
+             If you need a decision from the user, call ask_user; if you cannot move on, call block.",
         ))
     }
 
-    /// PostToolUse: delivers the master's broadcasts while the agent works.
+    /// PostToolUse: delivers the user's broadcasts while the agent works.
     pub fn on_post_tool_use(&self, agent_id: &str) -> Result<Option<String>> {
         self.unpause(agent_id);
         if let Some(live) = self.live(agent_id) {
@@ -109,7 +109,7 @@ impl AgentService {
         Ok(Some(
             messages
                 .iter()
-                .map(|text| format!("Message of the master to all the agents: {text}"))
+                .map(|text| format!("Message of the user to all the agents: {text}"))
                 .collect::<Vec<_>>()
                 .join("\n"),
         ))
@@ -140,12 +140,12 @@ impl AgentService {
         Ok(brief)
     }
 
-    /// Notification (idle prompt): the session waits for input. Expected while the master is asked;
+    /// Notification (idle prompt): the session waits for input. Expected while the user is asked;
     /// while the agent should be working it is stuck (a launch that lost its prompt, a turn ended
     /// without closing the step), and nobody would notice: the orchestrator is woken.
     pub fn on_idle(&self, agent_id: &str) -> Result<()> {
         let agent = self.store().require_agent(agent_id)?;
-        // A turn the master interrupts ends without the Stop hook.
+        // A turn the user interrupts ends without the Stop hook.
         if agent.is_reopened() {
             self.delivered_again(agent_id)?;
             return Ok(());

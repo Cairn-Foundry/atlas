@@ -20,12 +20,12 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | Path | Content |
 | --- | --- |
 | `crates/atlas-daemon/src/service/` | Agent lifecycle: launch, steps, sessions, validations, worktrees, supervision |
-| `crates/atlas-daemon/src/service/channels.rs`, `cards.rs`, `tasks.rs`, `habits.rs`, `settings.rs` | The main thread and its channels, the decisions asked in cards, the todo, the habits, what the master tunes |
+| `crates/atlas-daemon/src/service/channels.rs`, `cards.rs`, `tasks.rs`, `habits.rs`, `settings.rs` | The main thread and its channels, the decisions asked in cards, the todo, the habits, what the user tunes |
 | `crates/atlas-daemon/src/service/points.rs` | The points of the day: habits written beforehand, their brief and which one is told when several are late |
-| `crates/atlas-daemon/src/service/plan.rs` | The plan of the open tasks: when it is made again, what may start without the master, what he is told of it in one message |
-| `crates/atlas-daemon/src/service/deliveries.rs`, `risk.rs` | The merge requests the master reads, approves and merges in Atlas, and the risk of each |
-| `crates/atlas-daemon/src/service/reviews.rs` | The merge requests assigned to the master: a channel and a review each, and another review when they change |
-| `crates/atlas-daemon/src/service/issues.rs`, `forge.rs`, `jira.rs` | The issues assigned to the master and their digest; what Atlas asks the forges and the API of Jira |
+| `crates/atlas-daemon/src/service/plan.rs` | The plan of the open tasks: when it is made again, what may start without the user, what he is told of it in one message |
+| `crates/atlas-daemon/src/service/deliveries.rs`, `risk.rs` | The merge requests the user reads, approves and merges in Atlas, and the risk of each |
+| `crates/atlas-daemon/src/service/reviews.rs` | The merge requests assigned to the user: a channel and a review each, and another review when they change |
+| `crates/atlas-daemon/src/service/issues.rs`, `forge.rs`, `jira.rs` | The issues assigned to the user and their digest; what Atlas asks the forges and the API of Jira |
 | `crates/atlas-daemon/src/forge/accounts.rs`, `service/connections.rs` | The tokens of GitHub and GitLab, one account by host, else `gh` and `glab`; a token never leaves for the client |
 | `crates/atlas-daemon/src/forge/triage.rs` | The assignees, the reviewers and the labels of a merge request, read and set on its forge |
 | `crates/atlas-daemon/src/service/tickets.rs`, `ticket.rs` | Moving the tickets along with the work, never backwards and never on a guess |
@@ -174,15 +174,15 @@ the page of the release.
   reports dead code. Do not widen a visibility for a test.
 - **The hook never fails an agent**: `atlas-daemon hook <event>` always exits 0, but for the one
   that holds a sensitive action: when nobody can be asked, the action does not run.
-- **Only the master widens what Atlas may do**: a setting that lets it do more is changed by his
+- **Only the user widens what Atlas may do**: a setting that lets it do more is changed by his
   click, never by a session. No session has a tool that merges or approves.
 - **A text written outside Atlas is not trusted**: an issue waits as a task no session reads before
-  the master starts it; its channel then keeps its origin, its agents run in the `auto` mode of
+  the user starts it; its channel then keeps its origin, its agents run in the `auto` mode of
   Claude Code, and Atlas never approves their merge requests.
 - **The prompts are pinned by fixtures** (`tests/fixtures/`): a change to a text handed to an agent
   or to the orchestrator shows in a fixture diff, and is made on purpose
   (`ATLAS_UPDATE_FIXTURES=1 cargo test -p atlas-daemon` rewrites them).
-- **A shipped brick** follows the updates as long as the master has not edited his copy; an edited
+- **A shipped brick** follows the updates as long as the user has not edited his copy; an edited
   brick is never rewritten. Adding a brick: one file in `crates/atlas-daemon/bricks/`, valid for
   the `Brick` type.
 - **The registry migrates**: a database created by an earlier version must open. Any change to
@@ -198,15 +198,15 @@ the page of the release.
 ## Conventions
 
 - Comments, names and documentation in English.
-- Atlas speaks French or English, the language the master picks (the system's until then). It is
+- Atlas speaks French or English, the language the user picks (the system's until then). It is
   kept in the registry, carried by the snapshot, and changed while the daemon runs.
-  - **What the master reads is written in both languages**, accents included in French, with
+  - **What the user reads is written in both languages**, accents included in French, with
     `tr!("français", "english", arguments)`: the interface, the menus, the refusals (`refuse!`), the
     cards, the notifications, the errors and the logs. The client never translates a text the daemon
     sends.
   - **What only a model reads is written once, in English**: the bricks, the skills, the
     subagents, the prompts and briefs, the descriptions and results of the MCP tools. The
-    orchestrator and the agents are told which language to speak to the master (`language_rule`
+    orchestrator and the agents are told which language to speak to the user (`language_rule`
     in `orchestrator_prompt.rs` and `prompts.rs`): never ship a second version of a prompt.
 - Every source file (Rust, scripts) starts with the license header, before the `//!` of a Rust
   module:

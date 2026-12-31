@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The discussion of a merge request: a thread of its own, beside the page the master reads, that
+//! The discussion of a merge request: a thread of its own, beside the page the user reads, that
 //! answers his questions and hands what he asks for to the channel that carries the work.
 
 use crate::contract::{DeliveryRef, MergeRequestState};

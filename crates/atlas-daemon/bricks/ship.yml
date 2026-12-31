@@ -4,7 +4,7 @@ description: >
   Pushes the branch and opens the merge request, or updates the one that exists. Last brick of
   any work that delivers code. After a review, refused by the daemon as long as a finding at the
   threshold stays open.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Livraison
@@ -30,7 +30,7 @@ writes:
   mrUrl: "URL of the merge request of the main repository; when it has no commit, of the first repository that has one."
   otherMrs: "URLs of the other merge requests, none when there are none."
 instructions: |
-  Goal: hand the master a merge request ready to review.
+  Goal: hand the user a merge request ready to review.
 
   The work is complete: a review or the handling of merge request feedback comes before this
   step. You do not review the code and you run nothing again.

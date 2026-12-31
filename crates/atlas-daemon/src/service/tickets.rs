@@ -21,7 +21,7 @@ use crate::ticket::Stage;
 
 use super::{AgentService, blocking};
 
-/// A forge may be down for a moment; past these tries, the master moves the ticket himself.
+/// A forge may be down for a moment; past these tries, the user moves the ticket himself.
 const TRIES: u32 = 3;
 const TRY_AGAIN_AFTER: Duration = Duration::minutes(5);
 
@@ -32,7 +32,7 @@ enum Tracker {
 }
 
 impl Tracker {
-    /// The ticket, as the master names it.
+    /// The ticket, as the user names it.
     fn ticket(&self) -> String {
         match self {
             Self::Jira(_, key) => key.clone(),
@@ -66,7 +66,7 @@ fn is_retry_due(made: &TicketMove, now: chrono::DateTime<chrono::Utc>) -> bool {
 
 impl AgentService {
     /// The brick of a step as its agent is to follow it: it moves the ticket itself only when Atlas
-    /// cannot, and nobody does when the master turned it off.
+    /// cannot, and nobody does when the user turned it off.
     pub(super) fn step_brick(&self, agent: &AgentRecord, step: &StepRecord) -> Result<Brick> {
         let mut brick = self.brick(&step.brick_id)?;
         if brick.ticket_status.is_some()
@@ -108,7 +108,7 @@ impl AgentService {
             .filter_map(|connection| connection.link_of(&agent.ticket_ref))
             .collect();
         if links.len() > 1 {
-            // Two sites may both have a SHOP-12: only one the master was assigned tells which.
+            // Two sites may both have a SHOP-12: only one the user was assigned tells which.
             let mut known = Vec::new();
             for link in links {
                 if self.store().has_task_from(&link)? {
@@ -363,7 +363,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tries_a_forge_that_fails_again_then_tells_the_master_once() {
+    async fn tries_a_forge_that_fails_again_then_tells_the_user_once() {
         let env = Env::new();
         agent_on(&env, TICKET).await;
         env.forge.fail_with(Some("down".to_owned()));

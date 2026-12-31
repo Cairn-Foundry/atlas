@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The tasks: those of the master, those Atlas does and in which order, those that wait, and the sheet of one of them.
+//! The tasks: those of the user, those Atlas does and in which order, those that wait, and the sheet of one of them.
 
 use std::sync::Arc;
 
@@ -49,7 +49,7 @@ fn is_ended(state: TaskState) -> bool {
     matches!(state, TaskState::Done | TaskState::Dropped)
 }
 
-/// Whether the master can still begin it, put it off or give it up.
+/// Whether the user can still begin it, put it off or give it up.
 fn can_be_started(state: TaskState) -> bool {
     matches!(state, TaskState::Planned | TaskState::Waiting | TaskState::Yours)
 }
@@ -63,7 +63,7 @@ impl Tab {
 /// The groups of the list, by who has the hand, in the order they are read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Group {
-    /// The master decides, or the channel of the task waits for him.
+    /// The user decides, or the channel of the task waits for him.
     Yours,
     /// Atlas finds them no longer worth doing: they are given up together.
     Outdated,
@@ -95,7 +95,7 @@ fn group_of(task: &TaskView, channel: Option<&ChannelView>) -> Group {
     match task.state {
         TaskState::Yours if task.is_outdated => Group::Outdated,
         TaskState::Yours => Group::Yours,
-        // Closing the task is up to the master, even when nothing of it waits for a review.
+        // Closing the task is up to the user, even when nothing of it waits for a review.
         TaskState::Running if channel.is_some_and(|it| is_waiting(it) || it.state == ChannelState::Done) => {
             Group::Yours
         }
@@ -201,7 +201,7 @@ type TaskAction = Box<dyn Fn(&mut TasksView, &str, &mut Context<TasksView>)>;
 pub struct TasksView {
     store: Entity<Store>,
     tab: Tab,
-    /// The task on the sheet, when the master picked one.
+    /// The task on the sheet, when the user picked one.
     shown_id: Option<String>,
     search: Entity<TextInput>,
     /// Being written, on the sheet.
@@ -267,7 +267,7 @@ impl TasksView {
         }
     }
 
-    /// Brings the last comment in sight when the master just sent it, or was at the end of the sheet.
+    /// Brings the last comment in sight when the user just sent it, or was at the end of the sheet.
     fn follow_discussion(&mut self, cx: &Context<Self>) {
         let task = self.shown(cx);
         let now = task
@@ -324,7 +324,7 @@ impl TasksView {
             .collect()
     }
 
-    /// The task the master picked, else the first one of the list. One that moved to another tab stays shown.
+    /// The task the user picked, else the first one of the list. One that moved to another tab stays shown.
     fn shown(&self, cx: &App) -> Option<Arc<TaskView>> {
         let factory = &self.store.read(cx).factory;
         self.shown_id
@@ -863,7 +863,7 @@ impl TasksView {
         let chips = task.origins.iter().enumerate().map(|(index, origin)| {
             let is_outside = origin.author == TaskAuthor::External;
             let (icon, text) = match origin.author {
-                TaskAuthor::Master => (IconName::User, tr!("Noté par vous", "Written by you")),
+                TaskAuthor::User => (IconName::User, tr!("Noté par vous", "Written by you")),
                 TaskAuthor::Orchestrator => (IconName::Agent, tr!("Noté par Atlas", "Written by Atlas")),
                 TaskAuthor::Agent => (IconName::Search, tr!("Trouvé par un agent", "Found by an agent")),
                 TaskAuthor::External => (IconName::External, tr!("Outil externe", "Outside tool")),

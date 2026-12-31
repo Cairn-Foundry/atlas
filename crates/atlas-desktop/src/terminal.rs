@@ -274,7 +274,7 @@ pub struct TerminalView {
     _blink: Task<()>,
 }
 
-/// Whether the master is typing in a field: a terminal that opens then must not take the keys.
+/// Whether the user is typing in a field: a terminal that opens then must not take the keys.
 fn is_typing(window: &Window) -> bool {
     window.context_stack().iter().any(|context| context.contains("Input"))
 }

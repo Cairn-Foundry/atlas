@@ -153,7 +153,7 @@ pub const HOOK_EVENTS: [&str; 6] = [
 /// subscription.
 pub const STATUS_LINE: &str = "status-line";
 
-/// The hook that holds a sensitive action until the master decides, by its argument.
+/// The hook that holds a sensitive action until the user decides, by its argument.
 pub const PERMISSION_HOOK: &str = "pre-tool-use";
 /// How long it may wait for him.
 pub const PERMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
@@ -171,8 +171,8 @@ fn permission_hook(executable: &str) -> Value {
     }])
 }
 
-/// Settings of a session of the orchestrator: its sensitive actions wait for the master, and the
-/// secrets of the master in `home` stay out of what it reads.
+/// Settings of a session of the orchestrator: its sensitive actions wait for the user, and the
+/// secrets of the user in `home` stay out of what it reads.
 pub fn write_orchestrator_settings(path: &Path, daemon_executable: &str, home: &Path) -> Result<()> {
     let secrets = [atlas_link::token_path(home), connection_path(home), accounts_path(home)];
     let deny = secrets.map(|secret| {
@@ -257,7 +257,7 @@ fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// The command of a brick with the skill it starts named in full: `/deep-review` alone is the one of
-/// `~/.claude` when the master has one there, whose files a confined session cannot read.
+/// `~/.claude` when the user has one there, whose files a confined session cannot read.
 pub fn with_plugin_skill(command: &str, skills: &[String]) -> String {
     skills
         .iter()
@@ -270,7 +270,7 @@ pub fn with_plugin_skill(command: &str, skills: &[String]) -> String {
 
 /// Writes in `dir`, from scratch, the plugin that gives a session the named skills of `skills_dir`
 /// and subagents of `subagents_dir`: a plugin loads for one session only, so an agent gets what its
-/// brick names and nothing else of the master's collection. Claude Code calls the subagents
+/// brick names and nothing else of the user's collection. Claude Code calls the subagents
 /// `atlas:<name>`; a skill keeps its slash command, and finds its own files under
 /// `${CLAUDE_PLUGIN_ROOT}`.
 pub fn write_session_plugin(

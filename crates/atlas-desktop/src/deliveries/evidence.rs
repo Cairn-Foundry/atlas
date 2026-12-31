@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the master sees of a delivery without reading its code: the pictures before and after,
+//! What the user sees of a delivery without reading its code: the pictures before and after,
 //! and the environment to try it in.
 
 use std::sync::Arc;

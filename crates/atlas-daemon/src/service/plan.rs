@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The plan of Atlas: the open tasks sorted together when something changed, those that need nothing
-//! from the master started in their order, and what there is to tell him of them in one message.
+//! from the user started in their order, and what there is to tell him of them in one message.
 
 use std::sync::{MutexGuard, PoisonError};
 
@@ -38,7 +38,7 @@ pub(super) struct Planning {
     asked_at: Option<DateTime<Utc>>,
     changed_at: Option<DateTime<Utc>>,
     is_running: bool,
-    /// When the master last heard of the tasks.
+    /// When the user last heard of the tasks.
     told_at: Option<DateTime<Utc>>,
 }
 
@@ -55,7 +55,7 @@ impl Planning {
 pub enum Next {
     /// Atlas does it, at its place in the plan.
     Atlas,
-    Master,
+    User,
     Wait,
     Outdated,
     Duplicate,
@@ -74,13 +74,13 @@ pub struct PlanEntry {
 }
 
 impl TaskRecord {
-    /// Whether the plan may change its state: the master put it off, and only he brings it back.
+    /// Whether the plan may change its state: the user put it off, and only he brings it back.
     fn is_kept_waiting(&self) -> bool {
         self.state == TaskState::Waiting && self.content.is_placed
     }
 }
 
-/// The queue once the plan `wanted` is applied: the tasks the master placed stay where they are, the
+/// The queue once the plan `wanted` is applied: the tasks the user placed stay where they are, the
 /// others fill the places around them, those the plan left out last.
 fn reordered(queue: &[TaskRecord], wanted: &[String]) -> Vec<String> {
     let place = |task: &TaskRecord| wanted.iter().position(|id| *id == task.id).unwrap_or(usize::MAX);
@@ -152,7 +152,7 @@ impl AgentService {
     }
 
     /// Applies what a session made of the tasks, in the order it wants them done. `is_order` is an
-    /// order of the master: what it names comes first, and the later plans keep it there. What is
+    /// order of the user: what it names comes first, and the later plans keep it there. What is
     /// refused is said, the rest holds.
     pub fn apply_plan(&self, entries: Vec<PlanEntry>, is_order: bool) -> Result<String> {
         let mut wanted = Vec::new();
@@ -199,8 +199,8 @@ impl AgentService {
         let mut input = entry.content;
         if task.is_kept_waiting() && !is_order {
             refuse!(
-                "le master l'a reportée lui-même, elle revient à sa date",
-                "the master put it off himself, it comes back on its date"
+                "l'utilisateur l'a reportée lui-même, elle revient à sa date",
+                "the user put it off himself, it comes back on its date"
             );
         }
         match entry.next {
@@ -216,7 +216,7 @@ impl AgentService {
             }
             Next::Outdated => {
                 if task.content.is_placed {
-                    refuse!("le master a choisi de la garder", "the master chose to keep it");
+                    refuse!("l'utilisateur a choisi de la garder", "the user chose to keep it");
                 }
                 let Some(reason) = text(input.reason) else {
                     refuse!("reason : pourquoi elle est dépassée", "reason: why it is outdated");
@@ -232,7 +232,7 @@ impl AgentService {
                 input.can_do_alone = Some(true);
                 input.after = Some(Vec::new());
             }
-            Next::Master => {
+            Next::User => {
                 input.can_do_alone = Some(false);
                 input.after = Some(Vec::new());
             }
@@ -276,7 +276,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// The master gives a task its place, which the plan keeps.
+    /// The user gives a task its place, which the plan keeps.
     pub(super) fn move_task(&self, mut task: TaskRecord, position: usize) -> Result<()> {
         if task.state != TaskState::Planned {
             refuse!("cette tâche n'est pas dans le plan", "this task is not in the plan");
@@ -289,7 +289,7 @@ impl AgentService {
         self.rank(&queue)
     }
 
-    /// Whether Atlas may do this task without the master. The words of someone outside never start
+    /// Whether Atlas may do this task without the user. The words of someone outside never start
     /// work by themselves, and an idea that is not his is his to approve.
     pub(super) fn may_do_alone(&self, task: &TaskRecord) -> Result<bool> {
         let repo_path = task.repo_path.as_deref();
@@ -297,7 +297,7 @@ impl AgentService {
             return Ok(false);
         }
         let mut origins = task.content.origins.iter();
-        if origins.any(|origin| origin.author == TaskAuthor::Master) {
+        if origins.any(|origin| origin.author == TaskAuthor::User) {
             return Ok(true);
         }
         match task.content.kind {
@@ -307,7 +307,7 @@ impl AgentService {
         }
     }
 
-    /// Whether one more session may work without the master, one being kept for what he asks.
+    /// Whether one more session may work without the user, one being kept for what he asks.
     fn has_spare_session(&self) -> Result<bool> {
         if !self.has_room()? {
             return Ok(false);
@@ -324,11 +324,11 @@ impl AgentService {
                 busy += 1;
             }
         }
-        // With a single session allowed, it works while the master asks for nothing.
+        // With a single session allowed, it works while the user asks for nothing.
         Ok(busy + 1 < self.session_limit()?.max(2))
     }
 
-    /// Starts what Atlas can do without the master, in the order of the plan. What opens a merge
+    /// Starts what Atlas can do without the user, in the order of the plan. What opens a merge
     /// request waits while enough of them are to be reviewed.
     pub(super) fn start_from_plan(&self) -> Result<Vec<ThreadMessage>> {
         let mut started = Vec::new();
@@ -345,7 +345,7 @@ impl AgentService {
                 continue;
             }
             if !self.may_do_alone(&task)? {
-                // The master took that freedom back, or a text from outside was merged into it.
+                // The user took that freedom back, or a text from outside was merged into it.
                 task.state = TaskState::Yours;
                 self.save_and_tell(&task)?;
                 continue;
@@ -382,7 +382,7 @@ impl AgentService {
         Ok(true)
     }
 
-    /// What the master does not know yet of the tasks.
+    /// What the user does not know yet of the tasks.
     fn untold_tasks(&self) -> Result<Vec<(TaskNews, TaskRecord)>> {
         let news = |task: &TaskRecord| {
             let content = &task.content;
@@ -407,7 +407,7 @@ impl AgentService {
         Ok(tasks.filter_map(|task| Some((news(&task)?, task))).collect())
     }
 
-    /// Tells the master of his tasks in one message, at most once in a while, or leaves it to the
+    /// Tells the user of his tasks in one message, at most once in a while, or leaves it to the
     /// next point of the day. Only what is urgent comes before.
     pub(super) fn tell_of_tasks(&self) -> Result<()> {
         let now = self.now();
@@ -519,7 +519,7 @@ fn line_of(news: TaskNews, task: &TaskRecord) -> String {
     }
 }
 
-/// What the master reads of these tasks: a sentence for one, else a list under what it calls for.
+/// What the user reads of these tasks: a sentence for one, else a list under what it calls for.
 fn words_of(untold: &[(TaskNews, TaskRecord)]) -> String {
     if let [(news, task)] = untold {
         let line = line_of(*news, task);
@@ -629,12 +629,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn starts_alone_what_may_be_and_leaves_the_rest_to_the_master() {
+    async fn starts_alone_what_may_be_and_leaves_the_rest_to_the_user() {
         let env = Env::new();
         set(&env, SESSIONS, "10");
         let task = |title: &str, kind: &str| json!({ "title": title, "kind": kind, "canDoAlone": true });
         let mut asked = task("Refonte demandée", "change");
-        asked["isAskedByMaster"] = json!(true);
+        asked["isAskedByUser"] = json!(true);
         let mut outside = task("Bug d'un ticket", "fix");
         outside["source"] = json!({ "label": "GitHub, team/shop 12" });
         let inputs = [
@@ -659,7 +659,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn starts_nothing_unsorted_nor_anything_once_the_master_took_the_freedom_back() {
+    async fn starts_nothing_unsorted_nor_anything_once_the_user_took_the_freedom_back() {
         let env = Env::new();
         let sorted = save(&env, json!({ "title": "Bug", "kind": "fix", "canDoAlone": true }));
         let new = save(&env, json!({ "title": "Nouvelle", "kind": "fix" }));
@@ -690,7 +690,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn keeps_a_session_for_the_master() {
+    async fn keeps_a_session_for_the_user() {
         let env = Env::new();
         for title in ["Audit 1", "Audit 2", "Audit 3"] {
             save(&env, json!({ "title": title, "kind": "report", "canDoAlone": true }));
@@ -700,7 +700,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sorts_the_others_around_the_tasks_the_master_placed() {
+    async fn sorts_the_others_around_the_tasks_the_user_placed() {
         let env = Env::new();
         let ids = ["A", "B", "C", "D"].map(|title| save(&env, json!({ "title": title, "kind": "fix" })));
         let [a, b, c, d] = &ids;
@@ -715,7 +715,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn never_calls_outdated_again_a_task_the_master_chose_to_keep() {
+    async fn never_calls_outdated_again_a_task_the_user_chose_to_keep() {
         let env = Env::new();
         let id = save(&env, json!({ "title": "Ancien export", "kind": "fix" }));
         let outdated = json!([{ "taskId": id, "next": "outdated", "reason": "L'écran n'existe plus." }]);
@@ -758,7 +758,7 @@ mod tests {
         plan(
             &env,
             json!([
-                { "taskId": ids[0], "next": "master", "missing": "Le taux est de 5 ou de 10 % ?" },
+                { "taskId": ids[0], "next": "user", "missing": "Le taux est de 5 ou de 10 % ?" },
                 { "taskId": ids[1], "next": "outdated", "reason": "L'écran n'existe plus." },
                 { "taskId": ids[2], "next": "atlas" },
             ]),

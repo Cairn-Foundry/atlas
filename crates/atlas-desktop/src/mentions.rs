@@ -71,7 +71,7 @@ pub fn candidates(query: &str, agents: &[Arc<AgentView>], projects: &[ProjectSum
 
 /// Replaces the mention being typed with `@NAME ` and gives the new text and caret.
 pub fn insert(text: &str, start: usize, caret: usize, name: &str) -> (String, usize) {
-    // Spaces only: a line break after the mention is the master's, and stays.
+    // Spaces only: a line break after the mention is the user's, and stays.
     let after = text[caret..].trim_start_matches([' ', '\t']);
     let before = format!("{}@{name} ", &text[..start]);
     let caret = before.len();

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The LLM half of the orchestrator: woken by the master's chat messages, by anomalies and by
+//! The LLM half of the orchestrator: woken by the user's chat messages, by anomalies and by
 //! steps waiting for its validation. Each thread, the main one and those of the channels, holds a
 //! session of its own. The runs of a thread go one at a time, in the order they were sent, so its
 //! session is never resumed twice concurrently, and an anomaly runs in the main one; a validation
@@ -40,10 +40,10 @@ const CONTEXT_TOKENS_KEY: &str = "orchestrator.chatContextTokens";
 const CLEARED_AT_KEY: &str = "orchestrator.clearedAt";
 /// Messages replayed to a fresh chat session after a rotation, so the thread keeps its footing.
 const ROTATION_RECAP_MESSAGES: usize = 6;
-/// The most messages of Atlas a session is told of at once, when many came since the master wrote.
+/// The most messages of Atlas a session is told of at once, when many came since the user wrote.
 const MAX_TOLD_MESSAGES: usize = 20;
 const MS_PER_MINUTE: f64 = 60_000.0;
-/// What a session answers when Atlas already showed the master everything there was to say.
+/// What a session answers when Atlas already showed the user everything there was to say.
 const NOTHING_TO_ADD: &str = "-";
 /// Past this, the answer of a channel is told again in the main thread rather than shown there.
 const RELAY_MAX_CHARS: usize = 500;
@@ -76,13 +76,13 @@ pub enum RunScope {
 /// What the tools of one queued run have done so far.
 #[derive(Debug, Default)]
 pub struct RunNotes {
-    /// As the master reads it if he stops the run.
+    /// As the user reads it if he stops the run.
     pub actions: Vec<String>,
     /// The replies to offer under its answer.
     pub suggestions: Vec<String>,
     /// The channels it launched work in or opened, which its answer leads to.
     pub channels: Vec<String>,
-    /// It does habits of the master, whom only its answer may tell something.
+    /// It does habits of the user, whom only its answer may tell something.
     pub is_habit: bool,
 }
 
@@ -127,10 +127,10 @@ struct Inner {
     queues: Mutex<HashMap<ThreadId, Queue>>,
     /// Held by the errand under way: they go one at a time.
     errand: tokio::sync::Mutex<()>,
-    /// The messages of the master handed to a channel, whose answer comes back to the main thread.
+    /// The messages of the user handed to a channel, whose answer comes back to the main thread.
     relayed: Mutex<HashSet<String>>,
     /// The ids of the messages of each thread its session knows. Atlas posts there without it, and
-    /// the master may answer any of them. Lost with the daemon, whose start opens fresh sessions
+    /// the user may answer any of them. Lost with the daemon, whose start opens fresh sessions
     /// that read their thread again.
     known: Mutex<HashMap<ThreadId, HashSet<String>>>,
 }
@@ -143,16 +143,16 @@ struct Queue {
     pending: usize,
     /// Closes once the last run sent has ended, its sender dropped with it.
     tail: Option<oneshot::Receiver<()>>,
-    /// The runs of the master's messages that have not started, in the order they were sent.
+    /// The runs of the user's messages that have not started, in the order they were sent.
     waiting: Vec<Waiting>,
-    /// The run whose turn it is, the one the master may stop.
+    /// The run whose turn it is, the one the user may stop.
     current: Option<CurrentRun>,
 }
 
 struct Waiting {
-    /// The ids of the master's message and of what was posted with it.
+    /// The ids of the user's message and of what was posted with it.
     posted: Vec<String>,
-    /// The master took the message back: its run is skipped when its turn comes.
+    /// The user took the message back: its run is skipped when its turn comes.
     is_withdrawn: bool,
 }
 
@@ -171,7 +171,7 @@ enum QueuedRun {
 
 struct CurrentRun {
     id: String,
-    /// The master's message it answers and what came with it, empty for an anomaly.
+    /// The user's message it answers and what came with it, empty for an anomaly.
     posted: Vec<String>,
     cancel: oneshot::Sender<()>,
     actions: RunActions,
@@ -286,7 +286,7 @@ impl Orchestrator {
         BusyGuard(self.clone(), thread.clone())
     }
 
-    /// Tells the master about a failed run instead of losing it, in the thread that asked for it.
+    /// Tells the user about a failed run instead of losing it, in the thread that asked for it.
     fn report(&self, thread: &ThreadId, outcome: Result<()>) {
         let Err(error) = outcome else {
             return;
@@ -311,7 +311,7 @@ impl Orchestrator {
     }
 
     /// A run that waits for the ones before it. The busy flag is raised now, not when the run
-    /// starts: a queued message already shows the orchestrator busy. `posted` is the master's
+    /// starts: a queued message already shows the orchestrator busy. `posted` is the user's
     /// message and what came with it, empty for another run: the message is told as queued while
     /// its run is behind another one.
     fn enqueue<F>(
@@ -399,7 +399,7 @@ impl Orchestrator {
         Some(Arc::clone(&run.actions))
     }
 
-    /// Nothing to do for a run the master stopped: it left its place when he did.
+    /// Nothing to do for a run the user stopped: it left its place when he did.
     fn end_run(&self, run_id: &str) {
         if let Some((thread, _)) = self.take_run(run_id) {
             self.tell_activity(&thread);
@@ -414,7 +414,7 @@ impl Orchestrator {
         })
     }
 
-    /// Gives up the run the master asked to stop. Refused when it has ended: the run that may have
+    /// Gives up the run the user asked to stop. Refused when it has ended: the run that may have
     /// started since is not the one he meant. A validation has no id and is never stopped.
     pub fn stop_run(&self, run_id: &str) -> Result<()> {
         let Some((thread, run)) = self.take_run(run_id) else {
@@ -427,7 +427,7 @@ impl Orchestrator {
     }
 
     /// Takes the message a stopped run answered out of the thread, as if it had never been sent, and
-    /// tells the master what the run had done by then, which is kept.
+    /// tells the user what the run had done by then, which is kept.
     fn close_stopped_run(
         &self,
         thread: &ThreadId,
@@ -467,7 +467,7 @@ impl Orchestrator {
                 };
                 self.reply(thread, &text, Vec::new(), Vec::new()).map(drop)
             }
-            // The master may have meant to stop a message of his that waits behind: the agent left
+            // The user may have meant to stop a message of his that waits behind: the agent left
             // as it was is named, since its anomaly may not be raised again.
             QueuedRun::Anomaly { agent_id } => {
                 let ticket = self.0.store.require_agent(agent_id)?.ticket_ref;
@@ -517,7 +517,7 @@ impl Orchestrator {
             .post_message_as(MessageRole::Assistant, text, None, extras)
     }
 
-    /// Takes the run of `posted` out of the waiting ones as its turn comes; true when the master
+    /// Takes the run of `posted` out of the waiting ones as its turn comes; true when the user
     /// withdrew it, and it must not start.
     fn stop_waiting(&self, thread: &ThreadId, posted: &[String]) -> bool {
         let is_withdrawn = {
@@ -730,9 +730,9 @@ impl Orchestrator {
         Ok(())
     }
 
-    /// The ids of the last message of the master in a thread and of what was posted after it, such
+    /// The ids of the last message of the user in a thread and of what was posted after it, such
     /// as the notice that no agent could receive its broadcast.
-    fn last_posted_by_master(&self, thread: &ThreadId) -> Result<Vec<String>> {
+    fn last_posted_by_user(&self, thread: &ThreadId) -> Result<Vec<String>> {
         let conversation = self.conversation(thread)?;
         let start = conversation
             .iter()
@@ -742,9 +742,9 @@ impl Orchestrator {
         }))
     }
 
-    /// The last exchanges before a run of the master's message, for a session that replaces an
+    /// The last exchanges before a run of the user's message, for a session that replaces an
     /// older one. `posted` is that message and what came with it, as it was sent. The replies
-    /// stored while it waited are its past; the messages the master queued behind it are not.
+    /// stored while it waited are its past; the messages the user queued behind it are not.
     fn recap(&self, thread: &ThreadId, posted: &[String]) -> Result<String> {
         let conversation = self.conversation(thread)?;
         let current = posted
@@ -761,7 +761,7 @@ impl Orchestrator {
             })
             .map(|(_, message)| message)
             .collect();
-        // All that came since the master last wrote is what he may be answering.
+        // All that came since the user last wrote is what he may be answering.
         let last_written = earlier.iter().rposition(|message| message.role == MessageRole::User);
         let start = earlier
             .len()
@@ -773,7 +773,7 @@ impl Orchestrator {
             .map(|message| {
                 let author = match &message.sender {
                     Some(sender) => sender.describe(),
-                    None if message.role == MessageRole::User => "Master".to_owned(),
+                    None if message.role == MessageRole::User => "User".to_owned(),
                     None => "You".to_owned(),
                 };
                 format!("{author}: {}", message.text)
@@ -785,7 +785,7 @@ impl Orchestrator {
         let heading = if posted.is_empty() {
             ""
         } else {
-            "Message of the master:\n"
+            "Message of the user:\n"
         };
         Ok(format!(
             "Last exchanges of this conversation, taken over in a new session. Your tools may have changed since: what you called impossible there may no longer be.\n{}\n\n{heading}",
@@ -794,7 +794,7 @@ impl Orchestrator {
     }
 
     /// Words for the session of a thread, which did not come from its composer: the answer of the
-    /// master to a card, the correction of a choice, a request another conversation hands on.
+    /// user to a card, the correction of a choice, a request another conversation hands on.
     pub fn say(&self, message: ThreadMessage) -> Result<ChatMessage> {
         if let Some(id) = &message.channel_id {
             self.0.service.take_up_channel(id)?;
@@ -818,7 +818,7 @@ impl Orchestrator {
         Ok(posted)
     }
 
-    /// Hands a request of the master from the discussion of a merge request to the channel that
+    /// Hands a request of the user from the discussion of a merge request to the channel that
     /// carries the work, which answers him there.
     pub fn relay(&self, discussion: &ChannelRecord, text: &str) -> Result<String> {
         let channel_id = self.0.service.channel_discussed(discussion)?;
@@ -846,7 +846,7 @@ impl Orchestrator {
         ))
     }
 
-    /// Hands words of the master to the channel they are about, and says so in the main thread,
+    /// Hands words of the user to the channel they are about, and says so in the main thread,
     /// where he can take it back. `from` is the thread whose session hands them on.
     pub fn route(&self, from: Option<&str>, channel_id: &str, text: &str) -> Result<String> {
         let title = self.0.store.require_channel(channel_id)?.title;
@@ -889,7 +889,7 @@ impl Orchestrator {
         self.0.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What the master read in a thread that its session does not know of, apart from what was
+    /// What the user read in a thread that its session does not know of, apart from what was
     /// `posted` with the message it is about to answer or with those that wait behind it.
     fn untold(&self, thread: &ThreadId, conversation: &[ChatMessage], posted: &[String]) -> String {
         let mut known = self.known().get(thread).cloned().unwrap_or_default();
@@ -917,7 +917,7 @@ impl Orchestrator {
             return String::new();
         }
         format!(
-            "Shown to the master in your name in this conversation since you last answered, by Atlas or by your own actions:\n{}\n\n",
+            "Shown to the user in your name in this conversation since you last answered, by Atlas or by your own actions:\n{}\n\n",
             lines[lines.len().saturating_sub(MAX_TOLD_MESSAGES)..].join("\n")
         )
     }
@@ -927,7 +927,7 @@ impl Orchestrator {
     }
 
     /// Brings what a channel made of a message handed to it back to the main thread, where the
-    /// master wrote it. `answer` is none when its session let its actions or its cards speak.
+    /// user wrote it. `answer` is none when its session let its actions or its cards speak.
     /// A long answer is told again shorter, and shown whole when nobody could word it.
     async fn bring_back(&self, channel_id: &str, asked: &str, answer: Option<&str>, actions: &[String]) -> Result<()> {
         // Deleted while its session was answering.
@@ -989,7 +989,7 @@ impl Orchestrator {
         self.0.service.undo(message_id, &target)
     }
 
-    /// A chat message from the master, in the one conversation of its thread, so its session keeps
+    /// A chat message from the user, in the one conversation of its thread, so its session keeps
     /// the context.
     pub fn chat(
         &self,
@@ -999,9 +999,9 @@ impl Orchestrator {
         projects: Vec<String>,
     ) -> impl Future<Output = ()> + Send + 'static {
         let orchestrator = self.clone();
-        // Taken now, before the run waits its turn: the message of the master is the last one he
+        // Taken now, before the run waits its turn: the message of the user is the last one he
         // posted when he sent it, not when it runs.
-        let posted = self.last_posted_by_master(&thread).unwrap_or_default();
+        let posted = self.last_posted_by_user(&thread).unwrap_or_default();
         if let Some(channel_id) = &thread {
             tokio::spawn(self.name_channel(channel_id.clone(), text.clone()));
         }
@@ -1032,7 +1032,7 @@ impl Orchestrator {
         })
     }
 
-    /// The habits whose moment came, in the conversation of the main thread: the master may answer
+    /// The habits whose moment came, in the conversation of the main thread: the user may answer
     /// what they bring, and its session then knows what he speaks of.
     /// Runs the scripts of the habits whose moment came, then wakes the main session for those that
     /// have something for it. Nobody hears of a check that found nothing.
@@ -1091,7 +1091,7 @@ impl Orchestrator {
     /// `news` is what was kept for the point of the day, when one is due.
     fn describe_habits(&self, due: &[DueHabit], news: &[String]) -> String {
         let mut lines = vec![
-            "Atlas, not the master: the moment of these habits of his came. He is not writing to you and may be away."
+            "Atlas, not the user: the moment of these habits of his came. He is not writing to you and may be away."
                 .to_owned(),
         ];
         for habit in due {
@@ -1145,7 +1145,7 @@ impl Orchestrator {
         lines.join("\n")
     }
 
-    /// The time as a session reads it, in the zone of the master.
+    /// The time as a session reads it, in the zone of the user.
     fn today(&self) -> String {
         (self.0.now)()
             .with_timezone(&chrono::Local)
@@ -1154,7 +1154,7 @@ impl Orchestrator {
     }
 
     /// One exchange with the session of a thread, whose answer is posted there. `posted` is the
-    /// message of the master it answers and what came with it, empty when he wrote none. Returns
+    /// message of the user it answers and what came with it, empty when he wrote none. Returns
     /// what was posted, none when the session had nothing to add.
     async fn converse(
         &self,
@@ -1202,7 +1202,7 @@ impl Orchestrator {
                 return Err(error);
             }
         };
-        // The master may have deleted the channel while its session was answering.
+        // The user may have deleted the channel while its session was answering.
         if let Some(id) = thread
             && self.0.store.get_channel(id)?.is_none()
         {
@@ -1240,7 +1240,7 @@ impl Orchestrator {
         Ok(Some(reply))
     }
 
-    /// Appends what the orchestrator needs to act on the agents and projects the master mentioned with @.
+    /// Appends what the orchestrator needs to act on the agents and projects the user mentioned with @.
     pub fn with_mentions(&self, text: &str, mentions: &[String], projects: &[String]) -> Result<String> {
         let mut seen: Vec<&String> = Vec::new();
         let mut lines = Vec::new();
@@ -1291,7 +1291,7 @@ impl Orchestrator {
         Ok(lines)
     }
 
-    /// An anomaly: a one-shot run that reads the state, tries to unblock and warns the master if it cannot.
+    /// An anomaly: a one-shot run that reads the state, tries to unblock and warns the user if it cannot.
     pub fn handle_anomaly(&self, anomaly: Anomaly) -> impl Future<Output = ()> + Send + 'static {
         let orchestrator = self.clone();
         let queued = QueuedRun::Anomaly {
@@ -1339,10 +1339,10 @@ impl Orchestrator {
             format!("Session open: {is_open}."),
             "Act once:".to_owned(),
             "- Session closed: reopen it with resume_agent, which keeps the context of the agent.".to_owned(),
-            "- Session closed and the previous restart already failed (get_agent shows several dead sessions in a row on this step): do not insist, warn the master.".to_owned(),
-            "- Session open and threshold passed: the agent may still be working. Do not restart it, you would make it lose its context: warn the master, who will look at its session.".to_owned(),
+            "- Session closed and the previous restart already failed (get_agent shows several dead sessions in a row on this step): do not insist, warn the user.".to_owned(),
+            "- Session open and threshold passed: the agent may still be working. Do not restart it, you would make it lose its context: warn the user, who will look at its session.".to_owned(),
             "- restart_agent only if resume_agent is refused or if the session cannot be resumed.".to_owned(),
-            "To warn the master, use notify_master with the agentId: say what is happening and ask him which action to take.".to_owned(),
+            "To warn the user, use notify_user with the agentId: say what is happening and ask him which action to take.".to_owned(),
             "Do nothing else.".to_owned(),
         ]
         .join("\n"))
@@ -1352,7 +1352,7 @@ impl Orchestrator {
         let agent = self.0.store.require_agent(agent_id)?;
         Ok([
             format!(
-                "Anomaly: the session of the agent {} working on {} waits for input during the step {}, while it asked the master no question. Nothing will move it on by itself.",
+                "Anomaly: the session of the agent {} working on {} waits for input during the step {}, while it asked the user no question. Nothing will move it on by itself.",
                 agent.id,
                 agent.full_name(),
                 current_step_name(&agent)
@@ -1360,8 +1360,8 @@ impl Orchestrator {
             "Read its screen first with read_agent_terminal, then act once:".to_owned(),
             "- A launch error, or a session that received no instruction: restart_agent.".to_owned(),
             "- The agent ended its turn without closing the step: send_to_agent, so that it calls next_step and finishes the step.".to_owned(),
-            "- The agent asks a question in the terminal, or the master is talking to it: notify_master with the agentId, without summing up the question.".to_owned(),
-            "- get_agent shows that this step was already restarted for the same reason: do not insist, notify_master with what the screen shows.".to_owned(),
+            "- The agent asks a question in the terminal, or the user is talking to it: notify_user with the agentId, without summing up the question.".to_owned(),
+            "- get_agent shows that this step was already restarted for the same reason: do not insist, notify_user with what the screen shows.".to_owned(),
             "Do nothing else.".to_owned(),
         ]
         .join("\n"))
@@ -1408,8 +1408,8 @@ impl Orchestrator {
                 step.name
             ),
             match agent.note.as_deref().filter(|note| !note.is_empty()) {
-                Some(note) => format!("Note of the master at launch: {note}"),
-                None => "No note from the master.".to_owned(),
+                Some(note) => format!("Note of the user at launch: {note}"),
+                None => "No note from the user.".to_owned(),
             },
             "Fields handed in:".to_owned(),
         ];

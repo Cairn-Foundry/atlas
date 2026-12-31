@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Jira through its API: the account of the master and the issues assigned to it, Jira Cloud and
+//! Jira through its API: the account of the user and the issues assigned to it, Jira Cloud and
 //! Jira Data Center alike.
 
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ pub fn connection_path(home: &Path) -> PathBuf {
     home.join(FILE)
 }
 
-/// What opens one Jira of the master.
+/// What opens one Jira of the user.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct JiraConnection {
     pub site: String,
@@ -87,7 +87,7 @@ fn words(value: &Value) -> String {
 }
 
 impl JiraConnection {
-    /// Checks what the master gave by asking Jira whose account it is. Blocks.
+    /// Checks what the user gave by asking Jira whose account it is. Blocks.
     pub fn open(input: &JiraInput) -> Result<Self> {
         let mut connection = Self {
             site: clean_site(&input.site)?,
@@ -155,7 +155,7 @@ impl JiraConnection {
             .map_err(|_| failed(&self.site, tr!("réponse illisible", "its answer cannot be read")))
     }
 
-    /// The open issues assigned to the master, the latest changed first. Blocks.
+    /// The open issues assigned to the user, the latest changed first. Blocks.
     pub fn assigned(&self) -> Result<Vec<JiraIssue>> {
         let path = if self.is_cloud() {
             "/rest/api/2/search/jql"

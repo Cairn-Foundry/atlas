@@ -137,10 +137,10 @@ pub enum ChannelState {
     Plan,
     Blocked,
     Planned,
-    /// A report waits for what the master makes of it.
+    /// A report waits for what the user makes of it.
     Report,
     Ready,
-    /// The merge request of someone else has the answer of the master: its author goes on.
+    /// The merge request of someone else has the answer of the user: its author goes on.
     Answered,
     Done,
     Merged,
@@ -151,7 +151,7 @@ pub enum ChannelState {
 pub struct ChannelView {
     pub id: String,
     pub title: String,
-    /// Whether its name is being drawn from what the master just wrote.
+    /// Whether its name is being drawn from what the user just wrote.
     pub is_naming: bool,
     pub project: Option<String>,
     pub ticket_ref: Option<String>,
@@ -274,7 +274,7 @@ pub enum CardAnswer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DecisionAuthor {
-    Master,
+    User,
     Agent,
     Orchestrator,
 }
@@ -316,7 +316,7 @@ pub enum TaskState {
     Running,
     /// For a fact Atlas checks.
     Waiting,
-    /// The master decides, or gives what is missing.
+    /// The user decides, or gives what is missing.
     Yours,
     Done,
     Dropped,
@@ -334,7 +334,7 @@ pub enum TaskKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskAuthor {
-    Master,
+    User,
     Orchestrator,
     Agent,
     External,
@@ -377,7 +377,7 @@ pub struct TaskView {
     pub rank: u32,
     /// Whether the plan took it in.
     pub is_sorted: bool,
-    /// Atlas finds it no longer worth doing: the master has the last word.
+    /// Atlas finds it no longer worth doing: the user has the last word.
     pub is_outdated: bool,
     pub project: Option<String>,
     pub channel_id: Option<String>,
@@ -387,10 +387,10 @@ pub struct TaskView {
     pub conditions: Vec<LaunchCondition>,
     pub priority: TaskPriority,
     pub priority_reason: Option<String>,
-    /// What only the master can give for it to be done.
+    /// What only the user can give for it to be done.
     pub missing: Option<String>,
     pub comments: Vec<TaskComment>,
-    /// Whether Atlas has yet to answer the last comments of the master.
+    /// Whether Atlas has yet to answer the last comments of the user.
     pub is_answering: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -421,7 +421,7 @@ pub struct HabitView {
     /// The Python that checks it, when one does.
     pub script: Option<String>,
     pub last_run_at: Option<String>,
-    /// None for a habit of the master.
+    /// None for a habit of the user.
     pub point: Option<PointView>,
 }
 
@@ -711,7 +711,7 @@ pub enum MessageRole {
     Assistant,
 }
 
-/// Another conversation of Atlas that wrote where the master usually does.
+/// Another conversation of Atlas that wrote where the user usually does.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum MessageSender {
@@ -740,7 +740,7 @@ pub enum MessageTopic {
 pub struct ChatMessage {
     pub id: String,
     pub role: MessageRole,
-    /// None when the master wrote it, or Atlas in its own thread.
+    /// None when the user wrote it, or Atlas in its own thread.
     pub sender: Option<MessageSender>,
     pub kind: MessageKind,
     /// None on what is no notice, and on those of an earlier version.
@@ -799,7 +799,7 @@ pub enum DeliveryKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeliveryApproval {
-    Master,
+    User,
     Atlas,
     /// Atlas would have approved it, and did not.
     Suggested,
@@ -831,11 +831,11 @@ pub struct DeliveryView {
     /// Its agent can be sent back on a failed pipeline or on comments.
     pub has_feedback: bool,
     pub approval: Option<DeliveryApproval>,
-    /// Whether the forge has the approval of the master too.
+    /// Whether the forge has the approval of the user too.
     pub is_approved_on_forge: bool,
     /// Whether Atlas runs the application of its agent.
     pub is_environment_open: bool,
-    /// Someone else's, given to the master: none for the work of an agent.
+    /// Someone else's, given to the user: none for the work of an agent.
     pub assigned: Option<AssignedView>,
     pub findings_state: FindingsState,
     pub merge_options: MergeOptions,
@@ -874,7 +874,7 @@ pub enum FindingsState {
 pub struct AssignedView {
     pub author: String,
     pub review: ReviewProgress,
-    /// What the master said on the forge of the last commit.
+    /// What the user said on the forge of the last commit.
     pub verdict: Option<Verdict>,
     /// Whether the findings of its report were posted there.
     pub is_published: bool,
@@ -1007,7 +1007,7 @@ pub struct TriageView {
     /// Those it could be merged into.
     pub branches: Vec<String>,
     pub target: String,
-    /// The account of the master on the forge.
+    /// The account of the user on the forge.
     pub viewer: Option<String>,
 }
 
@@ -1073,7 +1073,7 @@ pub struct EnvironmentAddress {
     pub url: String,
 }
 
-/// How often the master decided as Atlas would have.
+/// How often the user decided as Atlas would have.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 pub struct ApprovalRecord {
     pub agreed: u32,

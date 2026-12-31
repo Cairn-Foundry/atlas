@@ -74,7 +74,7 @@ fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, 
         "findingsState": "current", "mergeOptions": { "deletesBranch": true, "squashes": false } })
 }
 
-/// A merge request of someone else, given to the master.
+/// A merge request of someone else, given to the user.
 fn assigned(title: &str, risk: Option<&str>, review: &str, blocker: Option<&str>) -> Value {
     let mut given = delivery(title, Some("export"), "feature", risk, blocker);
     given["assigned"] = json!({ "author": "jane", "review": review, "verdict": null, "isPublished": false });
@@ -389,11 +389,11 @@ fn factory(onboarding: &str) -> Factory {
                 task("t1", "yours", "external", "Dire au client pourquoi son paiement est refusé", None),
                 json!({ "missing": "Faut-il montrer la raison donnée par la banque, ou un message général ?" }),
             ),
-            task("t2", "running", "master", "Filtrer l'export par date", Some("export")),
+            task("t2", "running", "user", "Filtrer l'export par date", Some("export")),
             task("t3", "running", "orchestrator", "Limiter les reprises de paiement", Some("payment")),
             task("t4", "yours", "agent", "Accélérer la recherche produits", None),
             with(
-                task("t5", "waiting", "master", "Compte rendu de réunion", None),
+                task("t5", "waiting", "user", "Compte rendu de réunion", None),
                 json!({ "conditions": [{ "type": "check", "about": "le compte rendu de la réunion", "script": "" }] }),
             ),
             task("t8", "planned", "agent", "Nommer les colonnes de l'export", None),
@@ -409,7 +409,7 @@ fn factory(onboarding: &str) -> Factory {
                 task("t11", "yours", "agent", "Corriger l'ancien écran d'export", None),
                 json!({ "isOutdated": true, "reason": "L'écran a été retiré la semaine dernière." }),
             ),
-            task("t6", "done", "master", "Recherche produits", None),
+            task("t6", "done", "user", "Recherche produits", None),
             task("t7", "dropped", "agent", "Changer de police", None),
         ],
         "habits": [

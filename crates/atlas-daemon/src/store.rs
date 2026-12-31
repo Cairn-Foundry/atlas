@@ -79,9 +79,9 @@ pub struct StepRecord {
     pub head_sha: Option<String>,
     /// Review steps: findings at the threshold reported by the pass.
     pub findings: Option<u32>,
-    /// ISO date `output` was handed to the master, none when no decision of his is awaited.
+    /// ISO date `output` was handed to the user, none when no decision of his is awaited.
     pub submitted_at: Option<String>,
-    /// How many times the step was handed to the master: tells his decision which version it is about.
+    /// How many times the step was handed to the user: tells his decision which version it is about.
     pub submissions: u32,
 }
 
@@ -130,7 +130,7 @@ fn is_pending(thread: &ForgeThread, answer: Option<&ThreadAnswer>) -> bool {
     let Some(last) = thread.notes.last() else {
         return true;
     };
-    // The agent shares the master's account: its last word in a thread of someone else is an answer.
+    // The agent shares the user's account: its last word in a thread of someone else is an answer.
     if last.is_viewer {
         return answer.is_none() && thread.notes.iter().all(|note| note.is_viewer);
     }
@@ -200,7 +200,7 @@ pub struct AgentRecord {
     pub status: AgentStatus,
     pub status_reason: Option<String>,
     pub step_started_at: String,
-    /// Milliseconds spent waiting for the master during the current step, excluded from thresholds.
+    /// Milliseconds spent waiting for the user during the current step, excluded from thresholds.
     pub step_wait_ms: i64,
     pub waiting_since: Option<String>,
     pub merge_requests: Vec<MergeRequestRecord>,
@@ -1068,7 +1068,7 @@ impl Store {
             .optional()?)
     }
 
-    /// Replaces the buttons of a message, such as one whose proposal the master decided.
+    /// Replaces the buttons of a message, such as one whose proposal the user decided.
     pub fn set_message_actions(&self, id: &str, actions: &[MessageAction]) -> Result<ChatMessage> {
         let db = self.db();
         db.execute(
@@ -1078,7 +1078,7 @@ impl Store {
         Ok(db.query_row("SELECT * FROM messages WHERE id = ?", [id], to_message)?)
     }
 
-    /// Takes messages out of the registry for good, such as a request the master withdrew.
+    /// Takes messages out of the registry for good, such as a request the user withdrew.
     pub fn delete_messages(&self, ids: &[String]) -> Result<()> {
         let db = self.db();
         for id in ids {

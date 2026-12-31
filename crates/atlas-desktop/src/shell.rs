@@ -57,7 +57,7 @@ pub struct Shell {
     list: Entity<ChannelList>,
     /// The threads that were opened: what is typed in one is still there on the way back.
     conversations: HashMap<ThreadKey, Entity<ConversationView>>,
-    /// The channel in sight, to know when the master leaves it.
+    /// The channel in sight, to know when the user leaves it.
     shown_channel: Option<String>,
     session: Option<Entity<SessionView>>,
     settings: Option<Entity<SettingsView>>,

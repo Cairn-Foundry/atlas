@@ -18,7 +18,7 @@ use crate::service::Event;
 use crate::store::{RepoRecord, Store};
 
 const GLOBAL_NOTES_KEY: &str = "notes.global";
-/// Repositories offered at once: past those, the master picks the folder.
+/// Repositories offered at once: past those, the user picks the folder.
 const MAX_FOUND: usize = 8;
 
 /// Where a new agent works: the main repository, the branch its work starts from, and the other
@@ -103,7 +103,7 @@ pub struct ProjectRegistry {
     events: broadcast::Sender<Event>,
 }
 
-/// Whether two spellings name the same folder: git writes `C:/x/repo` on Windows where the master
+/// Whether two spellings name the same folder: git writes `C:/x/repo` on Windows where the user
 /// may type `C:\x\repo`, and a trailing separator changes nothing. Windows paths ignore case.
 fn is_same_folder(left: &str, right: &str) -> bool {
     let spelling = |path: &str| {
@@ -166,7 +166,7 @@ impl ProjectRegistry {
         Ok(self.list()?.into_iter().find(|repo| is_same_folder(&repo.path, path)))
     }
 
-    /// The project an agent or the master means by `reference`: its name, its path, or the name of
+    /// The project an agent or the user means by `reference`: its name, its path, or the name of
     /// its folder, which is how a repository is called on the machine. Case, dashes and spaces do
     /// not count.
     pub fn find_by_reference(&self, reference: &str) -> Result<Option<RepoView>> {
@@ -267,14 +267,14 @@ impl ProjectRegistry {
             .collect())
     }
 
-    /// Declares the repository of a folder the master picked, named after it.
+    /// Declares the repository of a folder the user picked, named after it.
     pub async fn add_folder(&self, path: &str) -> Result<RepoView> {
         let folder = path.to_owned();
         let root = tokio::task::spawn_blocking(move || foundry_git::repository_root(&folder))
             .await
             .map_err(|error| Error::internal(error.to_string()))?;
         let path = root.unwrap_or_else(|| path.to_owned());
-        // Saved again it would lose what the master told of it.
+        // Saved again it would lose what the user told of it.
         if let Some(repo) = self.find_by_path(&path)? {
             return Ok(repo);
         }
@@ -299,7 +299,7 @@ impl ProjectRegistry {
         .await
     }
 
-    /// Takes away a project the master unticks, unless it would lose what was noted about it.
+    /// Takes away a project the user unticks, unless it would lose what was noted about it.
     pub fn untick(&self, name: &str) -> Result<()> {
         if !self.require(name)?.notes.is_empty() {
             refuse!(

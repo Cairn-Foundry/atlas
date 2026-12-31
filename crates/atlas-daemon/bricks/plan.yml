@@ -1,11 +1,11 @@
 id: plan
 name: Plan
 description: >
-  Reads the code and draws a plan on one screen, which the master validates before anything is
-  written. Only when what to build was not settled with the master in the channel and the way to
+  Reads the code and draws a plan on one screen, which the user validates before anything is
+  written. Only when what to build was not settled with the user in the channel and the way to
   do it calls for a choice of his: existing data, a migration, a contract between services,
   several modules. Never after a plan he already accepted, nor for a clear or small work.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Plan
@@ -23,16 +23,16 @@ cacheTtl: 5m
 thresholdMinutes: 15
 requires: []
 reads: [qualification]
-approval: master
+approval: user
 subagents: false
 # Atlas draws goal, steps and choices on the card of the plan, and folds notes.
 writes:
-  goal: "What the master will have once it is done, in one plain sentence of 25 words at most."
+  goal: "What the user will have once it is done, in one plain sentence of 25 words at most."
   steps: "Two to six list items, in order, one line each: `- **three to six words** : what changes, in one short sentence`. No path, no function name."
   choices: "One list item per choice that is his, one line each: `- the question -> the answer you take, and why in a few words`. Three at most, none when there are none."
-  notes: "For the agent that writes the code, twelve lines at most: files and functions to change, traps, what stays out of scope. The master does not have to read it."
+  notes: "For the agent that writes the code, twelve lines at most: files and functions to change, traps, what stays out of scope. The user does not have to read it."
 instructions: |
-  Goal: have the master agree on the trajectory in thirty seconds of reading.
+  Goal: have the user agree on the trajectory in thirty seconds of reading.
 
   To do:
   1. Read the note, the ticket it names and the code concerned.
@@ -49,4 +49,4 @@ instructions: |
 
   Forbidden: writing code, running the build or the tests, launching a subagent.
 
-  Done when: the master has validated.
+  Done when: the user has validated.

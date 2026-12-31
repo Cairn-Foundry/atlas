@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The points of the day: what Atlas tells the master in the morning, in the afternoon and in the
+//! The points of the day: what Atlas tells the user in the morning, in the afternoon and in the
 //! evening. Each is a habit written beforehand, which he only turns on and sets to his hours.
 
 use chrono::{DateTime, Duration, Utc};
@@ -146,7 +146,7 @@ impl AgentService {
         Ok(self.onboarding_step()? == OnboardingStep::Done)
     }
 
-    /// The master sets the hour or the days of a point.
+    /// The user sets the hour or the days of a point.
     pub fn set_point(&self, id: &str, time: Option<&str>, days: Option<&[u8]>) -> Result<()> {
         let mut habit = self.store().require_habit(id)?;
         let content = &mut habit.content;

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Moving an agent through its workflow: the brief of a step, its completion, the review passes
-//! and the changes the orchestrator or the master make to what remains.
+//! and the changes the orchestrator or the user make to what remains.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -103,12 +103,12 @@ pub(super) fn brick_ids(planned: &[PlannedStep]) -> Vec<String> {
     planned.iter().map(|asked| asked.brick.clone()).collect()
 }
 
-/// Fields that hold the outcome of a work written for the master, the best one first.
+/// Fields that hold the outcome of a work written for the user, the best one first.
 const OUTCOME_FIELDS: [&str; 2] = ["report", "result"];
 /// How much of an outcome the main thread quotes: the rest is read in the channel.
 const QUOTE_MAX_CHARS: usize = 280;
 
-/// What a work that opens no merge request leaves the master to read: its report, else its result,
+/// What a work that opens no merge request leaves the user to read: its report, else its result,
 /// else all its last step handed over.
 fn work_report(agent: &AgentRecord) -> Option<String> {
     let outputs = || agent.steps.iter().rev().filter_map(|step| step.output.as_ref());
@@ -153,7 +153,7 @@ fn plural(count: u32) -> &'static str {
 impl AgentService {
     /// The steps to write for `planned`, after those of `history`. The model and effort asked for a
     /// step replace those of its brick. Review passes are numbered after those the agent already ran:
-    /// a pass the master asks for once the reviews stopped is the next one, so it rereads only the fix
+    /// a pass the user asks for once the reviews stopped is the next one, so it rereads only the fix
     /// commits and the cap still holds.
     pub(super) fn plan_steps(&self, history: &[&StepRecord], planned: &[PlannedStep]) -> Result<Vec<NewStep>> {
         let mut last_pass: HashMap<&str, u32> = HashMap::new();
@@ -196,7 +196,7 @@ impl AgentService {
     fn brief_current_step(&self, agent_id: &str, is_full: bool) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
         let Some(step) = agent.current_step().filter(|_| agent.status != AgentStatus::Done) else {
-            return Ok("The work is delivered: no step left. Answer the master if he asks you a question.".to_owned());
+            return Ok("The work is delivered: no step left. Answer the user if he asks you a question.".to_owned());
         };
         let brick = &self.step_brick(&agent, step)?;
         let held = if is_full {
@@ -304,8 +304,8 @@ impl AgentService {
         require_no_pending_plan(&agent)?;
         if agent.status == AgentStatus::Waiting {
             refuse!(
-                "tu as posé une question au maître avec ask_user : attends sa réponse dans ce terminal avant de clore l'étape",
-                "you asked the master a question with ask_user: wait for his answer in this terminal before closing the step"
+                "tu as posé une question à l'utilisateur avec ask_user : attends sa réponse dans ce terminal avant de clore l'étape",
+                "you asked the user a question with ask_user: wait for his answer in this terminal before closing the step"
             );
         }
         let step = self.require_current(&agent)?.clone();
@@ -346,7 +346,7 @@ impl AgentService {
                 )
             }
         };
-        if brick.approval == BrickApproval::Master {
+        if brick.approval == BrickApproval::User {
             return self.submit_plan(agent_id, &step.id, output, findings);
         }
         if brick.approval == BrickApproval::Orchestrator
@@ -361,7 +361,7 @@ impl AgentService {
         self.close_step(agent_id, &step.id, output, findings).await
     }
 
-    /// The master closes a step that addresses MR feedback without waiting for the agent: the
+    /// The user closes a step that addresses MR feedback without waiting for the agent: the
     /// feedback is already dealt with. The live session ends first so the agent stops working, then
     /// the step closes without the checks of `complete_step` (threads answered, clean tree).
     pub async fn skip_step(&self, agent_id: &str) -> Result<()> {
@@ -377,8 +377,8 @@ impl AgentService {
                 step.name
             );
         }
-        self.close_session(agent_id, "step forced by the master", Duration::ZERO)?;
-        // The threads the master waves through count as closed without an answer, as when the agent
+        self.close_session(agent_id, "step forced by the user", Duration::ZERO)?;
+        // The threads the user waves through count as closed without an answer, as when the agent
         // closes them silently: left open, the next watch pass would hand them over again.
         let unanswered = self.unanswered_threads(&agent);
         for merge_request in &agent.merge_requests {
@@ -394,7 +394,7 @@ impl AgentService {
         let output = brick
             .expected_fields()
             .into_iter()
-            .map(|(field, _)| (field.to_owned(), "none (step forced by the master)".to_owned()))
+            .map(|(field, _)| (field.to_owned(), "none (step forced by the user)".to_owned()))
             .collect();
         self.close_step(agent_id, &step.id, output, None).await.map(drop)
     }
@@ -432,7 +432,7 @@ impl AgentService {
                 step.name
             );
         }
-        // Every brick the move needs is found before the first write: one the master deleted
+        // Every brick the move needs is found before the first write: one the user deleted
         // meanwhile refuses the call instead of leaving the agent between two steps.
         let brick = &self.brick(&step.brick_id)?;
         for later in before.upcoming_steps() {
@@ -510,7 +510,7 @@ impl AgentService {
     }
 
     /// Shapes the steps that follow a finished review pass. Returns why the agent must stop for the
-    /// master, none when it carries on.
+    /// user, none when it carries on.
     fn apply_review_outcome(
         &self,
         agent_id: &str,
@@ -648,7 +648,7 @@ impl AgentService {
 
     /// Moves the agent to its next step. The live session carries on when the next brick shares it;
     /// otherwise it closes and the next step opens its own. With `hold`, the reason why, the agent
-    /// stops before the next step and the master is asked.
+    /// stops before the next step and the user is asked.
     fn enter_next_step(&self, agent_id: &str, closed: &StepRecord, hold: Option<String>) -> Result<String> {
         let agent = self.store().require_agent(agent_id)?;
         let started_at = iso(self.now());
@@ -685,7 +685,7 @@ impl AgentService {
                 if !self.is_reviewing_assigned(&done)? {
                     self.announce(&done, NewsEvent::Reviewed)?;
                 }
-                self.alert_master(&text, Some(&done), alert)?;
+                self.alert_user(&text, Some(&done), alert)?;
                 return Ok("Report filed. This session is about to close.".to_owned());
             }
             if !has_opened_mr && self.close_report(&done)? && hold.is_none() {
@@ -769,7 +769,7 @@ impl AgentService {
             };
             self.announce(&done, event)?;
             alert.detail = hold;
-            self.alert_master(&text, Some(&done), alert)?;
+            self.alert_user(&text, Some(&done), alert)?;
             return Ok("Work delivered. This session is about to close; its id is kept for a resume.".to_owned());
         };
 
@@ -792,7 +792,7 @@ impl AgentService {
                 AgentPatch {
                     status: Some(AgentStatus::Blocked),
                     status_reason: Some(Some(reason.clone())),
-                    // The hold is a wait for the master, not time spent on the step.
+                    // The hold is a wait for the user, not time spent on the step.
                     waiting_since: Some(Some(started_at)),
                     ..on_next_step
                 },
@@ -805,9 +805,9 @@ impl AgentService {
             let alert = Alert::new(MessageKind::Hold, vec![MessageAction::Session])
                 .with_detail(&reason)
                 .with_card(CardKind::Block, block_card(&agent, &reason));
-            self.alert_master(&text, Some(&agent), alert)?;
+            self.alert_user(&text, Some(&agent), alert)?;
             return Ok(
-                "Step closed. The master is told and will decide what comes next: this session is about to close, end without any other action.".to_owned()
+                "Step closed. The user is told and will decide what comes next: this session is about to close, end without any other action.".to_owned()
             );
         }
 
@@ -943,7 +943,7 @@ impl AgentService {
         Ok(true)
     }
 
-    /// The orchestrator or the master changes what remains of an agent's workflow.
+    /// The orchestrator or the user changes what remains of an agent's workflow.
     pub fn set_workflow(&self, agent_id: &str, planned: &[PlannedStep], reason: &str) -> Result<AgentRecord> {
         let needs_session = self.replace_upcoming(agent_id, planned)?;
         self.post_card(MessageKind::Workflow, &self.store().require_agent(agent_id)?, reason)?;
@@ -957,7 +957,7 @@ impl AgentService {
         self.update(agent_id, AgentPatch::default())
     }
 
-    /// An agent asks the master something: the card holds the question with its options.
+    /// An agent asks the user something: the card holds the question with its options.
     pub fn ask_user(&self, agent_id: &str, question: impl Into<CardContent>) -> Result<String> {
         let question = question.into();
         let agent = self.store().require_agent(agent_id)?;
@@ -977,13 +977,13 @@ impl AgentService {
             "The agent working on {} needs your help.",
             agent.ticket_ref
         );
-        self.alert_master(
+        self.alert_user(
             &text,
             Some(&agent),
             Alert::new(MessageKind::Question, vec![MessageAction::Session]).with_card(CardKind::Question, question),
         )?;
         Ok([
-            "The master sees your question on a card, exactly as you passed it: do not write it again.",
+            "The user sees your question on a card, exactly as you passed it: do not write it again.",
             "End your turn and wait, his answer arrives here.",
             "Do nothing that depends on his answer and do not call complete_step before he has answered.",
         ]
@@ -1009,17 +1009,17 @@ impl AgentService {
             "The agent working on {} is blocked and needs your help.",
             agent.ticket_ref
         );
-        self.alert_master(
+        self.alert_user(
             &text,
             Some(&agent),
             Alert::new(MessageKind::Blocked, vec![MessageAction::Session])
                 .with_card(CardKind::Block, block_card(&agent, reason)),
         )?;
-        Ok("The master sees your reason on a card, exactly as you passed it. End your turn and wait, his answer arrives here.".to_owned())
+        Ok("The user sees your reason on a card, exactly as you passed it. End your turn and wait, his answer arrives here.".to_owned())
     }
 
     /// Gives up the current step and sends the agent on with `planned`, in a fresh session: the
-    /// master wants it to ship now, or to go back to a correction. The given-up step stays in the
+    /// user wants it to ship now, or to go back to a correction. The given-up step stays in the
     /// history as skipped.
     pub fn jump_to(&self, agent_id: &str, planned: &[PlannedStep], reason: &str) -> Result<AgentRecord> {
         let agent = self.store().require_agent(agent_id)?;

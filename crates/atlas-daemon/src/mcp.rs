@@ -84,7 +84,7 @@ pub struct Hands {
     pub orchestrator: Orchestrator,
     /// The thread the session holds: a channel, or the main one.
     pub thread: ThreadId,
-    /// Where what the tools do is noted, for the queued run the master may stop.
+    /// Where what the tools do is noted, for the queued run the user may stop.
     pub actions: Option<RunActions>,
 }
 

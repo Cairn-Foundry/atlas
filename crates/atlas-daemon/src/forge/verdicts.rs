@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the master says of the merge request of someone else, posted on its forge as one review:
+//! What the user says of the merge request of someone else, posted on its forge as one review:
 //! a text, remarks on lines, and whether he asks for changes.
 
 use serde_json::{Value, json};
@@ -110,7 +110,7 @@ async fn publish(
         Verdict::Comment => "reviewed",
         Verdict::RequestChanges => "requested_changes",
     };
-    // Named one by one: the drafts the master left on GitLab himself stay his.
+    // Named one by one: the drafts the user left on GitLab himself stay his.
     let request = json!({ "ids": ids, "reviewer_state": state });
     api.call("POST", &format!("{drafts}/bulk_publish"), Some(request))
         .await
