@@ -339,7 +339,7 @@ pub(super) async fn rename_channel(State(state): State<AppState>, Path(id): Path
 }
 
 pub(super) async fn archive_channel(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    done(state.service.archive_channel_aloud(&id, None))
+    done(state.service.archive_channel(&id))
 }
 
 pub(super) async fn reopen_channel(State(state): State<AppState>, Path(id): Path<String>) -> Response {
