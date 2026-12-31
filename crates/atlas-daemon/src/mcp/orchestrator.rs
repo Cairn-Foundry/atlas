@@ -216,6 +216,11 @@ struct MergeTasks {
 }
 
 #[derive(Deserialize)]
+struct ScriptOnly {
+    script: String,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HabitOnly {
     habit_id: String,
@@ -725,6 +730,10 @@ pub(super) async fn call_orchestrator_tool(hands: &Hands, tool: &str, input: Val
                 );
             }
             to_json(&detail)
+        }
+        "try_habit_script" => {
+            let input: ScriptOnly = arguments(tool, input)?;
+            service.try_habit_script(&input.script).await
         }
         "launch_agent" => launch_agent(hands, input).await,
         "start_launch" => {

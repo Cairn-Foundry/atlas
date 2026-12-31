@@ -42,6 +42,14 @@ fn planned_review() -> Vec<PlannedStep> {
     vec![PlannedStep::from(REVIEW_BRICK.to_owned())]
 }
 
+/// The commit the last review of the agent says it read.
+pub(super) fn read_commit(agent: &AgentRecord) -> Option<&str> {
+    let mut steps = agent.steps.iter().rev();
+    steps
+        .find_map(|step| step.output.as_ref()?.get(COMMIT_FIELD))
+        .map(|sha| sha.trim())
+}
+
 /// Where the review of a merge request stands, none when it is the work of an agent.
 pub(super) fn assigned_view(
     agent: &AgentRecord,
@@ -50,11 +58,7 @@ pub(super) fn assigned_view(
 ) -> Option<AssignedView> {
     let assignment = content.assignment.as_ref()?;
     // A push that came between the last look at the forge and the review is in the report already.
-    let read_sha = agent
-        .steps
-        .iter()
-        .rev()
-        .find_map(|step| step.output.as_ref()?.get(COMMIT_FIELD));
+    let read_sha = read_commit(agent);
     let is_outdated = merge_request
         .head_sha
         .as_ref()

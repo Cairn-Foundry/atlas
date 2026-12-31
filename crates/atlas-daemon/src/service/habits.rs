@@ -4,7 +4,7 @@
 //! The habits: what the master wants Atlas to do by itself, the moments it watches for them, and
 //! the ones whose moment came. A habit gives no permission: its run asks like any other.
 
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono::Duration;
 use serde::Deserialize;
 
 use crate::clock::{iso, parse_iso};
@@ -17,12 +17,12 @@ use crate::store::{
     AgentRecord, HabitContent, HabitEvent, HabitMoment, HabitRecord, MergeRequestRecord, MessageExtras,
 };
 
+use super::moments::{
+    awaits_event, check_moments, is_event_time, is_watching, is_worth_catching_up, next_of, when_label,
+};
 use super::{AgentService, Event, Wakeup};
 
 const TEXT_MAX_CHARS: usize = 1000;
-/// Shortest time between two runs of a habit that repeats.
-const LEAST_MINUTES: u32 = 15;
-const MOST_MINUTES: u32 = 7 * 24 * 60;
 /// Past it, a moment was missed: the machine was off or asleep, and the master is told so.
 const LATE_AFTER: Duration = Duration::minutes(30);
 
@@ -32,10 +32,13 @@ const LATE_AFTER: Duration = Duration::minutes(30);
 pub struct HabitInput {
     pub text: Option<String>,
     pub moments: Option<Vec<HabitMoment>>,
+    pub since: Option<String>,
+    pub until: Option<String>,
     pub action: Option<String>,
     pub condition: Option<String>,
     pub exception: Option<String>,
     pub project: Option<String>,
+    pub script: Option<String>,
     /// Why Atlas cannot follow it.
     pub problem: Option<String>,
     pub is_on: Option<bool>,
@@ -44,10 +47,18 @@ pub struct HabitInput {
 /// A habit whose moment came.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DueHabit {
+    pub id: String,
     pub content: HabitContent,
     pub project: Option<String>,
     /// When it should have been done, once that is long past.
     pub missed_at: Option<String>,
+}
+
+impl DueHabit {
+    /// Whether the master expects to hear nothing when it found nothing.
+    pub fn is_watching(&self) -> bool {
+        is_watching(&self.content)
+    }
 }
 
 fn clean_text(text: &str) -> Result<String> {
@@ -69,163 +80,6 @@ fn changed(new: Option<String>, old: Option<String>) -> Option<String> {
     }
 }
 
-fn parse_time(time: &str) -> Option<NaiveTime> {
-    NaiveTime::parse_from_str(time, "%H:%M").ok()
-}
-
-fn check_moment(moment: &HabitMoment) -> Result<()> {
-    let is_valid = match moment {
-        HabitMoment::Daily { time, days } => parse_time(time).is_some() && days.iter().all(|day| (1..=7).contains(day)),
-        HabitMoment::Monthly { time, day } => parse_time(time).is_some() && (1..=31).contains(day),
-        HabitMoment::Every { minutes } => (LEAST_MINUTES..=MOST_MINUTES).contains(minutes),
-        HabitMoment::Date { at } => parse_iso(at).is_some(),
-        HabitMoment::Event { .. } => true,
-    };
-    if !is_valid {
-        refuse!(
-            "moments : heure en HH:MM, jours de 1 à 7 ou de 1 à 31, minutes de {LEAST_MINUTES} à {MOST_MINUTES}, date ISO avec son décalage",
-            "moments: time as HH:MM, days from 1 to 7 or from 1 to 31, minutes from {LEAST_MINUTES} to {MOST_MINUTES}, ISO date with its offset"
-        );
-    }
-    Ok(())
-}
-
-/// The first day from `start` on that `is_wanted`, at `time`, strictly after `after`.
-fn next_day<Z: TimeZone>(
-    after: &DateTime<Z>,
-    time: &str,
-    is_wanted: impl Fn(NaiveDate) -> bool,
-) -> Option<DateTime<Utc>> {
-    let time = parse_time(time)?;
-    let zone = after.timezone();
-    after
-        .date_naive()
-        .iter_days()
-        // Two months hold every day of a month at least once.
-        .take(63)
-        .filter(|date| is_wanted(*date))
-        .find_map(|date| {
-            let wanted = date.and_time(time);
-            // The hour the clocks skip in spring does not exist: the next one stands for it.
-            let moment = zone
-                .from_local_datetime(&wanted)
-                .earliest()
-                .or_else(|| zone.from_local_datetime(&(wanted + Duration::hours(1))).earliest())?;
-            (moment > *after).then(|| moment.with_timezone(&Utc))
-        })
-}
-
-fn is_day_of_month(date: NaiveDate, day: u8) -> bool {
-    let is_last = date.succ_opt().is_none_or(|next| next.month() != date.month());
-    date.day() == u32::from(day) || (is_last && u32::from(day) > date.day())
-}
-
-/// The next time of a moment strictly after `after`; none for a past date, and for an event.
-fn next_time<Z: TimeZone>(moment: &HabitMoment, after: &DateTime<Z>) -> Option<DateTime<Utc>> {
-    match moment {
-        HabitMoment::Daily { time, days } => next_day(after, time, |date| {
-            days.is_empty() || days.contains(&(date.weekday().number_from_monday() as u8))
-        }),
-        HabitMoment::Monthly { time, day } => next_day(after, time, |date| is_day_of_month(date, *day)),
-        HabitMoment::Every { minutes } => Some(after.with_timezone(&Utc) + Duration::minutes(i64::from(*minutes))),
-        HabitMoment::Date { at } => parse_iso(at).filter(|at| *at > after.with_timezone(&Utc)),
-        HabitMoment::Event { .. } => None,
-    }
-}
-
-fn next_of(moments: &[HabitMoment], after: DateTime<Utc>) -> Option<String> {
-    let after = after.with_timezone(&Local);
-    moments
-        .iter()
-        .filter_map(|moment| next_time(moment, &after))
-        .min()
-        .map(iso)
-}
-
-/// An hour as the master reads it: 9 h, 9 h 30, or 09:30 in English.
-fn hour_label(time: NaiveTime) -> String {
-    let english = time.format("%H:%M");
-    let french = match time.format("%M").to_string().as_str() {
-        "00" => time.format("%-H h").to_string(),
-        _ => time.format("%-H h %M").to_string(),
-    };
-    tr!("{french}", "{english}")
-}
-
-fn time_label(time: &str) -> String {
-    parse_time(time).map_or_else(|| time.to_owned(), hour_label)
-}
-
-fn day_name(day: u8) -> String {
-    match day {
-        1 => tr!("lundi", "Monday"),
-        2 => tr!("mardi", "Tuesday"),
-        3 => tr!("mercredi", "Wednesday"),
-        4 => tr!("jeudi", "Thursday"),
-        5 => tr!("vendredi", "Friday"),
-        6 => tr!("samedi", "Saturday"),
-        _ => tr!("dimanche", "Sunday"),
-    }
-}
-
-fn moment_label(moment: &HabitMoment) -> String {
-    match moment {
-        HabitMoment::Daily { time, days } => {
-            let time = time_label(time);
-            let mut days = days.clone();
-            days.sort_unstable();
-            days.dedup();
-            match days.as_slice() {
-                [] | [1, 2, 3, 4, 5, 6, 7] => tr!("chaque jour à {time}", "every day at {time}"),
-                [1, 2, 3, 4, 5] => tr!("du lundi au vendredi à {time}", "from Monday to Friday at {time}"),
-                days => {
-                    let names = days.iter().map(|day| day_name(*day)).collect::<Vec<_>>().join(", ");
-                    tr!("{names} à {time}", "{names} at {time}")
-                }
-            }
-        }
-        HabitMoment::Monthly { time, day } => {
-            let time = time_label(time);
-            tr!(
-                "le {day} de chaque mois à {time}",
-                "on day {day} of each month at {time}"
-            )
-        }
-        HabitMoment::Every { minutes } if minutes % 60 == 0 => {
-            let hours = minutes / 60;
-            tr!("toutes les {hours} h", "every {hours} h")
-        }
-        HabitMoment::Every { minutes } => tr!("toutes les {minutes} min", "every {minutes} min"),
-        HabitMoment::Date { at } => match parse_iso(at) {
-            Some(at) => {
-                let at = at.with_timezone(&Local);
-                let time = hour_label(at.time());
-                tr!("le {} à {time}", "on {} at {time}", at.format("%d/%m/%Y"))
-            }
-            None => at.clone(),
-        },
-        HabitMoment::Event { event } => match event {
-            HabitEvent::PipelineFailed => tr!("dès qu'une pipeline échoue", "as soon as a pipeline fails"),
-            HabitEvent::Merged => tr!("dès qu'une MR est mergée", "as soon as an MR is merged"),
-            HabitEvent::Commented => tr!("dès qu'une MR reçoit un commentaire", "as soon as an MR gets a comment"),
-        },
-    }
-}
-
-fn when_label(content: &HabitContent) -> Option<String> {
-    if content.moments.is_empty() {
-        return None;
-    }
-    let mut label = content.moments.iter().map(moment_label).collect::<Vec<_>>().join(" ; ");
-    if let Some(condition) = &content.condition {
-        label.push_str(&format!(", {condition}"));
-    }
-    let mut letters = label.chars();
-    letters
-        .next()
-        .map(|first| first.to_uppercase().chain(letters).collect())
-}
-
 impl AgentService {
     fn habit_view(&self, habit: HabitRecord) -> Result<HabitView> {
         let when = when_label(&habit.content);
@@ -241,6 +95,8 @@ impl AgentService {
             project,
             problem: content.problem,
             next_at: content.next_at.filter(|_| content.state == HabitState::On),
+            script: content.script,
+            last_run_at: content.last_run_at,
         })
     }
 
@@ -265,18 +121,8 @@ impl AgentService {
 
     /// The master writes a habit in his words; the main session works out when it applies.
     pub fn write_habit(&self, words: &str) -> Result<HabitView> {
-        let habit = self.store().add_habit(HabitContent {
-            text: clean_text(words)?,
-            state: HabitState::Reading,
-            moments: Vec::new(),
-            action: None,
-            condition: None,
-            exception: None,
-            repo_path: None,
-            problem: None,
-            next_at: None,
-            occurrences: Vec::new(),
-        })?;
+        let content = HabitContent::new(clean_text(words)?, HabitState::Reading);
+        let habit = self.store().add_habit(content)?;
         self.emit(Event::Habits);
         self.send_habit(&habit.id);
         self.habit_view(habit)
@@ -308,12 +154,9 @@ impl AgentService {
             content.state = HabitState::Off;
             return Ok(());
         }
-        content.next_at = next_of(&content.moments, self.now());
-        let has_event = content
-            .moments
-            .iter()
-            .any(|moment| matches!(moment, HabitMoment::Event { .. }));
-        if content.next_at.is_none() && !has_event {
+        check_moments(content)?;
+        content.next_at = next_of(content, self.now());
+        if content.next_at.is_none() && !awaits_event(content, self.now()) {
             refuse!(
                 "cette habitude n'a plus aucun moment à venir : changez ses mots",
                 "this habit has no moment left to come: change its words"
@@ -321,6 +164,7 @@ impl AgentService {
         }
         content.state = HabitState::On;
         content.problem = None;
+        content.script_failures = 0;
         Ok(())
     }
 
@@ -349,18 +193,7 @@ impl AgentService {
             Some(habit) => habit,
             None => HabitRecord {
                 id: String::new(),
-                content: HabitContent {
-                    text: clean_text(input.text.as_deref().unwrap_or_default())?,
-                    state: HabitState::On,
-                    moments: Vec::new(),
-                    action: None,
-                    condition: None,
-                    exception: None,
-                    repo_path: None,
-                    problem: None,
-                    next_at: None,
-                    occurrences: Vec::new(),
-                },
+                content: HabitContent::new(clean_text(input.text.as_deref().unwrap_or_default())?, HabitState::On),
             },
         };
         let content = &mut habit.content;
@@ -376,13 +209,21 @@ impl AgentService {
                 },
             };
         }
-        if let Some(moments) = input.moments {
-            moments.iter().try_for_each(check_moment)?;
-            content.moments = moments;
-        }
+        content.moments = input.moments.unwrap_or(std::mem::take(&mut content.moments));
+        content.since = changed(input.since, content.since.take());
+        content.until = changed(input.until, content.until.take());
         content.action = changed(input.action, content.action.take());
         content.condition = changed(input.condition, content.condition.take());
         content.exception = changed(input.exception, content.exception.take());
+        let script = changed(input.script, content.script.clone());
+        if script != content.script {
+            if let Some(script) = &script {
+                self.check_script(script)?;
+            }
+            content.script = script;
+            // What the former one kept says nothing to this one.
+            content.script_memory = None;
+        }
         match changed(input.problem, None) {
             Some(problem) => {
                 content.state = HabitState::Unclear;
@@ -493,38 +334,37 @@ impl AgentService {
                 .map(|thread| thread.last_note_at.clone())
                 .max()
         };
-        let mut events = Vec::new();
+        let url = &after.url;
         if after.pipeline == Some(PipelineState::Failed) && before.pipeline != after.pipeline {
-            events.push((HabitEvent::PipelineFailed, "the pipeline failed on"));
+            self.note_event(
+                agent,
+                HabitEvent::PipelineFailed,
+                &format!("the pipeline failed on {url}"),
+            )?;
         }
         if after.state == Some(MergeRequestState::Merged) && before.state != after.state {
-            events.push((HabitEvent::Merged, "merged:"));
+            self.note_event(agent, HabitEvent::Merged, &format!("merged: {url}"))?;
         }
         if last_note(after) > last_note(before) {
-            events.push((HabitEvent::Commented, "new comment on"));
+            self.note_event(agent, HabitEvent::Commented, &format!("new comment on {url}"))?;
         }
-        if events.is_empty() {
-            return Ok(());
-        }
+        Ok(())
+    }
+
+    /// Keeps something that happened to an agent for the habits that wait for it.
+    pub(super) fn note_event(&self, agent: &AgentRecord, event: HabitEvent, words: &str) -> Result<()> {
         for mut habit in self.store().list_habits()? {
             let content = &mut habit.content;
+            let is_awaited =
+                |moment: &HabitMoment| matches!(moment, HabitMoment::Event { event: awaited, .. } if *awaited == event);
             let is_concerned = content.state == HabitState::On
-                && content.repo_path.as_ref().is_none_or(|path| *path == agent.repo_path);
-            if !is_concerned {
-                continue;
-            }
-            let count = content.occurrences.len();
-            for (event, words) in &events {
-                if content.moments.contains(&HabitMoment::Event { event: *event }) {
-                    content.occurrences.push(format!(
-                        "{words} {} - {}, agentId {}",
-                        after.url,
-                        agent.full_name(),
-                        agent.id
-                    ));
-                }
-            }
-            if content.occurrences.len() > count {
+                && content.repo_path.as_ref().is_none_or(|path| *path == agent.repo_path)
+                && content.moments.iter().any(is_awaited);
+            if is_concerned {
+                let name = agent.full_name();
+                content
+                    .occurrences
+                    .push(format!("{words} - {name}, agentId {}", agent.id));
                 self.store().save_habit(&habit)?;
             }
         }
@@ -550,24 +390,26 @@ impl AgentService {
                 .as_deref()
                 .and_then(parse_iso)
                 .filter(|next_at| *next_at <= now);
-            if time.is_none() && content.occurrences.is_empty() {
+            let has_event = !content.occurrences.is_empty() && is_event_time(content, now);
+            if time.is_none() && !has_event {
                 continue;
             }
-            due.push(DueHabit {
-                content: content.clone(),
-                project: self.habit_project(content)?,
-                missed_at: time.filter(|time| now - *time > LATE_AFTER).map(iso),
-            });
-            content.occurrences.clear();
-            if time.is_some() {
-                content.next_at = next_of(&content.moments, now);
+            let missed_at = time.filter(|time| now - *time > LATE_AFTER);
+            let is_worth = has_event || missed_at.is_none_or(|time| is_worth_catching_up(content, time, now));
+            if is_worth {
+                content.last_run_at = Some(iso(now));
+                due.push(DueHabit {
+                    id: habit.id.clone(),
+                    content: content.clone(),
+                    project: self.habit_project(content)?,
+                    missed_at: missed_at.map(iso),
+                });
+                content.occurrences.clear();
             }
-            let is_over = content.next_at.is_none()
-                && !content
-                    .moments
-                    .iter()
-                    .any(|moment| matches!(moment, HabitMoment::Event { .. }));
-            if is_over {
+            if time.is_some() {
+                content.next_at = next_of(content, now);
+            }
+            if content.next_at.is_none() && !awaits_event(content, now) {
                 content.state = HabitState::Off;
             }
             self.store().save_habit(&habit)?;
@@ -581,7 +423,7 @@ impl AgentService {
 
 #[cfg(test)]
 mod tests {
-    use chrono::FixedOffset;
+    use chrono::{Local, TimeZone, Utc};
     use serde_json::{Value, json};
 
     use super::*;
@@ -598,58 +440,11 @@ mod tests {
         env.store.require_habit(id).expect("habit").content.state
     }
 
-    fn next(moment: Value, after: &str) -> Option<String> {
-        let moment: HabitMoment = serde_json::from_value(moment).expect("moment");
-        let after: DateTime<FixedOffset> = DateTime::parse_from_rfc3339(after).expect("date");
-        next_time(&moment, &after).map(iso)
-    }
-
-    #[test]
-    fn finds_the_next_time_in_the_hours_of_the_master() {
-        let morning = json!({ "type": "daily", "time": "09:00" });
-        // Thursday January 1st 2026, two hours ahead of UTC.
-        assert_eq!(
-            next(morning.clone(), "2026-01-01T08:59:00+02:00").as_deref(),
-            Some("2026-01-01T07:00:00.000Z")
-        );
-        assert_eq!(
-            next(morning, "2026-01-01T09:00:00+02:00").as_deref(),
-            Some("2026-01-02T07:00:00.000Z")
-        );
-        assert_eq!(
-            next(
-                json!({ "type": "daily", "time": "17:00", "days": [1, 4] }),
-                "2026-01-01T17:00:00+00:00"
-            )
-            .as_deref(),
-            Some("2026-01-05T17:00:00.000Z")
-        );
-        assert_eq!(
-            next(
-                json!({ "type": "monthly", "time": "09:00", "day": 31 }),
-                "2026-01-31T10:00:00+00:00"
-            )
-            .as_deref(),
-            Some("2026-02-28T09:00:00.000Z")
-        );
-        assert_eq!(
-            next(
-                json!({ "type": "date", "at": "2026-01-01T08:00:00Z" }),
-                "2026-01-01T09:00:00+00:00"
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn says_what_it_watches_in_the_words_of_the_master() {
-        let label = |moment: Value| moment_label(&serde_json::from_value(moment).expect("moment"));
-        assert_eq!(label(json!({ "type": "daily", "time": "09:00" })), "chaque jour à 9 h");
-        assert_eq!(
-            label(json!({ "type": "daily", "time": "17:30", "days": [5] })),
-            "vendredi à 17 h 30"
-        );
-        assert_eq!(label(json!({ "type": "every", "minutes": 120 })), "toutes les 2 h");
+    /// The hour of the machine this many minutes after the clock of the tests starts, as a habit gives it.
+    fn hour_in(minutes: i64) -> String {
+        let start = Utc.with_ymd_and_hms(2026, 1, 1, 10, 0, 0).single().expect("start");
+        let at = (start + Duration::minutes(minutes)).with_timezone(&Local);
+        at.format("%H:%M").to_string()
     }
 
     #[tokio::test]
@@ -668,6 +463,46 @@ mod tests {
         assert_eq!(late[0].missed_at.as_deref(), Some("2026-01-01T12:00:00.000Z"));
         assert!(env.service.take_due_habits().expect("done").is_empty());
         assert_eq!(state(&env, &id), HabitState::On);
+    }
+
+    #[tokio::test]
+    async fn never_checks_outside_the_hours_it_was_given() {
+        let env = Env::new();
+        let moment = json!({ "type": "every", "minutes": 15, "from": hour_in(30), "to": hour_in(60) });
+        save(&env, json!({ "text": "Les nouvelles MR", "moments": [moment] }));
+        let mut checks = Vec::new();
+        for minute in 0..120 {
+            if !env.service.take_due_habits().expect("due").is_empty() {
+                checks.push(minute);
+            }
+            env.clock.advance_minutes(1);
+        }
+        assert_eq!(checks, [30, 45, 60]);
+
+        // The machine slept over the hours of the next day: they are not caught up in the evening.
+        env.clock.advance_minutes(24 * 60);
+        assert!(env.service.take_due_habits().expect("late").is_empty());
+    }
+
+    #[tokio::test]
+    async fn tells_an_event_once_its_hours_open() {
+        let env = Env::new();
+        save(
+            &env,
+            json!({ "text": "CI cassée",
+                "moments": [{ "type": "event", "event": "pipeline-failed", "from": hour_in(60) }] }),
+        );
+        let agent = env.launch_default().await;
+        env.service
+            .note_event(&agent, HabitEvent::PipelineFailed, "the pipeline failed")
+            .expect("event");
+        assert!(env.service.take_due_habits().expect("too early").is_empty());
+        env.clock.advance_minutes(60);
+        assert_eq!(
+            env.service.take_due_habits().expect("due")[0].content.occurrences.len(),
+            1
+        );
+        assert!(env.service.take_due_habits().expect("once").is_empty());
     }
 
     #[tokio::test]
@@ -739,10 +574,19 @@ mod tests {
             json!({ "type": "daily", "time": "9h" }),
             json!({ "type": "daily", "time": "09:00", "days": [8] }),
             json!({ "type": "every", "minutes": 1 }),
+            json!({ "type": "every", "minutes": 15, "from": "18:00", "to": "09:00" }),
         ] {
             let input = serde_json::from_value(json!({ "text": "x", "moments": [moment] })).expect("input");
             assert!(refusal(env.service.save_habit(None, input, None, false)).contains("moments"));
         }
         assert!(env.store.list_habits().expect("habits").is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_loads_a_script_that_went_through_a_trial() {
+        let env = Env::new();
+        let input = json!({ "text": "x", "moments": [{ "type": "every", "minutes": 15 }], "script": "import atlas" });
+        let input = serde_json::from_value(input).expect("input");
+        assert!(refusal(env.service.save_habit(None, input, None, false)).contains("try_habit_script"));
     }
 }

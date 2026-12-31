@@ -356,6 +356,7 @@ mod tests {
         // The replies offered under an answer go with it: a run that is stopped offers none.
         const READ_ONLY: [&str; 11] = [
             "list_habits",
+            "try_habit_script",
             "list_tasks",
             "list_repos",
             "list_agents",

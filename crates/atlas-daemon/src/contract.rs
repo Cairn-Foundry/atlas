@@ -839,6 +839,8 @@ mod tests {
             project: Some("shop".into()),
             problem: Some("Quel moment du matin ?".into()),
             next_at: Some("2026-01-02T08:00:00.000Z".into()),
+            script: Some("import atlas".into()),
+            last_run_at: Some("2026-01-01T08:00:00.000Z".into()),
         }];
         let deliveries = vec![DeliveryView {
             agent_id: "agent-1".into(),

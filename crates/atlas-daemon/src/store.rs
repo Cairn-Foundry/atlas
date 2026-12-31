@@ -45,7 +45,7 @@ pub use cards::NewCard;
 pub use channels::{ChannelPatch, ChannelRecord, NewChannel, NewDecision, PlannedLaunch};
 pub use conversion::CONVERTED_KEY;
 pub use deliveries::{Assignment, DeliveryContent, SettledCommit};
-pub use habits::{HabitContent, HabitEvent, HabitMoment, HabitRecord};
+pub use habits::{HabitContent, HabitEvent, HabitMoment, HabitRecord, HabitWindow};
 pub use settings::SettingChange;
 pub use tasks::{TaskContent, TaskRecord};
 pub use tickets::TicketMove;

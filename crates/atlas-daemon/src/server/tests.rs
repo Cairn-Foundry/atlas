@@ -46,6 +46,24 @@ fn factory() -> Factory {
     factory_whose_runs_wait_for(None)
 }
 
+/// Serves the factory on a free port, as the daemon does.
+async fn served(factory: &Factory) -> u16 {
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let router = factory.router.clone();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    port
+}
+
+/// A factory that answers over HTTP, and its address.
+pub(crate) async fn served_factory() -> (Env, String) {
+    let factory = factory();
+    let port = served(&factory).await;
+    (factory.env, format!("http://127.0.0.1:{port}"))
+}
+
 /// With a gate, a run of the orchestrator only ends once the test lets it go.
 fn factory_whose_runs_wait_for(gate: Option<Arc<Semaphore>>) -> Factory {
     let env = Env::new();
@@ -1923,17 +1941,6 @@ mod websockets {
     use super::*;
 
     type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-
-    /// Serves the factory on a free port, as the daemon does.
-    async fn served(factory: &Factory) -> u16 {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .expect("bind");
-        let port = listener.local_addr().expect("address").port();
-        let router = factory.router.clone();
-        tokio::spawn(async move { axum::serve(listener, router).await });
-        port
-    }
 
     async fn next_event(socket: &mut Socket) -> Value {
         loop {

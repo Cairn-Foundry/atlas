@@ -211,6 +211,8 @@ impl Orchestrator {
         let prompt = [
             "Errand: the master wrote this habit, something you will do by yourself when its moment comes. Work out what it means with save_habit and its habitId:",
             "- moments: when to wake you. An hour he does not give: 09:00. Something Atlas does not watch itself (a ticket, a review that waits, an alert) but that you could check with your tools: the hours or the interval at which to check it, and what must hold in condition.",
+            "- hours, days or dates he gives go in from, to, days, since and until: Atlas keeps to them, so nothing runs outside.",
+            "- script: for a check that comes back often, when what try_habit_script describes is enough to make it. Write it, try it until it does what he asked and tells only what is new, then hand that same script to save_habit.",
             "- action: what you will do then, in a few words. condition, exception: only when his words hold one. project: only when he names one.",
             "- problem, instead of moments: only when his words do not let you choose, or when no tool of yours could know it. One sentence that says what is missing.",
             "Write them in the language of the master. Do nothing of the habit itself now. Answer \"-\".",

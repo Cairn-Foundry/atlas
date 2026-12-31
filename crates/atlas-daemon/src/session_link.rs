@@ -18,6 +18,8 @@ pub const THREAD_HEADER: &str = "X-Atlas-Thread";
 pub const HOOKS: &str = "/hooks/";
 /// Where the hook of `PERMISSION_HOOK` waits for the master.
 pub const PERMISSION_ROUTE: &str = "/hooks/pre-tool-use";
+/// What the script of a habit asks Atlas, under the id of its run.
+pub const SCRIPTS: &str = "/scripts/";
 pub const AGENT_MCP: &str = "/mcp/agent/";
 pub const ORCHESTRATOR_MCP: &str = "/mcp/orchestrator";
 pub const MAIN_THREAD_MCP: &str = "/mcp/orchestrator/queue";

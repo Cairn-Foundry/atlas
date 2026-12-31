@@ -61,6 +61,7 @@ mod language;
 mod launch;
 mod launches;
 mod merge_requests;
+mod moments;
 mod news;
 mod own_reviews;
 mod permissions;
@@ -69,6 +70,7 @@ mod previews;
 mod quota;
 mod reports;
 mod reviews;
+mod scripts;
 mod sessions;
 mod settings;
 mod steps;
@@ -89,6 +91,7 @@ pub use launches::ConditionInput;
 pub use news::News;
 pub use permissions::{Permission, Requester};
 pub use reports::tidy_board;
+pub use scripts::ScriptCall;
 pub use steps::CompleteStepInput;
 #[cfg(test)]
 pub use steps::FieldValue;
@@ -342,6 +345,7 @@ struct Inner {
     /// Held while Atlas looks for the merge requests given to the master: two looks at once would
     /// review the same one twice.
     assigning: tokio::sync::Mutex<()>,
+    scripts: Mutex<scripts::Scripts>,
 }
 
 pub const DEFAULT_CLOSE_DELAY: Duration = Duration::from_millis(1500);
@@ -387,6 +391,7 @@ impl AgentService {
             unanswered: Mutex::new(HashMap::new()),
             naming: Mutex::new(HashSet::new()),
             assigning: tokio::sync::Mutex::default(),
+            scripts: Mutex::default(),
         }));
         let weak: Weak<Inner> = Arc::downgrade(&service.0);
         tokio::spawn(async move {

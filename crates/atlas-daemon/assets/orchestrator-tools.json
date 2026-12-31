@@ -371,6 +371,23 @@
     }
   },
   {
+    "name": "try_habit_script",
+    "description": "Runs the Python script of a habit once, for you to judge: nothing reaches the master, nothing is remembered. Answers what it would have told you, or the line it fails on. Standard library, 60 seconds, no command, no file written, no network but Atlas. `import atlas` gives: atlas.merge_requests(), those of others that concern the master, read on the forges now (url, reference, project, author, headSha, updatedAt, isReviewer, isAssignee, isAuthor, isReviewed: already reviewed at this commit, isUnderReview); atlas.deliveries(), those that wait in Atlas (url, title, project, agentId, channelId, headSha, pipeline, risk, blocker, hasConflicts, hasFeedback, isApproved, isMine); atlas.tasks(), as list_tasks; atlas.channels(), as list_channels; all lists of dictionaries. atlas.tell(text) wakes you with that text. atlas.memory is a dictionary kept from one run to the next: put there what you told, so as not to tell it twice. atlas.events lists what happened, for a moment of type event.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "script": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        }
+      },
+      "required": [
+        "script"
+      ]
+    }
+  },
+  {
     "name": "save_habit",
     "description": "Writes down a habit the master asked for or accepted, with habitId absent, or changes the one it names: a field left out keeps its value, an empty one is taken away. Atlas wakes you when its moment comes. Write it in the language of the master.",
     "inputSchema": {
@@ -414,7 +431,17 @@
                   "minimum": 1,
                   "maximum": 7
                 },
-                "description": "daily: the days, 1 for Monday to 7 for Sunday. Every day without it."
+                "description": "daily, every and event: the days, 1 for Monday to 7 for Sunday. Every day without it."
+              },
+              "from": {
+                "type": "string",
+                "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+                "description": "every and event: the hour it opens, HH:MM. An event that comes before waits for it."
+              },
+              "to": {
+                "type": "string",
+                "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+                "description": "every and event: the hour it closes, HH:MM, later than from. Past midnight: two moments."
               },
               "day": {
                 "type": "integer",
@@ -424,9 +451,9 @@
               },
               "minutes": {
                 "type": "integer",
-                "minimum": 15,
+                "minimum": 5,
                 "maximum": 10080,
-                "description": "every: the time between two checks. Each one costs a run: as long as the need allows."
+                "description": "every: the time between two checks, counted from the hour it opens. 15 at least without a script, since each one then costs a run."
               },
               "at": {
                 "type": "string",
@@ -437,9 +464,11 @@
                 "enum": [
                   "pipeline-failed",
                   "merged",
-                  "commented"
+                  "commented",
+                  "opened",
+                  "finished"
                 ],
-                "description": "event: what happens to a merge request of an agent, which Atlas watches itself."
+                "description": "event: what happens to a merge request of an agent, or finished when an agent hands its work over. Atlas watches them itself."
               }
             },
             "required": [
@@ -447,6 +476,18 @@
             ],
             "additionalProperties": false
           }
+        },
+        "since": {
+          "type": "string",
+          "description": "The first day it applies, YYYY-MM-DD."
+        },
+        "until": {
+          "type": "string",
+          "description": "The last day it applies, YYYY-MM-DD."
+        },
+        "script": {
+          "type": "string",
+          "description": "Python that checks for you at each moment and wakes you only when it tells something. Exactly the one try_habit_script ran to its end."
         },
         "action": {
           "type": "string",

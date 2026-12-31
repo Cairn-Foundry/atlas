@@ -1391,7 +1391,9 @@
             "exception": "Le vendredi",
             "project": "shop",
             "problem": "Quel moment du matin ?",
-            "nextAt": "2026-01-02T08:00:00.000Z"
+            "nextAt": "2026-01-02T08:00:00.000Z",
+            "script": "import atlas",
+            "lastRunAt": "2026-01-01T08:00:00.000Z"
           }
         ],
         "quota": {
@@ -2251,7 +2253,9 @@
           "exception": "Le vendredi",
           "project": "shop",
           "problem": "Quel moment du matin ?",
-          "nextAt": "2026-01-02T08:00:00.000Z"
+          "nextAt": "2026-01-02T08:00:00.000Z",
+          "script": "import atlas",
+          "lastRunAt": "2026-01-01T08:00:00.000Z"
         }
       ]
     },

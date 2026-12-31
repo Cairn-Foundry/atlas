@@ -14,7 +14,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use crate::language::tr;
-use crate::session_link::{AGENT_HEADER, AGENT_MCP, HOOKS, ORCHESTRATOR_MCP, PERMISSION_ROUTE, THREAD_HEADER};
+use crate::session_link::{AGENT_HEADER, AGENT_MCP, HOOKS, ORCHESTRATOR_MCP, PERMISSION_ROUTE, SCRIPTS, THREAD_HEADER};
 
 use super::{AppState, error_response};
 
@@ -73,6 +73,15 @@ pub(crate) fn orchestrator_token(token: &str) -> String {
         .collect()
 }
 
+/// The secret of one run of the script of a habit. It opens what that run may ask, and nothing else.
+pub(crate) fn script_token(token: &str, run_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(format!("atlas-script\n{token}\n{run_id}"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// Compares two secrets in a time that does not tell how much of a guess was right.
 pub(super) fn is_same_secret(given: &str, expected: &str) -> bool {
     given.len() == expected.len()
@@ -121,6 +130,13 @@ fn holds_orchestrator_token(request: &Request, token: &str) -> bool {
             && request.headers().contains_key(THREAD_HEADER)
             && !request.headers().contains_key(AGENT_HEADER));
     is_allowed && bearer(request).is_some_and(|given| is_same_secret(given, &orchestrator_token(token)))
+}
+
+/// Whether the request carries the secret of the run of a script it is about.
+fn holds_script_token(request: &Request, token: &str) -> bool {
+    let run_id = request.uri().path().strip_prefix(SCRIPTS);
+    let given = bearer(request);
+    run_id.is_some_and(|id| given.is_some_and(|given| is_same_secret(given, &script_token(token, id))))
 }
 
 fn holds_token(request: &Request, token: &str) -> bool {
@@ -175,7 +191,8 @@ pub(super) async fn local_only(request: Request, next: Next) -> Response {
 pub(super) async fn token_only(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let is_allowed = holds_token(&request, &state.token)
         || holds_agent_token(&request, &state.token)
-        || holds_orchestrator_token(&request, &state.token);
+        || holds_orchestrator_token(&request, &state.token)
+        || holds_script_token(&request, &state.token);
     if !is_allowed {
         return missing_token();
     }

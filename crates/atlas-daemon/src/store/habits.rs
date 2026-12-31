@@ -13,13 +13,27 @@ use crate::language::tr;
 use super::rows::json_column;
 use super::{Store, new_id};
 
-/// Something that happens to a merge request of an agent.
+/// Something that happens to an agent or to one of its merge requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HabitEvent {
     PipelineFailed,
     Merged,
     Commented,
+    Opened,
+    /// A work that opens no merge request is over.
+    Finished,
+}
+
+/// The hours and the days a moment is kept to; empty for all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HabitWindow {
+    /// `HH:MM`, both ends included.
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// From 1 for Monday to 7 for Sunday.
+    pub days: Vec<u8>,
 }
 
 /// When a habit applies. The times are those of the clock of the machine.
@@ -33,19 +47,19 @@ pub enum HabitMoment {
         days: Vec<u8>,
     },
     /// At `HH:MM` on that day of each month, its last one when the month is shorter.
-    Monthly {
-        time: String,
-        day: u8,
-    },
+    Monthly { time: String, day: u8 },
     Every {
         minutes: u32,
+        #[serde(flatten)]
+        window: HabitWindow,
     },
     /// Once, at an ISO date.
-    Date {
-        at: String,
-    },
+    Date { at: String },
+    /// What happens outside the window is told when it opens.
     Event {
         event: HabitEvent,
+        #[serde(flatten)]
+        window: HabitWindow,
     },
 }
 
@@ -65,6 +79,45 @@ pub struct HabitContent {
     pub next_at: Option<String>,
     /// The events that happened since it last applied, as a session reads them.
     pub occurrences: Vec<String>,
+    /// Its first and last days, `YYYY-MM-DD`, when it does not last for good.
+    #[serde(default)]
+    pub since: Option<String>,
+    #[serde(default)]
+    pub until: Option<String>,
+    /// The Python that checks it: no session is woken unless it has something to tell.
+    #[serde(default)]
+    pub script: Option<String>,
+    /// What the script keeps from one run to the next.
+    #[serde(default)]
+    pub script_memory: Option<serde_json::Value>,
+    /// How many of its last runs failed in a row.
+    #[serde(default)]
+    pub script_failures: u8,
+    #[serde(default)]
+    pub last_run_at: Option<String>,
+}
+
+impl HabitContent {
+    pub fn new(text: String, state: HabitState) -> Self {
+        Self {
+            text,
+            state,
+            moments: Vec::new(),
+            action: None,
+            condition: None,
+            exception: None,
+            repo_path: None,
+            problem: None,
+            next_at: None,
+            occurrences: Vec::new(),
+            since: None,
+            until: None,
+            script: None,
+            script_memory: None,
+            script_failures: 0,
+            last_run_at: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

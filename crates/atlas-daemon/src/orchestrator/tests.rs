@@ -1550,18 +1550,30 @@ async fn keeps_its_word_on_what_it_follows() {
 }
 
 #[tokio::test]
-async fn tells_a_habit_ran_even_when_its_session_says_nothing() {
+async fn tells_a_habit_ran_when_its_session_says_nothing_unless_it_only_watches() {
     let (env, script) = (Env::new(), Script::default());
     let orchestrator = orchestrator(&env, &script);
-    let input = serde_json::json!({ "text": "Les nouvelles MRs", "moments": [{ "type": "every", "minutes": 60 }] });
-    env.service
-        .save_habit(None, serde_json::from_value(input).expect("input"), None, false)
-        .expect("habit");
-    env.clock.advance_minutes(60);
-    orchestrator
-        .handle_habits(env.service.take_due_habits().expect("due"))
-        .await;
-    assert_eq!(texts(&env), ["C'est fait, rien à signaler : Les nouvelles MRs"]);
+    let moments = [
+        (
+            "Les nouvelles MRs",
+            serde_json::json!({ "type": "every", "minutes": 60 }),
+        ),
+        ("Mes heures", serde_json::json!({ "type": "daily", "time": "17:00" })),
+    ];
+    for (text, moment) in moments {
+        let input = serde_json::json!({ "text": text, "moments": [moment] });
+        env.service
+            .save_habit(None, serde_json::from_value(input).expect("input"), None, false)
+            .expect("habit");
+    }
+    for _ in 0..24 {
+        script.answer(said("-", "main-1"));
+        env.clock.advance_minutes(60);
+        orchestrator
+            .check_habits(env.service.take_due_habits().expect("due"))
+            .await;
+    }
+    assert_eq!(texts(&env), ["C'est fait, rien à signaler : Mes heures"]);
 }
 
 #[tokio::test]

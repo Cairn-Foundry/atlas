@@ -38,6 +38,9 @@ pub struct HabitView {
     pub problem: Option<String>,
     /// Its next time, when it has one.
     pub next_at: Option<String>,
+    /// The Python Atlas wrote to check it, which only wakes it when there is something to tell.
+    pub script: Option<String>,
+    pub last_run_at: Option<String>,
 }
 
 /// Body of `POST /api/habits`: the master writes one in his words.

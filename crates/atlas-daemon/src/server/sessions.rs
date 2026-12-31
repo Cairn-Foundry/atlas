@@ -16,10 +16,10 @@ use crate::language::tr;
 use crate::mcp::{Hands, McpServer};
 use crate::orchestrator::{MAIN_THREAD, RunActions, ThreadId};
 use crate::sensitive::classify;
-use crate::service::{AgentService, Permission, Requester};
+use crate::service::{AgentService, Permission, Requester, ScriptCall};
 use crate::session_link::{AGENT_HEADER, SESSION_HEADER, THREAD_HEADER};
 
-use super::{AppState, ServerDeps, error_response, failure, internal, unknown_agent};
+use super::{AppState, ServerDeps, error_response, failure, internal, parse_body, unknown_agent};
 
 /// Holds a sensitive action of a session until the master decides. The hook classified it already,
 /// and only what is worked out here is trusted.
@@ -134,6 +134,19 @@ pub(super) async fn run_hook(
     match hook_output(&state.service, &event, agent_id, &payload) {
         Ok(output) => axum::Json(json!({ "output": output })).into_response(),
         Err(error) => failure(error, StatusCode::BAD_REQUEST),
+    }
+}
+
+/// What the script of a habit asks while it runs.
+pub(super) async fn answer_script(State(state): State<AppState>, Path(run_id): Path<String>, body: Bytes) -> Response {
+    let call: ScriptCall = match parse_body(&body, Ok) {
+        Ok(call) => call,
+        Err(response) => return *response,
+    };
+    match state.service.answer_script(&run_id, call).await {
+        Ok(Some(answer)) => axum::Json(answer).into_response(),
+        Ok(None) => error_response(StatusCode::NOT_FOUND, &tr!("exécution terminée", "this run is over")),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
     }
 }
 

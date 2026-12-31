@@ -7,7 +7,7 @@
 use crate::contract::{MergeRequestState, MessageAction, TaskAuthor};
 use crate::error::Result;
 use crate::language::tr;
-use crate::store::{AgentRecord, MessageExtras};
+use crate::store::{AgentRecord, HabitEvent, MessageExtras};
 
 use super::channels::cut_at_word;
 use super::steps::first_words;
@@ -131,6 +131,16 @@ impl AgentService {
     /// Tells the main thread that a work moved, in the words of a session when one can write them:
     /// the master need not open the channels one by one to learn what is over.
     pub(super) fn announce(&self, agent: &AgentRecord, event: NewsEvent) -> Result<()> {
+        let title = &agent.title;
+        match event {
+            NewsEvent::Opened => {
+                self.note_event(agent, HabitEvent::Opened, &format!("merge request opened: {title}"))?;
+            }
+            NewsEvent::Reviewed | NewsEvent::Done { .. } | NewsEvent::Reported => {
+                self.note_event(agent, HabitEvent::Finished, &format!("work handed over: {title}"))?;
+            }
+            _ => {}
+        }
         let news = News {
             agent_id: agent.id.clone(),
             event,

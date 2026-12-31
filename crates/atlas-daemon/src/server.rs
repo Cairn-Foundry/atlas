@@ -36,19 +36,22 @@ use crate::error::{Error, Result};
 use crate::language::tr;
 use crate::orchestrator::Orchestrator;
 use crate::service::AgentService;
-use crate::session_link::{AGENT_MCP, CHANNEL_MCP, HOOKS, MAIN_THREAD_MCP, ORCHESTRATOR_MCP, PERMISSION_ROUTE};
+use crate::session_link::{
+    AGENT_MCP, CHANNEL_MCP, HOOKS, MAIN_THREAD_MCP, ORCHESTRATOR_MCP, PERMISSION_ROUTE, SCRIPTS,
+};
 use crate::store::Store;
 use crate::tools::ToolsProbe;
 use crate::usage;
 
-pub(crate) use access::{agent_token, orchestrator_token};
+pub(crate) use access::{agent_token, orchestrator_token, script_token};
 use access::{local_only, token_only};
 use agents::{
     archive_agent, close_agent, create_agent, decide_plan, get_archived_workflows, list_sessions, restore_agent,
     resume_agent, skip_step,
 };
 use sessions::{
-    agent_mcp, channel_mcp, hold_action, main_thread_mcp, mcp_method_not_allowed, orchestrator_mcp, run_hook,
+    agent_mcp, answer_script, channel_mcp, hold_action, main_thread_mcp, mcp_method_not_allowed, orchestrator_mcp,
+    run_hook,
 };
 use sockets::{open_factory_socket, open_terminal_socket};
 use threads::{
@@ -442,6 +445,7 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route(routes::ONBOARDING, post(set_onboarding))
         .route(PERMISSION_ROUTE, post(hold_action))
         .route(&format!("{HOOKS}{{event}}"), post(run_hook))
+        .route(&format!("{SCRIPTS}{{run_id}}"), post(answer_script))
         .route(
             &format!("{AGENT_MCP}{{agent_id}}"),
             post(agent_mcp)
@@ -477,4 +481,4 @@ pub fn build_router(deps: ServerDeps) -> Router {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

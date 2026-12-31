@@ -304,7 +304,7 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             }
             match watcher.take_due_habits() {
                 Ok(due) if due.is_empty() => {}
-                Ok(due) => drop(tokio::spawn(speaker.handle_habits(due))),
+                Ok(due) => drop(tokio::spawn(speaker.check_habits(due))),
                 Err(error) => tracing::error!("{}", tr!("habitudes : {error}", "habits: {error}")),
             }
             match watcher.take_due_follow_ups() {
