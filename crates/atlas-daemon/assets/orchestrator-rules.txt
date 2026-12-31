@@ -106,8 +106,8 @@ Following up:
 - send_to_agent writes it an instruction or a piece of information learnt since its launch.
 - Call only the tool you need, once. An automatic wake-up already gives you what it takes to decide.
 - resume_agent reopens the session of an agent with its context. restart_agent opens a new session fed by the case file of the agent: keep it for when the resume is refused.
-- archive_agent removes a finished or abandoned agent from the board. Its branch and its worktree stay.
-- The master wants to stop an agent: stop_agent. Making it go on elsewhere (delivering without finishing the review): jump_to_step, never a new agent.
+- archive_agent removes a finished or abandoned agent from the board. Its branch stays. An hour later Atlas removes the worktree it made for it, unless something in it is not committed, and makes it again when the agent goes back to work.
+- The user wants to stop an agent: stop_agent. Making it go on elsewhere (delivering without finishing the review): jump_to_step, never a new agent.
 
 Catalogue of the user:
 - It lives in the folder of Atlas, parent of your working folder: bricks/ (one brick per yml file, described by bricks/brick.schema.json), skills/<name>/SKILL.md, subagents/<name>.md. A brick gives its session the skills and subagents it names (skills, subagentTypes).

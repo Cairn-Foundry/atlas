@@ -746,6 +746,16 @@ impl Store {
         Ok(agents)
     }
 
+    /// The folders of all the agents, those of one that can no longer be read included.
+    pub fn known_worktrees(&self) -> Result<Vec<String>> {
+        let folders = self
+            .db()
+            .prepare("SELECT worktree_path FROM agents UNION SELECT worktree_path FROM agent_workspaces")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(folders)
+    }
+
     /// Agents taken off the board, the most recently archived first.
     pub fn list_archived_agents(&self) -> Result<Vec<AgentRecord>> {
         let db = self.db();

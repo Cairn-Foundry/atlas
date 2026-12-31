@@ -119,6 +119,16 @@ impl AgentService {
                 },
             );
         }
+        if self.are_folders_away(&agent) {
+            let id = agent_id.to_owned();
+            self.bring_folders_back(agent_id, move |service| {
+                if service.has_live_session(&id) {
+                    return Ok(());
+                }
+                service.open_step_session_or_block(&id, is_fresh, prompt).map(drop)
+            });
+            return Ok(agent);
+        }
         let own = match &step.session_id {
             Some(session_id) if !is_fresh => self.store().get_session(session_id)?,
             _ => None,
@@ -571,6 +581,10 @@ impl AgentService {
         let Err(error) = self.open_step_session_or_block(agent_id, false, None) else {
             return Ok(());
         };
+        self.tell_session_failed(agent, &error)
+    }
+
+    pub(super) fn tell_session_failed(&self, agent: AgentRecord, error: &Error) -> Result<()> {
         let text = tr!(
             "La session de {} n'a pas pu s'ouvrir : {error}",
             "The session of {} could not open: {error}",
@@ -593,9 +607,15 @@ impl AgentService {
             Ok(agent) => return Ok(agent),
             Err(error) => error,
         };
+        self.block_on_failure(agent_id, &error)?;
+        Err(error)
+    }
+
+    /// Shows an agent at work blocked on what kept its session from opening.
+    pub(super) fn block_on_failure(&self, agent_id: &str, error: &Error) -> Result<AgentRecord> {
         let agent = self.store().require_agent(agent_id)?;
         if agent.status == AgentStatus::Working {
-            self.update(
+            return self.update(
                 agent_id,
                 AgentPatch {
                     status: Some(AgentStatus::Blocked),
@@ -605,11 +625,21 @@ impl AgentService {
                 },
             );
         }
-        Err(error)
+        Ok(agent)
     }
 
     /// Reopens the agent's session where it stopped; `message` is handed to it as it starts.
     pub fn resume(&self, agent_id: &str, message: Option<String>) -> Result<AgentRecord> {
+        let agent = self.store().require_agent(agent_id)?;
+        if !self.has_live_session(agent_id) && self.are_folders_away(&agent) {
+            let id = agent_id.to_owned();
+            self.bring_folders_back(agent_id, move |service| match message {
+                Some(message) => service.send_to_agent(&id, &message).map(drop),
+                None if service.has_live_session(&id) => Ok(()),
+                None => service.resume(&id, None).map(drop),
+            });
+            return Ok(agent);
+        }
         let prompt = message.as_ref().map(|_| PENDING_MESSAGE_PROMPT.to_owned());
         let agent = self.reopen(agent_id, prompt)?;
         if let (Some(message), Some(live)) = (message, self.live(agent_id)) {

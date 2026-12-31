@@ -51,6 +51,7 @@ mod channels;
 mod connections;
 mod deliveries;
 mod discussions;
+mod disk;
 mod feedback;
 mod follow_ups;
 mod habits;
@@ -349,6 +350,10 @@ struct Inner {
     /// Held while Atlas looks for the merge requests given to the user: two looks at once would
     /// review the same one twice.
     assigning: tokio::sync::Mutex<()>,
+    /// Held while the folders of the agents are removed or made again.
+    folders: tokio::sync::Mutex<()>,
+    /// The folder being removed: a session must not open in it.
+    leaving: Mutex<Option<String>>,
     scripts: Mutex<scripts::Scripts>,
     planning: Mutex<plan::Planning>,
 }
@@ -396,6 +401,8 @@ impl AgentService {
             unanswered: Mutex::new(HashMap::new()),
             naming: Mutex::new(HashSet::new()),
             assigning: tokio::sync::Mutex::default(),
+            folders: tokio::sync::Mutex::default(),
+            leaving: Mutex::default(),
             scripts: Mutex::default(),
             planning: Mutex::default(),
         }));

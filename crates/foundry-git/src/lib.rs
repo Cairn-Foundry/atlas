@@ -131,7 +131,7 @@ pub struct WorkspaceRequest {
     /// Existing branch to work on, local or only on the remote.
     pub branch: Option<String>,
     /// `branch` is created from the base when it exists nowhere, instead of being refused: for a
-    /// name the master chose, shared by several repositories.
+    /// name the user chose, shared by several repositories.
     pub create_missing_branch: bool,
     /// Existing worktree to work in.
     pub worktree_path: Option<String>,
@@ -396,6 +396,27 @@ pub fn discard_workspace(repo_path: &str, path: &str, branch: &str) -> Result<()
         let _ = git(repo_path, &["branch", "-d", branch]);
     }
     Ok(())
+}
+
+/// Removes a linked worktree whose work is over, told from its path alone, and says whether it did.
+/// It stays when it holds anything found nowhere else: a file that is not committed, a commit no
+/// branch nor tag reaches, or whatever git cannot tell. A branch with commits of its own stays too.
+pub fn discard_unused_worktree(path: &str) -> Result<bool, WorkspaceError> {
+    if !git(path, &["status", "--porcelain"])?.is_empty() {
+        return Ok(false);
+    }
+    let branch = git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
+    if branch.is_empty() && git(path, &["for-each-ref", "--count=1", "--contains", "HEAD"])?.is_empty() {
+        return Ok(false);
+    }
+    let worktrees = parse_worktree_list(&git(path, &["worktree", "list", "--porcelain"])?);
+    let wanted = absolute(path);
+    let mut linked = worktrees.iter().skip(1);
+    let (Some(main), true) = (worktrees.first(), linked.any(|entry| absolute(&entry.path) == wanted)) else {
+        return Ok(false);
+    };
+    discard_workspace(&main.path, path, &branch)?;
+    Ok(!Path::new(path).exists())
 }
 
 /// Whether everything in the folder is committed; true when git cannot tell, so a broken git never traps its caller.
@@ -907,6 +928,40 @@ mod tests {
         assert!(!is_tree_clean(&dirty.path));
         discard_workspace(&repo, &dirty.path, &dirty.branch).expect("kept");
         assert!(Path::new(&dirty.path).exists());
+    }
+
+    #[test]
+    fn discards_an_unused_worktree_only_when_it_holds_nothing_of_its_own() {
+        let (_dir, root) = repository();
+        let committed = prepare_workspace(&request(&root, "committed")).expect("committed");
+        run(
+            Path::new(&committed.path),
+            &["commit", "--quiet", "--allow-empty", "-m", "work"],
+        );
+        assert_eq!(discard_unused_worktree(&committed.path), Ok(true));
+        assert!(!Path::new(&committed.path).exists());
+        // Its commit is on no other branch.
+        run(&root, &["rev-parse", "--verify", "refs/heads/feat/T-1/work"]);
+
+        let detached = |name: &str| {
+            let request = WorkspaceRequest {
+                is_detached: true,
+                ..request(&root, name)
+            };
+            prepare_workspace(&request).expect("detached").path
+        };
+        assert_eq!(discard_unused_worktree(&detached("read")), Ok(true));
+        let lost = detached("lost");
+        run(
+            Path::new(&lost),
+            &["commit", "--quiet", "--allow-empty", "-m", "nowhere else"],
+        );
+        assert_eq!(discard_unused_worktree(&lost), Ok(false));
+        let dirty = detached("dirty");
+        std::fs::write(Path::new(&dirty).join("draft.txt"), "draft").expect("draft");
+        assert_eq!(discard_unused_worktree(&dirty), Ok(false));
+        assert_eq!(discard_unused_worktree(&root.to_string_lossy()), Ok(false));
+        assert!(Path::new(&lost).exists() && Path::new(&dirty).exists() && root.exists());
     }
 
     #[test]

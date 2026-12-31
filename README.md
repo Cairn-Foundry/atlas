@@ -112,7 +112,7 @@ On first run, Atlas creates `~/.atlas/` (or `$ATLAS_HOME`):
 | `skills/` | Skills a brick can hand its sessions (`skills: [name]`), one folder per skill holding its `SKILL.md` |
 | `subagents/` | Subagents a brick can hand its sessions (`subagentTypes: [name]`), one `<name>.md` each |
 | `atlas.db` | SQLite registry: agents, the workflow of each with duration and tokens per step, sessions, chat, broadcasts, projects and their notes |
-| `worktrees/` | The worktrees Atlas created, kept after the MR |
+| `worktrees/` | The worktrees Atlas created, removed an hour after their agent is archived unless they hold work found nowhere else |
 | `agents/<id>/` | What Atlas hands to an agent's sessions: its MCP configuration, its hooks and the plugin holding its brick's skills and subagents |
 | `orchestrator/` | The system prompt and the MCP configuration of the orchestrator |
 | `token` | Secret shared between the daemon, the desktop application, the hooks and the agents' MCP clients |

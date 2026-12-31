@@ -14,7 +14,7 @@ use crate::store::CaptureRecord;
 
 use super::{AgentService, Event, blocking};
 
-const DIR: &str = "captures";
+pub(super) const DIR: &str = "captures";
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_CAPTURES: usize = 16;
 const WORDS_MAX_CHARS: usize = 120;

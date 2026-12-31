@@ -42,7 +42,8 @@ impl AgentService {
         )
     }
 
-    /// Takes the agent off the board. Its session closes; its branch and folder stay.
+    /// Takes the agent off the board. Its session closes and its branch stays;
+    /// `tidy_disk` removes its folder later.
     pub fn archive(&self, agent_id: &str) -> Result<()> {
         self.close_session(agent_id, "archived", Duration::ZERO)?;
         self.close_environment(agent_id);

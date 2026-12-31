@@ -30,7 +30,8 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | `crates/atlas-daemon/src/forge/triage.rs` | The assignees, the reviewers and the labels of a merge request, read and set on its forge |
 | `crates/atlas-daemon/src/service/tickets.rs`, `ticket.rs` | Moving the tickets along with the work, never backwards and never on a guess |
 | `crates/atlas-daemon/src/service/captures.rs`, `previews.rs`, `preview.rs` | The pictures before and after of a delivery, and the environment to try it in |
-| `crates/atlas-daemon/src/service/quota.rs`, `permissions.rs`, `sensitive.rs` | How much of the subscription Atlas may use; the actions held until the master decides |
+| `crates/atlas-daemon/src/service/disk.rs` | What the agents and the channels that are over leave on disk: removed, and made again for an agent that goes back to work |
+| `crates/atlas-daemon/src/service/quota.rs`, `permissions.rs`, `sensitive.rs` | How much of the subscription Atlas may use; the actions held until the user decides |
 | `crates/atlas-daemon/src/workflow.rs` | Rules of a workflow: order of the bricks, review passes, session sharing |
 | `crates/atlas-daemon/src/orchestrator.rs`, `orchestrator/` | The runs of the orchestrator and their queue; how `claude -p` is run, the errands nobody waits for |
 | `crates/atlas-daemon/src/server.rs`, `server/` | HTTP routes and WebSockets, who may call them |

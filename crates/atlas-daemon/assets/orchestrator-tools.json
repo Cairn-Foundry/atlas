@@ -1438,7 +1438,7 @@
   },
   {
     "name": "archive_agent",
-    "description": "Removes a finished or abandoned agent from the board. Its session closes; its branch and its folder stay.",
+    "description": "Removes a finished or abandoned agent from the board. Its session closes and its branch stays; its folder is removed later, unless something in it is not committed.",
     "inputSchema": {
       "type": "object",
       "properties": {

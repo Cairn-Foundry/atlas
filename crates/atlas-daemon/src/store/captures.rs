@@ -41,6 +41,12 @@ impl Store {
         Ok(captures)
     }
 
+    pub fn forget_captures(&self, agent_id: &str) -> Result<()> {
+        self.db()
+            .execute("DELETE FROM captures WHERE agent_id = ?", [agent_id])?;
+        Ok(())
+    }
+
     pub fn save_capture(&self, agent_id: &str, capture: &CaptureRecord) -> Result<()> {
         self.db().execute(
             "INSERT INTO captures (id, agent_id, screen, moment, caption, file) VALUES (?, ?, ?, ?, ?, ?)

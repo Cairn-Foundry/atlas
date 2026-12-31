@@ -35,6 +35,7 @@ const MERGE_REQUEST_TICK: Duration = Duration::from_secs(10);
 const ASSIGNED_TICK: Duration = Duration::from_secs(5 * 60);
 /// How often Claude Code is asked what is used of the subscription.
 const QUOTA_TICK: Duration = Duration::from_secs(60);
+const DISK_TICK: Duration = Duration::from_secs(60 * 60);
 
 /// The secret shared between the daemon, the hooks and the MCP clients of the agents, created on first run.
 pub fn load_token(home: &Path) -> anyhow::Result<String> {
@@ -247,6 +248,17 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
                 .and_then(|()| supervisor.resume_interrupted());
             if let Err(error) = resumed {
                 tracing::error!("{}", tr!("reprise des agents : {error}", "resuming agents: {error}"));
+            }
+        }
+    });
+    // Apart from the other watches: a big folder takes a while to go.
+    let tidier = service.clone();
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + ASSIGNED_TICK, DISK_TICK);
+        loop {
+            ticks.tick().await;
+            if let Err(error) = tidier.tidy_disk().await {
+                tracing::error!("{}", tr!("nettoyage du disque : {error}", "tidying the disk: {error}"));
             }
         }
     });

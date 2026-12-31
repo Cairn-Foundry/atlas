@@ -3,6 +3,8 @@
 
 //! The channels of the registry, with what was decided in them and the launches that wait.
 
+use std::collections::HashSet;
+
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
@@ -176,6 +178,16 @@ impl Store {
         } else {
             "channels.archived_at IS NULL AND channels.discusses IS NULL"
         })
+    }
+
+    /// The ids of all the channels, discussions and archived ones included.
+    pub fn known_channels(&self) -> Result<HashSet<String>> {
+        let ids = self
+            .db()
+            .prepare("SELECT id FROM channels")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
     }
 
     pub fn list_discussions(&self) -> Result<Vec<ChannelRecord>> {

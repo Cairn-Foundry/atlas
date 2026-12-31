@@ -15,11 +15,12 @@ use crate::text::slugify;
 
 use super::{AgentService, Alert, blocking};
 
+pub(super) const WORKTREES_DIR: &str = "worktrees";
 const WORKTREE_SUFFIX_CHARS: usize = 6;
 
 /// What git refused, in the language in service: the crate that finds the folders is shared with
 /// other programs and words its errors once.
-fn workspace_error_text(error: &WorkspaceError) -> String {
+pub(super) fn workspace_error_text(error: &WorkspaceError) -> String {
     match error {
         WorkspaceError::MainWorktreeDetached => tr!(
             "le dossier principal du projet n'est sur aucune branche",
@@ -123,7 +124,7 @@ fn extra_workspace(repo: &RepoView, workspace: &Workspace) -> ExtraWorkspace {
 
 impl AgentService {
     pub(super) fn new_worktree_path(&self, name_parts: &[&str]) -> Result<String> {
-        let dir = self.0.deps.home.join("worktrees");
+        let dir = self.0.deps.home.join(WORKTREES_DIR);
         std::fs::create_dir_all(&dir)?;
         // As git will report it: two agents are kept apart by comparing these paths. Not on Windows,
         // where the resolved form is a verbatim path git and cmd.exe do not take.
@@ -359,8 +360,8 @@ impl AgentService {
         self.store().add_workspace(agent_id, &extra_workspace(repo, workspace))
     }
 
-    /// The project of a second folder, as that folder tells it when the master has removed it since.
-    fn project_of(&self, extra: &ExtraWorkspace) -> Result<RepoView> {
+    /// The project of a second folder, as that folder tells it when the user has removed it since.
+    pub(super) fn project_of(&self, extra: &ExtraWorkspace) -> Result<RepoView> {
         Ok(self
             .projects()
             .find_by_path(&extra.repo_path)?
