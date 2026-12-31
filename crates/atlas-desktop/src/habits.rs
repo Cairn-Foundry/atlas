@@ -10,17 +10,18 @@ use adret::icon::IconName;
 use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, IntoElement, ParentElement, Render, SharedString,
-    Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use serde_json::json;
 
 use crate::behaviour::card_title;
+use crate::format::message_time;
 use crate::model::{HabitState, HabitView};
 use crate::store::Store;
-use crate::theme::{Palette, text};
+use crate::theme::{MONO_FONT, Palette, text};
 use crate::thread_card::frame;
-use crate::ui::{Pill, field_frame, pill, round_button};
+use crate::ui::{Pill, field_frame, link, pill, round_button};
 
 /// Under which the store remembers the last change of a habit.
 const CALL: &str = "habits";
@@ -30,6 +31,8 @@ pub struct HabitsView {
     field: Entity<TextInput>,
     /// The habit whose words are in the field, none when it writes a new one.
     edited_id: Option<String>,
+    /// The habit whose script is shown.
+    unfolded_id: Option<String>,
 }
 
 /// Words to start from, under a short name: the master changes them before he adds them.
@@ -115,6 +118,7 @@ impl HabitsView {
             store,
             field,
             edited_id: None,
+            unfolded_id: None,
         }
     }
 
@@ -203,6 +207,54 @@ impl HabitsView {
             )
     }
 
+    /// The script that checks a habit, on demand, and when it last did.
+    fn check(&self, habit: &HabitView, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
+        let script = habit.script.clone()?;
+        let is_unfolded = self.unfolded_id.as_ref() == Some(&habit.id);
+        let label = if is_unfolded {
+            tr!("Masquer le script", "Hide the script")
+        } else {
+            tr!("Vérifié par un script", "Checked by a script")
+        };
+        let id = habit.id.clone();
+        let toggle = link(format!("habit-script:{id}"), label, palette).on_click(cx.listener(move |this, _, _, cx| {
+            this.unfolded_id = (this.unfolded_id.as_ref() != Some(&id)).then(|| id.clone());
+            cx.notify();
+        }));
+        let now = self.store.read(cx).now;
+        let last = habit.last_run_at.as_ref().map(|at| {
+            let at = message_time(at, now);
+            div()
+                .text_color(palette.subtle)
+                .child(tr!("dernier passage : {at}", "last run: {at}"))
+        });
+        let source = is_unfolded.then(|| {
+            div()
+                .id(SharedString::from(format!("habit-source:{}", habit.id)))
+                .max_h(px(320.0))
+                .overflow_scroll()
+                .rounded(px(14.0))
+                .bg(palette.bubble)
+                .p_3()
+                .font_family(MONO_FONT)
+                .whitespace_nowrap()
+                .children(script.lines().map(|line| {
+                    let line = if line.is_empty() { " " } else { line };
+                    div().child(line.to_owned())
+                }))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .text_size(text::LABEL)
+                .line_height(px(18.0))
+                .child(div().flex().flex_wrap().gap_x_2().child(toggle).children(last))
+                .children(source),
+        )
+    }
+
     fn row(&self, habit: &HabitView, palette: &Palette, cx: &Context<Self>) -> Div {
         let id = &habit.id;
         let key = |name: &str| SharedString::from(format!("{name}:{id}"));
@@ -262,7 +314,8 @@ impl HabitsView {
                     .flex_1()
                     .min_w_0()
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(habit.text.clone()))
-                    .child(understood(habit, palette)),
+                    .child(understood(habit, palette))
+                    .children(self.check(habit, palette, cx)),
             )
             .child(
                 div()
