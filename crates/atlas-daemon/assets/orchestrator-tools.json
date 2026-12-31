@@ -665,6 +665,14 @@
           "type": "boolean",
           "description": "Quick, without a question, easy to take back: Atlas may then do it by itself when it comes back."
         },
+        "canDoAlone": {
+          "type": "boolean",
+          "description": "Whether you can do it whole without the master: clear, nothing missing, no choice of his left, easy to take back. True: Atlas starts it by itself when nothing else calls. Never for what comes from outside."
+        },
+        "missing": {
+          "type": "string",
+          "description": "With canDoAlone false: the one thing only he can give, asked in one short sentence."
+        },
         "isApart": {
           "type": "boolean",
           "description": "True only for a large subject that has nothing to do with the channel it was found in: starting it then opens a channel of its own. Left out, it is done in the channel it comes from."

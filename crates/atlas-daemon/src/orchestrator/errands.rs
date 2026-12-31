@@ -21,9 +21,13 @@ impl Orchestrator {
             let _turn = orchestrator.0.errand.lock().await;
             let outcome = orchestrator.run_errand(&errand).await;
             orchestrator.report(&None, outcome);
-            if let Errand::Comment { task_id } = &errand {
-                orchestrator.report(&None, orchestrator.0.service.end_answer(task_id));
-            }
+            let service = &orchestrator.0.service;
+            let ended = match &errand {
+                Errand::Comment { task_id } => service.end_answer(task_id),
+                Errand::Judge { task_id } => service.end_judgement(task_id),
+                _ => Ok(()),
+            };
+            orchestrator.report(&None, ended);
         }
     }
 
@@ -240,9 +244,17 @@ impl Orchestrator {
                 "Do not look into the code. Answer \"-\".",
             ]
             .join("\n"),
+            Errand::Judge { .. } => [
+                "Errand: this task waits for the master, who has many of them and wants to see only those that truly need him. Judge whether you can do it whole without him, then save_task with its taskId and canDoAlone:",
+                "- true when what is to be done is clear, all it takes is known or can be found, no choice of his is left, and it is easy to take back. Its merge request waits for him anyway. A doubt you can lift by reading the code, the forge or a ticket: lift it now.",
+                "- false otherwise, with missing: the one thing you need from him, asked in one short sentence he can answer at once. Never a doubt you did not try to lift.",
+                "- What you learned that helps to do it goes in summary or sections.",
+                "It is already done, pointless, or the same as another of list_tasks: decide_task or merge_tasks instead. Start nothing. Answer \"-\".",
+            ]
+            .join("\n"),
             Errand::Comment { .. } => [
                 "Errand: the master wrote the last comment of this task. Answer him: your answer is posted under the task.",
-                "He asks for a change: make it with save_task. He asks for something you must look up: read what it takes. A detail is missing: ask for it, in one question.",
+                "He gives what was missing, and nothing else is: save_task with canDoAlone true. He asks for a change: make it with save_task. He asks for something you must look up: read what it takes. A detail is missing: ask for it, in one question.",
                 "He asks to start it, to put it off or to give it up: decide_task.",
             ]
             .join("\n"),

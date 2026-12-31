@@ -127,6 +127,7 @@
       "proposed",
       "waiting",
       "due",
+      "pool",
       "running",
       "done",
       "dropped"
@@ -1368,6 +1369,7 @@
             ],
             "priority": "high",
             "priorityReason": "Le catalogue double.",
+            "missing": "Quel champ faut-il indexer ?",
             "comments": [
               {
                 "id": "comment-1",
@@ -2228,6 +2230,7 @@
         ],
         "priority": "high",
         "priorityReason": "Le catalogue double.",
+        "missing": "Quel champ faut-il indexer ?",
         "comments": [
           {
             "id": "comment-1",

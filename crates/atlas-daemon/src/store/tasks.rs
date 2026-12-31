@@ -45,6 +45,18 @@ pub struct TaskContent {
     /// The channel it was found in, where its work goes on; none when it deserves its own.
     #[serde(default)]
     pub source_channel_id: Option<String>,
+    /// What only the master can give for it to be done.
+    #[serde(default)]
+    pub missing: Option<String>,
+    /// When a session last said whether Atlas can do it without the master.
+    #[serde(default)]
+    pub judged_at: Option<String>,
+    /// It came back, and the master has not been told yet.
+    #[serde(default)]
+    pub is_returning: bool,
+    /// Atlas started it by itself.
+    #[serde(default)]
+    pub is_autonomous: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,6 +230,7 @@ impl Store {
             conditions: content.conditions,
             priority: content.priority,
             priority_reason: content.priority_reason,
+            missing: content.missing,
             comments,
             // Only the service knows what is under way.
             is_answering: false,

@@ -819,6 +819,7 @@ mod tests {
             }],
             priority: TaskPriority::High,
             priority_reason: Some("Le catalogue double.".into()),
+            missing: Some("Quel champ faut-il indexer ?".into()),
             comments: vec![TaskComment {
                 id: "comment-1".into(),
                 role: MessageRole::User,

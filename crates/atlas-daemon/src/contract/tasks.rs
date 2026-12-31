@@ -18,6 +18,8 @@ pub enum TaskState {
     Waiting,
     /// It came back: the master decides what becomes of it.
     Due,
+    /// It needs nothing from the master: Atlas does it by itself when there is room.
+    Pool,
     /// Handed to a channel.
     Running,
     Done,
@@ -29,6 +31,7 @@ named!(TaskState {
     Proposed => "proposed",
     Waiting => "waiting",
     Due => "due",
+    Pool => "pool",
     Running => "running",
     Done => "done",
     Dropped => "dropped",
@@ -113,6 +116,8 @@ pub struct TaskView {
     pub priority: TaskPriority,
     /// Why this priority, in one sentence.
     pub priority_reason: Option<String>,
+    /// What only the master can give for it to be done.
+    pub missing: Option<String>,
     pub comments: Vec<TaskComment>,
     /// Whether Atlas has yet to answer the last comments of the master.
     pub is_answering: bool,
