@@ -10,7 +10,7 @@ use super::{
     text_at,
 };
 use crate::clock::parse_iso;
-use crate::contract::{FileChange, FileStatus, MergeRequestState, PipelineState};
+use crate::contract::{FileChange, FileStatus, MergeOptions, MergeRequestState, PipelineState};
 use crate::language::tr;
 use crate::risk::is_test;
 
@@ -54,7 +54,13 @@ pub async fn changes(api: &Api, merge_request: &MergeRequestRef) -> Result<Chang
     parse_changes(&api.get(&path).await?).ok_or_else(|| api.unexpected_answer())
 }
 
-pub async fn merge(api: &Api, merge_request: &MergeRequestRef, head_sha: &str, is_draft: bool) -> Result<(), String> {
+pub async fn merge(
+    api: &Api,
+    merge_request: &MergeRequestRef,
+    head_sha: &str,
+    is_draft: bool,
+    options: MergeOptions,
+) -> Result<(), String> {
     let path = merge_request_path(merge_request);
     if is_draft {
         let details = api.get(&path).await?;
@@ -62,8 +68,12 @@ pub async fn merge(api: &Api, merge_request: &MergeRequestRef, head_sha: &str, i
         api.call("PUT", &path, Some(json!({ "title": without_draft_prefix(&title) })))
             .await?;
     }
-    api.call("PUT", &format!("{path}/merge"), Some(json!({ "sha": head_sha })))
-        .await?;
+    let request = json!({
+        "sha": head_sha,
+        "squash": options.squashes,
+        "should_remove_source_branch": options.deletes_branch,
+    });
+    api.call("PUT", &format!("{path}/merge"), Some(request)).await?;
     Ok(())
 }
 

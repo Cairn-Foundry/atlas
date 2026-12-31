@@ -16,8 +16,8 @@ use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::clock::tests::TestClock;
 use crate::config::{AtlasConfig, parse_config};
 use crate::contract::{
-    ChatMessage, CreateAgentInput, FileChange, FileStatus, JobView, MergeRequestState, PipelineState, PlanDecision,
-    PlanDecisionInput, PlannedStep, StepState, TriageField, TriageView,
+    ChatMessage, CreateAgentInput, FileChange, FileStatus, JobView, MergeOptions, MergeRequestState, PipelineState,
+    PlanDecision, PlanDecisionInput, PlannedStep, StepState, TriageField, TriageView,
 };
 use crate::contract::{MessageCard, MessageKind};
 use crate::forge::{
@@ -287,7 +287,7 @@ pub(crate) struct FakeForge {
     replies: Mutex<Vec<(String, String, String)>>,
     reads: AtomicUsize,
     changes: Mutex<std::collections::HashMap<String, Changes>>,
-    merged: Mutex<Vec<(String, String)>>,
+    merged: Mutex<Vec<(String, String, MergeOptions)>>,
     approvals: Mutex<Vec<(String, String, bool)>>,
     verdicts: Mutex<Vec<(String, ForgeVerdict)>>,
     issues: Mutex<Vec<ForgeIssue>>,
@@ -338,8 +338,8 @@ impl FakeForge {
             .insert(Self::key(&reference), changes);
     }
 
-    /// Each merge request merged, with the commit it was merged at.
-    pub(crate) fn merged(&self) -> Vec<(String, String)> {
+    /// Each merge request merged, with the commit it was merged at and what was done besides.
+    pub(crate) fn merged(&self) -> Vec<(String, String, MergeOptions)> {
         self.merged.lock().expect("merged").clone()
     }
 
@@ -406,7 +406,13 @@ impl ForgeClient for FakeForge {
             .cloned();
         Box::pin(async move { changes.ok_or_else(|| "unknown merge request".to_owned()) })
     }
-    fn merge(&self, merge_request: MergeRequestRef, head_sha: String, _is_draft: bool) -> ForgeFuture<()> {
+    fn merge(
+        &self,
+        merge_request: MergeRequestRef,
+        head_sha: String,
+        _is_draft: bool,
+        options: MergeOptions,
+    ) -> ForgeFuture<()> {
         let key = Self::key(&merge_request);
         if let Some(Ok(reading)) = self.readings.lock().expect("readings").get_mut(&key) {
             reading.state = MergeRequestState::Merged;

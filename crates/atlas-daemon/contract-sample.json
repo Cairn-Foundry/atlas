@@ -1436,7 +1436,11 @@
             "targetBranch": "main",
             "hasConflicts": true,
             "hasFeedback": true,
-            "findingsState": "fixable"
+            "findingsState": "fixable",
+            "mergeOptions": {
+              "deletesBranch": true,
+              "squashes": false
+            }
           }
         ],
         "approvalRecord": {
@@ -2298,7 +2302,11 @@
           "targetBranch": "main",
           "hasConflicts": true,
           "hasFeedback": true,
-          "findingsState": "fixable"
+          "findingsState": "fixable",
+          "mergeOptions": {
+            "deletesBranch": true,
+            "squashes": false
+          }
         }
       ],
       "approvalRecord": {

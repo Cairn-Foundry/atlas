@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::clock::parse_iso;
-use crate::contract::{FileChange, Forge, JobView, MergeRequestState, PipelineState, TriageField, TriageView};
+use crate::contract::{
+    FileChange, Forge, JobView, MergeOptions, MergeRequestState, PipelineState, TriageField, TriageView,
+};
 use crate::language::tr;
 use crate::ticket::Stage;
 use crate::tools::{first_line, run_tool};
@@ -180,7 +182,13 @@ pub trait ForgeClient: Send + Sync {
     fn changes(&self, merge_request: MergeRequestRef) -> ForgeFuture<Changes>;
     /// Merges at `head_sha`, and only there: the forge refuses if something was pushed since. A
     /// draft is marked ready first.
-    fn merge(&self, merge_request: MergeRequestRef, head_sha: String, is_draft: bool) -> ForgeFuture<()>;
+    fn merge(
+        &self,
+        merge_request: MergeRequestRef,
+        head_sha: String,
+        is_draft: bool,
+        options: MergeOptions,
+    ) -> ForgeFuture<()>;
     /// Approves the commit `head_sha` in the name of the master, or takes his approval back.
     fn approve(&self, merge_request: MergeRequestRef, head_sha: String, is_approved: bool) -> ForgeFuture<()>;
     /// Posts what the master says of the commit `head_sha`, as one review.
@@ -489,7 +497,13 @@ impl ForgeClient for RealForge {
         })
     }
 
-    fn merge(&self, merge_request: MergeRequestRef, head_sha: String, is_draft: bool) -> ForgeFuture<()> {
+    fn merge(
+        &self,
+        merge_request: MergeRequestRef,
+        head_sha: String,
+        is_draft: bool,
+        options: MergeOptions,
+    ) -> ForgeFuture<()> {
         let api = self.api(merge_request.forge, &merge_request.host);
         Box::pin(async move {
             let api = api?;
@@ -664,7 +678,11 @@ mod tests {
         let forge = connected(&server, home.path());
         let url = format!("{}/team/shop/-/merge_requests/7", server.address);
         let merge_request = parse_merge_request_url(&url).expect("link");
-        let merged = forge.merge(merge_request, "abc".to_owned(), true).await;
+        let options = MergeOptions {
+            deletes_branch: true,
+            squashes: false,
+        };
+        let merged = forge.merge(merge_request, "abc".to_owned(), true, options).await;
         assert!(merged.unwrap_err().ends_with("SHA does not match HEAD (HTTP 409)"));
         let asked: Vec<_> = server
             .requests()
@@ -679,7 +697,11 @@ mod tests {
             [
                 of("GET", path.to_owned(), Value::Null),
                 of("PUT", path.to_owned(), json!({ "title": "feat: export" })),
-                of("PUT", format!("{path}/merge"), json!({ "sha": "abc" })),
+                of(
+                    "PUT",
+                    format!("{path}/merge"),
+                    json!({ "sha": "abc", "squash": false, "should_remove_source_branch": true }),
+                ),
             ]
         );
     }
@@ -999,7 +1021,12 @@ mod tests {
     #[test]
     fn merges_the_way_the_repository_allows() {
         let allowed = json!({ "allow_merge_commit": false, "allow_squash_merge": true, "allow_rebase_merge": true });
-        assert_eq!(github::merge_method(&allowed), "squash");
+        assert_eq!(github::merge_method(&allowed, false), Some("rebase"));
+        assert_eq!(github::merge_method(&allowed, true), Some("squash"));
+        let no_squash = json!({ "allow_merge_commit": true, "allow_squash_merge": false });
+        assert_eq!(github::merge_method(&no_squash, true), None);
+        let only_squash = json!({ "allow_merge_commit": false, "allow_squash_merge": true });
+        assert_eq!(github::merge_method(&only_squash, false), Some("squash"));
         assert_eq!(gitlab::without_draft_prefix("Draft: feat: export"), "feat: export");
         assert_eq!(gitlab::without_draft_prefix("feat: Draft"), "feat: Draft");
     }

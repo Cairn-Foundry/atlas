@@ -11,8 +11,8 @@ use serde::Deserialize;
 
 use crate::contract::{
     ApproveDeliveryInput, CardAnswerInput, CatalogueDecisionInput, ChangeHabitInput, ChannelTitleInput,
-    CreateChannelInput, CreateHabitInput, CreateTaskInput, DeliveryChangeInput, DeliveryFileQuery,
-    DeliveryPicturesQuery, DeliveryRef, MergeDeliveriesInput, MessageKind, MessageRole, OnboardingInput,
+    CreateChannelInput, CreateHabitInput, CreateTaskInput, DeliveryFileQuery, DeliveryPicturesQuery, DeliveryRef,
+    DiscussionView, MergeDeliveriesInput, MergeOptionsInput, MessageKind, MessageRole, OnboardingInput,
     PostMessageInput, SettingInput, TaskCommentInput, TaskDecision, TriageInput, VerdictInput,
 };
 use crate::error::{Error, Result};
@@ -234,6 +234,14 @@ pub(super) async fn discuss_delivery(State(state): State<AppState>, body: Bytes)
         .into_response(),
         Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
     }
+}
+
+pub(super) async fn set_merge_options(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: MergeOptionsInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.set_merge_options(&input.delivery, input.options))
 }
 
 pub(super) async fn give_verdict(State(state): State<AppState>, body: Bytes) -> Response {

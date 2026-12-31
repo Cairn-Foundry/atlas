@@ -79,6 +79,26 @@ pub struct DeliveryView {
     /// Its agent is done and can be sent back on a failed pipeline or on comments.
     pub has_feedback: bool,
     pub findings_state: FindingsState,
+    pub merge_options: MergeOptions,
+}
+
+/// What merging does besides: the choice of the master on this merge request, else his settings.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeOptions {
+    pub deletes_branch: bool,
+    pub squashes: bool,
+}
+
+/// Body of `POST /api/deliveries/options`.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeOptionsInput {
+    #[serde(flatten)]
+    pub delivery: DeliveryRef,
+    pub options: MergeOptions,
 }
 
 /// What the findings of a merge request of an agent are worth now.

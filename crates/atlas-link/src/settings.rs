@@ -17,6 +17,8 @@ pub const ALLOW_DELETE: &str = "allow.delete";
 pub const ALLOW_LAUNCH: &str = "allow.launch";
 pub const EXPLORE: &str = "autonomy.explore";
 pub const FIXES: &str = "autonomy.fixes";
+/// Sorting the tasks that wait, and doing those that need nothing from the master.
+pub const POOL: &str = "autonomy.pool";
 pub const ADVISED: &str = "autonomy.advised";
 pub const RESUME: &str = "autonomy.resume";
 pub const APPROVE: &str = "autonomy.approve";
@@ -35,6 +37,9 @@ pub const QUIET_DAYS: &str = "archive.quietDays";
 pub const QUOTA_FIVE_HOUR: &str = "quota.fiveHour";
 pub const QUOTA_WEEK_START: &str = "quota.weekStart";
 pub const QUOTA_WEEK_MAX: &str = "quota.weekMax";
+/// What a merge does to a branch, unless the master says otherwise on the merge request.
+pub const DELETE_BRANCH: &str = "merge.deleteBranch";
+pub const SQUASH: &str = "merge.squash";
 pub const NOTIFICATIONS: &str = "notifications";
 /// Never, when the master says so, or as long as something runs.
 pub const KEEP_AWAKE: &str = "machine.keepAwake";
@@ -42,8 +47,8 @@ pub const KEEP_AWAKE: &str = "machine.keepAwake";
 pub const KEEP_AWAKE_NOW: &str = "machine.keepAwakeNow";
 
 /// What Atlas does without the master.
-pub const FREEDOMS: [&str; 10] = [
-    EXPLORE, FIXES, ADVISED, RESUME, APPROVE, FEEDBACK, REVIEWER, REVIEWS, ISSUES, TICKETS,
+pub const FREEDOMS: [&str; 11] = [
+    EXPLORE, FIXES, POOL, ADVISED, RESUME, APPROVE, FEEDBACK, REVIEWER, REVIEWS, ISSUES, TICKETS,
 ];
 /// What the master may let Atlas do without asking, the most used first.
 pub const PERMISSIONS: [&str; 5] = [ALLOW_MERGE, ALLOW_WRITE, ALLOW_INSTALL, ALLOW_DELETE, ALLOW_LAUNCH];
@@ -84,6 +89,12 @@ pub fn label(key: &str) -> String {
         ALLOW_LAUNCH => tr!("Lancer un gros chantier", "Launch a big piece of work"),
         EXPLORE => tr!("Explorer et proposer des tâches", "Explore and suggest tasks"),
         FIXES => tr!("Lancer les petits fixes", "Launch small fixes"),
+        POOL => tr!(
+            "Faire seul les tâches qui n'ont pas besoin de vous",
+            "Do the tasks that need nothing from you"
+        ),
+        DELETE_BRANCH => tr!("Supprimer la branche au merge", "Delete the branch on merge"),
+        SQUASH => tr!("Squasher les commits au merge", "Squash the commits on merge"),
         ADVISED => tr!("Suivre l'option conseillée", "Follow the advised option"),
         RESUME => tr!("Reprendre quand le quota revient", "Resume when the quota is back"),
         APPROVE => tr!("Approuver les MR à faible risque", "Approve low-risk MRs"),

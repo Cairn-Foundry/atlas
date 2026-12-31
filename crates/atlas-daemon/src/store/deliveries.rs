@@ -40,6 +40,9 @@ pub struct DeliveryContent {
     pub answered: Option<(String, Verdict)>,
     /// The commit whose findings were posted on the forge.
     pub published_sha: Option<String>,
+    /// What the master chose for this merge, none as long as the settings say it.
+    pub deletes_branch: Option<bool>,
+    pub squashes: Option<bool>,
 }
 
 /// The commit a merge request was at once a step of its agent ended: another one was pushed outside

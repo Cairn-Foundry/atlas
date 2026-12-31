@@ -76,7 +76,7 @@ const fn bound(key: &'static str, default: &'static str, bounds: RangeInclusive<
     }
 }
 
-const SETTINGS: [Setting; 30] = [
+const SETTINGS: [Setting; 33] = [
     setting(settings::TONE_STYLE, settings::DIRECT, Values::OneOf(&settings::STYLES)),
     setting(
         settings::TONE_ADDRESS,
@@ -91,6 +91,7 @@ const SETTINGS: [Setting; 30] = [
     permission(settings::ALLOW_LAUNCH),
     freedom(settings::EXPLORE),
     freedom(settings::FIXES),
+    freedom(settings::POOL),
     freedom(settings::ADVISED),
     freedom(settings::RESUME),
     // Off, Atlas only notes what it would have approved: the master compares before he turns it on.
@@ -116,6 +117,8 @@ const SETTINGS: [Setting; 30] = [
     bound(settings::QUOTA_FIVE_HOUR, "80", settings::QUOTA_BOUNDS),
     bound(settings::QUOTA_WEEK_START, "50", settings::QUOTA_BOUNDS),
     bound(settings::QUOTA_WEEK_MAX, "90", settings::QUOTA_BOUNDS),
+    setting(settings::DELETE_BRANCH, OFF, Values::OneOf(&[OFF, ON])),
+    setting(settings::SQUASH, OFF, Values::OneOf(&[OFF, ON])),
     setting(
         settings::NOTIFICATIONS,
         settings::ALL,

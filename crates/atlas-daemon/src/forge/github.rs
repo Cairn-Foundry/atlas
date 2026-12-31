@@ -11,7 +11,7 @@ use super::{
     text_at,
 };
 use crate::clock::parse_iso;
-use crate::contract::{FileChange, FileStatus, MergeRequestState, PipelineState};
+use crate::contract::{FileChange, FileStatus, MergeOptions, MergeRequestState, PipelineState};
 use crate::language::tr;
 use crate::risk::is_test;
 
@@ -69,8 +69,21 @@ pub async fn changes(api: &Api, pull: &MergeRequestRef) -> Result<Changes, Strin
     parse_changes(&answer).ok_or_else(|| api.unexpected_answer())
 }
 
-pub async fn merge(api: &Api, pull: &MergeRequestRef, head_sha: &str, is_draft: bool) -> Result<(), String> {
+pub async fn merge(
+    api: &Api,
+    pull: &MergeRequestRef,
+    head_sha: &str,
+    is_draft: bool,
+    options: MergeOptions,
+) -> Result<(), String> {
     let pull_path = pull_path(pull);
+    let Some(method) = merge_method(&api.get(&repository_path(pull)).await?, options.squashes) else {
+        return Err(tr!(
+            "ce dépôt ne laisse pas squasher les commits",
+            "this repository does not let commits be squashed"
+        ));
+    };
+    let details = api.get(&pull_path).await?;
     if is_draft {
         let id = text_at(&details, "/node_id").ok_or_else(|| api.unexpected_answer())?;
         api.graphql(READY, json!({ "id": id })).await?;
@@ -78,6 +91,13 @@ pub async fn merge(api: &Api, pull: &MergeRequestRef, head_sha: &str, is_draft: 
     let request = json!({ "sha": head_sha, "merge_method": method });
     let path = format!("{pull_path}/merge");
     api.call("PUT", &path, Some(request)).await?;
+    if options.deletes_branch
+        && let Some(path) = branch_to_delete(&details)
+        // Merged all the same: GitHub may have deleted the branch by itself.
+        && let Err(error) = api.call("DELETE", &path, None).await
+    {
+        tracing::warn!("{path}: {error}");
+    }
     Ok(())
 }
 
@@ -121,13 +141,16 @@ pub async fn approve(api: &Api, pull: &MergeRequestRef, head_sha: &str, is_appro
     Ok(())
 }
 
-/// How a repository lets its pull requests be merged, the first it allows of the ones that keep the
-/// most of the history.
-pub(super) fn merge_method(repository: &Value) -> &'static str {
-    [
+/// How a repository lets its pull requests be merged: squashed when asked, none if it does not allow
+/// it, else the first it allows of the ones that keep the most of the history.
+pub(super) fn merge_method(repository: &Value, squashes: bool) -> Option<&'static str> {
+    if squashes {
+        return (repository["allow_squash_merge"] != false).then_some("squash");
+    }
+    let allowed = [
         ("allow_merge_commit", "merge"),
-        ("allow_squash_merge", "squash"),
         ("allow_rebase_merge", "rebase"),
+        ("allow_squash_merge", "squash"),
     ]
     .into_iter()
     .find_map(|(key, method)| (repository[key] == true).then_some(method));

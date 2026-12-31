@@ -3,7 +3,7 @@
 
 //! The deliveries: the open merge requests of the agents, read and decided on in Atlas.
 
-use atlas_link::settings::APPROVE;
+use atlas_link::settings::{APPROVE, DELETE_BRANCH, SQUASH};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use chrono::Duration;
@@ -12,8 +12,8 @@ use crate::clock::parse_iso;
 use crate::contract::{
     AgentStatus, ApprovalRecord, CreateAgentInput, DeliveryApproval, DeliveryDetail, DeliveryFileQuery, DeliveryKind,
     DeliveryPicturesQuery, DeliveryRef, DeliverySection, DeliveryView, FilePictures, FileText, FindingsState, JobView,
-    MergeRequestState, PipelineState, PlannedStep, ReviewProgress, RiskLevel, StepState, TriageField, TriageInput,
-    TriageView,
+    MergeOptions, MergeRequestState, PipelineState, PlannedStep, ReviewProgress, RiskLevel, StepState, TriageField,
+    TriageInput, TriageView,
 };
 use crate::error::{Result, refuse};
 use crate::forge::{ChangedFile, MergeRequestRef, parse_merge_request_url};
@@ -222,6 +222,7 @@ impl AgentService {
                 }
             },
             findings_state,
+            merge_options: self.merge_options(agent, &content)?,
             approval,
             is_approved_on_forge: content.approved_sha.is_some()
                 && content.approved_sha == content.forge_approved_sha
@@ -604,35 +605,26 @@ impl AgentService {
         self.note_forge_approval(delivery, None)
     }
 
-    /// Sends the agent back to work on what the master wants changed.
-    pub async fn change_delivery(&self, delivery: &DeliveryRef, text: &str) -> Result<()> {
-        let text = text.trim();
-        if text.is_empty() {
-            refuse!("dites ce qui doit changer", "say what must change");
-        }
+    /// What merging does to the branch and to its commits: what the master chose for this merge
+    /// request, else what his settings say for its project.
+    fn merge_options(&self, agent: &AgentRecord, content: &DeliveryContent) -> Result<MergeOptions> {
+        let chosen = |choice: Option<bool>, key| match choice {
+            Some(choice) => Ok(choice),
+            None => self.is_on_in(key, Some(&agent.repo_path)),
+        };
+        Ok(MergeOptions {
+            deletes_branch: chosen(content.deletes_branch, DELETE_BRANCH)?,
+            squashes: chosen(content.squashes, SQUASH)?,
+        })
+    }
+
+    pub fn set_merge_options(&self, delivery: &DeliveryRef, options: MergeOptions) -> Result<()> {
         self.require_delivery(delivery)?;
-        if self
-            .store()
-            .delivery(&delivery.agent_id, &delivery.url)?
-            .assignment
-            .is_some()
-        {
-            refuse!(
-                "cette MR vous est attribuée : c'est à son auteur de la changer",
-                "this MR is assigned to you: it is for its author to change it"
-            );
-        }
-        self.send_to_agent(
-            &delivery.agent_id,
-            &format!(
-                "The master read the merge request {} and asks for a change:\n{text}\n\nMake it, commit it and push it on \
-                 the same branch. Do not merge.",
-                delivery.url
-            ),
-        )?;
-        let mut content = self.store().delivery(&delivery.agent_id, &delivery.url)?;
-        content.approved_sha = None;
-        decide(&mut content, false);
+        let content = DeliveryContent {
+            deletes_branch: Some(options.deletes_branch),
+            squashes: Some(options.squashes),
+            ..self.store().delivery(&delivery.agent_id, &delivery.url)?
+        };
         self.store()
             .save_delivery(&delivery.agent_id, &delivery.url, &content)?;
         self.emit(Event::Deliveries);
@@ -686,7 +678,15 @@ impl AgentService {
             );
         }
         let is_draft = merge_request.state == Some(MergeRequestState::Draft);
-        if let Err(error) = self.0.deps.forge.merge(reference.clone(), head, is_draft).await {
+        let content = self.store().delivery(&delivery.agent_id, &delivery.url)?;
+        let options = self.merge_options(&agent, &content)?;
+        let merged = self
+            .0
+            .deps
+            .forge
+            .merge(reference.clone(), head, is_draft, options)
+            .await;
+        if let Err(error) = merged {
             refuse!("{title} : {error}", "{title}: {error}");
         }
         let mut content = self.store().delivery(&delivery.agent_id, &delivery.url)?;
@@ -773,7 +773,11 @@ pub(super) mod tests {
             .expect("merge");
         assert_eq!(
             env.forge.merged(),
-            [("gitlab.com/team/shop#7".to_owned(), "abc123".to_owned())]
+            [(
+                "gitlab.com/team/shop#7".to_owned(),
+                "abc123".to_owned(),
+                MergeOptions::default()
+            )]
         );
         assert!(env.service.delivery_views().expect("views").is_empty());
         // He merged it: the main thread does not tell him.
@@ -1002,7 +1006,33 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn sends_the_agent_back_to_work_and_counts_the_disagreement() {
+    async fn merges_with_the_settings_until_the_master_chooses_on_the_merge_request() {
+        let env = Env::new();
+        let delivery = delivered(&env, small()).await;
+        assert_eq!(view(&env).merge_options, MergeOptions::default());
+        let input = SettingInput {
+            key: SQUASH.to_owned(),
+            value: Some(ON.to_owned()),
+            scope: SettingScope::Everywhere,
+        };
+        env.service.set_setting(&input).expect("setting");
+        let squashed = MergeOptions {
+            squashes: true,
+            deletes_branch: false,
+        };
+        assert_eq!(view(&env).merge_options, squashed);
+        let chosen = MergeOptions {
+            squashes: false,
+            deletes_branch: true,
+        };
+        env.service.set_merge_options(&delivery, chosen).expect("options");
+        assert_eq!(view(&env).merge_options, chosen);
+        env.service.merge_deliveries(&[delivery]).await.expect("merge");
+        assert_eq!(env.forge.merged()[0].2, chosen);
+    }
+
+    #[tokio::test]
+    async fn never_merges_what_an_agent_still_changes() {
         let env = Env::new();
         let delivery = delivered(&env, small()).await;
         env.service

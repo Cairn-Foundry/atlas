@@ -57,8 +57,8 @@ use threads::{
     fix_findings, get_archived_channels, get_channel_deletion, get_channel_thread, get_delivery, get_delivery_file,
     get_delivery_jobs, get_delivery_pictures, get_main_thread, get_triage, give_verdict, merge_deliveries,
     open_channel, open_environment, post_message, refresh_deliveries, remove_habit, rename_channel, reopen_channel,
-    reset_orchestrator, resolve_conflicts, review_delivery, set_onboarding, set_setting, set_triage, start_launch,
-    stop_orchestrator_run, undo_message, withdraw_message, write_habit, write_task,
+    reset_orchestrator, resolve_conflicts, review_delivery, set_merge_options, set_onboarding, set_setting, set_triage,
+    start_launch, stop_orchestrator_run, undo_message, withdraw_message, write_habit, write_task,
 };
 
 pub struct ServerDeps {
@@ -421,7 +421,8 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route(routes::TASK_STATE, post(decide_task))
         .route(routes::DELIVERIES, get(get_delivery))
         .route(routes::DELIVERY_APPROVE, post(approve_delivery))
-        .route(routes::DELIVERY_CHANGE, post(change_delivery))
+        .route(routes::DELIVERY_DISCUSSION, post(discuss_delivery))
+        .route(routes::DELIVERY_OPTIONS, post(set_merge_options))
         .route(routes::DELIVERY_FILE, get(get_delivery_file))
         .route(routes::DELIVERY_PICTURES, get(get_delivery_pictures))
         .route(routes::DELIVERY_PIPELINE, get(get_delivery_jobs))

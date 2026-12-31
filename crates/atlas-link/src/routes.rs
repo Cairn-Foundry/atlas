@@ -68,7 +68,8 @@ pub const TASK_STATE: &str = "/api/tasks/{id}/state";
 
 pub const DELIVERIES: &str = "/api/deliveries";
 pub const DELIVERY_APPROVE: &str = "/api/deliveries/approve";
-pub const DELIVERY_CHANGE: &str = "/api/deliveries/change";
+pub const DELIVERY_DISCUSSION: &str = "/api/deliveries/discussion";
+pub const DELIVERY_OPTIONS: &str = "/api/deliveries/options";
 pub const DELIVERY_FILE: &str = "/api/deliveries/file";
 pub const DELIVERY_PICTURES: &str = "/api/deliveries/pictures";
 pub const DELIVERY_PIPELINE: &str = "/api/deliveries/pipeline";

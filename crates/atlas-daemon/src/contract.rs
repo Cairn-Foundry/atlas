@@ -868,6 +868,10 @@ mod tests {
             has_conflicts: true,
             has_feedback: true,
             findings_state: FindingsState::Fixable,
+            merge_options: MergeOptions {
+                deletes_branch: true,
+                squashes: false,
+            },
         }];
         let approval_record = ApprovalRecord {
             agreed: 11,
