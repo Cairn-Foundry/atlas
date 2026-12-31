@@ -99,6 +99,10 @@ pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
             "Une branche, une MR en brouillon et un court résumé",
             "A branch, a draft MR and a short summary"
         ),
+        settings::POOL => tr!(
+            "Quand la machine est tranquille et le quota le permet, une à la fois",
+            "When the machine is quiet and the quota allows it, one at a time"
+        ),
         settings::ADVISED => tr!(
             "Pour les choix de routine, une fois le plan validé",
             "For routine choices, once the plan is approved"
@@ -241,6 +245,37 @@ pub fn permissions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> D
             let control = switch(store, key, &title, [settings::ALLOW, settings::ASK], cx);
             card_row(title, None, Some(control), palette)
         }))
+}
+
+/// What a merge does besides, until the master picks otherwise on a merge request.
+pub fn merge_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
+    let rows = [
+        (
+            settings::DELETE_BRANCH,
+            tr!("Supprimer la branche", "Delete the branch"),
+        ),
+        (settings::SQUASH, tr!("Squasher les commits", "Squash the commits")),
+    ];
+    frame(palette)
+        .child(card_title(tr!("Au merge d'une MR", "When a MR is merged")))
+        .children(rows.map(|(key, title)| {
+            let control = switch(store, key, &title, [settings::OFF, settings::ON], cx);
+            card_row(title, None, Some(control), palette)
+        }))
+        .child(
+            div()
+                .px_5()
+                .py_3()
+                .border_t_1()
+                .border_color(palette.line)
+                .text_size(text::LABEL)
+                .line_height(px(18.0))
+                .text_color(palette.subtle)
+                .child(tr!(
+                    "Chaque MR garde ce que vous choisissez dans ses options.",
+                    "Each MR keeps what you pick in its options."
+                )),
+        )
 }
 
 /// Changes a number of the settings by `step`, within `bounds`.
@@ -517,6 +552,7 @@ pub fn failure(store: &Store) -> Option<String> {
     PERMISSIONS
         .into_iter()
         .chain(FREEDOMS)
+        .chain([settings::DELETE_BRANCH, settings::SQUASH])
         .chain([SESSIONS, KEEP_AWAKE, settings::TONE_STYLE, settings::TONE_ADDRESS])
         .find_map(|key| store.failure(&format!("setting:{key}"), fallback()))
 }

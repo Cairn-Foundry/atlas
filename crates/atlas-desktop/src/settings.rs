@@ -332,6 +332,7 @@ impl SettingsView {
             .children(failure.map(|failure| muted_line(failure, palette).text_color(palette.blocked_text)))
             .child(behaviour::freedoms_card(store, palette, cx).max_w_full())
             .child(behaviour::sessions_card(store, palette, cx).max_w_full())
+            .child(behaviour::merge_card(store, palette, cx).max_w_full())
             .child(behaviour::permissions_card(store, palette, cx).max_w_full())
     }
 

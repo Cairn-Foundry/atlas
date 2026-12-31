@@ -802,6 +802,22 @@ pub struct DeliveryView {
     /// Someone else's, given to the master: none for the work of an agent.
     pub assigned: Option<AssignedView>,
     pub findings_state: FindingsState,
+    pub merge_options: MergeOptions,
+}
+
+/// What the forge does of the branch and of its commits at the merge.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeOptions {
+    pub deletes_branch: bool,
+    pub squashes: bool,
+}
+
+/// The conversation about a merge request.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscussionView {
+    pub channel_id: String,
 }
 
 /// What the findings of a merge request of an agent are worth now.

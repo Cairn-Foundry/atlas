@@ -5,13 +5,14 @@
 
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
     AnyElement, Context, Div, Focusable as _, FontWeight, Hsla, InteractiveElement, ParentElement, SharedString,
     Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgb,
 };
 
-use super::DeliveriesView;
-use crate::model::{DeliveryView, TriageField, TriageView};
+use super::{DeliveriesView, delivery_ref};
+use crate::model::{DeliveryView, MergeOptions, TriageField, TriageView};
 use crate::navigation::search_field;
 use crate::store::triage_key;
 use crate::theme::{Palette, text};
@@ -129,6 +130,29 @@ fn toggled(field: TriageField, names: &[String], name: &str) -> Vec<String> {
 
 fn color_dot(color: Option<u32>, palette: &Palette) -> Div {
     dot(10.0, color.map_or(palette.subtle, |color| Hsla::from(rgb(color))))
+}
+
+/// The button of a field: its name, then what is chosen for it.
+fn selector_button(label: String, values: Vec<Div>, is_open: bool, palette: &Palette) -> Stateful<Div> {
+    let hover = palette.bubble;
+    div()
+        .id(SharedString::from(format!("triage:{label}")))
+        .flex()
+        .flex_wrap()
+        .min_h(px(30.0))
+        .items_center()
+        .gap_2()
+        .px_3()
+        .rounded(px(15.0))
+        .text_size(text::LABEL)
+        .cursor_pointer()
+        .keyboard_stop(palette)
+        .aria_label(label.clone())
+        .aria_expanded(is_open)
+        .hover(move |style| style.bg(hover))
+        .child(div().text_color(palette.muted_foreground).child(label))
+        .children(values)
+        .child(Icon::new(IconName::CaretDown).color(palette.subtle))
 }
 
 impl DeliveriesView {
@@ -260,8 +284,6 @@ impl DeliveriesView {
         cx: &Context<Self>,
     ) -> Div {
         let picked = chosen(triage, field);
-        let hover = palette.bubble;
-        let label = field_label(field);
         let values = if picked.is_empty() {
             let nobody = if field == TriageField::Labels {
                 tr!("Aucun", "None")
@@ -285,30 +307,98 @@ impl DeliveriesView {
             });
             names.collect()
         };
-        let button = div()
-            .id(SharedString::from(format!("triage:{label}")))
-            .flex()
-            .flex_wrap()
-            .min_h(px(30.0))
-            .items_center()
-            .gap_2()
-            .px_3()
-            .rounded(px(15.0))
-            .text_size(text::LABEL)
-            .cursor_pointer()
-            .keyboard_stop(palette)
-            .aria_label(label.clone())
-            .aria_expanded(self.triage_field == Some(field))
-            .hover(move |style| style.bg(hover))
-            .on_click(cx.listener(move |this, _, window, cx| this.open_triage(field, window, cx)))
-            .child(div().text_color(palette.muted_foreground).child(label))
-            .children(values)
-            .child(Icon::new(IconName::CaretDown).color(palette.subtle));
         let is_open = self.triage_field == Some(field);
+        let button = selector_button(field_label(field), values, is_open, palette)
+            .on_click(cx.listener(move |this, _, window, cx| this.open_triage(field, window, cx)));
         div()
             .relative()
             .child(button)
             .children(is_open.then(|| self.triage_menu(delivery, triage, field, palette, cx)))
+    }
+
+    /// What the merge does besides: the settings decide until the master picks for this one.
+    fn options_selector(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Div {
+        let options = delivery.merge_options;
+        let deletes = (
+            "option:delete-branch",
+            tr!("Supprimer la branche", "Delete the branch"),
+            options.deletes_branch,
+            MergeOptions {
+                deletes_branch: !options.deletes_branch,
+                ..options
+            },
+        );
+        let squashes = (
+            "option:squash",
+            tr!("Squasher les commits", "Squash the commits"),
+            options.squashes,
+            MergeOptions {
+                squashes: !options.squashes,
+                ..options
+            },
+        );
+        let all = [deletes, squashes];
+        let picked = all.iter().filter(|(_, _, is_on, _)| *is_on);
+        let mut values: Vec<_> = picked
+            .map(|(_, label, ..)| div().font_weight(FontWeight::SEMIBOLD).child(label.clone()))
+            .collect();
+        if values.is_empty() {
+            values.push(div().text_color(palette.subtle).child(tr!("Aucune", "None")));
+        }
+        let button = selector_button("Options".to_owned(), values, self.is_options_menu_open, palette).on_click(
+            cx.listener(|this, _, window, cx| {
+                this.is_options_menu_open = !this.is_options_menu_open;
+                if this.is_options_menu_open {
+                    this.focus.focus(window, cx);
+                }
+                cx.notify();
+            }),
+        );
+        let popover = self.is_options_menu_open.then(|| {
+            let is_pending = self.store.read(cx).is_pending(&triage_key(&delivery.url));
+            let rows = all.map(|(id, label, is_on, wanted)| {
+                let delivery = delivery.clone();
+                let hover = palette.bubble;
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_none()
+                    .h(px(36.0))
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .rounded(px(12.0))
+                    .text_size(text::BODY)
+                    .aria_label(label.clone())
+                    .aria_selected(is_on)
+                    .keyboard_stop(palette)
+                    .map(|row| {
+                        if is_pending {
+                            return row.opacity(0.6);
+                        }
+                        row.cursor_pointer()
+                            .hover(move |style| style.bg(hover))
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_options(&delivery, wanted, cx)))
+                    })
+                    .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(label))
+                    .when(is_on, |row| {
+                        row.child(Icon::new(IconName::Check).color(palette.accent_text))
+                    })
+            });
+            let close = |this: &mut Self, _: &mut Context<Self>| this.is_options_menu_open = false;
+            menu(&self.focus, palette, cx, close, rows)
+        });
+        div().relative().child(button).children(popover)
+    }
+
+    fn set_options(&self, delivery: &DeliveryView, options: MergeOptions, cx: &mut Context<Self>) {
+        let mut body = delivery_ref(delivery);
+        body["options"] = serde_json::json!(options);
+        self.store.update(cx, |store, cx| {
+            store.act(triage_key(&delivery.url), cx, move |client| {
+                client.post(routes::DELIVERY_OPTIONS, Some(&body))
+            });
+        });
     }
 
     /// The people and the labels of the merge request on the sheet, each a click away from another choice.
@@ -346,7 +436,11 @@ impl DeliveriesView {
                     "The forge did not take the change."
                 );
                 let failure = store.failure(&triage_key(&delivery.url), fallback);
-                bar.children(FIELDS.map(|field| self.selector(delivery, triage, field, palette, cx)))
+                let (before, labels) = FIELDS.split_at(FIELDS.len() - 1);
+                let selector = |field: &TriageField| self.selector(delivery, triage, *field, palette, cx);
+                bar.children(before.iter().map(selector))
+                    .child(self.options_selector(delivery, palette, cx))
+                    .children(labels.iter().map(selector))
                     .children(failure.map(said))
             }
         }

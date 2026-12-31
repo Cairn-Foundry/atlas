@@ -147,6 +147,8 @@ pub struct DeliveriesView {
     row_menu: Option<(String, Point<Pixels>)>,
     /// The people or the labels being picked, under the title.
     triage_field: Option<TriageField>,
+    /// What the merge does of the branch and of its commits, beside them.
+    is_options_menu_open: bool,
     triage_search: Entity<TextInput>,
     focus: FocusHandle,
     /// Held by the changed files once some of their code is picked, to copy it.
@@ -199,6 +201,8 @@ impl DeliveriesView {
             project: None,
             is_project_menu_open: false,
             change: None,
+            discussion: None,
+            is_options_menu_open: false,
             picked: None,
             folded_files: HashSet::new(),
             folded: HashSet::new(),
@@ -363,6 +367,7 @@ impl DeliveriesView {
         if self.shown_url.as_ref() != Some(&url) {
             self.change = None;
             self.triage_field = None;
+            self.is_options_menu_open = false;
             self.folded.clear();
             self.picked_file = None;
             self.open_sections.clear();
