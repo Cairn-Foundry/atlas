@@ -85,6 +85,13 @@ pub enum TaskNews {
     Outdated,
 }
 
+impl TaskNews {
+    /// Whether it says how a work goes, and asks nothing.
+    pub fn is_progress(self) -> bool {
+        matches!(self, Self::Started | Self::Delivered)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRecord {
     pub id: String,

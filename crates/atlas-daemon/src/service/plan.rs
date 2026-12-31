@@ -11,7 +11,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
 
 use crate::clock::parse_iso;
-use crate::contract::{MessageAction, TaskAuthor, TaskKind, TaskPriority, TaskState};
+use crate::contract::{AgentStatus, MessageAction, TaskAuthor, TaskKind, TaskPriority, TaskState};
 use crate::error::{Result, refuse};
 use crate::language::tr;
 use crate::store::{AgentRecord, MessageExtras, TaskNews, TaskRecord};
@@ -25,8 +25,18 @@ const SETTLED_AFTER: Duration = Duration::minutes(1);
 const SETTLED_AT_MOST: Duration = Duration::minutes(5);
 /// Before a plan that failed, or left tasks out, is made again.
 const RETRY_AFTER: Duration = Duration::minutes(15);
-/// Between two messages about the tasks: what is urgent does not wait for the next one.
+/// Between two messages that only ask: what is urgent does not wait for the next one.
 const TOLD_EVERY: Duration = Duration::hours(1);
+/// How long a question that can wait is kept for the next point of the day.
+const KEPT_FOR: Duration = Duration::hours(24);
+/// Between two messages that say how the work goes.
+const PROGRESS_EVERY: Duration = Duration::minutes(20);
+/// How long nothing starts nor ends before how the work goes is told: works come in waves.
+const PROGRESS_SETTLED_AFTER: Duration = Duration::minutes(2);
+/// The same when they keep coming.
+const PROGRESS_SETTLED_AT_MOST: Duration = Duration::minutes(10);
+/// A point this close tells how the work goes itself.
+const POINT_IS_NEAR: Duration = Duration::minutes(30);
 /// How long a channel has to launch the agent of its task before its session counts for nothing.
 const HANDED_OVER_FOR: Duration = Duration::minutes(15);
 /// Lines of one part of a message, past which the page of the tasks says more.
@@ -407,27 +417,63 @@ impl AgentService {
         Ok(tasks.filter_map(|task| Some((news(&task)?, task))).collect())
     }
 
-    /// Tells the user of his tasks in one message, at most once in a while, or leaves it to the
-    /// next point of the day. Only what is urgent comes before.
+    /// Whether what started and ended by itself since the last message makes one now: the wave is
+    /// over, and no point is about to tell it.
+    fn is_progress_due(&self, untold: &[(TaskNews, TaskRecord)], told_at: Option<DateTime<Utc>>) -> Result<bool> {
+        let now = self.now();
+        let mut moments: Vec<_> = untold
+            .iter()
+            .filter(|(news, _)| news.is_progress())
+            .filter_map(|(news, task)| match news {
+                TaskNews::Started => parse_iso(task.content.started_at.as_deref()?),
+                _ => parse_iso(&task.updated_at),
+            })
+            .collect();
+        moments.sort_unstable();
+        let (Some(first), Some(last)) = (moments.first(), moments.last()) else {
+            return Ok(false);
+        };
+        let is_settled = now - *last >= PROGRESS_SETTLED_AFTER || now - *first >= PROGRESS_SETTLED_AT_MOST;
+        Ok(
+            is_settled
+                && told_at.is_none_or(|at| now - at >= PROGRESS_EVERY)
+                && !self.is_point_coming(POINT_IS_NEAR)?,
+        )
+    }
+
+    /// Tells the user of his tasks in one message. How the work Atlas started by itself goes comes
+    /// as it moves, with all there is to say; what only asks waits for the next point of the day,
+    /// or for an hour, unless it is urgent.
     pub(super) fn tell_of_tasks(&self) -> Result<()> {
         let now = self.now();
         let (is_planning, told_at) = {
             let planning = self.planning();
-            (planning.is_running || planning.asked_at.is_some(), planning.told_at)
+            let is_awaited = planning.asked_at.is_some_and(|at| at <= now);
+            (planning.is_running || is_awaited, planning.told_at)
         };
-        // The plan may answer by itself what would be asked now.
-        if is_planning {
-            return Ok(());
-        }
-        let is_time = told_at.is_none_or(|at| now - at >= TOLD_EVERY) && !self.is_point_coming()?;
         let mut untold = self.untold_tasks()?;
-        if !is_time {
-            untold.retain(|(news, task)| *news == TaskNews::Asked && task.content.priority == TaskPriority::High);
-        }
+        let is_progress_due = self.is_progress_due(&untold, told_at)?;
+        let is_time = is_progress_due
+            || (!untold.iter().any(|(news, _)| news.is_progress())
+                && told_at.is_none_or(|at| now - at >= TOLD_EVERY)
+                && !self.is_point_coming(KEPT_FOR)?);
+        untold.retain(|(news, task)| {
+            if news.is_progress() {
+                return is_progress_due;
+            }
+            // The plan may answer by itself what would be asked now.
+            let is_urgent = *news == TaskNews::Asked && task.content.priority == TaskPriority::High;
+            !is_planning && (is_time || is_urgent)
+        });
         if untold.is_empty() {
             return Ok(());
         }
-        let words = words_of(&untold);
+        let standing = if is_progress_due {
+            self.standing(&untold)?
+        } else {
+            Standing::default()
+        };
+        let words = words_of(&untold, &standing);
         let has_outdated = untold.iter().any(|(news, _)| *news == TaskNews::Outdated);
         let extras = MessageExtras {
             actions: vec![MessageAction::Tasks],
@@ -447,6 +493,42 @@ impl AgentService {
             self.notify(&words.replace("**", ""))?;
         }
         Ok(())
+    }
+
+    /// Where the works Atlas started by itself stand, those just told as over left out.
+    fn standing(&self, untold: &[(TaskNews, TaskRecord)]) -> Result<Standing> {
+        let mut standing = Standing::default();
+        for task in self.store().open_tasks()? {
+            if task.state != TaskState::Running || !task.content.is_autonomous {
+                continue;
+            }
+            let is_told = |of: TaskNews| untold.iter().any(|(news, told)| *news == of && told.id == task.id);
+            let (is_new, is_delivered) = (is_told(TaskNews::Started), is_told(TaskNews::Delivered));
+            let agents = self.agents_of_task(&task)?;
+            let busy = agents
+                .iter()
+                .rev()
+                .find(|agent| agent.archived_at.is_none() && agent.status != AgentStatus::Done);
+            let title = &task.content.title;
+            match busy {
+                Some(agent) if !is_delivered => {
+                    let step = agent.current_step().filter(|_| agent.status == AgentStatus::Working);
+                    standing.under_way.push(match (agent.status, step) {
+                        (AgentStatus::Waiting | AgentStatus::Blocked, _) => tr!(
+                            "**{title}** : j'ai besoin de vous dans son channel",
+                            "**{title}**: I need you in its channel"
+                        ),
+                        (_, Some(step)) => tr!("**{title}** : étape {}", "**{title}**: step {}", step.name),
+                        _ => format!("**{title}**"),
+                    });
+                }
+                None if !is_delivered && (agents.is_empty() || is_new) => {
+                    standing.under_way.push(format!("**{title}**"));
+                }
+                _ => standing.to_review += usize::from(task.content.kind != TaskKind::Report && !agents.is_empty()),
+            }
+        }
+        Ok(standing)
     }
 
     fn mark_told(&self, untold: &[(TaskNews, TaskRecord)]) -> Result<()> {
@@ -497,6 +579,55 @@ pub struct PointNews {
     untold: Vec<(TaskNews, TaskRecord)>,
 }
 
+/// Where the works Atlas started by itself stand.
+#[derive(Debug, Default)]
+struct Standing {
+    /// One line for each that is not over.
+    under_way: Vec<String>,
+    /// How many wait for the user to read them.
+    to_review: usize,
+}
+
+/// `count` of something, in words, none when there is nothing to count.
+fn counted(count: usize, one: String, many: String) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{count} {many}")),
+    }
+}
+
+/// The sentence that opens a message about how the work goes.
+fn summary_of(untold: &[(TaskNews, TaskRecord)], standing: &Standing) -> Option<String> {
+    let count = |of: TaskNews| untold.iter().filter(|(news, _)| *news == of).count();
+    let parts = [
+        counted(
+            count(TaskNews::Delivered),
+            tr!("sujet terminé", "subject done"),
+            tr!("sujets terminés", "subjects done"),
+        ),
+        counted(
+            standing.under_way.len(),
+            tr!("en cours", "under way"),
+            tr!("en cours", "under way"),
+        ),
+        counted(
+            standing.to_review,
+            tr!("MR à relire", "MR to review"),
+            tr!("MR à relire", "MRs to review"),
+        ),
+        counted(
+            count(TaskNews::Asked),
+            tr!("question pour vous", "question for you"),
+            tr!("questions pour vous", "questions for you"),
+        ),
+    ];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    let is_progress = untold.iter().any(|(news, _)| news.is_progress());
+    let parts = parts.join(", ");
+    (is_progress && !parts.is_empty()).then(|| tr!("Où j'en suis : {parts}.", "Where I stand: {parts}."))
+}
+
 /// One task as a line says it.
 fn line_of(news: TaskNews, task: &TaskRecord) -> String {
     let content = &task.content;
@@ -519,9 +650,16 @@ fn line_of(news: TaskNews, task: &TaskRecord) -> String {
     }
 }
 
-/// What the user reads of these tasks: a sentence for one, else a list under what it calls for.
-fn words_of(untold: &[(TaskNews, TaskRecord)]) -> String {
-    if let [(news, task)] = untold {
+/// What the user reads of these tasks: a sentence for one, else a list under what it calls for,
+/// with where the others stand.
+fn words_of(untold: &[(TaskNews, TaskRecord)], standing: &Standing) -> String {
+    let is_alone = match untold {
+        [(TaskNews::Started, _)] => standing.under_way.len() < 2 && standing.to_review == 0,
+        _ => standing.under_way.is_empty() && standing.to_review < 2,
+    };
+    if let [(news, task)] = untold
+        && is_alone
+    {
         let line = line_of(*news, task);
         return match news {
             TaskNews::Started => tr!("Je m'occupe de {line}.", "I am taking care of {line}."),
@@ -539,15 +677,15 @@ fn words_of(untold: &[(TaskNews, TaskRecord)]) -> String {
             ),
         };
     }
-    let part = |news: TaskNews, name: String| {
-        let lines: Vec<String> = untold
-            .iter()
-            .filter(|(of, _)| *of == news)
-            .map(|(_, task)| format!("- {}", line_of(news, task)))
-            .collect();
+    let told = |news: TaskNews| -> Vec<String> {
+        let tasks = untold.iter().filter(|(of, _)| *of == news);
+        tasks.map(|(_, task)| line_of(news, task)).collect()
+    };
+    let part = |lines: Vec<String>, name: String| {
         if lines.is_empty() {
             return None;
         }
+        let lines: Vec<String> = lines.into_iter().map(|line| format!("- {line}")).collect();
         let left = lines.len().saturating_sub(MOST_LINES);
         let mut shown = lines.into_iter().take(MOST_LINES).collect::<Vec<_>>().join("\n");
         if left > 0 {
@@ -559,14 +697,16 @@ fn words_of(untold: &[(TaskNews, TaskRecord)]) -> String {
         Some(format!("**{name}**\n{shown}"))
     };
     [
-        part(TaskNews::Delivered, tr!("C'est fait", "Done")),
+        summary_of(untold, standing),
+        part(told(TaskNews::Delivered), tr!("C'est fait", "Done")),
         part(
-            TaskNews::Asked,
+            told(TaskNews::Asked),
             tr!("J'attends votre réponse", "I wait for your answer"),
         ),
-        part(TaskNews::Started, tr!("Je m'en occupe", "I am on it")),
+        // Those that just started are among them.
+        part(standing.under_way.clone(), tr!("Je m'en occupe", "I am on it")),
         part(
-            TaskNews::Outdated,
+            told(TaskNews::Outdated),
             tr!(
                 "Me semblent dépassées, je les abandonne ?",
                 "Look outdated, shall I give them up?"
@@ -763,7 +903,7 @@ mod tests {
                 { "taskId": ids[2], "next": "atlas" },
             ]),
         );
-        for _ in 0..2 {
+        for _ in 0..4 {
             advance(&env).await;
         }
         let messages = env.messages();
@@ -796,13 +936,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn keeps_the_news_of_a_work_nobody_asked_for_until_its_next_message() {
+    async fn tells_how_a_work_nobody_asked_for_goes_with_where_the_others_stand() {
         let env = Env::new();
         let id = save(&env, json!({ "title": "Bug", "kind": "fix", "canDoAlone": true }));
-        for _ in 0..2 {
+        save(&env, json!({ "title": "Audit", "kind": "report", "canDoAlone": true }));
+        for _ in 0..4 {
             advance(&env).await;
         }
-        assert_eq!(env.messages().len(), 1);
+        assert_eq!(env.messages().len(), 1, "both start in one message");
         let agent = env
             .launch(CreateAgentInput {
                 channel_id: env.store.require_task(&id).expect("task").channel_id,
@@ -818,8 +959,19 @@ mod tests {
         advance(&env).await;
         let is_told = || env.messages().iter().any(|message| message.text.contains(words));
         assert!(!is_told());
-        env.clock.advance_minutes(60);
+        env.clock.advance_minutes(20);
         advance(&env).await;
-        assert!(env.last_message().text.contains(words), "{}", env.last_message().text);
+        assert_eq!(
+            env.last_message().text,
+            format!(
+                "Où j'en suis : 1 sujet terminé, 1 en cours, 1 MR à relire.\n\n**C'est fait**\n- {words}\n\n**Je m'en \
+                 occupe**\n- **Audit**"
+            )
+        );
+        let count = env.messages().len();
+        for _ in 0..60 {
+            advance(&env).await;
+        }
+        assert_eq!(env.messages().len(), count, "nothing moved since");
     }
 }

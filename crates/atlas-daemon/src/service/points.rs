@@ -19,8 +19,6 @@ const POINTS: [DayPoint; 3] = [DayPoint::Morning, DayPoint::Afternoon, DayPoint:
 const WORKING_DAYS: [u8; 5] = [1, 2, 3, 4, 5];
 /// A late point this close to the next one leaves it the word.
 const NEXT_IS_NEAR: Duration = Duration::hours(2);
-/// How long what can wait is kept for the next point.
-const KEPT_FOR: Duration = Duration::hours(24);
 /// Past its hour by this much, a point that did not come holds nothing back.
 const OVERDUE_AFTER: Duration = Duration::hours(1);
 
@@ -197,10 +195,10 @@ impl AgentService {
         Ok(())
     }
 
-    /// Whether what can wait is better said at the next point than now.
-    pub(super) fn is_point_coming(&self) -> Result<bool> {
+    /// Whether a point is due before `within` has passed.
+    pub(super) fn is_point_coming(&self, within: Duration) -> Result<bool> {
         let now = self.now();
-        let is_coming = |at: DateTime<Utc>| at > now - OVERDUE_AFTER && at <= now + KEPT_FOR;
+        let is_coming = |at: DateTime<Utc>| at > now - OVERDUE_AFTER && at <= now + within;
         Ok(self.is_welcomed()?
             && self
                 .points()?
@@ -353,6 +351,32 @@ mod tests {
         assert!(news.lines[0].contains("Couleur"), "{:?}", news.lines);
         env.service.end_point(&news).expect("told");
         assert!(env.service.news_for_point().expect("news").lines.is_empty());
+    }
+
+    #[tokio::test]
+    async fn tells_how_the_work_goes_without_waiting_for_a_point_that_is_far() {
+        let env = welcomed();
+        env.service.set_up_points().expect("points");
+        let messages = env.messages().len();
+        go_to_monday(&env);
+        turn_on(&env, &[DayPoint::Morning]);
+        let start = async |title: &str| {
+            let input = json!({ "title": title, "kind": "report", "canDoAlone": true });
+            let input = serde_json::from_value(input).expect("input");
+            env.service.save_task(None, input, None, true).expect("task");
+            for _ in 0..5 {
+                env.clock.advance_minutes(1);
+                env.service.advance_tasks().await.expect("advance");
+                env.service.end_plan().expect("plan");
+            }
+        };
+        start("Audit des accès").await;
+        assert_eq!(env.messages().len(), messages + 1);
+        go_to(&env, today(&env), 8);
+        env.clock.advance_minutes(40);
+        start("Audit des exports").await;
+        assert_eq!(env.messages().len(), messages + 1, "the point tells it in a moment");
+        assert!(env.service.news_for_point().expect("news").lines[0].contains("Audit des exports"));
     }
 
     #[tokio::test]
