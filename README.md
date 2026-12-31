@@ -29,9 +29,14 @@ What a channel answers or finishes is told in the main thread too.
 
 - **Cards** ask for your decisions: a plan, a choice, a sensitive action to confirm. What Atlas
   writes for you (code, a mail, a message) comes on a card too, with a button that copies it.
-- **Tasks** hold what waits: what you write down, what the agents find, and, once you turn it on,
-  the GitHub, GitLab and Jira issues assigned to you. A session without any tool digests their
-  text first: the agents never take their orders from a ticket.
+- **Tasks** hold what there is to do: what you write down, what the agents find, and, once you turn
+  it on, the GitHub, GitLab and Jira issues assigned to you. A session without any tool digests their
+  text first: the agents never take their orders from a ticket. Atlas sorts the tasks into one plan
+  each time something changes: those it does by itself and in which order, those that wait for a fact
+  it checks, those that need you. It does what you asked for, the fixes and the reports; an idea of
+  its own that changes the code waits for you, and so does whatever comes from outside. You can move a
+  task in the plan, and your order stands. It keeps one session free for you and stops opening merge
+  requests by itself past the number you choose to review; what opens none is not limited.
 - **Habits** are sentences of yours ("every morning, tell me where to start"), played when they say:
   at given hours and days, on an event, or both. For a regular check, Atlas writes and tries a small
   script that wakes it only when there is something to tell.

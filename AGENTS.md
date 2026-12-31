@@ -21,6 +21,7 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | --- | --- |
 | `crates/atlas-daemon/src/service/` | Agent lifecycle: launch, steps, sessions, validations, worktrees, supervision |
 | `crates/atlas-daemon/src/service/channels.rs`, `cards.rs`, `tasks.rs`, `habits.rs`, `settings.rs` | The main thread and its channels, the decisions asked in cards, the todo, the habits, what the master tunes |
+| `crates/atlas-daemon/src/service/plan.rs` | The plan of the open tasks: when it is made again, what may start without the master, what he is told of it in one message |
 | `crates/atlas-daemon/src/service/deliveries.rs`, `risk.rs` | The merge requests the master reads, approves and merges in Atlas, and the risk of each |
 | `crates/atlas-daemon/src/service/reviews.rs` | The merge requests assigned to the master: a channel and a review each, and another review when they change |
 | `crates/atlas-daemon/src/service/issues.rs`, `forge.rs`, `jira.rs` | The issues assigned to the master and their digest; what Atlas asks the forges and the API of Jira |
