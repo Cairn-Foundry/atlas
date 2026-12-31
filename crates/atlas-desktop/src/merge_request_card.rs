@@ -102,7 +102,9 @@ fn row(
     );
     let pipeline = known
         .pipeline()
-        .filter(|pipeline| !is_over && *pipeline != PipelineState::None);
+        .filter(|pipeline| !is_over && *pipeline != PipelineState::None)
+        // What holds the merge request back may be its pipeline: said once.
+        .filter(|pipeline| pipeline_label(*pipeline) != standing);
     let risk = known.delivery.filter(|_| !is_over).and_then(|delivery| delivery.risk);
     let piece = || div().flex().flex_none().items_center().gap(px(6.0));
     let details = div()
