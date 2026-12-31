@@ -888,7 +888,7 @@ impl Thread {
         held.is_copied = self.copied_id.as_ref() == Some(&card.id);
         held.is_zoomed = is_zoomed;
         // A field is drawn in one place at a time.
-        if !is_zoomed && self.is_zoomed_on(&message.id) {
+        if !is_zoomed && self.zoom.is_some() {
             held.changes = None;
         }
         Some(thread_card(card, held, &self.store, &weak, palette, cx))
@@ -1127,6 +1127,7 @@ fn bubble(fill: gpui_kit::Hsla, text: Div) -> Div {
 impl Render for Thread {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
+        self.follow_zoom(cx);
         let now = animation_now();
         self.arrivals.retain(|_, came_at| now - *came_at < ARRIVAL_MS);
         if !self.arrivals.is_empty() || (self.highlighted.is_some() && !cx.reduce_motion()) {
@@ -1325,6 +1326,63 @@ mod tests {
         width: px(900.0),
         height: px(600.0),
     };
+
+    #[gpui_kit::test]
+    fn the_arrows_go_from_card_to_card_wherever_the_sheet_was_clicked(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            crate::theme::show(false, cx);
+            cx.set_global(Preferences::default());
+        });
+        let delivered = |id: &str| {
+            let mut message = ChatMessage::clone(&message(id, "assistant"));
+            message.kind = MessageKind::Delivered;
+            let card = json!({ "ticketRef": null, "steps": [], "mergeRequests": [], "report": "Three causes." });
+            message.card = serde_json::from_value(card).expect("a card");
+            message
+        };
+        let page = crate::model::ThreadView {
+            messages: ["a", "b", "c"].map(delivered).into(),
+            cards: Vec::new(),
+            agents: Vec::new(),
+            decisions: Vec::new(),
+            launches: Vec::new(),
+            has_more: false,
+        };
+        let key = Some("c".to_owned());
+        let mut factory = crate::factory::Factory::default();
+        factory.read_thread(&key, page, false);
+        let store = cx.new(|_| Store::showing(factory, Section::Channels, key.clone()));
+        let window = cx.open_window(SHEET, |_, cx| Thread::new(store, key, cx));
+        window
+            .update(cx, |thread, window, cx| thread.zoom_on("b", window, cx))
+            .expect("a window");
+        let cx = &mut gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        let mut press = |keys: &str| {
+            cx.simulate_keystrokes(keys);
+            let shown = window.read_with(cx, |thread, _| {
+                thread.zoom.as_ref().map(|zoom| zoom.shown_id().to_owned())
+            });
+            shown.expect("a window")
+        };
+        assert_eq!(press("down").as_deref(), Some("c"));
+        assert_eq!(press("down").as_deref(), Some("c"), "it is the last one");
+        assert_eq!(press("up up").as_deref(), Some("a"));
+        // The words of a card, and the button that goes to the next one, take the focus.
+        cx.simulate_click(gpui_kit::point(px(450.0), px(160.0)), gpui_kit::Modifiers::default());
+        cx.simulate_keystrokes("tab tab");
+        let mut press = |keys: &str| {
+            cx.simulate_keystrokes(keys);
+            let shown = window.read_with(cx, |thread, _| {
+                thread.zoom.as_ref().map(|zoom| zoom.shown_id().to_owned())
+            });
+            shown.expect("a window")
+        };
+        assert_eq!(press("right").as_deref(), Some("b"));
+        assert_eq!(press("escape"), None);
+    }
 
     #[gpui_kit::test]
     fn a_long_text_keeps_its_height_out_of_sight(cx: &mut gpui_kit::TestAppContext) {

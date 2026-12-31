@@ -771,7 +771,7 @@ const SCENES: [Scene; 63] = [
             scene("next-card", "done", Section::Channels, Some("guide")),
             Gesture::Click(MouseButton::Left, 1121.0, 210.0),
         ),
-        Gesture::Key("left"),
+        Gesture::Key("up"),
     ),
     after(
         scene("way-down", "done", Section::Channels, Some("guide")),
