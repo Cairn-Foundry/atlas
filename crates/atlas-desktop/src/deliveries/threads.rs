@@ -5,12 +5,13 @@
 
 use std::sync::Arc;
 
-use adret::components::text_input::TextInput;
+use adret::components::text_input::{InputEvent, TextInput};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, Focusable as _, FontWeight, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
+    AppContext as _, Context, Div, Entity, Focusable as _, FontWeight, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    px, relative,
 };
 
 use super::review::{CARD_RADIUS, chip};
@@ -21,7 +22,7 @@ use crate::model::{DeliveryDetail, DeliveryView, ReviewCommentView, ReviewThread
 use crate::store::{Call, thread_key};
 use crate::text_menu;
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
-use crate::ui::{KeyboardStop as _, Pill, link, pill, skeleton, tip};
+use crate::ui::{KeyboardStop as _, quiet_button, send_button, skeleton, tip};
 
 /// Where a thread is drawn: a field is only typed in at one place at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,25 @@ pub(super) struct Reply {
     is_sent: bool,
 }
 
+fn reply_label() -> String {
+    tr!("Répondre", "Answer")
+}
+
+/// The outline of the field that answers a thread, typed in or not.
+fn reply_frame(outline: Hsla) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_h(px(40.0))
+        .rounded(px(20.0))
+        .border_1()
+        .border_color(outline)
+        .pl_4()
+        .pr(px(4.0))
+        .py(px(4.0))
+}
+
 impl DeliveriesView {
     /// The open threads of a merge request, once they are read.
     pub(super) fn threads(&self, delivery: &DeliveryView, cx: &Context<Self>) -> Option<Arc<Vec<ReviewThreadView>>> {
@@ -48,9 +68,27 @@ impl DeliveriesView {
         threads.as_ref().ok().cloned()
     }
 
-    fn start_reply(&mut self, thread_id: &str, spot: Spot, window: &mut Window, cx: &mut Context<Self>) {
-        let label = tr!("Votre réponse", "Your answer");
-        let field = cx.new(|cx| TextInput::area(label.clone(), 2, cx).placeholder(label));
+    fn start_reply(
+        &mut self,
+        thread_id: &str,
+        spot: Spot,
+        delivery: &DeliveryView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let field = cx.new(|cx| {
+            TextInput::composer(tr!("Votre réponse", "Your answer"), cx)
+                .placeholder(reply_label())
+                .bare()
+        });
+        let picked = delivery.clone();
+        cx.subscribe(&field, move |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Submitted) {
+                this.send_reply(&picked, false, cx);
+            }
+            cx.notify();
+        })
+        .detach();
         field.focus_handle(cx).focus(window, cx);
         self.reply = Some(Reply {
             thread_id: thread_id.to_owned(),
@@ -64,7 +102,7 @@ impl DeliveriesView {
     fn send_reply(&mut self, delivery: &DeliveryView, is_resolved: bool, cx: &mut Context<Self>) {
         let Some(reply) = &mut self.reply else { return };
         let words = reply.field.read(cx).text().trim().to_owned();
-        if words.is_empty() {
+        if words.is_empty() || self.store.read(cx).is_pending(&thread_key(&reply.thread_id)) {
             return;
         }
         reply.is_sent = true;
@@ -85,7 +123,15 @@ impl DeliveriesView {
         }
     }
 
-    fn comment(&self, id: String, comment: &ReviewCommentView, palette: &Palette, cx: &Context<Self>) -> Div {
+    /// What someone said. `acts` are those on the whole thread, at the end of its first line.
+    fn comment(
+        &self,
+        id: String,
+        comment: &ReviewCommentView,
+        acts: Option<Div>,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Div {
         let store = self.store.read(cx);
         let author = if comment.is_viewer {
             tr!("Vous", "You")
@@ -108,7 +154,8 @@ impl DeliveriesView {
                         div()
                             .text_color(palette.subtle)
                             .child(format::message_time(time, store.now))
-                    })),
+                    }))
+                    .children(acts.map(|acts| acts.ml_auto())),
             )
             .child(
                 markdown(id, &comment.text, &store.factory.agents, &[], &self.store)
@@ -119,47 +166,72 @@ impl DeliveriesView {
 
     fn reply_field(&self, reply: &Reply, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Div {
         let is_pending = self.store.read(cx).is_pending(&thread_key(&reply.thread_id));
-        let send = |id: &'static str, label: String, look, is_resolved: bool| {
-            let picked = delivery.clone();
-            pill(
-                id,
-                label,
-                look,
-                is_pending,
-                palette,
-                cx.listener(move |this, _, _, cx| this.send_reply(&picked, is_resolved, cx)),
-            )
-        };
-        let cancel = pill(
-            "cancel-reply",
-            tr!("Annuler", "Cancel"),
-            Pill::Outline,
-            is_pending,
+        let can_send = !is_pending && !reply.field.read(cx).text().trim().is_empty();
+        let (answered, resolved) = (delivery.clone(), delivery.clone());
+        let resolve = can_send.then(|| {
+            let label = tr!("Répondre et résoudre", "Answer and resolve");
+            quiet_button("send-reply-resolve", Icon::new(IconName::Check), label, 30.0, palette)
+                .on_click(cx.listener(move |this, _, _, cx| this.send_reply(&resolved, true, cx)))
+        });
+        let send = send_button(
+            "send-reply",
+            30.0,
+            can_send,
             palette,
-            cx.listener(|this, _, _, cx| {
-                this.reply = None;
-                cx.notify();
-            }),
+            cx.listener(move |this, _, _, cx| this.send_reply(&answered, false, cx)),
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(text_menu::field(&reply.field))
+        reply_frame(palette.accent)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.reply = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .child(
                 div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(send("send-reply", tr!("Répondre", "Answer"), Pill::Quiet, false))
-                    .child(send(
-                        "send-reply-resolve",
-                        tr!("Répondre et résoudre", "Answer and resolve"),
-                        Pill::Quiet,
-                        true,
-                    ))
-                    .child(cancel),
+                    .flex_1()
+                    .min_w_0()
+                    .py(px(4.0))
+                    .child(text_menu::field(&reply.field)),
             )
+            .children(resolve)
+            .child(send)
+    }
+
+    /// What acts on a whole thread: to resolve it, and to see it where it was written.
+    fn thread_acts(
+        &self,
+        thread: &ReviewThreadView,
+        named: &dyn Fn(&str) -> String,
+        delivery: &DeliveryView,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let row = div().flex().flex_none().items_center();
+        if self.store.read(cx).is_pending(&thread_key(&thread.id)) {
+            let note = tr!("Envoi à la forge...", "Sending to the forge...");
+            return row.text_color(palette.subtle).child(note);
+        }
+        let act = |part: &str, icon, label: String| {
+            quiet_button(SharedString::from(named(part)), Icon::new(icon), label, 28.0, palette)
+        };
+        let (id, url, picked) = (thread.id.clone(), thread.url.clone(), delivery.clone());
+        let reply = self.reply.as_ref().filter(|reply| reply.thread_id == thread.id);
+        let has_words = reply.is_some_and(|reply| !reply.field.read(cx).text().trim().is_empty());
+        // Resolved from here, the thread would go without the answer being written.
+        row.when(!has_words, |row| {
+            let resolve = act("resolve", IconName::Check, tr!("Résoudre", "Resolve"));
+            row.child(resolve.on_click(cx.listener(move |this, _, _, cx| {
+                this.store.update(cx, |store, cx| {
+                    store.answer_thread(&picked, &id, "", true, cx);
+                });
+            })))
+        })
+        .when(is_external_link(&thread.url), |row| {
+            let open = act("open", IconName::External, tr!("Voir sur la forge", "See on the forge"));
+            row.child(open.on_click(move |_, _, cx| cx.open_url(&url)))
+        })
     }
 
     /// A thread, with what can be answered to it.
@@ -174,41 +246,31 @@ impl DeliveriesView {
         let store = self.store.read(cx);
         let key = thread_key(&thread.id);
         let named = |part: &str| format!("{part}:{spot:?}:{}", thread.id);
-        let comments = thread.comments.iter().enumerate();
-        let comments =
-            comments.map(|(index, comment)| self.comment(named(&format!("said-{index}")), comment, palette, cx));
+        let comments = thread.comments.iter().enumerate().map(|(index, comment)| {
+            let acts = (index == 0).then(|| self.thread_acts(thread, &named, delivery, palette, cx));
+            self.comment(named(&format!("said-{index}")), comment, acts, palette, cx)
+        });
         let reply = self.reply.as_ref();
         let reply = reply.filter(|reply| reply.thread_id == thread.id && reply.spot == spot);
-        let action = |part: &str, label: String| link(named(part), label, palette).text_size(text::LABEL);
-        let actions = reply.is_none().then(|| {
-            let is_pending = store.is_pending(&key);
-            let (answered, resolved) = (thread.id.clone(), thread.id.clone());
-            let (picked, url) = (delivery.clone(), thread.url.clone());
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_4()
-                .when(is_pending, |row| {
-                    let note = tr!("Envoi à la forge...", "Sending to the forge...");
-                    row.child(div().text_size(text::LABEL).text_color(palette.subtle).child(note))
-                })
-                .when(!is_pending, |row| {
-                    let answer = action("answer", tr!("Répondre", "Answer"));
-                    let resolve = action("resolve", tr!("Résoudre", "Resolve"));
-                    row.child(answer.on_click(
-                        cx.listener(move |this, _, window, cx| this.start_reply(&answered, spot, window, cx)),
-                    ))
-                    .child(resolve.on_click(cx.listener(move |this, _, _, cx| {
-                        this.store.update(cx, |store, cx| {
-                            store.answer_thread(&picked, &resolved, "", true, cx);
-                        });
-                    })))
-                })
-                .when(is_external_link(&thread.url), |row| {
-                    let open = action("open", tr!("Voir sur la forge", "See on the forge"));
-                    row.child(open.on_click(move |_, _, cx| cx.open_url(&url)))
-                })
-        });
+        let field = reply.map_or_else(
+            || {
+                let (id, picked) = (thread.id.clone(), delivery.clone());
+                let hover = palette.muted_foreground;
+                // As the field it becomes once pressed.
+                reply_frame(palette.line)
+                    .id(SharedString::from(named("answer")))
+                    .h(px(40.0))
+                    .text_size(text::BODY)
+                    .text_color(palette.muted_foreground)
+                    .cursor_text()
+                    .keyboard_stop(palette)
+                    .hover(move |style| style.border_color(hover))
+                    .on_click(cx.listener(move |this, _, window, cx| this.start_reply(&id, spot, &picked, window, cx)))
+                    .child(reply_label())
+                    .into_any_element()
+            },
+            |reply| self.reply_field(reply, delivery, palette, cx).into_any_element(),
+        );
         let failure = store.failure(
             &key,
             tr!(
@@ -227,8 +289,7 @@ impl DeliveriesView {
                     .text_color(palette.blocked_text)
                     .child(reason)
             }))
-            .children(reply.map(|reply| self.reply_field(reply, delivery, palette, cx)))
-            .children(actions)
+            .child(field)
     }
 
     /// A thread among the lines it is about.

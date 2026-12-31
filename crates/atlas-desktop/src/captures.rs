@@ -12,8 +12,8 @@ use std::time::Duration;
 use atlas_link::settings;
 use chrono::{SecondsFormat, TimeDelta, Utc};
 use gpui_kit::{
-    App, AppContext as _, HeadlessAppContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, Window, point, px, size,
+    App, AppContext as _, HeadlessAppContext, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PlatformInput, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -702,11 +702,11 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
                 }),
             ]
         }
-        Gesture::Key(key) => vec![PlatformInput::KeyDown(KeyDownEvent {
-            keystroke: Keystroke::parse(key).expect("a key"),
-            is_held: false,
-            prefer_character_input: false,
-        })],
+        // Also types it, in the field that has the focus.
+        Gesture::Key(key) => {
+            window.dispatch_keystroke(Keystroke::parse(key).expect("a key"), cx);
+            return;
+        }
         Gesture::Drag((from_x, from_y), (to_x, to_y)) => {
             let to = point(px(to_x), px(to_y));
             vec![
@@ -735,9 +735,16 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 63] = [
+const SCENES: [Scene; 64] = [
     scene("discussion", "done", Section::Deliveries, None),
-    // To see with ATLAS_CAPTURES_HEIGHT=2700.
+    // These two are to see with ATLAS_CAPTURES_HEIGHT=2700.
+    after(
+        after(
+            scene("thread-reply", "done", Section::Deliveries, None),
+            Gesture::Click(MouseButton::Left, 940.0, 1430.0),
+        ),
+        Gesture::Key("k"),
+    ),
     after(
         scene("only-tests", "done", Section::Deliveries, None),
         Gesture::Click(MouseButton::Left, 1315.0, 1981.0),
