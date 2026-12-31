@@ -89,6 +89,7 @@
       "planned",
       "report",
       "ready",
+      "answered",
       "done",
       "merged"
     ],

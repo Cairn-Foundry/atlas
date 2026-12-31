@@ -178,7 +178,7 @@ impl AgentService {
         }
         self.store().save_delivery(&agent.id, &merge_request.url, &content)?;
         self.emit(Event::Deliveries);
-        Ok(())
+        self.emit_channel(agent.channel.as_ref().map(|channel| channel.id.as_str()))
     }
 }
 

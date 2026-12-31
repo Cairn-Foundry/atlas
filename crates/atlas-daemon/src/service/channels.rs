@@ -146,10 +146,15 @@ impl AgentService {
         } else if on_board().any(|agent| agent.status == AgentStatus::Done) {
             let is_final =
                 |merge_request: &MergeRequestRecord| merge_request.state.is_some_and(|state| state.is_final());
-            if merge_requests().all(is_final) {
-                (ChannelState::Done, None)
-            } else {
-                (ChannelState::Ready, None)
+            let mut state = ChannelState::Done;
+            for agent in &agents {
+                for merge_request in agent.merge_requests.iter().filter(|request| !is_final(request)) {
+                    if !self.is_for_its_author(agent, merge_request)? {
+                        state = ChannelState::Ready;
+                    } else if state == ChannelState::Done {
+                        state = ChannelState::Answered;
+                    }
+                }
             }
         } else {
             (ChannelState::Quiet, None)

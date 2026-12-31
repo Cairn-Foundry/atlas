@@ -140,6 +140,8 @@ pub enum ChannelState {
     /// A report waits for what the master makes of it.
     Report,
     Ready,
+    /// The merge request of someone else has the answer of the master: its author goes on.
+    Answered,
     Done,
     Merged,
 }

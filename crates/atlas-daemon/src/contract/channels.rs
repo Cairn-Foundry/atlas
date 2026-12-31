@@ -50,6 +50,8 @@ pub enum ChannelState {
     Report,
     /// The work is done and waits for the review of the master.
     Ready,
+    /// The merge request of someone else has the answer of the master: its author goes on.
+    Answered,
     /// The work is done and leaves nothing to review.
     Done,
     /// Every merge request is merged.

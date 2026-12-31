@@ -16,7 +16,7 @@ pub fn icon(channel: &ChannelView) -> IconName {
     match channel.state {
         ChannelState::Blocked => IconName::Warning,
         ChannelState::Plan | ChannelState::Report => IconName::File,
-        ChannelState::Planned => IconName::Clock,
+        ChannelState::Planned | ChannelState::Answered => IconName::Clock,
         ChannelState::Ready => IconName::Merge,
         ChannelState::Done | ChannelState::Merged => IconName::Check,
         _ => IconName::Components,
@@ -69,6 +69,7 @@ pub fn state(channel: &ChannelView) -> String {
         ChannelState::Blocked => tr!("Bloqué", "Blocked"),
         ChannelState::Report => tr!("Attend votre retour", "Waits for your feedback"),
         ChannelState::Ready => tr!("Prêt à relire", "Ready to review"),
+        ChannelState::Answered => tr!("Attend son auteur", "Waits for its author"),
         ChannelState::Done => tr!("Terminé", "Done"),
         ChannelState::Merged => tr!("Mergé", "Merged"),
         ChannelState::Quiet => tr!("Rien en cours", "Nothing under way"),
@@ -92,6 +93,7 @@ pub fn tone(state: ChannelState, palette: &Palette) -> Hsla {
         ChannelState::Working
         | ChannelState::Planned
         | ChannelState::Quiet
+        | ChannelState::Answered
         | ChannelState::Done
         | ChannelState::Merged => palette.muted_foreground,
     }

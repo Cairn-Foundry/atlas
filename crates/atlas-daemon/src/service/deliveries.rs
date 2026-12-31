@@ -548,7 +548,7 @@ impl AgentService {
         if !is_approved {
             self.take_forge_approval_back(delivery).await?;
         }
-        let (_, merge_request, reference) = self.require_delivery(delivery)?;
+        let (agent, merge_request, reference) = self.require_delivery(delivery)?;
         let mut content = self.store().delivery(&delivery.agent_id, &delivery.url)?;
         let head = &merge_request.head_sha;
         if is_approved && (head.is_none() || *head != content.assessed_sha || *head != delivery.head_sha) {
@@ -564,6 +564,7 @@ impl AgentService {
         self.store()
             .save_delivery(&delivery.agent_id, &delivery.url, &content)?;
         self.emit(Event::Deliveries);
+        self.emit_channel(agent.channel.as_ref().map(|channel| channel.id.as_str()))?;
         let Some(head) = approved_sha else {
             return Ok(());
         };

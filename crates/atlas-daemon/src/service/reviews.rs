@@ -307,6 +307,21 @@ impl AgentService {
         Ok(has_reviewed || self.is_reviewing_assigned(agent)?)
     }
 
+    /// Whether a merge request the agent reviewed has the answer of the master on its last commit, or
+    /// the findings of the review itself: nothing is left to do before its author moves.
+    pub(super) fn is_for_its_author(&self, agent: &AgentRecord, merge_request: &MergeRequestRecord) -> Result<bool> {
+        if !self.is_reviewing(agent)? {
+            return Ok(false);
+        }
+        let content = self.store().delivery(&agent.id, &merge_request.url)?;
+        let last = agent.steps.iter().rev().find(|step| step.is_finished());
+        let answered_sha = content.answered.as_ref().map(|(sha, _)| sha);
+        let is_last = |sha: Option<&String>| sha.is_some() && sha == merge_request.head_sha.as_ref();
+        Ok(last.is_some_and(|step| step.brick_id == POSTED_REVIEW_BRICK)
+            || is_last(content.approved_sha.as_ref().filter(|_| !content.is_approved_by_atlas))
+            || is_last(answered_sha))
+    }
+
     /// Whether the agent reviews a merge request given to the master.
     pub(super) fn is_reviewing_assigned(&self, agent: &AgentRecord) -> Result<bool> {
         for merge_request in &agent.merge_requests {
@@ -322,7 +337,7 @@ impl AgentService {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::contract::{DeliveryView, RepoInput, SettingInput, SettingScope, Verdict, VerdictInput};
+    use crate::contract::{ChannelState, DeliveryView, RepoInput, SettingInput, SettingScope, Verdict, VerdictInput};
     use crate::forge::{Changes, ForgeReading};
     use crate::testing::{Env, git, reading, refusal, settle};
     use atlas_link::settings::OFF;
@@ -368,6 +383,10 @@ pub(super) mod tests {
         let mut views = env.service.delivery_views().expect("views");
         assert_eq!(views.len(), 1);
         views.remove(0)
+    }
+
+    fn channel_state(env: &Env) -> ChannelState {
+        env.service.channel_views(false).expect("channels").remove(0).state
     }
 
     fn progress(env: &Env) -> ReviewProgress {
@@ -601,9 +620,21 @@ pub(super) mod tests {
             (Some(Verdict::Comment), true)
         );
 
+        assert_eq!(channel_state(&env), ChannelState::Answered);
+
         push(&env, "def456").await;
         let assigned = shown(&env).assigned.expect("assigned");
         assert_eq!((assigned.verdict, assigned.is_published), (None, false));
+        assert_eq!(channel_state(&env), ChannelState::Ready);
+    }
+
+    #[tokio::test]
+    async fn has_nothing_left_to_review_once_the_master_approved() {
+        let env = factory().await;
+        let delivery = reviewed(&env).await;
+        assert_eq!(channel_state(&env), ChannelState::Ready);
+        env.service.approve_delivery(&delivery, true).await.expect("approve");
+        assert_eq!(channel_state(&env), ChannelState::Answered);
     }
 
     #[tokio::test]
