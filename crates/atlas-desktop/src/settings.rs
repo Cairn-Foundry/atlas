@@ -20,7 +20,7 @@ use atlas_i18n::tr;
 use atlas_link::routes;
 use atlas_link::settings::{
     CHANNEL_MODEL, FREEDOMS, KEEP_AWAKE, MAIN_MODEL, NEWS_MODEL, PERMISSIONS, QUOTA_FIVE_HOUR, QUOTA_WEEK_MAX,
-    QUOTA_WEEK_START, SESSIONS, TONE_ADDRESS, TONE_STYLE, label,
+    QUOTA_WEEK_START, SESSIONS, TO_REVIEW, TONE_ADDRESS, TONE_STYLE, label,
 };
 
 use gpui_kit::{
@@ -153,7 +153,7 @@ impl Tab {
                 tr!("Version et mise à jour", "Version and update"),
             ],
             Self::Tone => named(&[TONE_STYLE, TONE_ADDRESS]),
-            Self::Autonomy => named(&[&FREEDOMS[..], &PERMISSIONS[..], &[SESSIONS]].concat()),
+            Self::Autonomy => named(&[&FREEDOMS[..], &PERMISSIONS[..], &[SESSIONS, TO_REVIEW]].concat()),
             Self::Habits | Self::Memory => Vec::new(),
             Self::Projects => {
                 let projects = store.factory.projects.iter();

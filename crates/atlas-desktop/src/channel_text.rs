@@ -120,5 +120,6 @@ pub fn condition(condition: &LaunchCondition) -> String {
         LaunchCondition::AgentMerged { label } => tr!("le merge de {label}", "the merge of {label}"),
         LaunchCondition::MergeRequestMerged { url } => tr!("le merge de {url}", "the merge of {url}"),
         LaunchCondition::Date { at } => format::date_time(at),
+        LaunchCondition::Check { about } => about.clone(),
     }
 }

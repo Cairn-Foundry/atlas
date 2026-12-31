@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The tasks: what waits for a decision, what comes back later, what is over, and the sheet of one of them.
+//! The tasks: those of the master, those Atlas does and in which order, those that wait, and the sheet of one of them.
 
 use std::sync::Arc;
 
@@ -22,7 +22,7 @@ use crate::factory::{is_new_task, is_waiting};
 use crate::groups::{self, Sections};
 use crate::markdown::{is_external_link, markdown, plain_text};
 use crate::model::{
-    ChannelState, ChannelView, LaunchCondition, MessageRole, TaskAuthor, TaskPriority, TaskState, TaskView,
+    ChannelState, ChannelView, LaunchCondition, MessageRole, TaskAuthor, TaskKind, TaskPriority, TaskState, TaskView,
 };
 use crate::navigation::{news_dot, search_field};
 use crate::preferences::Preferences;
@@ -41,9 +41,7 @@ const MORNING: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
-    All,
-    Active,
-    Later,
+    Open,
     Ended,
 }
 
@@ -53,43 +51,32 @@ fn is_ended(state: TaskState) -> bool {
 
 /// Whether the master can still begin it, put it off or give it up.
 fn can_be_started(state: TaskState) -> bool {
-    matches!(
-        state,
-        TaskState::Due | TaskState::Proposed | TaskState::Waiting | TaskState::Pool
-    )
+    matches!(state, TaskState::Planned | TaskState::Waiting | TaskState::Yours)
 }
 
 impl Tab {
     fn holds(self, state: TaskState) -> bool {
-        match self {
-            Self::All => true,
-            Self::Active => matches!(state, TaskState::Due | TaskState::Running),
-            Self::Later => matches!(state, TaskState::Proposed | TaskState::Waiting | TaskState::Pool),
-            Self::Ended => is_ended(state),
-        }
+        is_ended(state) == (self == Self::Ended)
     }
 }
 
-/// The groups of the list, in the order they are read.
+/// The groups of the list, by who has the hand, in the order they are read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Group {
-    /// The master decides: it came back, or its channel waits for him.
-    Decide,
-    Ready,
-    Running,
-    Pool,
-    Proposed,
+    /// The master decides, or the channel of the task waits for him.
+    Yours,
+    /// Atlas finds them no longer worth doing: they are given up together.
+    Outdated,
+    Atlas,
     Waiting,
     Done,
     Dropped,
 }
 
-const GROUPS: [Group; 8] = [
-    Group::Decide,
-    Group::Ready,
-    Group::Running,
-    Group::Pool,
-    Group::Proposed,
+const GROUPS: [Group; 6] = [
+    Group::Yours,
+    Group::Outdated,
+    Group::Atlas,
     Group::Waiting,
     Group::Done,
     Group::Dropped,
@@ -106,15 +93,13 @@ fn group_keys() -> Vec<String> {
 
 fn group_of(task: &TaskView, channel: Option<&ChannelView>) -> Group {
     match task.state {
-        TaskState::Due => Group::Decide,
-        TaskState::Running => match channel {
-            // Closing the task is up to the master, even when nothing of it waits for a review.
-            Some(channel) if matches!(channel.state, ChannelState::Ready | ChannelState::Done) => Group::Ready,
-            Some(channel) if is_waiting(channel) => Group::Decide,
-            _ => Group::Running,
-        },
-        TaskState::Pool => Group::Pool,
-        TaskState::Proposed => Group::Proposed,
+        TaskState::Yours if task.is_outdated => Group::Outdated,
+        TaskState::Yours => Group::Yours,
+        // Closing the task is up to the master, even when nothing of it waits for a review.
+        TaskState::Running if channel.is_some_and(|it| is_waiting(it) || it.state == ChannelState::Done) => {
+            Group::Yours
+        }
+        TaskState::Running | TaskState::Planned => Group::Atlas,
         TaskState::Waiting => Group::Waiting,
         TaskState::Done => Group::Done,
         TaskState::Dropped => Group::Dropped,
@@ -123,12 +108,10 @@ fn group_of(task: &TaskView, channel: Option<&ChannelView>) -> Group {
 
 fn group_title(group: Group) -> (IconName, String) {
     match group {
-        Group::Decide => (IconName::Chat, tr!("Réponse attendue", "Waiting for you")),
-        Group::Ready => (IconName::Eye, tr!("Prêt à relire", "Ready to review")),
-        Group::Running => (IconName::Refresh, tr!("En cours", "In progress")),
-        Group::Pool => (IconName::Agent, tr!("Autonomie", "On its own")),
-        Group::Proposed => (IconName::Inbox, tr!("À valider", "To approve")),
-        Group::Waiting => (IconName::Clock, tr!("Reporté", "Put off")),
+        Group::Yours => (IconName::Chat, tr!("À vous", "Yours")),
+        Group::Outdated => (IconName::Inbox, tr!("Dépassées", "Outdated")),
+        Group::Atlas => (IconName::Agent, tr!("Atlas s'en charge", "Atlas takes care of it")),
+        Group::Waiting => (IconName::Clock, tr!("En attente", "Waiting")),
         Group::Done => (IconName::Check, tr!("Terminé", "Done")),
         Group::Dropped => (IconName::Close, tr!("Abandonné", "Given up")),
     }
@@ -153,18 +136,19 @@ fn is_found(task: &TaskView, query: &str) -> bool {
 
 /// When a task that waits comes back.
 fn comes_back(task: &TaskView) -> String {
-    let conditions: Vec<_> = task
-        .conditions
-        .iter()
-        .map(|condition| match condition {
-            LaunchCondition::Date { at } => tr!("Revient le {}", "Back on {}", format::date_time(at)),
-            other => tr!("Attend {}", "Waits for {}", channel_text::condition(other)),
-        })
-        .collect();
-    if conditions.is_empty() {
-        tr!("Revient au prochain point", "Back at the next regular point")
-    } else {
-        conditions.join(", ")
+    let conditions = task.conditions.iter().map(|condition| match condition {
+        LaunchCondition::Date { at } => tr!("Revient le {}", "Back on {}", format::date_time(at)),
+        other => tr!("Attend {}", "Waits for {}", channel_text::condition(other)),
+    });
+    conditions.collect::<Vec<_>>().join(", ")
+}
+
+/// Where a task stands in the plan of Atlas.
+fn place(task: &TaskView) -> String {
+    match task.rank {
+        _ if !task.is_sorted => tr!("Je regarde", "I am looking at it"),
+        0 => tr!("La prochaine", "Next"),
+        rank => tr!("N° {} dans mon plan", "No. {} in my plan", rank.saturating_add(1)),
     }
 }
 
@@ -178,7 +162,14 @@ fn state_text(
     let project = task.project.clone().unwrap_or_default();
     let ended_at = format::message_time(&task.updated_at, now);
     match task.state {
-        TaskState::Due => (tr!("À décider", "To decide"), palette.waiting_text, project),
+        TaskState::Yours if task.is_outdated => (tr!("Me semble dépassée", "Looks outdated"), palette.subtle, project),
+        TaskState::Yours if task.missing.is_some() => (
+            tr!("Attend votre réponse", "Waits for your answer"),
+            palette.waiting_text,
+            project,
+        ),
+        TaskState::Yours => (tr!("À décider", "To decide"), palette.waiting_text, project),
+        TaskState::Planned => (place(task), palette.subtle, project),
         TaskState::Running => match channel {
             Some(channel) => (
                 channel_text::state(channel),
@@ -191,17 +182,7 @@ fn state_text(
             ),
             None => (tr!("En cours", "In progress"), palette.accent_text, project),
         },
-        TaskState::Proposed => (
-            tr!("Trouvé par un agent", "Found by an agent"),
-            palette.waiting_text,
-            project,
-        ),
         TaskState::Waiting => (comes_back(task), palette.subtle, project),
-        TaskState::Pool => (
-            tr!("Je m'en charge dès que c'est calme", "I will do it when it is quiet"),
-            palette.subtle,
-            project,
-        ),
         TaskState::Done => (tr!("Terminé", "Done"), palette.success_text, ended_at),
         TaskState::Dropped => (tr!("Abandonné", "Given up"), palette.subtle, ended_at),
     }
@@ -273,7 +254,7 @@ impl TasksView {
         .detach();
         Self {
             store,
-            tab: Tab::All,
+            tab: Tab::Open,
             shown_id: None,
             search,
             draft: None,
@@ -327,13 +308,17 @@ impl TasksView {
             .iter()
             .filter_map(|key| GROUPS.into_iter().find(|group| group_key(*group) == *key))
             .filter_map(|group| {
-                let tasks: Vec<_> = factory
+                let mut tasks: Vec<_> = factory
                     .tasks
                     .iter()
                     .filter(|task| self.tab.holds(task.state) && is_found(task, &query))
                     .filter(|task| group_of(task, channel(task)) == group)
                     .cloned()
                     .collect();
+                if group == Group::Atlas {
+                    // Those under way first, then as they will be done.
+                    tasks.sort_by_key(|task| (task.state == TaskState::Planned).then_some(task.rank));
+                }
                 (!tasks.is_empty()).then_some((group, tasks))
             })
             .collect()
@@ -413,16 +398,14 @@ impl TasksView {
         });
         self.draft = None;
         self.shown_id = None;
-        self.tab = Tab::Later;
+        self.tab = Tab::Open;
         cx.notify();
     }
 
     fn tabs(&self, palette: &Palette, cx: &Context<Self>) -> Div {
         let tabs = [
-            (Tab::All, "tasks-all", tr!("Tous", "All")),
-            (Tab::Active, "tasks-active", tr!("Actif", "Active")),
-            (Tab::Later, "tasks-later", tr!("À venir", "Later")),
-            (Tab::Ended, "tasks-ended", tr!("Archivé", "Archived")),
+            (Tab::Open, "tasks-open", tr!("À faire", "To do")),
+            (Tab::Ended, "tasks-ended", tr!("Terminé", "Over")),
         ];
         let tabs = tabs.map(|(tab, id, label)| {
             let is_shown = tab == self.tab;
@@ -607,28 +590,12 @@ impl TasksView {
                 return nothing_found(&query, &palette);
             }
             let (icon, title, hint) = match self.tab {
-                Tab::All => (
+                Tab::Open => (
                     IconName::List,
                     tr!("Aucune tâche", "No task"),
                     tr!(
                         "Notez-en une avec le bouton + : je la range.",
                         "Write one down with the + button: I sort it."
-                    ),
-                ),
-                Tab::Active => (
-                    IconName::Check,
-                    tr!("Rien ne vous attend", "Nothing waits for you"),
-                    tr!(
-                        "Ce qui est à décider ou en cours s'affiche ici.",
-                        "What is to decide or under way shows here."
-                    ),
-                ),
-                Tab::Later => (
-                    IconName::Calendar,
-                    tr!("Rien n'est reporté", "Nothing is put off"),
-                    tr!(
-                        "Ce que vous gardez pour plus tard revient au bon moment.",
-                        "What you keep for later comes back at the right time."
                     ),
                 ),
                 Tab::Ended => (
@@ -667,7 +634,25 @@ impl TasksView {
             );
             let (name, usual) = (group_key(group), group_keys());
             let header = groups::movable(header, Sections::Tasks, &name, &title, usual, &palette, cx);
-            div().flex().flex_col().gap(px(2.0)).pt_2().child(header).children(rows)
+            let give_up = (group == Group::Outdated && !is_folded).then(|| {
+                let ids: Vec<_> = tasks.iter().map(|task| task.id.clone()).collect();
+                let label = tr!("Tout abandonner", "Give them all up");
+                let drop_all = cx.listener(move |this, _, _, cx| {
+                    for id in &ids {
+                        this.post(id, routes::TASK_STATE, json!({ "type": "drop" }), cx);
+                    }
+                });
+                let link = link("give-up-outdated".to_owned(), label, &palette).on_click(drop_all);
+                div().flex().px_3().py_1().child(link)
+            });
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .pt_2()
+                .child(header)
+                .children(rows)
+                .children(give_up)
         });
         let failure = self.store.read(cx).failure(
             NEW_TASK,
@@ -734,6 +719,44 @@ impl TasksView {
                 tr!("Lancer maintenant", "Start now"),
                 decide(json!({ "type": "start" })),
             );
+            let queued = |task: &&Arc<TaskView>| task.state == TaskState::Planned;
+            let rank = task.rank;
+            let place = store
+                .factory
+                .tasks
+                .iter()
+                .filter(queued)
+                .filter(|it| it.rank < rank)
+                .count();
+            let last = store.factory.tasks.iter().filter(queued).count().saturating_sub(1);
+            let moves = [
+                (
+                    "task-first",
+                    IconName::ArrowUp,
+                    tr!("Faire en premier", "Do it first"),
+                    0,
+                    place > 1,
+                ),
+                (
+                    "task-up",
+                    IconName::ArrowUp,
+                    tr!("Avancer d'un rang", "Move up"),
+                    place.saturating_sub(1),
+                    place > 0,
+                ),
+                (
+                    "task-down",
+                    IconName::ArrowDown,
+                    tr!("Reculer d'un rang", "Move down"),
+                    place + 1,
+                    place < last,
+                ),
+            ];
+            for (id, icon, label, position, is_offered) in moves {
+                if is_offered && task.state == TaskState::Planned {
+                    row(id, icon, label, decide(json!({ "type": "move", "position": position })));
+                }
+            }
             row(
                 "task-tomorrow",
                 IconName::Clock,
@@ -881,7 +904,20 @@ impl TasksView {
                         .on_click(move |_, _, cx| cx.open_url(&url))
                 })
         });
-        div().flex().flex_wrap().gap_2().children(chips)
+        let report = (task.kind == TaskKind::Report).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .h(px(26.0))
+                .px_3()
+                .rounded(px(13.0))
+                .bg(palette.bubble)
+                .text_size(text::LABEL)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.subtle)
+                .child(tr!("Rapport, sans MR", "Report, no MR"))
+        });
+        div().flex().flex_wrap().gap_2().children(chips).children(report)
     }
 
     fn actions(&self, task: &TaskView, palette: &Palette, cx: &Context<Self>) -> Div {
@@ -915,7 +951,6 @@ impl TasksView {
                 }),
             );
             return row
-                .child(act(tr!("Prochain point", "Next point"), Pill::Quiet, later(None)))
                 .child(act(
                     tr!("Demain matin", "Tomorrow morning"),
                     Pill::Quiet,
@@ -925,6 +960,11 @@ impl TasksView {
                     tr!("Dans une semaine", "In a week"),
                     Pill::Quiet,
                     later(morning_in(now, 7)),
+                ))
+                .child(act(
+                    tr!("Dans un mois", "In a month"),
+                    Pill::Quiet,
+                    later(morning_in(now, 30)),
                 ))
                 .child(back);
         }
@@ -968,20 +1008,34 @@ impl TasksView {
             )
         };
         let actions = match task.state {
-            TaskState::Due => vec![Some(start()), Some(put_off(tr!("Plus tard", "Later"))), Some(drop())],
-            TaskState::Proposed => vec![
+            TaskState::Yours if task.is_outdated => vec![
+                Some(act(
+                    tr!("L'abandonner", "Give it up"),
+                    Pill::Accent,
+                    json!({ "type": "drop" }),
+                )),
+                Some(act(
+                    tr!("La garder", "Keep it"),
+                    Pill::Quiet,
+                    json!({ "type": "reopen" }),
+                )),
+            ],
+            TaskState::Yours => vec![Some(start()), Some(put_off(tr!("Plus tard", "Later"))), Some(drop())],
+            TaskState::Planned => vec![
                 Some(start()),
-                Some(put_off(tr!("Garder pour plus tard", "Keep for later"))),
+                (task.rank > 0 && task.is_sorted).then(|| {
+                    act(
+                        tr!("Faire en premier", "Do it first"),
+                        Pill::Quiet,
+                        json!({ "type": "move", "position": 0 }),
+                    )
+                }),
+                Some(put_off(tr!("Plus tard", "Later"))),
                 Some(drop()),
             ],
             TaskState::Waiting => vec![
                 Some(start()),
                 Some(put_off(tr!("Changer la date", "Change the date"))),
-                Some(drop()),
-            ],
-            TaskState::Pool => vec![
-                Some(start()),
-                Some(put_off(tr!("Garder pour plus tard", "Keep for later"))),
                 Some(drop()),
             ],
             TaskState::Running => vec![
@@ -1116,11 +1170,16 @@ impl TasksView {
             .as_ref()
             .filter(|_| can_be_started(task.state))
             .map(|missing| block(tr!("Ce qu'il me manque", "What I am missing"), "missing", missing));
-        let why_later = task
-            .reason
-            .as_ref()
-            .filter(|_| task.state != TaskState::Running)
-            .map(|reason| block(tr!("Pourquoi plus tard", "Why later"), "reason", reason));
+        let why = match task.state {
+            TaskState::Waiting => Some(tr!("Pourquoi j'attends", "Why I wait")),
+            TaskState::Yours if task.is_outdated => {
+                Some(tr!("Pourquoi elle me semble dépassée", "Why it looks outdated"))
+            }
+            _ => None,
+        };
+        let why = why
+            .zip(task.reason.as_ref())
+            .map(|(title, reason)| block(title, "reason", reason));
         let back = (task.state == TaskState::Waiting).then(|| {
             block(
                 tr!("Quand j'y reviens", "When I come back to it"),
@@ -1177,7 +1236,7 @@ impl TasksView {
             )
             .children(missing)
             .children(sections)
-            .children(why_later)
+            .children(why)
             .children(back)
             .children(priority)
             .child(self.actions(task, palette, cx))
@@ -1339,8 +1398,8 @@ mod tests {
                         "createdAt": "2026-01-01T00:00:00Z" })
                 })
                 .collect();
-            let task = json!({ "id": "t", "title": "Task", "summary": "", "sections": [], "state": "due",
-                "project": null, "channelId": null, "origins": [], "reason": null, "conditions": [],
+            let task = json!({ "id": "t", "title": "Task", "summary": "", "sections": [], "state": "yours",
+                "kind": "fix", "rank": 0, "isSorted": true, "isOutdated": false, "project": null, "channelId": null, "origins": [], "reason": null, "conditions": [],
                 "priority": "normal", "priorityReason": null, "comments": comments, "isAnswering": false,
                 "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z" });
             Arc::new(serde_json::from_value(task).expect("a task"))

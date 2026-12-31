@@ -192,9 +192,7 @@ impl Factory {
 
     /// The tasks whose fate the master must decide.
     pub fn tasks_to_decide(&self) -> impl Iterator<Item = &Arc<TaskView>> {
-        self.tasks
-            .iter()
-            .filter(|task| matches!(task.state, TaskState::Due | TaskState::Proposed))
+        self.tasks.iter().filter(|task| task.state == TaskState::Yours)
     }
 
     /// The merge request an address leads to, whichever tab of its page it names.
@@ -542,6 +540,7 @@ pub mod tests {
     fn a_task_is_new_until_it_was_on_the_sheet_unless_the_master_wrote_it() {
         let task = |author: &str, state: &str| -> TaskView {
             let task = json!({ "id": "t", "title": "Task", "summary": "", "sections": [], "state": state,
+                "kind": "fix", "rank": 0, "isSorted": true, "isOutdated": false,
                 "origins": [{ "author": author }], "conditions": [], "priority": "normal", "comments": [],
                 "isAnswering": false, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z" });
             serde_json::from_value(task).expect("a task")

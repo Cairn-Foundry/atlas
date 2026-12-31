@@ -10,7 +10,7 @@ use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::settings::{
     self, ADDRESSES, AWAKE_MODES, CHANNEL_MODEL, FREEDOMS, KEEP_AWAKE, MAIN_MODEL, NEWS_MODEL, PERMISSIONS,
-    QUOTA_BOUNDS, SESSION_BOUNDS, SESSIONS, STYLES, label,
+    QUOTA_BOUNDS, SESSION_BOUNDS, SESSIONS, STYLES, TO_REVIEW, TO_REVIEW_BOUNDS, label,
 };
 use gpui_kit::{
     AnyElement, App, Div, Entity, FontWeight, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
@@ -100,8 +100,8 @@ pub fn freedoms_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
             "A branch, a draft MR and a short summary"
         ),
         settings::POOL => tr!(
-            "Quand la machine est tranquille et le quota le permet, une à la fois",
-            "When the machine is quiet and the quota allows it, one at a time"
+            "À tout moment, dans l'ordre de mon plan et tant que le quota le permet",
+            "At any time, in the order of my plan and as long as the quota allows it"
         ),
         settings::ADVISED => tr!(
             "Pour les choix de routine, une fois le plan validé",
@@ -400,6 +400,7 @@ pub fn models_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
 
 pub fn sessions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div {
     let control = stepper(store, SESSIONS, SESSION_BOUNDS, 1, "", palette, cx);
+    let to_review = stepper(store, TO_REVIEW, TO_REVIEW_BOUNDS, 1, "", palette, cx);
     frame(palette)
         .child(card_title(tr!("Travail en parallèle", "Parallel work")))
         .child(card_row(
@@ -412,6 +413,15 @@ pub fn sessions_card(store: &Entity<Store>, palette: &Palette, cx: &App) -> Div 
                 "What you ask yourself always goes through"
             )),
             Some(control),
+            palette,
+        ))
+        .child(card_row(
+            tr!("MR en attente de votre relecture", "MRs waiting for your review"),
+            Some(tr!(
+                "Au-delà, je n'en ouvre plus de moi-même. Les rapports et les audits ne comptent pas",
+                "Past that, I open no more by myself. Reports and audits do not count"
+            )),
+            Some(to_review),
             palette,
         ))
 }
@@ -553,6 +563,12 @@ pub fn failure(store: &Store) -> Option<String> {
         .into_iter()
         .chain(FREEDOMS)
         .chain([settings::DELETE_BRANCH, settings::SQUASH])
-        .chain([SESSIONS, KEEP_AWAKE, settings::TONE_STYLE, settings::TONE_ADDRESS])
+        .chain([
+            SESSIONS,
+            TO_REVIEW,
+            KEEP_AWAKE,
+            settings::TONE_STYLE,
+            settings::TONE_ADDRESS,
+        ])
         .find_map(|key| store.failure(&format!("setting:{key}"), fallback()))
 }

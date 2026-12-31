@@ -296,6 +296,7 @@ pub enum LaunchCondition {
     AgentMerged { label: String },
     MergeRequestMerged { url: String },
     Date { at: String },
+    Check { about: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -310,16 +311,24 @@ pub struct PlannedLaunchView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskState {
-    /// Found by an agent: the master has not said yet whether it is worth doing.
-    Proposed,
-    Waiting,
-    /// It came back: the master decides what becomes of it.
-    Due,
-    /// It needs nothing from the master: Atlas does it when nothing else calls.
-    Pool,
+    /// Atlas takes care of it, at its place in the plan.
+    Planned,
     Running,
+    /// For a fact Atlas checks.
+    Waiting,
+    /// The master decides, or gives what is missing.
+    Yours,
     Done,
     Dropped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskKind {
+    Fix,
+    /// Changes no code: no merge request comes out of it.
+    Report,
+    Change,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -363,12 +372,18 @@ pub struct TaskView {
     pub summary: String,
     pub sections: Vec<StepField>,
     pub state: TaskState,
+    pub kind: TaskKind,
+    /// Its place among the planned ones, the smallest first.
+    pub rank: u32,
+    /// Whether the plan took it in.
+    pub is_sorted: bool,
+    /// Atlas finds it no longer worth doing: the master has the last word.
+    pub is_outdated: bool,
     pub project: Option<String>,
     pub channel_id: Option<String>,
     /// The first one is its own; the others were left by the tasks merged into it.
     pub origins: Vec<TaskOrigin>,
     pub reason: Option<String>,
-    /// None: it comes back at the next regular point.
     pub conditions: Vec<LaunchCondition>,
     pub priority: TaskPriority,
     pub priority_reason: Option<String>,
@@ -1290,6 +1305,7 @@ mod tests {
         read::<Vec<DecisionAuthor>>(&names["decisionAuthor"]);
         read::<Vec<OnboardingStep>>(&names["onboardingStep"]);
         read::<Vec<TaskState>>(&names["taskState"]);
+        read::<Vec<TaskKind>>(&names["taskKind"]);
         read::<Vec<TaskAuthor>>(&names["taskAuthor"]);
         read::<Vec<TaskPriority>>(&names["taskPriority"]);
         read::<Vec<HabitState>>(&names["habitState"]);

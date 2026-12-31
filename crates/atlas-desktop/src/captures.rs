@@ -190,7 +190,15 @@ fn task(id: &str, state: &str, author: &str, title: &str, channel: Option<&str>)
         "reason": null, "conditions": [], "priority": "normal",
         "priorityReason": "Le support reçoit la même question chaque jour.",
         "comments": [{ "id": "c1", "role": "assistant", "text": "Faut-il aussi un e-mail ?", "createdAt": ago(30) }],
-        "isAnswering": state == "due", "createdAt": ago(300), "updatedAt": ago(30) })
+        "kind": "fix", "rank": 0, "isSorted": true, "isOutdated": false,
+        "isAnswering": state == "yours", "createdAt": ago(300), "updatedAt": ago(30) })
+}
+
+fn with(mut value: Value, changes: Value) -> Value {
+    for (key, change) in changes.as_object().expect("changes") {
+        value[key] = change.clone();
+    }
+    value
 }
 
 fn habit(id: &str, state: &str, text: &str, when: &str) -> Value {
@@ -218,6 +226,7 @@ fn settings() -> Value {
         (settings::RESUME, "on"),
         (settings::FEEDBACK, "on"),
         (settings::SESSIONS, "3"),
+        (settings::TO_REVIEW, "3"),
         (settings::REVIEWER, "on"),
         (settings::REVIEWS, "on"),
         (settings::ISSUES, "on"),
@@ -369,12 +378,30 @@ fn factory(onboarding: &str) -> Factory {
                 "advice": "Elle règle ce qui se voit, et le reste peut attendre." })),
         ],
         "tasks": [
-            task("t1", "due", "external", "Dire au client pourquoi son paiement est refusé", None),
+            with(
+                task("t1", "yours", "external", "Dire au client pourquoi son paiement est refusé", None),
+                json!({ "missing": "Faut-il montrer la raison donnée par la banque, ou un message général ?" }),
+            ),
             task("t2", "running", "master", "Filtrer l'export par date", Some("export")),
             task("t3", "running", "orchestrator", "Limiter les reprises de paiement", Some("payment")),
-            task("t4", "proposed", "agent", "Accélérer la recherche produits", None),
-            task("t5", "waiting", "master", "Compte rendu de réunion", None),
-            task("t8", "pool", "agent", "Nommer les colonnes de l'export", None),
+            task("t4", "yours", "agent", "Accélérer la recherche produits", None),
+            with(
+                task("t5", "waiting", "master", "Compte rendu de réunion", None),
+                json!({ "conditions": [{ "type": "check", "about": "le compte rendu de la réunion", "script": "" }] }),
+            ),
+            task("t8", "planned", "agent", "Nommer les colonnes de l'export", None),
+            with(
+                task("t9", "planned", "orchestrator", "Auditer les droits d'accès", None),
+                json!({ "rank": 1, "kind": "report" }),
+            ),
+            with(
+                task("t10", "planned", "agent", "Un libellé coupé sur mobile", None),
+                json!({ "rank": u32::MAX, "isSorted": false }),
+            ),
+            with(
+                task("t11", "yours", "agent", "Corriger l'ancien écran d'export", None),
+                json!({ "isOutdated": true, "reason": "L'écran a été retiré la semaine dernière." }),
+            ),
             task("t6", "done", "master", "Recherche produits", None),
             task("t7", "dropped", "agent", "Changer de police", None),
         ],
@@ -861,7 +888,7 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
         gpui_kit::init(cx);
         terminal::init(cx);
         theme::init(cx);
-        let folded = ["tasks:All:Running", "tasks:All:Done", "deliveries:Some(VeryLow)"];
+        let folded = ["tasks:Open:Atlas", "tasks:Open:Waiting", "deliveries:Some(VeryLow)"];
         let folded = folded.iter().filter(|_| scene.name.starts_with("folded-"));
         cx.set_global(Preferences {
             channels_read_at: [("payment".to_owned(), ago(20))].into(),
