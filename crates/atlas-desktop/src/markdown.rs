@@ -6,22 +6,23 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use adret::icon::IconName;
 use adret::metrics::radius;
 use atlas_i18n::tr;
-use gpui_kit::component::input::{Copy, SelectAll};
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::text::{
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, TextViewState, TextViewStyle,
     markdown_ast,
 };
 use gpui_kit::{
-    App, AppContext as _, ClipboardItem, Div, Entity, Global, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, WeakEntity, Window, div, px, rems,
+    App, AppContext as _, ClipboardItem, Div, Entity, Global, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, WeakEntity,
+    Window, div, px, rems,
 };
 
 use crate::mentions::{MentionTarget, find_mentions};
 use crate::model::{AgentView, ProjectSummary};
 use crate::store::Store;
+use crate::text_menu::{self, Row};
 use crate::theme::{MONO_FONT, Palette, text};
 use crate::ui::tip;
 
@@ -289,32 +290,30 @@ impl RenderOnce for Message {
                     clicked.update(cx, |store, cx| store.open_link(url, cx));
                 }
             });
-        let menu_id = SharedString::from(format!("menu:{}", self.id));
         div()
-            .id(menu_id)
             .min_w_0()
             .child(view)
-            .context_menu(move |menu, window, cx| {
+            .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
                 let state = state.read(cx);
-                let hit = state.source_offset_for_point(window.mouse_position());
-                let link = hit.and_then(|hit| link_at(&source, hit.offset()));
-                let menu = menu
-                    .action_context(state.focus_handle().clone())
-                    .menu(tr!("Copier", "Copy"), Box::new(Copy))
-                    .menu(tr!("Tout sélectionner", "Select all"), Box::new(SelectAll));
-                let Some(link) = link.map(str::to_owned) else {
-                    return menu;
-                };
-                let (copied, store) = (link.clone(), picked.clone());
-                menu.separator()
-                    .item(
-                        PopupMenuItem::new(tr!("Ouvrir le lien", "Open link"))
-                            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.open_link(&link, cx))),
-                    )
-                    .item(
-                        PopupMenuItem::new(tr!("Copier l'adresse du lien", "Copy link address"))
-                            .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))),
-                    )
+                let hit = state.source_offset_for_point(event.position);
+                let link = hit.and_then(|hit| link_at(&source, hit.offset())).map(str::to_owned);
+                let mut rows = text_menu::reading_rows(state.focus_handle());
+                if let Some(link) = link {
+                    let (copied, store) = (link.clone(), picked.clone());
+                    rows.push(Row::new(
+                        "menu-open-link",
+                        IconName::External,
+                        tr!("Ouvrir le lien", "Open link"),
+                        move |_, cx| store.update(cx, |store, cx| store.open_link(&link, cx)),
+                    ));
+                    rows.push(Row::new(
+                        "menu-copy-link",
+                        IconName::Link,
+                        tr!("Copier l'adresse du lien", "Copy link address"),
+                        move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())),
+                    ));
+                }
+                text_menu::open(event.position, rows, window, cx);
             })
     }
 }

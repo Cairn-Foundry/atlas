@@ -17,6 +17,7 @@ use gpui_kit::{
 use super::labels::is_approved;
 use super::{DeliveriesView, call_key, delivery_ref, heading};
 use crate::model::{DeliveryView, ReviewProgress, Verdict};
+use crate::text_menu;
 use crate::theme::{Palette, text};
 use crate::ui::{Pill, bare_pill, call_pill, menu, menu_row, pill};
 
@@ -259,7 +260,7 @@ impl DeliveriesView {
                 .bg(palette.bubble)
                 .p_4()
                 .child(heading(title))
-                .child(writing.field.clone())
+                .child(text_menu::field(&writing.field))
                 .when_some(findings, |card, findings| card.child(findings))
                 .child(actions),
         )

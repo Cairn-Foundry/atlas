@@ -23,6 +23,7 @@ use crate::model::{
 };
 use crate::recap::field_title;
 use crate::store::Store;
+use crate::text_menu;
 use crate::theme::{MONO_FONT, Palette, text};
 use crate::thread::Thread;
 use crate::ui::{KeyboardStop as _, Pill, bare_pill, call_pill, disc, dot, link, pill, pulsing_dot, tip};
@@ -525,7 +526,7 @@ impl Drawing<'_> {
                 let _ = thread.update(cx, |thread, cx| act(thread, &card_id, cx));
             })
         };
-        div().flex().flex_col().gap_2().child(field.clone()).child(
+        div().flex().flex_col().gap_2().child(text_menu::field(field)).child(
             div()
                 .flex()
                 .gap_2()

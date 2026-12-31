@@ -21,10 +21,11 @@ use crate::format;
 use crate::model::{ChannelState, ChannelView, OnboardingStep};
 use crate::preferences::Preferences;
 use crate::store::{ChannelAct, LanguageChanged, Section, Store};
+use crate::text_menu;
 use crate::theme::{Palette, text};
 use crate::ui::{
-    KeyboardStop as _, context_menu, disc, dot, empty_list, menu_row, nothing_found, pulsing_dot, scrolling, skeleton,
-    tip,
+    KeyboardStop as _, context_menu, disc, dot, empty_list, menu, menu_row, nothing_found, pulsing_dot, round_button,
+    scrolling, skeleton, tip,
 };
 
 /// What the sheet covers of the list, under its rounded corner.
@@ -46,7 +47,7 @@ pub fn search_field(field: &Entity<TextInput>, palette: &Palette) -> Div {
         .bg(palette.floating)
         .text_color(palette.muted_foreground)
         .child(Icon::new(IconName::Search))
-        .child(div().flex_1().min_w_0().child(field.clone()))
+        .child(div().flex_1().min_w_0().child(text_menu::field(field)))
 }
 
 /// The text of such a field; the view that holds it is drawn again as it changes.

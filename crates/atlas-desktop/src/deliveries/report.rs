@@ -18,7 +18,7 @@ use super::{DeliveriesView, call_key, heading};
 use crate::markdown::is_external_link;
 use crate::model::{DeliveryApproval, DeliveryView, ReviewProgress};
 use crate::theme::{Palette, text};
-use crate::ui::{Pill, call_pill, context_menu, disc, drag_area, menu, menu_row, round_button, skeleton};
+use crate::ui::{Pill, bare_pill, call_pill, context_menu, disc, drag_area, menu, menu_row, round_button, skeleton};
 
 const COLUMN_WIDTH: f32 = 760.0;
 /// Code is wider than prose, and its tree is beside it.

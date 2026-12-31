@@ -13,10 +13,12 @@ use adret::typography::TextStyles as _;
 use atlas_i18n::tr;
 use atlas_link::settings::{KEEP_AWAKE, KEEP_AWAKE_NOW, MANUAL, OFF, ON, label};
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, AppContext as _, Context, Div, Entity, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Render, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
 
+use crate::channel_text;
 use crate::conversation::ConversationView;
 use crate::deliveries::DeliveriesView;
 use crate::factory::ThreadKey;
@@ -29,6 +31,7 @@ use crate::session_view::SessionView;
 use crate::settings::{SettingsView, Tab};
 use crate::store::{Gate, Section, Store};
 use crate::tasks::TasksView;
+use crate::text_menu::{self, Row, TextMenu};
 use crate::theme::{Palette, text};
 use crate::ui::{ButtonVariant, KeyboardStop as _, button, count_badge, drag_area, tip, tip_about};
 use crate::updater::Updater;
@@ -61,6 +64,7 @@ pub struct Shell {
     tasks: Entity<TasksView>,
     deliveries: Entity<DeliveriesView>,
     quota: Entity<QuotaMeter>,
+    text_menu: Entity<TextMenu>,
 }
 
 impl Shell {
@@ -79,6 +83,7 @@ impl Shell {
         let mut shell = Self {
             list: cx.new(|cx| ChannelList::new(store.clone(), cx)),
             quota: cx.new(|cx| QuotaMeter::new(store.clone(), cx)),
+            text_menu: TextMenu::install(cx),
             tasks,
             deliveries,
             store,
@@ -239,6 +244,41 @@ impl Shell {
             } else {
                 palette.subtle
             }))
+    }
+
+    /// The menu of a right click on nothing in particular: where to go from there.
+    fn open_menu(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let to_main = self.store.clone();
+        let mut rows = vec![Row::new(
+            "menu-main-thread",
+            IconName::Chat,
+            channel_text::main_title(),
+            move |_, cx| {
+                to_main.update(cx, |store, cx| store.open_thread(None, cx));
+            },
+        )];
+        let places = [
+            ("menu-tasks", IconName::List, tr!("Tâches", "Tasks"), Section::Tasks),
+            (
+                "menu-deliveries",
+                IconName::Merge,
+                tr!("Livraison", "Delivery"),
+                Section::Deliveries,
+            ),
+            (
+                "menu-settings",
+                IconName::Settings,
+                tr!("Réglages", "Settings"),
+                Section::Settings(Tab::General),
+            ),
+        ];
+        rows.extend(places.map(|(id, icon, label, section)| {
+            let store = self.store.clone();
+            Row::new(id, icon, label, move |_, cx| {
+                store.update(cx, |store, cx| store.show_section(section, cx));
+            })
+        }));
+        text_menu::open(event.position, rows, window, cx);
     }
 
     /// The cup of coffee: a switch when the machine is kept awake by hand, else a sign that it is.
@@ -521,6 +561,8 @@ impl Render for Shell {
                     .child(div().flex_none().w(px(MARGIN)))
                     .child(list)
                     .child(sheet)
+                    .child(self.text_menu.clone())
+                    .on_mouse_down(MouseButton::Right, cx.listener(Self::open_menu))
             }
         };
         let frame = Frame::new(content);

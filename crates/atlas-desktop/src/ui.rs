@@ -27,6 +27,7 @@ use gpui_kit::{
 
 use crate::icons::{self, Icon};
 use crate::store::Store;
+use crate::text_menu;
 use crate::theme::{Palette, text};
 
 const PULSE: Duration = Duration::from_secs(2);
@@ -234,7 +235,7 @@ pub fn field_frame(field: &Entity<TextInput>, palette: &Palette, window: &Window
         .bg(palette.background)
         .px(px(14.0))
         .py(px(5.0))
-        .child(field.clone())
+        .child(text_menu::field(field))
 }
 
 /// An icon in the middle of a disc.
@@ -664,7 +665,8 @@ pub fn context_menu<V: 'static, E: IntoElement>(
             .snap_to_window_with_margin(px(8.0))
             .child(surface),
     )
-    .with_priority(1)
+    // Over a dialog and an enlarged card, which hold texts too.
+    .with_priority(3)
     .into_any_element()
 }
 

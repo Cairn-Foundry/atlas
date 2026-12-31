@@ -24,6 +24,7 @@ use crate::mentions::{self, MentionTarget};
 use crate::message_history::{Browse, recall_next, recall_previous};
 use crate::model::{MessageRole, OnboardingStep};
 use crate::store::{LanguageChanged, Store};
+use crate::text_menu;
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
 use crate::thread::is_from_master;
 use crate::ui::{KeyboardStop as _, link, send_button, tip};
@@ -606,6 +607,16 @@ impl Render for Composer {
                                 .text_color(palette.muted_foreground)
                                 .child(self.placeholder(cx)),
                         )
+                    })
+                    // Before the field, which would open the menu of the system.
+                    .capture_any_mouse_down({
+                        let focus = self.field.focus_handle(cx);
+                        move |event, window, cx| {
+                            if event.button == MouseButton::Right {
+                                focus.focus(window, cx);
+                                text_menu::open(event.position, text_menu::writing_rows(&focus), window, cx);
+                            }
+                        }
                     })
                     .child(Textarea::new(&self.field).appearance(false).aria_label("Message")),
             );

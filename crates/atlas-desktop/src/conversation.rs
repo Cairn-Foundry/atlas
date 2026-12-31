@@ -31,6 +31,7 @@ use crate::navigation::main_mark;
 use crate::recap::{merge_request_line, pass_label};
 use crate::references::{self, Reference};
 use crate::store::{ChannelAct, Store};
+use crate::text_menu;
 use crate::theme::{Palette, text};
 use crate::thread::{COLUMN_WIDTH, Thread, Withdraw};
 use crate::thread_card::{
@@ -484,7 +485,7 @@ impl ConversationView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(280.0)).child(field.clone()))
+                .child(div().w(px(280.0)).child(text_menu::field(field)))
                 .child(pill(
                     "save-name",
                     tr!("Enregistrer", "Save"),

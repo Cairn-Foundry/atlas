@@ -57,6 +57,7 @@ mod syntax;
 mod tasks;
 mod terminal;
 mod terminal_keys;
+mod text_menu;
 mod theme;
 mod thread;
 mod thread_card;
