@@ -29,6 +29,8 @@ use crate::ui::{KeyboardStop as _, Pill, bare_pill, call_pill, disc, dot, link, 
 use crate::workflow::elapsed_label;
 
 pub const CARD_WIDTH: f32 = 600.0;
+/// Over the window.
+pub const ZOOMED_WIDTH: f32 = 860.0;
 /// The corners of what lies against the outline of a card, inside it.
 pub const FRAME_INNER_RADIUS: Pixels = px(19.0);
 /// What is shown of a long text before the master unfolds it.
@@ -147,6 +149,8 @@ pub struct CardUse {
     pub is_copied: bool,
     /// Where the master writes what to change of a plan.
     pub changes: Option<Entity<TextInput>>,
+    /// Whether it is drawn over the window, whole and wide, on top of its place in the thread.
+    pub is_zoomed: bool,
 }
 
 /// One line of a list of a plan: its name, then what is said of it.
@@ -214,10 +218,21 @@ struct Drawing<'a> {
     store: &'a Entity<Store>,
     thread: &'a WeakEntity<Thread>,
     palette: &'a Palette,
+    is_zoomed: bool,
     cx: &'a App,
 }
 
 impl Drawing<'_> {
+    fn frame(&self) -> Div {
+        frame(self.palette).when(self.is_zoomed, |card| card.max_w(px(ZOOMED_WIDTH)))
+    }
+
+    /// Names a text of the card: its two places, in the thread and over the window, each keep their own.
+    fn text_id(&self, part: &str) -> String {
+        let place = if self.is_zoomed { "zoomed-card" } else { "card" };
+        format!("{place}:{}:{part}", self.card.id)
+    }
+
     fn answer(&self, label: String, look: Pill, answer: CardAnswer) -> AnyElement {
         let key = answer_key(&self.card.id);
         let (store, card_id, call_key) = (self.store.clone(), self.card.id.clone(), key.clone());
@@ -264,17 +279,20 @@ impl Drawing<'_> {
 
     fn text(&self, part: &str, text: &str) -> Div {
         let factory = &self.store.read(self.cx).factory;
-        let id = format!("card:{}:{part}", self.card.id);
-        markdown(id, text, &factory.agents, &factory.projects, self.store)
+        markdown(self.text_id(part), text, &factory.agents, &factory.projects, self.store)
             .text_size(text::BODY)
             .line_height(px(20.0))
             .text_color(self.palette.subtle)
     }
 
-    /// The link that shows the rest of a card, named by `closed`, or folds it back.
-    fn unfold(&self, is_unfolded: bool, closed: String) -> Stateful<Div> {
+    /// The link that shows the rest of a card, named by `closed`, or folds it back. Over the window a
+    /// card is whole.
+    fn unfold(&self, is_unfolded: bool, closed: String) -> Option<Div> {
+        if self.is_zoomed {
+            return None;
+        }
         let (thread, card_id) = (self.thread.clone(), self.card.id.clone());
-        div()
+        let link = div()
             .id(SharedString::from(format!("unfold:{card_id}")))
             .text_color(self.palette.accent_text)
             .font_weight(FontWeight::MEDIUM)
@@ -287,7 +305,8 @@ impl Drawing<'_> {
                 tr!("Voir moins", "Show less")
             } else {
                 closed
-            })
+            });
+        Some(div().flex().child(link))
     }
 
     /// A part of a card under its title.
@@ -403,8 +422,9 @@ impl Drawing<'_> {
             .children(rows)
     }
 
-    /// A plan drawn to be read at a glance; none when its steps are not written as a list.
-    fn plan(&self, content: &CardContent, is_unfolded: bool) -> Option<Div> {
+    /// A plan drawn to be read at a glance, with the name of what it leaves out when folded; none when
+    /// its steps are not written as a list.
+    fn plan(&self, content: &CardContent, is_unfolded: bool) -> Option<(Div, Option<String>)> {
         let named = |name: &str| content.sections.iter().find(|section| section.name == name);
         let steps = plan_lines(&named("steps")?.text, " : ").or_else(|| plan_lines(&named("steps")?.text, ": "))?;
         let choices = named("choices").and_then(|section| plan_lines(&section.text, "->"));
@@ -413,28 +433,24 @@ impl Drawing<'_> {
         let others: Vec<_> = content.sections.iter().filter(|section| !is_drawn(section)).collect();
         let names: Vec<_> = others.iter().map(|section| field_title(&section.name)).collect();
         let names = names.join(", ").to_lowercase();
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.plan_steps(&steps))
-                .children(choices.as_ref().map(|choices| self.plan_choices(choices)))
-                .when(is_unfolded, |plan| {
-                    plan.children(others.iter().map(|section| self.part(section, true)))
-                })
-                .when(!others.is_empty(), |plan| {
-                    let closed = tr!("Voir le détail : {names}", "See the details: {names}");
-                    plan.child(div().flex().child(self.unfold(is_unfolded, closed)))
-                }),
-        )
+        let plan = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(self.plan_steps(&steps))
+            .children(choices.as_ref().map(|choices| self.plan_choices(choices)))
+            .when(is_unfolded, |plan| {
+                plan.children(others.iter().map(|section| self.part(section, true)))
+            });
+        let closed = (!others.is_empty()).then(|| tr!("Voir le détail : {names}", "See the details: {names}"));
+        Some((plan, closed))
     }
 
     /// Something written for the master to take elsewhere: shown exactly as it is copied.
     fn content(&self, content: &CardContent, held: &CardUse) -> Div {
         let palette = self.palette;
         let body = content.body.clone().unwrap_or_default();
-        let id = format!("card:{}:content", self.card.id);
+        let id = self.text_id("content");
         let shown = match &content.language {
             Some(language) => markdown(id, &fenced(&body, language), &[], &[], self.store),
             None => plain_text(id, &body, &[], &[], self.store)
@@ -483,7 +499,7 @@ impl Drawing<'_> {
                     .child(content.title.clone()),
             )
             .child(copy);
-        frame(palette)
+        self.frame()
             .gap_3()
             .px_5()
             .py_4()
@@ -497,7 +513,7 @@ impl Drawing<'_> {
             )
             .when(is_long, |card| {
                 let closed = tr!("Tout afficher", "Show it all");
-                card.child(div().flex().child(self.unfold(held.is_unfolded, closed)))
+                card.children(self.unfold(held.is_unfolded, closed))
             })
     }
 
@@ -528,7 +544,8 @@ impl Drawing<'_> {
         )
     }
 
-    fn sections(&self, content: &CardContent, is_unfolded: bool) -> Option<Div> {
+    /// What the card explains, with the name of what it leaves out when folded.
+    fn sections(&self, content: &CardContent, is_unfolded: bool) -> Option<(Div, Option<String>)> {
         // The first part is what he decides on; the others are named, and one click away.
         let (first, others) = content.sections.split_first()?;
         let is_long = first.text.chars().count() > LONG_TEXT;
@@ -540,34 +557,78 @@ impl Drawing<'_> {
         let has_titles = shown.len() > 1;
         let parts = shown.iter().map(|section| self.part(section, has_titles));
         let names: Vec<_> = others.iter().map(|section| field_title(&section.name)).collect();
-        let more = (is_long || !others.is_empty()).then(|| {
-            let closed = if names.is_empty() {
+        let closed = (is_long || !others.is_empty()).then(|| {
+            if names.is_empty() {
                 tr!("Tout lire", "Read it all")
             } else {
                 let names = names.join(", ").to_lowercase();
                 tr!("Voir le détail : {names}", "See the details: {names}")
-            };
-            self.unfold(is_unfolded, closed)
+            }
         });
-        Some(
+        let shown = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap_3()
+            .when(is_long && !is_unfolded, |column| {
+                column.max_h(px(FOLDED_HEIGHT)).overflow_hidden()
+            })
+            .children(parts);
+        Some((shown, closed))
+    }
+
+    /// What there is to read before deciding.
+    fn details(&self, content: &CardContent, is_unfolded: bool) -> Option<(Div, Option<String>)> {
+        let plan = (self.card.kind == CardKind::Plan)
+            .then(|| self.plan(content, is_unfolded))
+            .flatten();
+        plan.or_else(|| self.sections(content, is_unfolded))
+    }
+
+    fn command(&self, content: &CardContent) -> Option<Div> {
+        content.command.clone().map(|command| {
+            div()
+                .rounded(px(12.0))
+                .bg(self.palette.bubble)
+                .px_3()
+                .py_2()
+                .font_family(MONO_FONT)
+                .text_size(px(12.5))
+                .line_height(px(18.0))
+                .child(command)
+        })
+    }
+
+    /// A card that waits for nothing any more: what became of it, and what it said on demand.
+    fn closed(&self, content: &CardContent, title: Div, is_unfolded: bool) -> AnyElement {
+        let has_more = content.body.is_some() || content.command.is_some() || !content.sections.is_empty();
+        let whole = (has_more && is_unfolded).then(|| {
             div()
                 .flex()
                 .flex_col()
-                .items_start()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w_full()
-                        .gap_3()
-                        .when(is_long && !is_unfolded, |column| {
-                            column.max_h(px(FOLDED_HEIGHT)).overflow_hidden()
-                        })
-                        .children(parts),
-                )
-                .children(more),
-        )
+                .gap_3()
+                .pt_1()
+                .children(content.body.as_ref().map(|body| self.text("body", body)))
+                .children(self.details(content, true).map(|(shown, _)| shown))
+                .children(self.command(content))
+        });
+        let more = has_more.then(|| {
+            let closed = if self.card.kind == CardKind::Plan {
+                tr!("Revoir le dossier", "Read the plan again")
+            } else {
+                tr!("Revoir la demande", "Read the request again")
+            };
+            self.unfold(is_unfolded, closed)
+        });
+        self.frame()
+            .px_5()
+            .py_4()
+            .gap(px(6.0))
+            .child(title)
+            .child(self.settled())
+            .children(whole)
+            .children(more.flatten())
+            .into_any_element()
     }
 
     fn options(&self, content: &CardContent, picked: usize) -> impl Iterator<Item = AnyElement> {
@@ -693,17 +754,19 @@ impl Drawing<'_> {
 /// A card of the daemon, open or settled.
 pub fn thread_card(
     card: &CardView,
-    held: CardUse,
+    mut held: CardUse,
     store: &Entity<Store>,
     thread: &WeakEntity<Thread>,
     palette: &Palette,
     cx: &App,
 ) -> AnyElement {
+    held.is_unfolded |= held.is_zoomed;
     let drawing = Drawing {
         card,
         store,
         thread,
         palette,
+        is_zoomed: held.is_zoomed,
         cx,
     };
     let content = &card.content;
@@ -717,40 +780,20 @@ pub fn thread_card(
     if let Some(board) = &content.board {
         return drawing.report(board, picked, &held, failure);
     }
+    let title = div()
+        .text_size(text::PROSE)
+        .line_height(px(22.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(content.title.clone());
+    if !is_open {
+        return drawing.closed(content, title, held.is_unfolded);
+    }
     let head = div()
         .flex()
         .flex_col()
         .gap(px(6.0))
-        .child(
-            div()
-                .text_size(text::PROSE)
-                .line_height(px(22.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(content.title.clone()),
-        )
-        .when(is_open, |head| {
-            head.children(content.body.as_ref().map(|body| drawing.text("body", body)))
-        });
-    if !is_open {
-        return frame(palette)
-            .px_5()
-            .py_4()
-            .gap(px(6.0))
-            .child(head)
-            .child(drawing.settled())
-            .into_any_element();
-    }
-    let command = content.command.clone().map(|command| {
-        div()
-            .rounded(px(12.0))
-            .bg(palette.bubble)
-            .px_3()
-            .py_2()
-            .font_family(MONO_FONT)
-            .text_size(px(12.5))
-            .line_height(px(18.0))
-            .child(command)
-    });
+        .child(title)
+        .children(content.body.as_ref().map(|body| drawing.text("body", body)));
     let advice = content.advice.clone().map(|advice| {
         div()
             .text_color(palette.subtle)
@@ -761,10 +804,12 @@ pub fn thread_card(
         actions.extend(drawing.actions(content, picked));
     }
     let has_options = !content.options.is_empty();
-    let plan = (card.kind == CardKind::Plan)
-        .then(|| drawing.plan(content, held.is_unfolded))
-        .flatten();
-    frame(palette)
+    let (details, closed) = drawing.details(content, held.is_unfolded).unzip();
+    let more = closed
+        .flatten()
+        .and_then(|closed| drawing.unfold(held.is_unfolded, closed));
+    drawing
+        .frame()
         .child(
             div()
                 .flex()
@@ -774,8 +819,9 @@ pub fn thread_card(
                 .pt_4()
                 .pb_4()
                 .child(head)
-                .children(plan.or_else(|| drawing.sections(content, held.is_unfolded)))
-                .children(command)
+                .children(details)
+                .children(more)
+                .children(drawing.command(content))
                 .when(has_options, |body| {
                     // The rows reach further than the text, so that their own padding lines them up with it.
                     body.child(

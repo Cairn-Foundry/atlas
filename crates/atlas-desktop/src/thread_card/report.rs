@@ -10,7 +10,7 @@ use gpui_kit::{
     AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px,
 };
 
-use super::{CardUse, Drawing, frame};
+use super::{CardUse, Drawing};
 use crate::model::{CardAnswer, CardState, ReportBoard, ReportFigure, ReportLevel, ReportTopic};
 use crate::theme::{Palette, text};
 use crate::ui::{Pill, dot};
@@ -167,7 +167,7 @@ impl Drawing<'_> {
                 .when(held.is_unfolded, |part| {
                     part.child(self.text("report", report).w_full().text_color(palette.foreground))
                 })
-                .child(self.unfold(held.is_unfolded, closed))
+                .children(self.unfold(held.is_unfolded, closed))
         });
         let has_options = is_open && !content.options.is_empty();
         let choose = content.options.get(picked).filter(|_| is_open).map(|option| {
@@ -186,7 +186,7 @@ impl Drawing<'_> {
                 .text_color(palette.subtle)
                 .child(tr!("Mon conseil : {advice}", "My advice: {advice}"))
         });
-        frame(palette)
+        self.frame()
             .gap_3()
             .px_5()
             .py_4()

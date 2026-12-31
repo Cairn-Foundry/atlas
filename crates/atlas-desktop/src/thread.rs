@@ -3,6 +3,8 @@
 
 //! The messages of a thread, from the first one held to what Atlas is thinking of.
 
+mod zoom;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -24,12 +26,15 @@ use gpui_kit::{
 
 use crate::channel_text;
 use crate::chat_card::{chat_card, is_plain_text};
-use crate::factory::ThreadKey;
+use crate::factory::{Factory, ThreadKey};
 use crate::format;
 use crate::frames;
 use crate::markdown::{link_channel, long_texts, markdown, plain_text};
 use crate::merge_request_card::merge_request_card;
-use crate::model::{AgentView, CardAnswer, ChatMessage, MessageAction, MessageKind, MessageRole, OnboardingStep};
+use crate::model::{
+    AgentView, CardAnswer, ChatMessage, MessageAction, MessageKind, MessageRole, MessageSender, MessageTopic,
+    OnboardingStep,
+};
 use crate::points::{PointCloud, SharedCloud, point_cloud};
 use crate::settings::Tab;
 use crate::store::{Section, Store, animation_now};
@@ -37,6 +42,7 @@ use crate::theme::{Palette, text};
 use crate::thread_card::{CARD_WIDTH, CardUse, FRAME_INNER_RADIUS, answer_key, thread_card, waiting_card};
 use crate::ui::{Pill, bare_pill, link, pill, round_button};
 use crate::welcome::Welcome;
+use zoom::Zoom;
 
 /// The column of the messages, in the middle of the sheet.
 pub const COLUMN_WIDTH: f32 = 800.0;
@@ -158,10 +164,19 @@ pub struct Thread {
     thinking_since: Option<Instant>,
     /// The long texts of the rows, held so that a row keeps its height while it is out of sight.
     texts: RefCell<HashSet<Entity<TextViewState>>>,
+    /// The card shown over the window.
+    zoom: Option<Zoom>,
+    /// Whether it stands in a panel, with little room at its sides.
+    is_narrow: bool,
     _clock: Option<Task<()>>,
 }
 
 impl EventEmitter<Withdraw> for Thread {}
+
+/// Whether the master wrote it himself: other conversations of Atlas write on his side too.
+pub fn is_from_master(message: &ChatMessage) -> bool {
+    message.role == MessageRole::User && message.sender.is_none()
+}
 
 /// The place of the first message of Atlas written after `since`.
 fn first_new(messages: &[Arc<ChatMessage>], since: &str) -> Option<usize> {
@@ -248,6 +263,8 @@ impl Thread {
             highlighted: None,
             thinking_since: None,
             texts: RefCell::default(),
+            zoom: None,
+            is_narrow: false,
             _clock: None,
         };
         let weak = cx.weak_entity();
@@ -258,6 +275,12 @@ impl Thread {
         thread.show_end();
         thread.follow(cx);
         thread
+    }
+
+    /// For a panel, where the margins of the sheet would eat the words.
+    pub fn narrow(mut self) -> Self {
+        self.is_narrow = true;
+        self
     }
 
     /// Keeps up with what is new to the master: all that came while he did not have the end of the
@@ -273,9 +296,8 @@ impl Thread {
             return;
         };
         let last = thread.messages.last();
-        let has_answered = last.is_some_and(|message| {
-            message.role == MessageRole::User && !self.rows.contains(&Row::Message(message.id.clone()))
-        });
+        let has_answered = last
+            .is_some_and(|message| is_from_master(message) && !self.rows.contains(&Row::Message(message.id.clone())));
         if is_shown && !self.rows.is_empty() && has_answered {
             self.new_since = None;
             self.is_read = true;
@@ -320,8 +342,7 @@ impl Thread {
             self.rows = new;
             if has_new_end {
                 let last = self.last_message(cx);
-                let is_from_master = last.is_some_and(|message| message.role == MessageRole::User);
-                if is_from_master || self.is_at_end() {
+                if last.is_some_and(|message| is_from_master(message)) || self.is_at_end() {
                     self.show_end();
                 } else {
                     self.unseen += came;
@@ -404,8 +425,8 @@ impl Thread {
         let Some(place) = place else {
             if thread.has_more {
                 // Not from inside the update of the store that brought these rows.
-                let store = self.store.clone();
-                cx.defer(move |cx| store.update(cx, |store, cx| store.read_thread(true, cx)));
+                let (store, key) = (self.store.clone(), self.key.clone());
+                cx.defer(move |cx| store.update(cx, |store, cx| store.read_thread(key, true, cx)));
             } else {
                 self.wanted_card = None;
             }
@@ -457,17 +478,26 @@ impl Thread {
         self.is_at_end() || (self.list.is_scrolled_to_end().is_none() && self.unseen == 0)
     }
 
-    /// The messages that came under what the master reads, and the way back to them.
-    fn unseen(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
+    /// The way back to the last message from higher in the thread, and how many came meanwhile.
+    fn way_down(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
+        let has_unseen = self.unseen > 0;
+        if !has_unseen && (self.is_at_end() || self.list.is_scrolled_to_end().is_none()) {
+            return None;
+        }
         let label = match self.unseen {
-            0 => return None,
+            0 => tr!("Dernier message", "Last message"),
             1 => tr!("1 nouveau message", "1 new message"),
             count => tr!("{count} nouveaux messages", "{count} new messages"),
         };
+        let (look, color) = if has_unseen {
+            (Pill::Accent, gpui_kit::white())
+        } else {
+            (Pill::Outline, palette.foreground)
+        };
         let button = bare_pill(
-            "unseen",
+            "way-down",
             label.clone(),
-            Pill::Accent,
+            look,
             false,
             palette,
             cx.listener(|this, _, _, cx| {
@@ -477,7 +507,7 @@ impl Thread {
         )
         .shadow_md()
         .child(label)
-        .child(Icon::new(IconName::ArrowDown).color(gpui_kit::white()));
+        .child(Icon::new(IconName::ArrowDown).color(color));
         Some(
             div()
                 .absolute()
@@ -601,11 +631,16 @@ impl Thread {
         let id = format!("message:{}", message.id);
         let text = plain_text(id, &message.text, &factory.agents, &factory.projects, &self.store);
         let withdrawn = Arc::clone(message);
+        let (fill, sender) = match &message.sender {
+            None => (palette.accent_wash, None),
+            Some(sender) => (palette.bubble, Some(sender_line(sender, palette))),
+        };
         div()
             .flex()
             .flex_col()
             .items_end()
             .gap_1()
+            .children(sender)
             .child(
                 div()
                     .flex()
@@ -616,7 +651,7 @@ impl Thread {
                     .child(self.sent_at(message, palette, cx))
                     .child(self.copy_button(message, palette, cx))
                     .child(
-                        bubble(palette.accent_wash, text)
+                        bubble(fill, text)
                             .max_w(px(512.0))
                             .rounded_br(px(6.0))
                             .when(is_queued, |bubble| bubble.opacity(0.6)),
@@ -729,14 +764,14 @@ impl Thread {
             .text_size(text::LABEL)
             .line_height(px(20.0))
             .text_color(palette.subtle)
-            // As high as a line: the arrow stays in front of the first one, however long the text.
+            // As high as a line: the icon stays in front of the first one, however long the text.
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .h(px(20.0))
                     .items_center()
-                    .child(Icon::new(IconName::ArrowRight)),
+                    .child(Icon::new(notice_icon(message))),
             )
             .child(text)
             .children(habits.filter(|_| !is_undone))
@@ -794,43 +829,32 @@ impl Thread {
                 cx,
             ))
         });
-        let timed = |shown: Div| {
+        let timed = |shown: Div, enlarge: Option<AnyElement>| {
             div()
                 .flex()
                 .items_center()
                 .w_full()
                 .gap(px(6.0))
                 .child(shown.flex_1().min_w_0())
+                .children(enlarge)
                 .child(self.sent_at(message, palette, cx))
         };
         if is_only_ready(message) {
             return match requests {
-                Some(requests) => timed(requests),
+                Some(requests) => timed(requests, None),
                 None => self.notice(message, message.text.clone(), palette, cx),
             };
         }
-        let card = message.card_id.as_ref().and_then(|id| factory.cards.get(id));
-        let weak = cx.weak_entity();
-        let shown = if let Some(card) = card {
-            let held = CardUse {
-                is_copied: self.copied_id.as_ref() == Some(&card.id),
-                ..self.cards.get(&card.id).cloned().unwrap_or_default()
-            };
-            div()
-                .relative()
-                .w_full()
-                .max_w(px(CARD_WIDTH))
-                .child(thread_card(card, held, &self.store, &weak, palette, cx))
-                .children(self.highlight(&card.id, palette, cx))
-        } else if is_plain_text(message) || message.kind == MessageKind::Card {
+        let Some(card) = self.card(message, false, palette, cx) else {
             return self.said(message, palette, cx);
-        } else {
-            let is_open = |key: &str| self.open_files.contains(key);
-            div()
-                .w_full()
-                .max_w(px(CARD_WIDTH))
-                .child(chat_card(message, &is_open, &weak, &self.store, cx))
         };
+        let light = message.card_id.as_ref().and_then(|id| self.highlight(id, palette, cx));
+        let shown = div()
+            .relative()
+            .w_full()
+            .max_w(px(CARD_WIDTH))
+            .child(card)
+            .children(light);
         // The words above a card are those of its author; an alert only says again what its card shows.
         let has_words = message.kind == MessageKind::Card && !message.text.trim().is_empty();
         div()
@@ -839,8 +863,35 @@ impl Thread {
             .w_full()
             .gap_4()
             .when(has_words, |column| column.child(self.said(message, palette, cx)))
-            .child(if has_words { shown } else { timed(shown) })
+            .child(timed(shown, Some(self.zoom_button(&message.id, palette, cx))))
             .children(requests)
+    }
+
+    /// The card a message shows, in its place or over the window; none when it only has words.
+    fn card(
+        &self,
+        message: &ChatMessage,
+        is_zoomed: bool,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let factory = &self.store.read(cx).factory;
+        if !has_card(message, factory) {
+            return None;
+        }
+        let weak = cx.weak_entity();
+        let Some(card) = message.card_id.as_ref().and_then(|id| factory.cards.get(id)) else {
+            let is_open = |key: &str| is_zoomed || self.open_files.contains(key);
+            return Some(chat_card(message, &is_open, is_zoomed, &weak, &self.store, cx));
+        };
+        let mut held = self.cards.get(&card.id).cloned().unwrap_or_default();
+        held.is_copied = self.copied_id.as_ref() == Some(&card.id);
+        held.is_zoomed = is_zoomed;
+        // A field is drawn in one place at a time.
+        if !is_zoomed && self.is_zoomed_on(&message.id) {
+            held.changes = None;
+        }
+        Some(thread_card(card, held, &self.store, &weak, palette, cx))
     }
 
     fn thinking(&self, palette: &Palette) -> Div {
@@ -861,14 +912,16 @@ impl Thread {
     }
 
     fn older(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+        let key = self.key.clone();
         div().flex().justify_center().child(pill(
             "older",
             tr!("Messages précédents", "Earlier messages"),
             Pill::Outline,
             false,
             palette,
-            cx.listener(|this, _, _, cx| {
-                this.store.update(cx, |store, cx| store.read_thread(true, cx));
+            cx.listener(move |this, _, _, cx| {
+                let key = key.clone();
+                this.store.update(cx, |store, cx| store.read_thread(key, true, cx));
             }),
         ))
     }
@@ -906,6 +959,10 @@ impl Thread {
         })
     }
 
+    fn margin(&self) -> Pixels {
+        px(if self.is_narrow { 20.0 } else { 32.0 })
+    }
+
     fn row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let palette = Palette::of(cx);
         let Some(row) = self.rows.get(index) else {
@@ -940,7 +997,7 @@ impl Thread {
         });
         div()
             .w_full()
-            .px_8()
+            .px(self.margin())
             .pb_4()
             .when(index == 0, |row| row.pt_6())
             .child(
@@ -1033,6 +1090,7 @@ impl Render for Thread {
             });
         }
         if self.rows.is_empty() {
+            let factory = &self.store.read(cx).factory;
             let hint = match (is_loaded, &self.key) {
                 (false, _) => tr!("Lecture du fil...", "Reading the thread..."),
                 (true, None) => tr!(
@@ -1044,7 +1102,7 @@ impl Render for Thread {
                     "Say what you want to do here. The channel will find its own name."
                 ),
             };
-            return div().size_full().px_8().py_6().child(
+            return div().size_full().px(self.margin()).py_6().child(
                 div()
                     .mx_auto()
                     .w_full()
@@ -1066,7 +1124,8 @@ impl Render for Thread {
             .size_full()
             .child(rows.size_full())
             .vertical_scrollbar(&self.list)
-            .children(self.unseen(&palette, cx))
+            .children(self.way_down(&palette, cx))
+            .children(self.zoomed(&palette, window, cx))
     }
 }
 

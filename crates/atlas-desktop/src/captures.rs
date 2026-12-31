@@ -12,8 +12,8 @@ use std::time::Duration;
 use atlas_link::settings;
 use chrono::{SecondsFormat, TimeDelta, Utc};
 use gpui_kit::{
-    App, AppContext as _, HeadlessAppContext, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput,
-    ScrollDelta, ScrollEvent, Window, point, px, size,
+    App, AppContext as _, HeadlessAppContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -48,6 +48,19 @@ fn message(id: &str, role: &str, text: &str, channel: Option<&str>, card: Option
         "createdAt": ago(minutes) })
 }
 
+/// A message another conversation of Atlas wrote.
+fn sent_by(mut message: Value, sender: Value) -> Value {
+    message["sender"] = sender;
+    message
+}
+
+fn notice(id: &str, text: &str, topic: &str, minutes: i64) -> Value {
+    let mut notice = message(id, "assistant", text, Some("export"), None, minutes);
+    notice["kind"] = json!("notice");
+    notice["topic"] = json!(topic);
+    notice
+}
+
 const DELIVERY_URL: &str = "https://example.com/shop/pull/";
 
 fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, blocker: Option<&str>) -> Value {
@@ -58,7 +71,7 @@ fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, 
         "hasConflicts": blocker.is_some_and(|blocker| blocker.contains("conflit")),
         "hasFeedback": blocker.is_some_and(|blocker| blocker.contains("commentaire")),
         "isApprovedOnForge": false, "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested"), "assigned": null,
-        "findingsState": "current" })
+        "findingsState": "current", "mergeOptions": { "deletesBranch": true, "squashes": false } })
 }
 
 /// A merge request of someone else, given to the master.
@@ -198,6 +211,9 @@ fn settings() -> Value {
         (settings::ALLOW_LAUNCH, "ask"),
         (settings::EXPLORE, "on"),
         (settings::FIXES, "on"),
+        (settings::POOL, "on"),
+        (settings::DELETE_BRANCH, "on"),
+        (settings::SQUASH, "off"),
         (settings::ADVISED, "on"),
         (settings::RESUME, "on"),
         (settings::FEEDBACK, "on"),
@@ -256,6 +272,21 @@ fn factory(onboarding: &str) -> Factory {
         5,
     );
     launched["actions"] = json!([{ "type": "channel", "channelId": "payment" }]);
+    let plan = json!({ "title": "Export en CSV", "body": "Exporter ce que la liste montre.",
+        "sections": [{ "name": "steps", "text": "- **Le fichier** : une ligne par commande.\n- **Le bouton** : au-dessus de la liste." }] });
+    let mut settled = card("settled", Some("export"), "plan", plan);
+    settled["state"] = json!("answered");
+    settled["answer"] = json!("Validé");
+    let mut scripted = habit(
+        "h0",
+        "on",
+        "Préviens-moi des MR à relire, entre 10 h et 16 h 30.",
+        "Toutes les 15 min de 10 h à 16 h 30, en semaine",
+    );
+    scripted["script"] = json!(
+        "import atlas\n\nfor mr in atlas.merge_requests():\n    if mr[\"needs_review\"]:\n        atlas.tell(mr[\"title\"])"
+    );
+    scripted["lastRunAt"] = json!(ago(9));
     let mut factory = Factory::default();
     factory.apply(event(json!({ "type": "snapshot", "snapshot": {
         "language": "fr", "bricks": [
@@ -309,6 +340,7 @@ fn factory(onboarding: &str) -> Factory {
                 "sections": [{ "name": "steps", "text": "- **Copier les tables** : la boutique reste ouverte pendant la copie.\n- **Comparer les deux bases** : le nombre de lignes, puis les totaux.\n- **Basculer** : une minute de lecture seule." },
                     { "name": "choices", "text": "- Quand basculer ? -> La nuit, quand personne ne commande.\n- Garder l'ancienne base ? -> Oui, une semaine." }],
                 "suggestions": ["C'est trop risqué"] })),
+            settled,
             card("content", Some("guide"), "content", json!({ "title": "Mail au client", "language": null,
                 "body": "Bonjour,\n\nVotre commande est prête. Vous pouvez venir la chercher dès demain, de 9 h à 18 h.\n\nBonne journée,\nLa boutique" })),
             card("code", Some("guide"), "content", json!({ "title": "Script de sauvegarde", "language": "sh",
@@ -342,10 +374,12 @@ fn factory(onboarding: &str) -> Factory {
             task("t3", "running", "orchestrator", "Limiter les reprises de paiement", Some("payment")),
             task("t4", "proposed", "agent", "Accélérer la recherche produits", None),
             task("t5", "waiting", "master", "Compte rendu de réunion", None),
+            task("t8", "pool", "agent", "Nommer les colonnes de l'export", None),
             task("t6", "done", "master", "Recherche produits", None),
             task("t7", "dropped", "agent", "Changer de police", None),
         ],
         "habits": [
+            scripted,
             habit("h1", "on", "Le matin, dis-moi par quoi commencer.", "Chaque jour à 9 h"),
             habit("h2", "on", "Quand une pipeline échoue, cherche la cause.", "Dès qu'une pipeline échoue"),
             habit("h3", "off", "Le vendredi, résume ce qui a été livré.", "Vendredi à 17 h, s'il y a eu un merge"),
@@ -487,6 +521,42 @@ fn factory(onboarding: &str) -> Factory {
                     None,
                     41,
                 ),
+                message("e3", "assistant", "", Some("export"), Some("settled"), 38),
+                notice("e4", "Ticket SHOP-12 passé en cours.", "ticket", 36),
+                sent_by(
+                    message(
+                        "e5",
+                        "user",
+                        "Le point-virgule est refusé par le tableur du client : prévois aussi la virgule.",
+                        Some("export"),
+                        None,
+                        30,
+                    ),
+                    json!({ "kind": "channel", "title": "Échecs de paiement" }),
+                ),
+                notice("e6", "Relecture de la MR demandée.", "review", 28),
+                notice("e7", "MR mergée dans main.", "merge", 27),
+            ],
+        ),
+        (
+            "talk",
+            vec![
+                message(
+                    "k1",
+                    "user",
+                    "Pourquoi une limite à 5000 lignes ?",
+                    Some("talk"),
+                    None,
+                    4,
+                ),
+                message(
+                    "k2",
+                    "assistant",
+                    "Pour que l'export tienne en mémoire. Au-delà, le fichier serait coupé sans que l'écran le dise : c'est le seul point que je relèverais.",
+                    Some("talk"),
+                    None,
+                    3,
+                ),
             ],
         ),
     ];
@@ -515,6 +585,7 @@ enum Gesture {
     /// Down what is under the pointer, by that much.
     Scroll((f32, f32), f32),
     Click(MouseButton, f32, f32),
+    Key(&'static str),
     /// From one point to another, the button held.
     Drag((f32, f32), (f32, f32)),
 }
@@ -565,6 +636,11 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
                 }),
             ]
         }
+        Gesture::Key(key) => vec![PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: Keystroke::parse(key).expect("a key"),
+            is_held: false,
+            prefer_character_input: false,
+        })],
         Gesture::Drag((from_x, from_y), (to_x, to_y)) => {
             let to = point(px(to_x), px(to_y));
             vec![

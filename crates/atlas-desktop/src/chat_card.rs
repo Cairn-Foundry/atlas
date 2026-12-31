@@ -518,6 +518,7 @@ fn actions(message: &ChatMessage, kind: MessageKind, store: &Entity<Store>, cx: 
 fn plain_card(
     message: &ChatMessage,
     is_file_open: &dyn Fn(&str) -> bool,
+    is_zoomed: bool,
     thread: &WeakEntity<Thread>,
     store: &Entity<Store>,
     palette: &Palette,
@@ -542,6 +543,8 @@ fn plain_card(
         look(kind)
     };
     let factory = &store.read(cx).factory;
+    // Its place in the thread and the one over the window each keep their own texts.
+    let place = if is_zoomed { "zoomed-" } else { "" };
     let body = [
         copy.title.map(card_title),
         copy.text.map(|text| card_text(text, palette)),
@@ -567,13 +570,16 @@ fn plain_card(
                 .into_any_element()
         }),
         copy.has_message.then(|| {
-            let id = format!("message:{}", message.id);
+            let id = format!("{place}message:{}", message.id);
             markdown(id, &message.text, &factory.agents, &factory.projects, store).into_any_element()
         }),
         card.and_then(|card| card.report.as_deref()).map(|report| {
-            let is_open = is_file_open(&report_key(&message.id));
-            let id = format!("report:{}", message.id);
+            let id = format!("{place}report:{}", message.id);
             let text = markdown(id, report, &factory.agents, &factory.projects, store);
+            if is_zoomed {
+                return text.pt_1().into_any_element();
+            }
+            let is_open = is_file_open(&report_key(&message.id));
             report_view(&message.id, text, report.chars().count(), is_open, thread, palette)
         }),
     ];
@@ -801,6 +807,7 @@ pub fn is_plain_text(message: &ChatMessage) -> bool {
 pub fn chat_card(
     message: &ChatMessage,
     is_file_open: &dyn Fn(&str) -> bool,
+    is_zoomed: bool,
     thread: &WeakEntity<Thread>,
     store: &Entity<Store>,
     cx: &App,
@@ -814,7 +821,7 @@ pub fn chat_card(
     let card = if let Some((change, decision)) = proposal {
         catalogue_card(message, change, decision, is_file_open, thread, store, cx)
     } else {
-        plain_card(message, is_file_open, thread, store, &palette, cx)
+        plain_card(message, is_file_open, is_zoomed, thread, store, &palette, cx)
     };
     card.render(&message.id, store, &palette)
 }

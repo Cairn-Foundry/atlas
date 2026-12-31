@@ -25,6 +25,7 @@ use crate::message_history::{Browse, recall_next, recall_previous};
 use crate::model::{MessageRole, OnboardingStep};
 use crate::store::{LanguageChanged, Store};
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
+use crate::thread::is_from_master;
 use crate::ui::{KeyboardStop as _, link, send_button, tip};
 
 const TEXT_SIZE: Pixels = px(15.0);
@@ -273,7 +274,7 @@ impl Composer {
             .thread(&self.key)
             .into_iter()
             .flat_map(|thread| &thread.messages)
-            .filter(|message| message.role == MessageRole::User)
+            .filter(|message| is_from_master(message))
             .map(|message| message.text.clone())
             .collect();
         // An edit, a picked mention or a cleared field all end browsing: the text is no longer the recalled one.
@@ -382,7 +383,8 @@ impl Composer {
         let message = sent.find(|message| {
             message.role == MessageRole::User && queued.is_none_or(|queued| !queued.contains(&message.id))
         })?;
-        Some(message.text.clone())
+        // The words of another conversation are not his to take back.
+        is_from_master(message).then(|| message.text.clone())
     }
 
     fn stop(&mut self, run_id: &str, window: &mut Window, cx: &mut Context<Self>) {

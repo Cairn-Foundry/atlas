@@ -3,7 +3,7 @@
 
 //! What the client knows of the factory: the last snapshot of the daemon, kept up to date by its events.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::format;
@@ -531,6 +531,22 @@ pub mod tests {
     }
 
     #[test]
+    fn a_task_is_new_until_it_was_on_the_sheet_unless_the_master_wrote_it() {
+        let task = |author: &str, state: &str| -> TaskView {
+            let task = json!({ "id": "t", "title": "Task", "summary": "", "sections": [], "state": state,
+                "origins": [{ "author": author }], "conditions": [], "priority": "normal", "comments": [],
+                "isAnswering": false, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z" });
+            serde_json::from_value(task).expect("a task")
+        };
+        let (nothing, seen) = (BTreeSet::new(), BTreeSet::from(["t".to_owned()]));
+        assert!(is_new_task(&task("orchestrator", "waiting"), Some(&nothing)));
+        assert!(!is_new_task(&task("orchestrator", "waiting"), Some(&seen)));
+        assert!(!is_new_task(&task("master", "waiting"), Some(&nothing)));
+        assert!(!is_new_task(&task("orchestrator", "done"), Some(&nothing)));
+        assert!(!is_new_task(&task("orchestrator", "waiting"), None));
+    }
+
+    #[test]
     fn an_agent_sent_again_keeps_its_place_and_a_new_one_goes_last() {
         let mut factory = loaded();
         factory.apply(event(
@@ -623,7 +639,8 @@ pub mod tests {
                 "channelId": null, "state": "open", "pipeline": "success", "kind": "feature", "risk": null,
                 "reasons": [], "added": 1, "removed": 0, "blocker": null, "isEnvironmentOpen": false,
                 "targetBranch": "main", "hasConflicts": false, "hasFeedback": false, "isApprovedOnForge": false,
-                "approval": null, "assigned": null, "findingsState": "current" }] })));
+                "approval": null, "assigned": null, "findingsState": "current",
+                "mergeOptions": { "deletesBranch": true, "squashes": false } }] })));
         let is_found = |suffix: &str| factory.delivery_of(&format!("{url}{suffix}")).is_some();
         assert!(["", "/", "/diffs", "/diffs?tab=1", "#note_4"].into_iter().all(is_found));
         assert!(!is_found("2"), "another merge request");

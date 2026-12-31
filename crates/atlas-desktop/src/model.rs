@@ -370,6 +370,8 @@ pub struct TaskView {
     pub conditions: Vec<LaunchCondition>,
     pub priority: TaskPriority,
     pub priority_reason: Option<String>,
+    /// What only the master can give for it to be done.
+    pub missing: Option<String>,
     pub comments: Vec<TaskComment>,
     /// Whether Atlas has yet to answer the last comments of the master.
     pub is_answering: bool,
@@ -399,6 +401,9 @@ pub struct HabitView {
     pub project: Option<String>,
     pub problem: Option<String>,
     pub next_at: Option<String>,
+    /// The Python that checks it, when one does.
+    pub script: Option<String>,
+    pub last_run_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -675,7 +680,11 @@ pub enum MessageRole {
 pub struct ChatMessage {
     pub id: String,
     pub role: MessageRole,
+    /// None when the master wrote it, or Atlas in its own thread.
+    pub sender: Option<MessageSender>,
     pub kind: MessageKind,
+    /// None on what is no notice, and on those of an earlier version.
+    pub topic: Option<MessageTopic>,
     pub text: String,
     pub card: Option<MessageCard>,
     pub actions: Vec<MessageAction>,
@@ -1226,6 +1235,7 @@ mod tests {
         read::<Vec<MergeRequestState>>(&names["mergeRequestState"]);
         read::<Vec<PipelineState>>(&names["pipelineState"]);
         read::<Vec<MessageKind>>(&names["messageKind"]);
+        read::<Vec<MessageTopic>>(&names["messageTopic"]);
         read::<Vec<MessageRole>>(&names["messageRole"]);
         read::<Vec<CatalogueDecision>>(&names["catalogueDecision"]);
         read::<Vec<ToolId>>(&names["toolId"]);
