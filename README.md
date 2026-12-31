@@ -39,7 +39,10 @@ What a channel answers or finishes is told in the main thread too.
   requests by itself past the number you choose to review; what opens none is not limited.
 - **Habits** are sentences of yours ("every morning, tell me where to start"), played when they say:
   at given hours and days, on an event, or both. For a regular check, Atlas writes and tries a small
-  script that wakes it only when there is something to tell.
+  script that wakes it only when there is something to tell. Three of them come ready to turn on, at
+  the hours and on the days you set: the **points of the day**, in the morning, in the afternoon and
+  in the evening. What can wait is kept for the next one; without any, Atlas gathers it in one
+  message, at most once an hour. A point missed while the machine was off comes when it wakes.
 - **Deliveries** list the merge requests of the agents by risk: read the changes, discuss them beside
   the sheet (what you want changed is handed to the channel), approve, merge one or several, of every project or of one. Your approval goes to the
   forge too; the ones Atlas gives by itself stay in Atlas. The ones assigned to you, or that wait for
