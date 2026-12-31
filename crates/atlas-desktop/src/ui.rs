@@ -16,6 +16,7 @@ use adret::metrics::{radius, size};
 use adret::theme::ActiveTheme as _;
 use adret::typography::TextStyles as _;
 use atlas_i18n::tr;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::component::scroll::{Scrollable, ScrollableElement as _};
 use gpui_kit::{
@@ -653,6 +654,8 @@ fn menu_surface<V: 'static, E: IntoElement>(
             }
         }))
         .children(rows)
+        // Pressed, it would clear the text it is about to copy.
+        .keep_text_selection("menu-selection")
         .focus_trap("menu", focus);
     fading_in("menu-fade", surface).into_any_element()
 }

@@ -9,6 +9,7 @@ use std::rc::Rc;
 use adret::components::text_input::{self, TextInput};
 use adret::icon::IconName;
 use atlas_i18n::tr;
+use gpui_kit::base::TextSelection;
 use gpui_kit::component::input;
 use gpui_kit::{
     Action, App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable as _, Global, InteractiveElement,
@@ -105,9 +106,17 @@ fn select_all(focus: &FocusHandle, action: impl Action + 'static) -> Row {
     on_text("menu-select-all", IconName::Type, label, focus, action)
 }
 
-/// For a text that is only read.
+/// For a text that is only read: with nothing picked in the window, all of it is copied.
 pub fn reading_rows(focus: &FocusHandle) -> Vec<Row> {
-    vec![copy(focus, input::Copy), select_all(focus, input::SelectAll)]
+    let target = focus.clone();
+    let copy = Row::new("menu-copy", IconName::Copy, tr!("Copier", "Copy"), move |window, cx| {
+        target.focus(window, cx);
+        if !TextSelection::has_selection(window, cx) {
+            target.dispatch_action(&input::SelectAll, window, cx);
+        }
+        target.dispatch_action(&input::Copy, window, cx);
+    });
+    vec![copy, select_all(focus, input::SelectAll)]
 }
 
 /// For the terminal, where nothing can be cut.
@@ -173,5 +182,83 @@ impl Render for TextMenu {
             context_menu(shown.at, &self.focus, &palette, cx, close, rows)
         });
         div().children(menu)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Modifiers, Styled as _, TestAppContext, VisualTestContext, point, px};
+
+    use super::*;
+    use crate::factory::tests::loaded;
+    use crate::markdown::markdown;
+    use crate::store::{Section, Store};
+
+    /// Two texts to read and a field, one under the other, under the menu of the window.
+    struct Texts {
+        store: Entity<Store>,
+        field: Entity<TextInput>,
+        menu: Entity<TextMenu>,
+    }
+
+    impl Render for Texts {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let text =
+                |id: &'static str, text: &str| div().h(px(100.0)).child(markdown(id, text, &[], &[], &self.store));
+            div()
+                .size_full()
+                .child(text("one", "First words"))
+                .child(text("two", "Second words"))
+                .child(field(&self.field))
+                .child(self.menu.clone())
+        }
+    }
+
+    /// Opens the menu there, then picks its row of that rank.
+    fn pick(at: (f32, f32), rank: u8, cx: &mut VisualTestContext) -> Option<String> {
+        let position = point(px(at.0), px(at.1));
+        cx.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
+        let row = point(px(at.0 + 30.0), px(at.1 + 32.0 + 40.0 * f32::from(rank)));
+        cx.simulate_click(row, Modifiers::default());
+        cx.run_until_parked();
+        cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    #[gpui_kit::test]
+    fn copies_what_is_picked_else_the_whole_text(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            crate::theme::show(false, cx);
+        });
+        let store = cx.new(|_| Store::showing(loaded(), Section::Channels, None));
+        let window = cx.add_window(|window, cx| {
+            let texts = cx.new(|cx| Texts {
+                store,
+                field: cx.new(|cx| TextInput::new("Field", cx)),
+                menu: TextMenu::install(cx),
+            });
+            texts.update(cx, |texts, cx| {
+                texts.field.update(cx, |field, cx| field.set_text("typed", cx));
+            });
+            gpui_kit::base::Root::new(texts, window, cx)
+        });
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+
+        assert_eq!(pick((20.0, 110.0), 0, cx).as_deref(), Some("Second words"));
+
+        let (from, to) = (point(px(1.0), px(10.0)), point(px(600.0), px(10.0)));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(pick((20.0, 110.0), 0, cx).as_deref(), Some("First words"));
+
+        // The rows of a field: cut, copy, paste, select all.
+        pick((20.0, 212.0), 3, cx);
+        assert_eq!(pick((20.0, 212.0), 1, cx).as_deref(), Some("typed"));
     }
 }
