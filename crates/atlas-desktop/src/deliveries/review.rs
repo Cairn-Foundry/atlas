@@ -15,9 +15,11 @@ use super::{DeliveriesView, call_key, heading};
 use crate::markdown::markdown;
 use crate::model::{AgentStatus, DeliveryDetail, DeliveryView, FindingSeverity, FindingView, FindingsState, RiskLevel};
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
-use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, link, skeleton, tag, tip};
+use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, quiet_button, skeleton, tag, tip};
 
 pub(super) const CARD_RADIUS: f32 = 18.0;
+/// The buttons on the first line of a finding or of a comment.
+pub(super) const ACT_SIDE: f32 = 28.0;
 const SEVERITIES: [FindingSeverity; 5] = [
     FindingSeverity::Critical,
     FindingSeverity::High,
@@ -162,15 +164,20 @@ impl DeliveriesView {
     ) -> Option<impl IntoElement + use<>> {
         let delivery = self.shown(cx)?;
         let words = quote(finding, &delivery.url);
-        let label = tr!("Discuter", "Discuss");
+        let label = tr!("Discuter de ce retour", "Discuss this finding");
         Some(
-            link(id, label, palette)
-                .text_size(text::LABEL)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.store.update(cx, |store, cx| {
-                        store.open_discussion(&delivery, Some(words.clone()), cx);
-                    });
-                })),
+            quiet_button(
+                SharedString::from(id),
+                Icon::new(IconName::Chat),
+                label,
+                ACT_SIDE,
+                palette,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.store.update(cx, |store, cx| {
+                    store.open_discussion(&delivery, Some(words.clone()), cx);
+                });
+            })),
         )
     }
 
@@ -279,7 +286,8 @@ impl DeliveriesView {
                     .children(finding.severity.map(|severity| chip(severity_label(severity), colors)))
                     .children(finding.category.clone().map(|category| tag(category, palette)))
                     .child(div().flex_1())
-                    .children(place),
+                    .children(place)
+                    .children(self.discuss(format!("discuss:{index}"), finding, palette, cx)),
             )
             .child(
                 markdown(
@@ -294,10 +302,6 @@ impl DeliveriesView {
                 .font_weight(FontWeight::SEMIBOLD),
             )
             .children(text)
-            .children(
-                self.discuss(format!("discuss:{index}"), finding, palette, cx)
-                    .map(|button| div().flex().child(button)),
-            )
     }
 
     /// The place of the findings while the agent reviews.

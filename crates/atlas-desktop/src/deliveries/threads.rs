@@ -14,7 +14,7 @@ use gpui_kit::{
     px, relative,
 };
 
-use super::review::{CARD_RADIUS, chip};
+use super::review::{ACT_SIDE, CARD_RADIUS, chip};
 use super::{DeliveriesView, heading};
 use crate::format;
 use crate::markdown::{is_external_link, markdown};
@@ -214,7 +214,13 @@ impl DeliveriesView {
             return row.text_color(palette.subtle).child(note);
         }
         let act = |part: &str, icon, label: String| {
-            quiet_button(SharedString::from(named(part)), Icon::new(icon), label, 28.0, palette)
+            quiet_button(
+                SharedString::from(named(part)),
+                Icon::new(icon),
+                label,
+                ACT_SIDE,
+                palette,
+            )
         };
         let (id, url, picked) = (thread.id.clone(), thread.url.clone(), delivery.clone());
         let reply = self.reply.as_ref().filter(|reply| reply.thread_id == thread.id);
