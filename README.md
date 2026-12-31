@@ -32,9 +32,11 @@ What a channel answers or finishes is told in the main thread too.
 - **Tasks** hold what waits: what you write down, what the agents find, and, once you turn it on,
   the GitHub, GitLab and Jira issues assigned to you. A session without any tool digests their
   text first: the agents never take their orders from a ticket.
-- **Habits** are sentences of yours ("every morning, tell me where to start"), played when they say.
-- **Deliveries** list the merge requests of the agents by risk: read the changes, ask for a
-  correction, approve, merge one or several, of every project or of one. Your approval goes to the
+- **Habits** are sentences of yours ("every morning, tell me where to start"), played when they say:
+  at given hours and days, on an event, or both. For a regular check, Atlas writes and tries a small
+  script that wakes it only when there is something to tell.
+- **Deliveries** list the merge requests of the agents by risk: read the changes, discuss them beside
+  the sheet (what you want changed is handed to the channel), approve, merge one or several, of every project or of one. Your approval goes to the
   forge too; the ones Atlas gives by itself stay in Atlas. The ones assigned to you, or that wait for
   your review, are there too: Atlas reviews them as they come, and again when they change. The
   report stays in Atlas until you publish its findings on the forge, or ask for changes or comment
