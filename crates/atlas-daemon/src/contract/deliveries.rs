@@ -80,6 +80,92 @@ pub struct DeliveryView {
     pub has_feedback: bool,
     pub findings_state: FindingsState,
     pub merge_options: MergeOptions,
+    /// Those whose approval holds on the forge, the user included.
+    pub approvers: Vec<ApproverView>,
+    /// Set once the user left it to a colleague.
+    pub awaiting: Option<AwaitingState>,
+    /// None until the user opened it.
+    pub discussion: Option<DiscussionMark>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApproverView {
+    pub login: String,
+    pub is_viewer: bool,
+    /// False once something was pushed since.
+    pub is_on_head: bool,
+}
+
+/// Where a merge request the user left to a colleague stands.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AwaitingState {
+    /// Nobody did anything on it since: it asks nothing of the user.
+    Waiting,
+    /// Someone commented, approved or pushed: it is back to the user.
+    Answered,
+}
+
+/// The discussion of a merge request, as told without opening it.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscussionMark {
+    pub channel_id: String,
+    /// When Atlas last wrote in it.
+    pub answered_at: Option<String>,
+}
+
+/// Body of `POST /api/deliveries/awaiting`.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AwaitingInput {
+    #[serde(flatten)]
+    pub delivery: DeliveryRef,
+    pub is_awaiting: bool,
+}
+
+/// A thread still open on the forge. `GET /api/deliveries/threads` answers a list of them.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReviewThreadView {
+    pub id: String,
+    pub url: String,
+    /// None for one about the whole merge request.
+    pub path: Option<String>,
+    /// In the file as the merge request leaves it, none when that line is gone.
+    pub line: Option<u32>,
+    pub comments: Vec<ReviewCommentView>,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCommentView {
+    pub author: String,
+    pub is_viewer: bool,
+    /// In Markdown.
+    pub text: String,
+    pub created_at: Option<String>,
+}
+
+/// Body of `POST /api/deliveries/threads`: what the user says in a thread, whether he closes it, or
+/// both. Answers the threads still open.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadAnswerInput {
+    #[serde(flatten)]
+    pub delivery: DeliveryRef,
+    pub thread_id: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub is_resolved: bool,
 }
 
 /// What merging does besides: the choice of the user on this merge request, else his settings.

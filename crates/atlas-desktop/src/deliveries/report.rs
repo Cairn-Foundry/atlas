@@ -11,14 +11,18 @@ use gpui_kit::{
 };
 
 use super::evidence::captures;
-use super::labels::{by_author, is_approved, is_mergeable, kind_label, risk_color, risk_label, subject, verdict_label};
+use super::labels::{
+    approvers_label, by_author, is_approved, is_mergeable, kind_label, risk_color, risk_label, verdict_label,
+};
 use super::pipeline::pipeline_card;
 use super::review::risk_card;
 use super::{DeliveriesView, call_key, heading};
 use crate::markdown::is_external_link;
-use crate::model::{DeliveryApproval, DeliveryView, ReviewProgress};
+use crate::model::{AwaitingState, DeliveryApproval, DeliveryView, ReviewProgress};
 use crate::theme::{Palette, text};
-use crate::ui::{Pill, bare_pill, call_pill, context_menu, disc, drag_area, menu, menu_row, round_button, skeleton};
+use crate::ui::{
+    Pill, bare_pill, call_pill, context_menu, disc, dot, drag_area, menu, menu_row, round_button, skeleton, tip,
+};
 
 const COLUMN_WIDTH: f32 = 760.0;
 /// Code is wider than prose, and its tree is beside it.
@@ -79,6 +83,43 @@ impl DeliveriesView {
         rows
     }
 
+    /// Leaves the merge request to a colleague, or takes it back. The work of someone else already
+    /// waits for the user.
+    fn awaiting_rows(delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Vec<Stateful<Div>> {
+        if delivery.assigned.is_some() {
+            return Vec::new();
+        }
+        let row = |id: &'static str, icon, label: String, is_awaiting: bool| {
+            let picked = delivery.clone();
+            menu_row(
+                id,
+                icon,
+                label,
+                palette.foreground,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.close_menus(cx);
+                    this.await_colleague(&picked, is_awaiting, cx);
+                }),
+            )
+        };
+        let wait = |label| row("await-colleague", IconName::Clock, label, true);
+        match delivery.awaiting {
+            None => vec![wait(tr!("Attendre un retour", "Wait for an answer"))],
+            Some(AwaitingState::Waiting) => {
+                let label = tr!("Ne plus attendre de retour", "Stop waiting for an answer");
+                vec![row("stop-awaiting", IconName::Close, label, false)]
+            }
+            Some(AwaitingState::Answered) => {
+                let label = tr!("Marquer le retour comme vu", "Mark the answer as seen");
+                vec![
+                    row("stop-awaiting", IconName::Check, label, false),
+                    wait(tr!("Attendre un nouveau retour", "Wait for another answer")),
+                ]
+            }
+        }
+    }
+
     fn close_menus(&mut self, cx: &mut Context<Self>) {
         self.is_menu_open = false;
         self.row_menu = None;
@@ -86,7 +127,10 @@ impl DeliveriesView {
     }
 
     fn menu(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> AnyElement {
-        let rows = Self::link_rows(delivery, palette, cx);
+        let is_free = !self.store.read(cx).is_pending(&call_key(delivery));
+        let awaiting = is_free.then(|| Self::awaiting_rows(delivery, palette, cx));
+        let awaiting = awaiting.into_iter().flatten();
+        let rows = awaiting.chain(Self::link_rows(delivery, palette, cx));
         menu(&self.focus, palette, cx, Self::close_menus, rows)
     }
 
@@ -160,6 +204,9 @@ impl DeliveriesView {
                 );
             }
         }
+        if is_free {
+            rows.extend(Self::awaiting_rows(delivery, palette, cx));
+        }
         rows.extend(Self::link_rows(delivery, palette, cx));
         Some(context_menu(*at, &self.focus, palette, cx, Self::close_menus, rows))
     }
@@ -199,7 +246,11 @@ impl DeliveriesView {
         .when(is_discussing, |pill| pill.bg(palette.selected))
         .aria_expanded(is_discussing)
         .child(Icon::new(IconName::Chat))
-        .child("Discussion");
+        .child("Discussion")
+        .when(store.is_discussion_unread(delivery, cx), |pill| {
+            pill.child(dot(8.0, palette.accent))
+                .tooltip(tip(tr!("Atlas a répondu", "Atlas answered")))
+        });
         let picked = delivery.clone();
         let feedback = delivery.has_feedback.then(|| {
             call_pill(
@@ -409,6 +460,18 @@ impl DeliveriesView {
                 palette.subtle,
             ),
         });
+        let approvers = approvers_label(delivery).map(|label| {
+            let fill = palette.success.opacity(0.12);
+            chip(IconName::Check, label, fill, palette.success_text)
+        });
+        let answered = (delivery.awaiting == Some(AwaitingState::Answered)).then(|| {
+            chip(
+                IconName::Chat,
+                tr!("Retour reçu", "Answer received"),
+                palette.accent_wash,
+                palette.accent_text,
+            )
+        });
         let project = &delivery.project;
         let place = match &delivery.target_branch {
             Some(target) => tr!("{project}, vers {target}", "{project}, into {target}"),
@@ -436,6 +499,8 @@ impl DeliveriesView {
                 }
             }))
             .children(approval)
+            .children(approvers)
+            .children(answered)
     }
 
     pub(super) fn sheet(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Div {
@@ -451,7 +516,7 @@ impl DeliveriesView {
         let jobs = jobs.and_then(|read| read.jobs.as_ref());
         let mut awaited = None;
         let changes = match read {
-            Some(Ok(detail)) => self.changes(detail, palette, cx),
+            Some(Ok(detail)) => self.changes(delivery, detail, palette, cx),
             Some(Err(reason)) => said(reason.clone(), palette.blocked_text),
             None => {
                 let (report, files) = Self::reading(palette);
@@ -478,7 +543,7 @@ impl DeliveriesView {
                     .text_size(text::TITLE)
                     .line_height(px(36.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(subject(&delivery.title)),
+                    .child(self.title(delivery, cx)),
             )
             .child(Self::notes(delivery, palette))
             .children(self.change_card(delivery, palette, cx))
@@ -487,6 +552,7 @@ impl DeliveriesView {
             .children(detail.map_or_else(Vec::new, |detail| self.main_sections(detail, palette, cx)))
             .children(detail.and_then(|detail| captures(&detail.captures, palette)))
             .children(detail.and_then(|detail| self.findings(delivery, detail, palette, cx)))
+            .children(self.human_review(delivery, detail, palette, cx))
             .child(pipeline_card(jobs, delivery.pipeline, store.now, palette))
             .children(detail.and_then(|detail| self.environment(delivery, detail, palette, cx)))
             .children(detail.and_then(|detail| self.details(detail, palette, cx)));

@@ -193,10 +193,12 @@ impl AgentService {
     /// Tells the clients where a channel stands now.
     pub(super) fn emit_channel(&self, channel_id: Option<&str>) -> Result<()> {
         let channel = channel_id.map(|id| self.store().get_channel(id)).transpose()?.flatten();
-        let Some(channel) = channel.filter(|channel| channel.discusses.is_none()) else {
-            return Ok(());
-        };
-        self.emit(Event::Channel(Box::new(self.channel_view(&channel)?)));
+        match channel {
+            // A discussion is told with its merge request.
+            Some(channel) if channel.discusses.is_some() => self.emit(Event::Deliveries),
+            Some(channel) => self.emit(Event::Channel(Box::new(self.channel_view(&channel)?))),
+            None => {}
+        }
         Ok(())
     }
 

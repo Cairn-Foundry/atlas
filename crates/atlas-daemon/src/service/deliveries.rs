@@ -10,10 +10,10 @@ use chrono::Duration;
 
 use crate::clock::parse_iso;
 use crate::contract::{
-    AgentStatus, ApprovalRecord, CreateAgentInput, DeliveryApproval, DeliveryDetail, DeliveryFileQuery, DeliveryKind,
-    DeliveryPicturesQuery, DeliveryRef, DeliverySection, DeliveryView, FilePictures, FileText, FindingsState, JobView,
-    MergeOptions, MergeRequestState, PipelineState, PlannedStep, ReviewProgress, RiskLevel, StepState, TriageField,
-    TriageInput, TriageView,
+    AgentStatus, ApprovalRecord, AwaitingState, CreateAgentInput, DeliveryApproval, DeliveryDetail, DeliveryFileQuery,
+    DeliveryKind, DeliveryPicturesQuery, DeliveryRef, DeliverySection, DeliveryView, FilePictures, FileText,
+    FindingsState, JobView, MergeOptions, MergeRequestState, PipelineState, PlannedStep, ReviewProgress, RiskLevel,
+    StepState, TriageField, TriageInput, TriageView,
 };
 use crate::error::{Result, refuse};
 use crate::forge::{ChangedFile, MergeRequestRef, parse_merge_request_url};
@@ -22,6 +22,7 @@ use crate::report::{read_findings, risk_note, says_nothing};
 use crate::risk::{assess, kind_of, read_level};
 use crate::store::{AgentRecord, DeliveryContent, MergeRequestRecord, StepRecord};
 
+use super::review_threads::awaiting_of;
 use super::reviews::assigned_view;
 use super::{AgentService, Event};
 
@@ -164,8 +165,18 @@ impl AgentService {
                 }
             }
         }
-        let views = followed.into_iter().map(|followed| self.delivery_view(followed));
-        let mut views = views.collect::<Result<Vec<_>>>()?;
+        let discussions = self.store().discussion_marks()?;
+        let mut views = Vec::with_capacity(followed.len());
+        for followed in followed {
+            let discussed = discussions
+                .iter()
+                .find(|(url, _)| parse_merge_request_url(url).as_ref() == Some(&followed.reference));
+            let discussion = discussed.map(|(_, mark)| mark.clone());
+            views.push(DeliveryView {
+                discussion,
+                ..self.delivery_view(followed)?
+            });
+        }
         // The safest first, and what is not read yet at the end.
         views.sort_by_key(|view| view.risk.map_or((1, RiskLevel::High), |risk| (0, risk)));
         Ok(views)
@@ -194,6 +205,8 @@ impl AgentService {
         let is_answered = approval == Some(DeliveryApproval::User)
             || assigned.as_ref().is_some_and(|assigned| assigned.verdict.is_some());
         let changed = || tr!("modifiée depuis la dernière review", "changed since the last review");
+        let awaiting = awaiting_of(merge_request, &content);
+        let waits = || tr!("attend un retour", "waits for a colleague");
         Ok(DeliveryView {
             agent_id: agent.id.clone(),
             url: merge_request.url.clone(),
@@ -217,10 +230,13 @@ impl AgentService {
                     "un agent travaille encore dessus",
                     "an agent is still working on it"
                 )),
-                Some(ReviewProgress::UpToDate) | None => {
-                    blocker(merge_request, risk).or_else(|| (findings_state == FindingsState::Outdated).then(changed))
-                }
+                Some(ReviewProgress::UpToDate) | None => blocker(merge_request, risk)
+                    .or_else(|| (findings_state == FindingsState::Outdated).then(changed))
+                    .or_else(|| (awaiting == Some(AwaitingState::Waiting)).then(waits)),
             },
+            approvers: merge_request.reviews.approvers.clone(),
+            awaiting,
+            discussion: None,
             findings_state,
             merge_options: self.merge_options(agent, &content)?,
             approval,
@@ -558,7 +574,7 @@ impl AgentService {
                 "this MR has just changed: read it again first"
             );
         }
-        let approved_sha = merge_request.head_sha.filter(|_| is_approved);
+        let approved_sha = merge_request.head_sha.clone().filter(|_| is_approved);
         content.approved_sha.clone_from(&approved_sha);
         content.is_approved_by_atlas = false;
         decide(&mut content, is_approved);
@@ -575,7 +591,9 @@ impl AgentService {
                 "approved in Atlas, but not on the forge: {error}"
             );
         }
-        self.note_forge_approval(delivery, Some(head))
+        self.note_forge_approval(delivery, Some(head))?;
+        // Those who approve are shown as the forge has them.
+        self.read_merge_request(&agent, &merge_request).await
     }
 
     fn note_forge_approval(&self, delivery: &DeliveryRef, sha: Option<String>) -> Result<()> {
@@ -591,7 +609,7 @@ impl AgentService {
 
     /// Nothing to ask the forge when the approval never went further than Atlas.
     async fn take_forge_approval_back(&self, delivery: &DeliveryRef) -> Result<()> {
-        let (_, _, reference) = self.require_delivery(delivery)?;
+        let (agent, merge_request, reference) = self.require_delivery(delivery)?;
         let content = self.store().delivery(&delivery.agent_id, &delivery.url)?;
         let Some(sha) = content.forge_approved_sha else {
             return Ok(());
@@ -602,7 +620,8 @@ impl AgentService {
                 "the approval could not be taken back from the forge: {error}"
             );
         }
-        self.note_forge_approval(delivery, None)
+        self.note_forge_approval(delivery, None)?;
+        self.read_merge_request(&agent, &merge_request).await
     }
 
     /// What merging does to the branch and to its commits: what the user chose for this merge

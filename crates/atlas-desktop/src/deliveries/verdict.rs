@@ -10,16 +10,16 @@ use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use atlas_link::routes;
 use gpui_kit::{
-    AnyElement, App, AppContext, Context, Div, Entity, Focusable, IntoElement, ParentElement, Styled, Window, div,
-    point, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Context, Div, Entity, Focusable, IntoElement, ParentElement,
+    StatefulInteractiveElement as _, Styled, Window, div, point, prelude::FluentBuilder, px,
 };
 
-use super::labels::is_approved;
+use super::labels::{approvers_label, is_approved};
 use super::{DeliveriesView, call_key, delivery_ref, heading};
 use crate::model::{DeliveryView, ReviewProgress, Verdict};
 use crate::text_menu;
 use crate::theme::{Palette, text};
-use crate::ui::{Pill, bare_pill, call_pill, menu, menu_row, pill};
+use crate::ui::{Pill, bare_pill, call_pill, menu, menu_row, pill, tip};
 
 /// What the user is writing about the merge request on the sheet.
 pub(super) struct Writing {
@@ -138,7 +138,20 @@ impl DeliveriesView {
             store,
             palette,
             cx.listener(move |this, _, _, cx| this.approve(&picked, !is_approved, cx)),
-        );
+        )
+        .when_some(approvers_label(delivery), |pill, names| {
+            let count = delivery.approvers.len();
+            pill.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_color(palette.success_text)
+                    .child(Icon::new(IconName::Check).color(palette.success_text))
+                    .child(count.to_string()),
+            )
+            .tooltip(tip(names))
+        });
         if delivery.assigned.is_none() {
             return approve.into_any_element();
         }

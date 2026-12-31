@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
-use crate::contract::{DecisionAuthor, DecisionView, LaunchCondition, PlannedLaunchView};
+use crate::contract::{DecisionAuthor, DecisionView, DiscussionMark, LaunchCondition, PlannedLaunchView};
 use crate::error::{Error, Result};
 use crate::language::tr;
 
@@ -192,6 +192,26 @@ impl Store {
 
     pub fn list_discussions(&self) -> Result<Vec<ChannelRecord>> {
         self.channels_where("channels.discusses IS NOT NULL")
+    }
+
+    /// The link of each merge request that is discussed, with when Atlas last wrote about it.
+    pub fn discussion_marks(&self) -> Result<Vec<(String, DiscussionMark)>> {
+        let marks = self
+            .db()
+            .prepare(
+                "SELECT channels.discusses, channels.id, MAX(messages.created_at) AS answered_at
+                 FROM channels LEFT JOIN messages ON messages.channel_id = channels.id AND messages.role = 'assistant'
+                 WHERE channels.discusses IS NOT NULL GROUP BY channels.id",
+            )?
+            .query_map([], |row| {
+                let mark = DiscussionMark {
+                    channel_id: row.get("id")?,
+                    answered_at: row.get("answered_at")?,
+                };
+                Ok((row.get("discusses")?, mark))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(marks)
     }
 
     fn channels_where(&self, filter: &str) -> Result<Vec<ChannelRecord>> {

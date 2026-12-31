@@ -5,7 +5,7 @@
 
 use adret::icon::IconName;
 use atlas_i18n::tr;
-use gpui_kit::{Div, Hsla, ParentElement, Styled, div, px};
+use gpui_kit::{Div, Hsla};
 
 use crate::model::{AssignedView, DeliveryApproval, DeliveryKind, DeliveryView, PipelineState, RiskLevel, Verdict};
 use crate::theme::Palette;
@@ -87,6 +87,28 @@ pub fn verdict_label(verdict: Verdict) -> String {
         Verdict::Comment => tr!("Commentée", "Commented"),
         Verdict::RequestChanges => tr!("Changements demandés", "Changes requested"),
     }
+}
+
+/// Everyone who approved on the forge, none when nobody did. The user goes last, and only when
+/// nothing else says it: Atlas already tells what they approved.
+pub fn approvers_label(delivery: &DeliveryView) -> Option<String> {
+    let is_told = delivery.approval == Some(DeliveryApproval::User);
+    let (own, others): (Vec<_>, Vec<_>) = delivery.approvers.iter().partition(|approver| approver.is_viewer);
+    let own = own.into_iter().filter(|_| !is_told);
+    let names = others.into_iter().chain(own).map(|approver| {
+        let name = if approver.is_viewer {
+            tr!("vous", "you")
+        } else {
+            approver.login.clone()
+        };
+        if approver.is_on_head {
+            name
+        } else {
+            tr!("{name} (avant le dernier push)", "{name} (before the last push)")
+        }
+    });
+    let names = names.collect::<Vec<_>>().join(", ");
+    (!names.is_empty()).then(|| tr!("Approuvée par {names}", "Approved by {names}"))
 }
 
 /// Bars as those of a signal, more of them lit as the risk grows.

@@ -43,6 +43,8 @@ pub struct DeliveryContent {
     /// What the user chose for this merge, none as long as the settings say it.
     pub deletes_branch: Option<bool>,
     pub squashes: Option<bool>,
+    /// Set while the user leaves it to a colleague: what one does after that date is an answer.
+    pub awaiting_since: Option<String>,
 }
 
 /// The commit a merge request was at once a step of its agent ended: another one was pushed outside

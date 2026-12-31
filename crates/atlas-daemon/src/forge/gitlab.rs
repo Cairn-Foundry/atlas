@@ -3,11 +3,12 @@
 
 //! The merge requests of GitLab.
 
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use super::{
-    Api, Changes, FailedJob, ForgeReading, ForgeThread, MergeRequestRef, PAGE_SIZE, ThreadNote, excerpt, is_before,
-    text_at,
+    Api, Changes, FailedJob, ForgeReading, ForgeThread, MergeRequestRef, PAGE_SIZE, Reviews, ThreadNote, excerpt,
+    is_before, reviews, text_at,
 };
 use crate::clock::parse_iso;
 use crate::contract::{FileChange, FileStatus, MergeOptions, MergeRequestState, PipelineState};
@@ -40,7 +41,20 @@ pub async fn read(api: &Api, merge_request: &MergeRequestRef) -> Result<ForgeRea
     };
     let viewer = text_at(&api.get("user").await?, "/username");
     let versions = api.get(&format!("{base}/versions?per_page={PAGE_SIZE}")).await?;
-    parse(&details, &discussions, jobs.as_ref(), viewer.as_deref(), &versions).ok_or_else(|| api.unexpected_answer())
+    let approvals = api.get(&format!("{base}/approvals")).await?;
+    let reviews = reviews::of_gitlab(&discussions, &approvals, viewer.as_deref(), last_push(&versions));
+    let reading = parse(&details, &discussions, jobs.as_ref(), viewer.as_deref(), &versions);
+    reading
+        .map(|reading| ForgeReading { reviews, ..reading })
+        .ok_or_else(|| api.unexpected_answer())
+}
+
+/// A version is made by each push to the source branch.
+fn last_push(versions: &Value) -> Option<DateTime<Utc>> {
+    let versions = versions.as_array().into_iter().flatten();
+    versions
+        .filter_map(|version| parse_iso(version["created_at"].as_str()?))
+        .max()
 }
 
 pub async fn reply(api: &Api, merge_request: &MergeRequestRef, thread_id: &str, body: &str) -> Result<String, String> {
@@ -207,13 +221,7 @@ pub(super) fn parse(
         _ => Vec::new(),
     };
     let url = details["web_url"].as_str().unwrap_or_default();
-    // A version is made by each push to the source branch.
-    let pushed_at = versions
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|version| parse_iso(version["created_at"].as_str()?))
-        .max();
+    let pushed_at = last_push(versions);
     let threads = discussions
         .as_array()?
         .iter()
@@ -272,5 +280,6 @@ pub(super) fn parse(
             && ["/merge_user/username", "/merged_by/username"]
                 .into_iter()
                 .any(|path| details.pointer(path).and_then(Value::as_str) == viewer),
+        reviews: Reviews::default(),
     })
 }

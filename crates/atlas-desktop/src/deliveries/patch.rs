@@ -26,12 +26,12 @@ use super::selection::{CONTEXT, Selection};
 use super::tree::{MARGIN, status_color};
 use super::{DeliveriesView, heading, picture};
 use crate::lazy::Place;
-use crate::model::{DeliveryDetail, FileChange, FilePictures, FileText, FindingView};
+use crate::model::{DeliveryDetail, DeliveryView, FileChange, FilePictures, FileText, FindingView, ReviewThreadView};
 use crate::preferences::Preferences;
 use crate::sticky::{StickyRoom, sticky_section};
 use crate::syntax::{Reader, Spans};
 use crate::theme::{MONO_FONT, Palette, text};
-use crate::ui::{KeyboardStop as _, skeleton, tip};
+use crate::ui::{KeyboardStop as _, Pill, disc, pill, skeleton, tip};
 
 /// Lines drawn before it is known which files are on the screen.
 const FIRST_LINES: u32 = 800;
@@ -124,12 +124,29 @@ fn colored(path: &str, rows: &[Row]) -> Option<Vec<Spans>> {
 /// A finding, and its rank in the report.
 type Numbered<'a> = (usize, &'a FindingView);
 
-/// The findings to draw under each row, then those about the whole file or about a line left out.
-fn placed<'a>(rows: &[Row], findings: &[Numbered<'a>]) -> (HashMap<usize, Vec<Numbered<'a>>>, Vec<Numbered<'a>>) {
+/// What is drawn among the lines of a file.
+#[derive(Clone, Copy)]
+enum Note<'a> {
+    Finding(Numbered<'a>),
+    /// Written by people on the forge.
+    Thread(&'a ReviewThreadView),
+}
+
+impl Note<'_> {
+    fn line(&self) -> Option<u32> {
+        match self {
+            Self::Finding((_, finding)) => finding.line,
+            Self::Thread(thread) => thread.line,
+        }
+    }
+}
+
+/// The notes to draw under each row, then those about the whole file or about a line left out.
+fn placed<'a>(rows: &[Row], notes: &[Note<'a>]) -> (HashMap<usize, Vec<Note<'a>>>, Vec<Note<'a>>) {
     let mut under_rows: HashMap<usize, Vec<_>> = HashMap::new();
     let mut elsewhere = Vec::new();
-    for found in findings {
-        let line = found.1.line.and_then(|line| usize::try_from(line).ok());
+    for found in notes {
+        let line = found.line().and_then(|line| usize::try_from(line).ok());
         let row = line.and_then(|wanted| {
             rows.iter()
                 .take(MAX_FILE_LINES)
@@ -392,19 +409,30 @@ impl DeliveriesView {
 
     fn file(
         &self,
+        delivery: &DeliveryView,
         file: &FileChange,
-        findings: &[Numbered],
+        notes: &[Note],
         is_open: bool,
         is_first: bool,
-        palette: &Palette,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let palette = &Palette::of(cx);
         let path = file.path.clone();
-        let worst = findings.iter().filter_map(|(_, finding)| finding.severity).min();
-        let remarks = match findings.len() {
+        let findings = notes.iter().filter_map(|note| match note {
+            Note::Finding((_, finding)) => Some(finding),
+            Note::Thread(_) => None,
+        });
+        let worst = findings.clone().filter_map(|finding| finding.severity).min();
+        let finding_count = findings.count();
+        let remarks = match finding_count {
             0 => None,
             1 => Some(tr!("1 remarque", "1 finding")),
             count => Some(tr!("{count} remarques", "{count} findings")),
+        };
+        let threads = match notes.len() - finding_count {
+            0 => None,
+            1 => Some(tr!("1 commentaire", "1 comment")),
+            count => Some(tr!("{count} commentaires", "{count} comments")),
         };
         let hover = palette.bubble;
         // The hover of a control goes over the corners of what holds it unless it is as round.
@@ -452,6 +480,7 @@ impl DeliveriesView {
                         None => file.path.clone(),
                     }),
             )
+            .children(threads.map(|label| chip(label, (palette.accent_text, palette.accent_wash))))
             .children(remarks.map(|label| chip(label, severity_colors(worst, palette))))
             .child(counts(file.added, file.removed, palette));
         // It passes over the lines once they scroll under it.
@@ -480,11 +509,12 @@ impl DeliveriesView {
                     .child(text)
             };
             let body = div().py_2();
-            let notes = |found: &[Numbered]| -> Vec<Div> {
-                let notes = found.iter();
-                notes
-                    .map(|(index, finding)| self.finding_note(*index, finding, palette, cx))
-                    .collect()
+            let drawn = |found: &[Note]| -> Vec<Div> {
+                let notes = found.iter().map(|note| match note {
+                    Note::Finding((index, finding)) => self.finding_note(*index, finding, palette, cx),
+                    Note::Thread(thread) => self.thread_note(thread, delivery, palette, cx),
+                });
+                notes.collect()
             };
             let pictures = self.files.pictures.get(&file.path).map(|pictures| match pictures {
                 // About the room it will take, so that what is under it moves little.
@@ -514,26 +544,26 @@ impl DeliveriesView {
                         "Binary file, moved or too large to be shown here"
                     ))
                 });
-                return body.children(notes(findings)).child(shown);
+                return body.children(drawn(notes)).child(shown);
             };
-            let (under_rows, elsewhere) = placed(rows, findings);
+            let (under_rows, elsewhere) = placed(rows, notes);
             let colors = Preferences::of(cx)
                 .is_code_colored
                 .then(|| self.files.colors.get(&file.path)?.as_ref())
                 .flatten();
             let shown = rows.iter().take(MAX_FILE_LINES).enumerate().flat_map(|(index, row)| {
-                let drawn = match row {
+                let shown = match row {
                     Row::Line(line) => {
                         let spans = colors.and_then(|colors| colors.get(index));
                         self.code_line(&file.path, (index, line), spans, palette, cx)
                     }
                     Row::Gap(gap) => self.gap(&file.path, gap, palette, cx),
                 };
-                let under = under_rows.get(&index).map_or_else(Vec::new, |found| notes(found));
-                std::iter::once(drawn).chain(under)
+                let under = under_rows.get(&index).map_or_else(Vec::new, |found| drawn(found));
+                std::iter::once(shown).chain(under)
             });
             let rest = rows.len().saturating_sub(MAX_FILE_LINES);
-            body.children(notes(&elsewhere))
+            body.children(drawn(&elsewhere))
                 .children(pictures)
                 .child(
                     div()
@@ -574,8 +604,73 @@ impl DeliveriesView {
             .into_any_element()
     }
 
-    pub(super) fn changes(&self, detail: &DeliveryDetail, palette: &Palette, cx: &Context<Self>) -> Div {
+    /// Why no file is listed, and what brings them back.
+    fn no_file(&self, detail: &DeliveryDetail, palette: &Palette, cx: &Context<Self>) -> Div {
+        let query = self.file_search.read(cx).text().trim().to_owned();
+        let count = detail.files.len();
+        let is_all_tests = self.is_hiding_tests && detail.files.iter().all(|file| file.is_test);
+        let (icon, title, act) = if detail.files.is_empty() {
+            (IconName::File, tr!("Aucun fichier changé", "No file changed"), None)
+        } else if is_all_tests {
+            let title = match count {
+                1 => tr!(
+                    "Cette MR ne change qu'un test, et les tests sont cachés",
+                    "This MR only changes a test, and the tests are hidden"
+                ),
+                _ => tr!(
+                    "Cette MR ne change que des tests, et les {count} sont cachés",
+                    "This MR only changes tests, and all {count} are hidden"
+                ),
+            };
+            (IconName::Eye, title, Some(tr!("Afficher les tests", "Show the tests")))
+        } else {
+            let title = tr!("Aucun fichier pour \"{query}\"", "No file for \"{query}\"");
+            (IconName::Search, title, Some(tr!("Tout afficher", "Show everything")))
+        };
+        let button = act.map(|label| {
+            pill(
+                "show-files",
+                label,
+                Pill::Quiet,
+                false,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.is_hiding_tests = false;
+                    this.file_search.update(cx, |field, cx| field.set_text("", cx));
+                    cx.notify();
+                }),
+            )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .p_8()
+            .rounded(px(FILE_RADIUS))
+            .border_1()
+            .border_color(palette.line)
+            .child(disc(icon, 44.0, palette.bubble, palette.subtle))
+            .child(
+                div()
+                    .text_center()
+                    .text_size(text::BODY)
+                    .text_color(palette.subtle)
+                    .child(title),
+            )
+            .children(button)
+    }
+
+    pub(super) fn changes(
+        &self,
+        delivery: &DeliveryView,
+        detail: &DeliveryDetail,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let threads = self.threads(delivery, cx);
         let shown = self.shown_files(detail, cx);
+        let nothing = shown.is_empty().then(|| self.no_file(detail, palette, cx));
         let count = shown.len();
         let added = shown.iter().map(|(file, _)| file.added).sum();
         let removed = shown.iter().map(|(file, _)| file.removed).sum();
@@ -590,10 +685,13 @@ impl DeliveriesView {
         let mut lines = 0;
         let files = shown.iter().map(|(file, is_open)| {
             let findings = detail.findings.iter().flatten().enumerate();
-            let findings: Vec<_> = findings.filter(|(_, finding)| is_about(finding, &file.path)).collect();
+            let findings = findings.filter(|(_, finding)| is_about(finding, &file.path));
+            let threads = threads.iter().flat_map(|threads| threads.iter());
+            let threads = threads.filter(|thread| thread.path.as_ref() == Some(&file.path));
+            let notes: Vec<_> = findings.map(Note::Finding).chain(threads.map(Note::Thread)).collect();
             let is_first = lines <= FIRST_LINES;
             lines += file.added + file.removed;
-            self.file(file, &findings, *is_open, is_first, palette, cx)
+            self.file(delivery, file, &notes, *is_open, is_first, cx)
         });
         div()
             .flex()
@@ -605,14 +703,14 @@ impl DeliveriesView {
                     .items_center()
                     .gap_4()
                     .child(heading(tr!("Changements", "Changes")))
-                    .child(
+                    .children((added + removed > 0).then(|| {
                         div()
                             .px_3()
                             .py_1()
                             .rounded(px(13.0))
                             .bg(palette.bubble)
-                            .child(counts(added, removed, palette)),
-                    )
+                            .child(counts(added, removed, palette))
+                    }))
                     .child(div().flex_1())
                     .when(has_tests, |row| {
                         row.child(div().text_size(text::LABEL).child(tests.clone())).child(
@@ -647,7 +745,8 @@ impl DeliveriesView {
                         .flex_1()
                         .min_w(px(FILES_MIN_WIDTH))
                         .gap_3()
-                        .children(files),
+                        .children(files)
+                        .children(nothing),
                 ),
             )
     }
@@ -796,12 +895,23 @@ mod tests {
         };
         let rows = rows("@@ -4,2 +4,3 @@\n same\n-old\n+new\n+more\n", &HashMap::new(), None);
         let (on_a_line, left_out, whole_file) = (finding(Some(5)), finding(Some(90)), finding(None));
-        let (under_rows, elsewhere) = placed(&rows, &[(0, &on_a_line), (1, &left_out), (2, &whole_file)]);
-        let ranks = |found: &[Numbered]| found.iter().map(|(rank, _)| *rank).collect::<Vec<_>>();
-        assert_eq!(ranks(&elsewhere), [1, 2]);
+        let thread: ReviewThreadView =
+            serde_json::from_value(json!({ "id": "t", "url": "", "path": "a.ts", "line": 5, "comments": [] }))
+                .expect("a thread");
+        let findings = [(0, &on_a_line), (1, &left_out), (2, &whole_file)].map(Note::Finding);
+        let notes = [findings.as_slice(), &[Note::Thread(&thread)]].concat();
+        let (under_rows, elsewhere) = placed(&rows, &notes);
+        let ranks = |found: &[Note]| -> Vec<Option<usize>> {
+            let ranks = found.iter().map(|note| match note {
+                Note::Finding((rank, _)) => Some(*rank),
+                Note::Thread(_) => None,
+            });
+            ranks.collect()
+        };
+        assert_eq!(ranks(&elsewhere), [Some(1), Some(2)]);
         assert_eq!(under_rows.len(), 1);
         let (row, found) = under_rows.iter().next().expect("a row");
-        assert_eq!(ranks(found), [0]);
+        assert_eq!(ranks(found), [Some(0), None]);
         assert!(matches!(&rows[*row], Row::Line(line) if line.text == "new"));
     }
 }

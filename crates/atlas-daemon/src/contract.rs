@@ -892,6 +892,16 @@ mod tests {
                 deletes_branch: true,
                 squashes: false,
             },
+            approvers: vec![ApproverView {
+                login: "john".into(),
+                is_viewer: true,
+                is_on_head: true,
+            }],
+            awaiting: Some(AwaitingState::Waiting),
+            discussion: Some(DiscussionMark {
+                channel_id: "channel-2".into(),
+                answered_at: Some("2026-01-01T10:00:00.000Z".into()),
+            }),
         }];
         let approval_record = ApprovalRecord {
             agreed: 11,
@@ -1033,6 +1043,7 @@ mod tests {
                 "findingSeverity": names_of::<FindingSeverity>(),
                 "jobState": names_of::<JobState>(),
                 "fileStatus": names_of::<FileStatus>(),
+                "awaitingState": names_of::<AwaitingState>(),
             },
             "thread": ThreadView {
                 channel_id: Some("channel-1".into()),
@@ -1072,6 +1083,18 @@ mod tests {
                 target: "main".into(),
                 viewer: Some("jane".into()),
             },
+            "deliveryThreads": [ReviewThreadView {
+                id: "thread-1".into(),
+                url: "https://gitlab.com/cairn/shop/-/merge_requests/1#note_1".into(),
+                path: Some("src/export.rs".into()),
+                line: Some(4),
+                comments: vec![ReviewCommentView {
+                    author: "john".into(),
+                    is_viewer: true,
+                    text: "Pourquoi ici ?".into(),
+                    created_at: Some("2026-01-01T10:00:00.000Z".into()),
+                }],
+            }],
             "deliveryPictures": FilePictures { before: Some("iVA=".into()), after: Some("iVA=".into()) },
             "localEnvironment": EnvironmentView::Local,
             "environmentAddress": EnvironmentAddress { url: "http://localhost:4000".into() },

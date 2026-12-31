@@ -17,7 +17,7 @@ use crate::model::{AgentStatus, DeliveryDetail, DeliveryView, FindingSeverity, F
 use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
 use crate::ui::{KeyboardStop as _, Pill, call_pill, disc, link, skeleton, tag, tip};
 
-const CARD_RADIUS: f32 = 18.0;
+pub(super) const CARD_RADIUS: f32 = 18.0;
 const SEVERITIES: [FindingSeverity; 5] = [
     FindingSeverity::Critical,
     FindingSeverity::High,

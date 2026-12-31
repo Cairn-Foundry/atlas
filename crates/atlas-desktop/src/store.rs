@@ -16,10 +16,11 @@ use serde::Deserialize;
 
 use crate::client::{ApiError, DaemonClient};
 use crate::connection;
-use crate::factory::{Factory, ThreadData, ThreadKey, is_waiting};
+use crate::factory::{Factory, ThreadData, ThreadKey};
+use crate::format;
 use crate::model::{
     AgentView, ChannelView, DeliveryDetail, DeliveryView, DiscussionView, FindingsState, JobView, OnboardingStep,
-    PipelineState, ReviewProgress, ServerEvent, ThreadView, TriageField, TriageView,
+    PipelineState, ReviewProgress, ReviewThreadView, ServerEvent, ThreadView, TriageField, TriageView,
 };
 use crate::preferences::Preferences;
 use crate::settings::Tab;
@@ -35,6 +36,8 @@ const CLOCK_INTERVAL: Duration = Duration::from_secs(15);
 /// Between two looks at a pipeline on the sheet, while its jobs run and once they are over.
 const RUNNING_JOBS_INTERVAL: Duration = Duration::from_secs(10);
 const ENDED_JOBS_INTERVAL: Duration = Duration::from_secs(60);
+/// Between two looks at the comments of the merge request on the sheet.
+const THREADS_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Gate {
@@ -105,6 +108,11 @@ pub fn triage_key(url: &str) -> String {
     format!("triage:{url}")
 }
 
+/// The key of what is answered to a thread of comments.
+pub fn thread_key(thread_id: &str) -> String {
+    format!("thread:{thread_id}")
+}
+
 /// The people and the labels of a merge request.
 pub struct ReadTriage {
     pub url: String,
@@ -118,6 +126,26 @@ struct Aside {
     detail: Option<(Option<String>, Arc<DeliveryDetail>)>,
     jobs: Option<(Option<String>, Vec<JobView>)>,
     triage: Option<TriageView>,
+    threads: Option<Arc<Vec<ReviewThreadView>>>,
+}
+
+/// The open comments of the merge request on the sheet, read again for as long as it stays there.
+pub struct ReadThreads {
+    pub url: String,
+    /// None while they are read for the first time.
+    pub threads: Option<Result<Arc<Vec<ReviewThreadView>>, String>>,
+    _reading: Task<()>,
+}
+
+#[cfg(test)]
+impl ReadThreads {
+    pub fn showing(url: String, threads: Vec<ReviewThreadView>) -> Self {
+        Self {
+            url,
+            threads: Some(Ok(Arc::new(threads))),
+            _reading: Task::ready(()),
+        }
+    }
 }
 
 /// The jobs of the merge request on the sheet, read again for as long as it stays there.
@@ -170,6 +198,7 @@ pub struct Store {
     pub wanted_words: Option<String>,
     /// Who the delivery on the sheet is given to and its labels.
     pub triage: Option<ReadTriage>,
+    pub threads: Option<ReadThreads>,
     /// What was read of the deliveries that left the sheet, by address: it is shown at once when
     /// they come back, while it is read again.
     aside: HashMap<String, Aside>,
@@ -264,6 +293,7 @@ impl Store {
             discussion: None,
             wanted_words: None,
             triage: None,
+            threads: None,
             aside: HashMap::new(),
             begun: HashSet::new(),
             client: None,
@@ -294,6 +324,7 @@ impl Store {
             discussion: None,
             wanted_words: None,
             triage: None,
+            threads: None,
             aside: HashMap::new(),
             begun: HashSet::new(),
             client: None,
@@ -334,7 +365,6 @@ impl Store {
                     self.show_language(snapshot.language, cx);
                 }
                 self.factory.apply(*event);
-                self.forget_ended_waits(cx);
                 // Deleted while it was shown, or gone while the connection was down.
                 if let Some(id) = &self.thread
                     && self.factory.channel(id).is_none()
@@ -403,10 +433,10 @@ impl Store {
         }
     }
 
-    /// The user looks at a channel: what it waits for is no longer news to him.
-    pub fn see_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
-        let Some(channel) = self.factory.channel(channel_id) else {
-            return;
+    /// Whether Atlas wrote in the discussion of a merge request since the user last read it.
+    pub fn is_discussion_unread(&self, delivery: &DeliveryView, cx: &App) -> bool {
+        let Some(mark) = &delivery.discussion else {
+            return false;
         };
         if !self.factory.is_unseen(channel, &Preferences::of(cx).seen_waits) {
             return;
@@ -949,6 +979,113 @@ impl Store {
             jobs: known.map(|(_, jobs)| Ok(jobs)),
             _reading: reading,
         });
+    }
+
+    fn put_threads_aside(&mut self) {
+        if let Some(read) = self.threads.take()
+            && let Some(Ok(threads)) = read.threads
+        {
+            self.aside(&read.url).threads = Some(threads);
+        }
+    }
+
+    /// Follows the open comments of the delivery on the sheet, until it leaves it.
+    pub fn follow_threads(&mut self, delivery: &DeliveryView, cx: &mut Context<Self>) {
+        if self.threads.as_ref().is_some_and(|read| read.url == delivery.url) {
+            return;
+        }
+        self.put_threads_aside();
+        let known = self.aside.get(&delivery.url).and_then(|aside| aside.threads.clone());
+        self.look_at_threads(delivery, known.map(Ok), Duration::ZERO, cx);
+    }
+
+    /// Shows these comments, then reads them after `wait` and again from time to time.
+    fn look_at_threads(
+        &mut self,
+        delivery: &DeliveryView,
+        known: Option<Result<Arc<Vec<ReviewThreadView>>, String>>,
+        wait: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        let path = format!(
+            "{}?agentId={}&url={}",
+            routes::DELIVERY_THREADS,
+            routes::encoded(&delivery.agent_id),
+            routes::encoded(&delivery.url)
+        );
+        // Dropped with what it reads, as soon as another delivery is shown or a comment is answered.
+        let reading = cx.spawn(async move |this, cx| {
+            let mut wait = wait;
+            loop {
+                if !wait.is_zero() {
+                    cx.background_executor().timer(wait).await;
+                }
+                wait = THREADS_INTERVAL;
+                let path = path.clone();
+                let asked = this.update(cx, |this, cx| {
+                    if this.section != Section::Deliveries {
+                        // Read afresh when the user comes back.
+                        this.put_threads_aside();
+                        return None;
+                    }
+                    Some(this.request(cx, move |client| client.get::<Vec<ReviewThreadView>>(&path)))
+                });
+                let Ok(Some(asked)) = asked else { return };
+                let threads = asked.await.map(Arc::new).map_err(|error| {
+                    error.message_or(tr!(
+                        "Les commentaires n'ont pas pu être lus.",
+                        "The comments could not be read."
+                    ))
+                });
+                let shown = this.update(cx, |this, cx| {
+                    if let Some(read) = &mut this.threads
+                        && (threads.is_ok() || !matches!(read.threads, Some(Ok(_))))
+                    {
+                        read.threads = Some(threads);
+                        cx.notify();
+                    }
+                });
+                if shown.is_err() {
+                    return;
+                }
+            }
+        });
+        self.threads = Some(ReadThreads {
+            url: delivery.url.clone(),
+            threads: known,
+            _reading: reading,
+        });
+    }
+
+    /// Answers a thread of comments on the forge, resolves it, or both.
+    pub fn answer_thread(
+        &mut self,
+        delivery: &DeliveryView,
+        thread_id: &str,
+        text: &str,
+        is_resolved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let body = serde_json::json!({ "agentId": delivery.agent_id, "url": delivery.url,
+            "headSha": delivery.head_sha, "threadId": thread_id, "text": text, "isResolved": is_resolved });
+        let (delivery, store) = (delivery.clone(), cx.weak_entity());
+        self.act_then(
+            thread_key(thread_id),
+            cx,
+            move |client| client.post_for::<Vec<ReviewThreadView>>(routes::DELIVERY_THREADS, &body),
+            move |left, cx| {
+                // Once the call is noted: this runs inside the update that ends it.
+                cx.defer(move |cx| {
+                    let _ = store.update(cx, |store, cx| {
+                        // Another one may be on the sheet by now.
+                        if store.threads.as_ref().is_some_and(|read| read.url == delivery.url) {
+                            store.look_at_threads(&delivery, Some(Ok(Arc::new(left))), THREADS_INTERVAL, cx);
+                        }
+                        cx.notify();
+                    });
+                });
+            },
+        );
     }
 
     /// Runs the call behind a button and remembers, under `key`, where it stands. A second click

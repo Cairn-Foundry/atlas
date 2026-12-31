@@ -52,7 +52,10 @@ What a channel answers or finishes is told in the main thread too.
   for each finding, the jobs of the pipeline as they run, then the changes beside the tree of their
   files, each finding under the line it is about, where the lines around a hunk open and the code can
   be coloured (Settings, General) and copied, and where a changed picture shows before and after. A
-  finding is discussed in the channel of its merge request. Its assignees, its reviewers, its target
+  finding is discussed in the channel of its merge request. The open threads of your colleagues show in
+  the report and on the lines, where you answer and resolve them, with everyone who approved. Once you
+  ask a colleague for a review of one of an agent, set it to wait: it comes back on top when they
+  answer. Its assignees, its reviewers, its target
   branch and its labels are picked under its title and set on the forge. One of an agent that
   conflicts with its target branch says so, with a button that has Atlas resolve the conflicts. When
   the work shows on a screen, the agent hands its pictures before and after; a button opens the

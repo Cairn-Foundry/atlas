@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     Api, Changes, FailedJob, ForgeReading, ForgeThread, MergeRequestRef, PAGE_SIZE, ThreadNote, excerpt, is_before,
-    text_at,
+    reviews, text_at,
 };
 use crate::clock::parse_iso;
 use crate::contract::{FileChange, FileStatus, MergeOptions, MergeRequestState, PipelineState};
@@ -30,6 +30,9 @@ const READ: &str = "query($owner: String!, $name: String!, $number: Int!) {
         first: comments(first: 1) { nodes { body url author { login } } }
         last: comments(last: 100) { nodes { id createdAt viewerDidAuthor author { __typename } } }
       } }
+      latestOpinionatedReviews(first: 100) { nodes { state viewerDidAuthor author { login } commit { oid } } }
+      reviews(last: 50) { nodes { submittedAt viewerDidAuthor author { __typename } } }
+      comments(last: 50) { nodes { createdAt viewerDidAuthor author { __typename } } }
     }
   }
 }";
@@ -327,6 +330,8 @@ pub(super) fn parse(answer: &Value, activity: &Value) -> Option<ForgeReading> {
             })
         })
         .collect();
+    let viewer = text_at(answer, "/data/viewer/login");
+    let reviews = reviews::of_github(pull, activity, viewer.as_deref());
     Some(ForgeReading {
         title: pull["title"].as_str()?.to_owned(),
         state,
@@ -340,7 +345,7 @@ pub(super) fn parse(answer: &Value, activity: &Value) -> Option<ForgeReading> {
             Some("MERGEABLE") => Some(false),
             _ => None,
         },
-        is_merged_by_viewer: text_at(pull, "/mergedBy/login")
-            .is_some_and(|login| text_at(answer, "/data/viewer/login") == Some(login)),
+        is_merged_by_viewer: text_at(pull, "/mergedBy/login").is_some_and(|login| viewer == Some(login)),
+        reviews,
     })
 }

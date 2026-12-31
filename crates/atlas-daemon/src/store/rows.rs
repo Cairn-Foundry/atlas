@@ -310,6 +310,7 @@ pub(super) fn to_merge_request(row: &Row<'_>) -> rusqlite::Result<MergeRequestRe
         read_error: row.get("read_error")?,
         target_branch: row.get("target_branch")?,
         has_conflicts: row.get("has_conflicts")?,
+        reviews: json_column("reviews", &row.get::<_, String>("reviews")?)?,
     })
 }
 

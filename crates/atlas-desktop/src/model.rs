@@ -839,6 +839,63 @@ pub struct DeliveryView {
     pub assigned: Option<AssignedView>,
     pub findings_state: FindingsState,
     pub merge_options: MergeOptions,
+    /// Who approved it on its forge, the user included.
+    pub approvers: Vec<ApproverView>,
+    /// None unless the user left it to a colleague.
+    pub awaiting: Option<AwaitingState>,
+    /// None until something was said about it.
+    pub discussion: Option<DiscussionMark>,
+}
+
+impl DeliveryView {
+    /// Whether the user is waited for: nothing holds it back, or the colleague he left it to answered.
+    pub fn is_for_user(&self) -> bool {
+        self.blocker.is_none() || self.awaiting == Some(AwaitingState::Answered)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApproverView {
+    pub login: String,
+    pub is_viewer: bool,
+    /// False when something was pushed since.
+    pub is_on_head: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AwaitingState {
+    Waiting,
+    /// A colleague did something on it since.
+    Answered,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscussionMark {
+    pub channel_id: String,
+    /// When Atlas last wrote in it.
+    pub answered_at: Option<String>,
+}
+
+/// A thread of comments left open on the forge of a merge request.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReviewThreadView {
+    pub id: String,
+    pub url: String,
+    pub path: Option<String>,
+    pub line: Option<u32>,
+    pub comments: Vec<ReviewCommentView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCommentView {
+    pub author: String,
+    pub is_viewer: bool,
+    pub text: String,
+    pub created_at: Option<String>,
 }
 
 /// What the forge does of the branch and of its commits at the merge.
@@ -1288,6 +1345,10 @@ mod tests {
         assert_eq!(read::<FileText>(&sample["deliveryFile"]), left_aside(&[]));
         assert_eq!(read::<FilePictures>(&sample["deliveryPictures"]), left_aside(&[]));
         assert_eq!(read::<TriageView>(&sample["deliveryTriage"]), left_aside(&[]));
+        assert_eq!(
+            read::<Vec<ReviewThreadView>>(&sample["deliveryThreads"]),
+            left_aside(&[])
+        );
         assert_eq!(read::<EnvironmentView>(&sample["localEnvironment"]), left_aside(&[]));
         assert_eq!(
             read::<EnvironmentAddress>(&sample["environmentAddress"]),
@@ -1337,5 +1398,6 @@ mod tests {
         read::<Vec<ReviewProgress>>(&names["reviewProgress"]);
         read::<Vec<FindingsState>>(&names["findingsState"]);
         read::<Vec<FileStatus>>(&names["fileStatus"]);
+        read::<Vec<AwaitingState>>(&names["awaitingState"]);
     }
 }

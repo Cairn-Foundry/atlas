@@ -525,7 +525,7 @@ pub fn pressable(line: Div, id: String, palette: &Palette) -> Stateful<Div> {
 }
 
 /// The name of a group of rows in a list, that folds it and that it is dragged by: the grip says so
-/// under the pointer.
+/// under the pointer. `action` is what can be done with all its rows.
 pub fn group_header(
     id: String,
     mark: impl IntoElement,

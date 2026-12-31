@@ -55,13 +55,14 @@ use sessions::{
 };
 use sockets::{open_factory_socket, open_terminal_socket};
 use threads::{
-    address_delivery, answer_card, approve_delivery, archive_channel, cancel_launch, change_habit, close_environment,
-    comment_task, correct_decision, decide_catalogue_change, decide_task, delete_channel, discuss_delivery,
-    fix_findings, get_archived_channels, get_channel_deletion, get_channel_thread, get_delivery, get_delivery_file,
-    get_delivery_jobs, get_delivery_pictures, get_main_thread, get_triage, give_verdict, merge_deliveries,
-    open_channel, open_environment, post_message, refresh_deliveries, remove_habit, rename_channel, reopen_channel,
-    reset_orchestrator, resolve_conflicts, review_delivery, set_merge_options, set_onboarding, set_setting, set_triage,
-    start_launch, stop_orchestrator_run, undo_message, withdraw_message, write_habit, write_task,
+    address_delivery, answer_card, answer_thread, approve_delivery, archive_channel, await_colleague, cancel_launch,
+    change_habit, close_environment, comment_task, correct_decision, decide_catalogue_change, decide_task,
+    delete_channel, discuss_delivery, fix_findings, get_archived_channels, get_channel_deletion, get_channel_thread,
+    get_delivery, get_delivery_file, get_delivery_jobs, get_delivery_pictures, get_main_thread, get_review_threads,
+    get_triage, give_verdict, merge_deliveries, open_channel, open_environment, post_message, refresh_deliveries,
+    remove_habit, rename_channel, reopen_channel, reset_orchestrator, resolve_conflicts, review_delivery,
+    set_merge_options, set_onboarding, set_setting, set_triage, start_launch, stop_orchestrator_run, undo_message,
+    withdraw_message, write_habit, write_task,
 };
 
 pub struct ServerDeps {
@@ -435,6 +436,8 @@ pub fn build_router(deps: ServerDeps) -> Router {
         .route(routes::DELIVERY_REVIEW, post(review_delivery))
         .route(routes::DELIVERY_VERDICT, post(give_verdict))
         .route(routes::DELIVERY_TRIAGE, get(get_triage).post(set_triage))
+        .route(routes::DELIVERY_THREADS, get(get_review_threads).post(answer_thread))
+        .route(routes::DELIVERY_AWAITING, post(await_colleague))
         .route(routes::DELIVERIES_REFRESH, post(refresh_deliveries))
         .route(routes::DELIVERY_ENVIRONMENT, post(open_environment))
         .route(routes::DELIVERY_ENVIRONMENT_STOP, post(close_environment))

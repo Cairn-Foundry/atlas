@@ -11,12 +11,12 @@ use gpui_kit::{
     Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgb,
 };
 
-use super::{DeliveriesView, delivery_ref};
-use crate::model::{DeliveryView, MergeOptions, TriageField, TriageView};
+use super::{DeliveriesView, call_key, delivery_ref};
+use crate::model::{AwaitingState, DeliveryView, MergeOptions, TriageField, TriageView};
 use crate::navigation::search_field;
 use crate::store::triage_key;
 use crate::theme::{Palette, text};
-use crate::ui::{KeyboardStop as _, dot, menu, skeleton};
+use crate::ui::{KeyboardStop as _, dot, menu, skeleton, tip};
 
 const FIELDS: [TriageField; 4] = [
     TriageField::Assignees,
@@ -401,6 +401,69 @@ impl DeliveriesView {
         });
     }
 
+    /// Leaves the merge request to the colleague who was just picked, and tells once they answered.
+    fn awaiting_button(
+        &self,
+        delivery: &DeliveryView,
+        triage: &TriageView,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let is_offered = delivery.awaiting.is_some() || !triage.reviewers.is_empty();
+        if delivery.assigned.is_some() || !is_offered {
+            return None;
+        }
+        let (icon, label, about, ink) = match delivery.awaiting {
+            None => (
+                IconName::Clock,
+                tr!("Attendre un retour", "Wait for an answer"),
+                tr!(
+                    "La MR se met de côté et revient dès qu'un collègue y fait quelque chose",
+                    "The MR steps aside and comes back once a colleague does something on it"
+                ),
+                palette.muted_foreground,
+            ),
+            Some(AwaitingState::Waiting) => (
+                IconName::Clock,
+                tr!("En attente d'un retour", "Waiting for an answer"),
+                tr!("Ne plus attendre", "Stop waiting"),
+                palette.waiting_text,
+            ),
+            Some(AwaitingState::Answered) => (
+                IconName::Chat,
+                tr!("Retour reçu", "Answer received"),
+                tr!("Marquer comme vu", "Mark as seen"),
+                palette.accent_text,
+            ),
+        };
+        let is_pending = self.store.read(cx).is_pending(&call_key(delivery));
+        let (picked, is_awaiting, hover) = (delivery.clone(), delivery.awaiting.is_none(), palette.bubble);
+        let button = div()
+            .id("await-colleague")
+            .flex()
+            .h(px(30.0))
+            .items_center()
+            .gap_2()
+            .px_3()
+            .rounded(px(15.0))
+            .text_size(text::LABEL)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(ink)
+            .aria_label(label.clone())
+            .keyboard_stop(palette)
+            .tooltip(tip(about))
+            .child(Icon::new(icon).color(ink))
+            .child(label);
+        Some(if is_pending {
+            button.opacity(0.6)
+        } else {
+            button
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .on_click(cx.listener(move |this, _, _, cx| this.await_colleague(&picked, is_awaiting, cx)))
+        })
+    }
+
     /// The people and the labels of the merge request on the sheet, each a click away from another choice.
     pub(super) fn triage_bar(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Div {
         let store = self.store.read(cx);
@@ -441,6 +504,7 @@ impl DeliveriesView {
                 bar.children(before.iter().map(selector))
                     .child(self.options_selector(delivery, palette, cx))
                     .children(labels.iter().map(selector))
+                    .children(self.awaiting_button(delivery, triage, palette, cx))
                     .children(failure.map(said))
             }
         }

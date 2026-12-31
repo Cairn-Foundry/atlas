@@ -16,13 +16,13 @@ use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::clock::tests::TestClock;
 use crate::config::{AtlasConfig, parse_config};
 use crate::contract::{
-    ChatMessage, CreateAgentInput, FileChange, FileStatus, JobView, MergeOptions, MergeRequestState, PipelineState,
-    PlanDecision, PlanDecisionInput, PlannedStep, StepState, TriageField, TriageView,
+    ApproverView, ChatMessage, CreateAgentInput, FileChange, FileStatus, JobView, MergeOptions, MergeRequestState,
+    PipelineState, PlanDecision, PlanDecisionInput, PlannedStep, ReviewThreadView, StepState, TriageField, TriageView,
 };
 use crate::contract::{MessageCard, MessageKind};
 use crate::forge::{
     AssignedMergeRequest, ChangedFile, Changes, FileSides, ForgeClient, ForgeFuture, ForgeIssue, ForgeProject,
-    ForgeReading, ForgeThread, ForgeVerdict, IssueRef, MergeRequestRef, parse_merge_request_url,
+    ForgeReading, ForgeThread, ForgeVerdict, IssueRef, MergeRequestRef, Reviews, parse_merge_request_url,
 };
 use crate::mcp::{Hands, McpServer};
 use crate::notifier::Notifier;
@@ -285,6 +285,8 @@ impl FakeJira {
 pub(crate) struct FakeForge {
     readings: Mutex<std::collections::HashMap<String, Result<ForgeReading, String>>>,
     replies: Mutex<Vec<(String, String, String)>>,
+    /// The open threads, as the user reads them.
+    threads: Mutex<Vec<ReviewThreadView>>,
     reads: AtomicUsize,
     changes: Mutex<std::collections::HashMap<String, Changes>>,
     merged: Mutex<Vec<(String, String, MergeOptions)>>,
@@ -324,6 +326,10 @@ impl FakeForge {
 
     pub(crate) fn set_assigned(&self, assigned: Vec<AssignedMergeRequest>) {
         *self.assigned.lock().expect("assigned") = assigned;
+    }
+
+    pub(crate) fn set_threads(&self, threads: Vec<ReviewThreadView>) {
+        *self.threads.lock().expect("threads") = threads;
     }
 
     pub(crate) fn set_issues(&self, issues: Vec<ForgeIssue>) {
@@ -397,6 +403,16 @@ impl ForgeClient for FakeForge {
         replies.push((thread_id, body, note_id.clone()));
         Box::pin(async move { Ok(note_id) })
     }
+    fn threads(&self, _merge_request: MergeRequestRef) -> ForgeFuture<Vec<ReviewThreadView>> {
+        self.answer(&self.threads)
+    }
+    fn resolve_thread(&self, _merge_request: MergeRequestRef, thread_id: String) -> ForgeFuture<()> {
+        self.threads
+            .lock()
+            .expect("threads")
+            .retain(|thread| thread.id != thread_id);
+        self.answer(&Mutex::new(()))
+    }
     fn changes(&self, merge_request: MergeRequestRef) -> ForgeFuture<Changes> {
         let changes = self
             .changes
@@ -423,8 +439,18 @@ impl ForgeClient for FakeForge {
     }
     fn approve(&self, merge_request: MergeRequestRef, head_sha: String, is_approved: bool) -> ForgeFuture<()> {
         if self.failure.lock().expect("failure").is_none() {
-            let approval = (Self::key(&merge_request), head_sha, is_approved);
-            self.approvals.lock().expect("approvals").push(approval);
+            let key = Self::key(&merge_request);
+            if let Some(Ok(reading)) = self.readings.lock().expect("readings").get_mut(&key) {
+                let approvers = &mut reading.reviews.approvers;
+                approvers.retain(|approver| !approver.is_viewer);
+                if is_approved {
+                    approvers.push(approver("jane", true));
+                }
+            }
+            self.approvals
+                .lock()
+                .expect("approvals")
+                .push((key, head_sha, is_approved));
         }
         self.answer(&Mutex::new(()))
     }
@@ -524,6 +550,16 @@ pub(crate) fn reading() -> ForgeReading {
         target_branch: "main".to_owned(),
         has_conflicts: Some(false),
         is_merged_by_viewer: false,
+        reviews: Reviews::default(),
+    }
+}
+
+/// An approval of the last commit.
+pub(crate) fn approver(login: &str, is_viewer: bool) -> ApproverView {
+    ApproverView {
+        login: login.to_owned(),
+        is_viewer,
+        is_on_head: true,
     }
 }
 

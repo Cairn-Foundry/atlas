@@ -23,7 +23,7 @@ use crate::contract::{
     MessageSender, MessageTopic, PipelineState, RepoView, SessionView, StepOutput, StepState, StepUsage,
 };
 use crate::error::{Error, Result};
-use crate::forge::{FailedJob, ForgeReading, ForgeThread};
+use crate::forge::{FailedJob, ForgeReading, ForgeThread, Reviews};
 use crate::language::tr;
 
 mod captures;
@@ -112,6 +112,7 @@ pub struct MergeRequestRecord {
     pub read_error: Option<String>,
     pub target_branch: Option<String>,
     pub has_conflicts: bool,
+    pub reviews: Reviews,
 }
 
 impl MergeRequestRecord {
@@ -661,7 +662,7 @@ impl Store {
             // A forge still working out whether there is a conflict leaves the last answer in place.
             Ok(reading) => db.execute(
                 "UPDATE merge_requests SET title = ?, state = ?, pipeline = ?, head_sha = ?, threads = ?, failed_jobs = ?,
-                   target_branch = ?, has_conflicts = COALESCE(?, has_conflicts),
+                   target_branch = ?, has_conflicts = COALESCE(?, has_conflicts), reviews = ?,
                    checked_at = ?, read_error = NULL WHERE agent_id = ? AND url = ?",
                 params![
                     reading.title,
@@ -672,6 +673,7 @@ impl Store {
                     serde_json::to_string(&reading.failed_jobs)?,
                     reading.target_branch,
                     reading.has_conflicts,
+                    serde_json::to_string(&reading.reviews)?,
                     stamp,
                     agent_id,
                     url

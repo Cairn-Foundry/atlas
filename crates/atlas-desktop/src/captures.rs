@@ -23,7 +23,7 @@ use crate::model::{FindingsState, PipelineState, ReviewProgress, ToolView, Triag
 use crate::preferences::Preferences;
 use crate::settings::Tab;
 use crate::shell::Shell;
-use crate::store::{ReadDelivery, ReadJobs, ReadTriage, Section, Store};
+use crate::store::{ReadDelivery, ReadJobs, ReadThreads, ReadTriage, Section, Store};
 use crate::{terminal, theme};
 
 const WIDTH: f32 = 1440.0;
@@ -71,7 +71,8 @@ fn delivery(title: &str, channel: Option<&str>, kind: &str, risk: Option<&str>, 
         "hasConflicts": blocker.is_some_and(|blocker| blocker.contains("conflit")),
         "hasFeedback": blocker.is_some_and(|blocker| blocker.contains("commentaire")),
         "isApprovedOnForge": false, "approval": (blocker.is_none() && risk == Some("very-low")).then_some("suggested"), "assigned": null,
-        "findingsState": "current", "mergeOptions": { "deletesBranch": true, "squashes": false } })
+        "findingsState": "current", "mergeOptions": { "deletesBranch": true, "squashes": false },
+        "approvers": [] })
 }
 
 /// A merge request of someone else, given to the user.
@@ -147,6 +148,22 @@ fn read_triage() -> TriageView {
         "assignees": ["jane"], "reviewers": ["sam", "robin"], "chosenLabels": ["export"],
         "branches": ["main", "develop", "release"], "target": "main", "viewer": "sam" });
     serde_json::from_value(triage).expect("a triage")
+}
+
+/// What people wrote on the forge: on a line, then about the whole merge request.
+fn read_threads(delivery: &ReadDelivery) -> ReadThreads {
+    let comment = |author: &str, is_viewer: bool, text: &str, minutes: i64| json!({ "author": author, "isViewer": is_viewer, "text": text, "createdAt": ago(minutes) });
+    let threads = json!([
+        { "id": "t1", "url": "https://example.com/shop/pull/1#t1", "path": "src/invoices/invoice-list.tsx", "line": 14,
+          "comments": [
+            comment("robin", false, "Il faudrait désactiver le bouton quand la liste est vide.", 90),
+            comment("sam", true, "Oui, je m'en occupe.", 40),
+          ] },
+        { "id": "t2", "url": "https://example.com/shop/pull/1#t2", "path": null, "line": null,
+          "comments": [comment("robin", false, "Peut-on **documenter** le format du fichier ?", 60)] },
+    ]);
+    let threads = serde_json::from_value(threads).expect("threads");
+    ReadThreads::showing(delivery.url.clone(), threads)
 }
 
 fn read_jobs(delivery: &ReadDelivery) -> ReadJobs {
@@ -428,7 +445,16 @@ fn factory(onboarding: &str) -> Factory {
         ],
         "approvalRecord": { "agreed": 11, "disagreed": 1 },
         "deliveries": [
-            assigned("feat: exporter la liste des factures", Some("low"), "up-to-date", None),
+            with(
+                assigned("feat: exporter la liste des factures", Some("low"), "up-to-date", None),
+                json!({ "approvers": [{ "login": "robin", "isViewer": false, "isOnHead": true },
+                        { "login": "alex", "isViewer": false, "isOnHead": false }],
+                    "discussion": { "channelId": "talk", "answeredAt": ago(3) } }),
+            ),
+            with(
+                delivery("fix: un libellé coupé", None, "fix", Some("low"), Some("attend un retour")),
+                json!({ "awaiting": "waiting" }),
+            ),
             assigned("fix: arrondi de la TVA", None, "under-way", Some("review en cours")),
             delivery("feat: un bouton pour exporter les factures", Some("export"), "feature", Some("very-low"), None),
             delivery("fix: un accent mal affiché", None, "fix", Some("very-low"), None),
@@ -709,8 +735,17 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 61] = [
+const SCENES: [Scene; 63] = [
     scene("discussion", "done", Section::Deliveries, None),
+    // To see with ATLAS_CAPTURES_HEIGHT=2700.
+    after(
+        scene("only-tests", "done", Section::Deliveries, None),
+        Gesture::Click(MouseButton::Left, 1315.0, 1981.0),
+    ),
+    after(
+        scene("autonomy-tasks", "done", Section::Tasks, None),
+        Gesture::Click(MouseButton::Left, 250.0, 47.0),
+    ),
     after(
         scene("text-menu", "done", Section::Channels, None),
         Gesture::Click(MouseButton::Right, 700.0, 270.0),
@@ -926,6 +961,10 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
                 let mut store = Store::showing(factory(scene.onboarding), scene.section, thread);
                 let mut delivery = read_delivery();
                 store.jobs = Some(read_jobs(&delivery));
+                store.threads = Some(read_threads(&delivery));
+                if let ("only-tests", Some(Ok(detail))) = (scene.name, &mut delivery.detail) {
+                    Arc::make_mut(detail).files.retain(|file| file.is_test);
+                }
                 let is_read = scene.name != "reading";
                 store.triage = Some(ReadTriage {
                     url: delivery.url.clone(),

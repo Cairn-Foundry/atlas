@@ -13,6 +13,7 @@ mod pipeline;
 mod report;
 mod review;
 mod selection;
+mod threads;
 mod tree;
 mod triage;
 mod verdict;
@@ -36,11 +37,12 @@ use self::discussion::Discussion;
 use self::labels::{LEVELS, by_author, is_approved, is_mergeable, kind_label, risk_bars, risk_label, subject};
 use self::patch::Files;
 pub use self::selection::init;
+use self::threads::Reply;
 use self::triage::CHOICES_HEIGHT;
 use self::verdict::Writing;
 use crate::channel_text;
 use crate::groups::{self, Sections};
-use crate::model::{DeliveryDetail, DeliveryView, RiskLevel, TriageField};
+use crate::model::{AwaitingState, DeliveryDetail, DeliveryView, RiskLevel, TriageField};
 use crate::navigation::search_field;
 use crate::preferences::Preferences;
 use crate::store::{LanguageChanged, Section, Store};
@@ -64,19 +66,25 @@ fn call_key(delivery: &DeliveryView) -> String {
 
 /// The group those given to the user are listed in; the others are listed by their risk.
 const ASSIGNED: &str = "assigned";
+/// Those a colleague answered, and those that still wait for one.
+const ANSWERED: &str = "answered";
+const AWAITING: &str = "awaiting";
 
 /// The group a merge request is listed in, as its place and its fold are stored.
 fn group_name(delivery: &DeliveryView) -> String {
-    if delivery.assigned.is_some() {
-        ASSIGNED.to_owned()
-    } else {
-        format!("{:?}", delivery.risk)
+    match delivery.awaiting {
+        Some(AwaitingState::Answered) => ANSWERED.to_owned(),
+        Some(AwaitingState::Waiting) => AWAITING.to_owned(),
+        None if delivery.assigned.is_some() => ASSIGNED.to_owned(),
+        None => format!("{:?}", delivery.risk),
     }
 }
 
+/// What a colleague did comes first, and what waits for one last.
 fn group_names() -> Vec<String> {
     let by_risk = LEVELS.iter().map(|level| format!("{level:?}"));
-    std::iter::once(ASSIGNED.to_owned()).chain(by_risk).collect()
+    let first = [ANSWERED, ASSIGNED].map(str::to_owned).into_iter();
+    first.chain(by_risk).chain([AWAITING.to_owned()]).collect()
 }
 
 /// What the count of the rail counts: nothing holds it back, the user is waited for.
@@ -125,6 +133,8 @@ pub struct DeliveriesView {
     file_search: Entity<TextInput>,
     /// What the user is writing about the merge request on the sheet.
     change: Option<Writing>,
+    /// What the user is answering to a comment of the forge.
+    reply: Option<Reply>,
     discussion: Option<Discussion>,
     /// The merge requests picked one by one, while they are.
     picked: Option<HashSet<String>>,
@@ -204,6 +214,7 @@ impl DeliveriesView {
             project: None,
             is_project_menu_open: false,
             change: None,
+            reply: None,
             discussion: None,
             is_options_menu_open: false,
             picked: None,
@@ -339,6 +350,7 @@ impl DeliveriesView {
                 store.read_delivery(&delivery, cx);
                 store.follow_jobs(&delivery, cx);
                 store.read_triage(&delivery, cx);
+                store.follow_threads(&delivery, cx);
             });
         }
     }
@@ -371,6 +383,7 @@ impl DeliveriesView {
     fn show(&mut self, url: String, cx: &mut Context<Self>) {
         if self.shown_url.as_ref() != Some(&url) {
             self.change = None;
+            self.reply = None;
             self.triage_field = None;
             self.is_options_menu_open = false;
             self.folded.clear();
@@ -406,6 +419,17 @@ impl DeliveriesView {
         self.store.update(cx, |store, cx| {
             store.act(call_key(delivery), cx, move |client| {
                 client.post(routes::DELIVERY_APPROVE, Some(&body))
+            });
+        });
+    }
+
+    /// Leaves a merge request to a colleague until they do something on it, or takes it back.
+    fn await_colleague(&mut self, delivery: &DeliveryView, is_awaiting: bool, cx: &mut Context<Self>) {
+        let mut body = delivery_ref(delivery);
+        body["isAwaiting"] = is_awaiting.into();
+        self.store.update(cx, |store, cx| {
+            store.act(call_key(delivery), cx, move |client| {
+                client.post(routes::DELIVERY_AWAITING, Some(&body))
             });
         });
     }
@@ -600,9 +624,11 @@ impl DeliveriesView {
                 subject => format!("{kind}, {subject}"),
             },
         };
-        let is_ready = delivery.blocker.is_none();
+        let is_ready = delivery.is_for_user();
         let ready = is_ready.then(|| {
-            let label = if is_approved(delivery) {
+            let label = if delivery.awaiting == Some(AwaitingState::Answered) {
+                tr!("Retour reçu", "Answer received")
+            } else if is_approved(delivery) {
                 tr!("Prête à merger", "Ready to merge")
             } else {
                 tr!("Prête à relire", "Ready to review")
@@ -837,24 +863,29 @@ impl DeliveriesView {
         let groups = found.chunk_by(|one, next| group_name(one) == group_name(next));
         let groups = groups.map(|deliveries| {
             let first = &deliveries[0];
-            let (label, mark) = if first.assigned.is_some() {
-                let mark = div().child(Icon::new(IconName::Eye).color(palette.subtle));
-                (tr!("Attribuées à vous", "Assigned to you"), mark)
-            } else {
-                (risk_label(first.risk), risk_bars(first.risk, &palette))
-            };
             let name = group_name(first);
+            let icon = |icon| div().child(Icon::new(icon).color(palette.subtle));
+            let (label, mark) = match name.as_str() {
+                ANSWERED => (tr!("Retour reçu", "Answer received"), icon(IconName::Chat)),
+                AWAITING => (
+                    tr!("En attente d'un retour", "Waiting for an answer"),
+                    icon(IconName::Clock),
+                ),
+                ASSIGNED => (tr!("Attribuées à vous", "Assigned to you"), icon(IconName::Eye)),
+                _ => (risk_label(first.risk), risk_bars(first.risk, &palette)),
+            };
             let key = format!("deliveries:{name}");
             let is_folded = !is_all_open && Preferences::of(cx).folded_groups.contains(&key);
             let rows = deliveries.iter().filter(|_| !is_folded).map(|delivery| {
                 let is_shown = shown_url.as_ref() == Some(&delivery.url);
                 self.row(delivery, is_shown, &palette, cx).into_any_element()
             });
-            let is_hiding_ready = is_folded && deliveries.iter().any(|delivery| delivery.blocker.is_none());
+            let is_hiding_ready = is_folded && deliveries.iter().any(DeliveryView::is_for_user);
             let header = group_header(
                 key.clone(),
                 mark,
                 format!("{label} {}", deliveries.len()),
+                None,
                 is_folded,
                 &palette,
                 cx.listener(move |_, _, _, cx| {
@@ -907,6 +938,7 @@ impl Render for DeliveriesView {
             return Self::nothing(&palette).into_any_element();
         };
         self.prepare(cx);
+        self.follow_reply(&delivery, cx);
         self.follow_discussion(&delivery, window, cx);
         let header = self.header(&delivery, &palette, window, cx);
         let sheet = div()

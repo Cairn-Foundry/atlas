@@ -72,6 +72,7 @@ mod points;
 mod previews;
 mod quota;
 mod reports;
+mod review_threads;
 mod reviews;
 mod scripts;
 mod sessions;

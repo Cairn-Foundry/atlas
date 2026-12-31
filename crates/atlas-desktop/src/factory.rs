@@ -156,9 +156,12 @@ impl Factory {
             .map(|setting| setting.value.as_str())
     }
 
-    /// The channels that wait for the user, in the order of the list.
+    /// The channels whose work is stopped until the user answers, in the order of the list. One that
+    /// is ready holds nothing back: its merge request is told among the others.
     pub fn waiting_channels(&self) -> impl Iterator<Item = &Arc<ChannelView>> {
-        self.channels.iter().filter(|channel| is_waiting(channel))
+        self.channels
+            .iter()
+            .filter(|channel| is_waiting(channel) && channel.state != ChannelState::Ready)
     }
 
     /// When the last thing Atlas said in the main thread was written, once it is later than `read_at`.
@@ -207,9 +210,9 @@ impl Factory {
         })
     }
 
-    /// The merge requests nothing holds back any more: only the user is missing.
+    /// The merge requests where only the user is missing.
     pub fn deliveries_to_handle(&self) -> impl Iterator<Item = &DeliveryView> {
-        self.deliveries.iter().filter(|delivery| delivery.blocker.is_none())
+        self.deliveries.iter().filter(|delivery| delivery.is_for_user())
     }
 
     /// The cards of a channel that wait for the user, those that only inform left out.
@@ -529,11 +532,6 @@ pub mod tests {
         for state in ["working", "planned", "done", "merged", "quiet"] {
             assert_eq!(send(state, &nothing), (false, None), "{state}");
         }
-        let (is_unseen, wait) = send("ready", &nothing);
-        assert!(is_unseen);
-        let seen = HashMap::from([("c1".to_owned(), wait.expect("it waits"))]);
-        assert!(!send("ready", &seen).0);
-        assert!(send("blocked", &seen).0);
     }
 
     #[test]
@@ -646,7 +644,7 @@ pub mod tests {
                 "channelId": null, "state": "open", "pipeline": "success", "kind": "feature", "risk": null,
                 "reasons": [], "added": 1, "removed": 0, "blocker": null, "isEnvironmentOpen": false,
                 "targetBranch": "main", "hasConflicts": false, "hasFeedback": false, "isApprovedOnForge": false,
-                "approval": null, "assigned": null, "findingsState": "current",
+                "approval": null, "assigned": null, "findingsState": "current", "approvers": [],
                 "mergeOptions": { "deletesBranch": true, "squashes": false } }] })));
         let is_found = |suffix: &str| factory.delivery_of(&format!("{url}{suffix}")).is_some();
         assert!(["", "/", "/diffs", "/diffs?tab=1", "#note_4"].into_iter().all(is_found));

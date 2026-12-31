@@ -217,6 +217,10 @@
       "added",
       "removed",
       "changed"
+    ],
+    "awaitingState": [
+      "waiting",
+      "answered"
     ]
   },
   "thread": {
@@ -805,6 +809,22 @@
     "target": "main",
     "viewer": "jane"
   },
+  "deliveryThreads": [
+    {
+      "id": "thread-1",
+      "url": "https://gitlab.com/cairn/shop/-/merge_requests/1#note_1",
+      "path": "src/export.rs",
+      "line": 4,
+      "comments": [
+        {
+          "author": "john",
+          "isViewer": true,
+          "text": "Pourquoi ici ?",
+          "createdAt": "2026-01-01T10:00:00.000Z"
+        }
+      ]
+    }
+  ],
   "deliveryPictures": {
     "before": "iVA=",
     "after": "iVA="
@@ -1485,6 +1505,18 @@
             "mergeOptions": {
               "deletesBranch": true,
               "squashes": false
+            },
+            "approvers": [
+              {
+                "login": "john",
+                "isViewer": true,
+                "isOnHead": true
+              }
+            ],
+            "awaiting": "waiting",
+            "discussion": {
+              "channelId": "channel-2",
+              "answeredAt": "2026-01-01T10:00:00.000Z"
             }
           }
         ],
@@ -2374,6 +2406,18 @@
           "mergeOptions": {
             "deletesBranch": true,
             "squashes": false
+          },
+          "approvers": [
+            {
+              "login": "john",
+              "isViewer": true,
+              "isOnHead": true
+            }
+          ],
+          "awaiting": "waiting",
+          "discussion": {
+            "channelId": "channel-2",
+            "answeredAt": "2026-01-01T10:00:00.000Z"
           }
         }
       ],

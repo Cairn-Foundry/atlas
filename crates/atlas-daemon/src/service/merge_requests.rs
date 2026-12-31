@@ -103,6 +103,9 @@ impl AgentService {
             tracing::warn!("{}: {error}", merge_request.url);
         }
         self.store().save_reading(&agent.id, &merge_request.url, &reading)?;
+        if let Ok(reading) = &reading {
+            self.follow_forge_approval(&agent.id, &merge_request.url, reading)?;
+        }
         let Some(fresh) = self.store().get_agent(&agent.id)? else {
             return Ok(());
         };

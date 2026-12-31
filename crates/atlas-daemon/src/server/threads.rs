@@ -10,10 +10,10 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 
 use crate::contract::{
-    ApproveDeliveryInput, CardAnswerInput, CatalogueDecisionInput, ChangeHabitInput, ChannelTitleInput,
+    ApproveDeliveryInput, AwaitingInput, CardAnswerInput, CatalogueDecisionInput, ChangeHabitInput, ChannelTitleInput,
     CreateChannelInput, CreateHabitInput, CreateTaskInput, DeliveryFileQuery, DeliveryPicturesQuery, DeliveryRef,
     DiscussionView, MergeDeliveriesInput, MergeOptionsInput, MessageKind, MessageRole, OnboardingInput,
-    PostMessageInput, SettingInput, TaskCommentInput, TaskDecision, TriageInput, VerdictInput,
+    PostMessageInput, SettingInput, TaskCommentInput, TaskDecision, ThreadAnswerInput, TriageInput, VerdictInput,
 };
 use crate::error::{Error, Result};
 use crate::language::tr;
@@ -197,6 +197,35 @@ pub(super) async fn set_triage(State(state): State<AppState>, body: Bytes) -> Re
         Ok(triage) => axum::Json(triage).into_response(),
         Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
     }
+}
+
+pub(super) async fn get_review_threads(State(state): State<AppState>, Query(delivery): Query<DeliveryRef>) -> Response {
+    match state.service.delivery_threads(&delivery).await {
+        Ok(threads) => axum::Json(threads).into_response(),
+        Err(error) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+    }
+}
+
+pub(super) async fn answer_thread(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: ThreadAnswerInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    // Apart from the request: a client that hangs up must not leave a thread answered but open.
+    let service = state.service.clone();
+    match tokio::spawn(async move { service.answer_thread(input).await }).await {
+        Ok(Ok(threads)) => axum::Json(threads).into_response(),
+        Ok(Err(error)) => failure(error, StatusCode::UNPROCESSABLE_ENTITY),
+        Err(error) => internal(Error::internal(error.to_string())),
+    }
+}
+
+pub(super) async fn await_colleague(State(state): State<AppState>, body: Bytes) -> Response {
+    let input: AwaitingInput = match parse_body(&body, Ok) {
+        Ok(input) => input,
+        Err(response) => return *response,
+    };
+    done(state.service.await_colleague(&input.delivery, input.is_awaiting))
 }
 
 /// The user does not wait for the next look at the forges.

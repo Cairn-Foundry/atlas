@@ -7,6 +7,7 @@ use super::*;
 use crate::catalogue::Catalogue;
 use crate::clock::tests::TestClock;
 use crate::contract::{REPORT_FIELD, TaskKind, TaskState};
+use crate::forge::Reviews;
 use crate::testing::ids;
 
 pub(crate) fn step(brick_id: &str, state: StepState) -> NewStep {
@@ -306,13 +307,20 @@ fn opens_a_registry_whose_merge_requests_never_named_their_target() {
         .expect("db")
         .execute_batch(
             "ALTER TABLE merge_requests DROP COLUMN target_branch;
-             ALTER TABLE merge_requests DROP COLUMN has_conflicts;",
+             ALTER TABLE merge_requests DROP COLUMN has_conflicts;
+             ALTER TABLE merge_requests DROP COLUMN reviews;",
         )
         .expect("earlier schema");
     let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
     let read = || store.require_agent(&id).expect("agent").merge_requests.remove(0);
     assert_eq!((read().target_branch, read().has_conflicts), (None, false));
+    assert_eq!(read().reviews, Reviews::default());
+    let reviews = Reviews {
+        colleague_at: Some("2026-01-01T10:00:00.000Z".to_owned()),
+        ..Reviews::default()
+    };
     let reading = crate::forge::ForgeReading {
+        reviews: reviews.clone(),
         has_conflicts: Some(true),
         ..crate::testing::reading()
     };
@@ -321,6 +329,7 @@ fn opens_a_registry_whose_merge_requests_never_named_their_target() {
         (read().target_branch.as_deref(), read().has_conflicts),
         (Some("main"), true)
     );
+    assert_eq!(read().reviews, reviews);
 }
 
 #[test]

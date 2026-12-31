@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 
 use crate::clock::parse_iso;
 use crate::contract::{
-    FileChange, Forge, JobView, MergeOptions, MergeRequestState, PipelineState, TriageField, TriageView,
+    FileChange, Forge, JobView, MergeOptions, MergeRequestState, PipelineState, ReviewThreadView, TriageField,
+    TriageView,
 };
 use crate::language::tr;
 use crate::ticket::Stage;
@@ -28,11 +29,13 @@ mod github;
 mod gitlab;
 mod issues;
 mod jobs;
+mod reviews;
 mod triage;
 mod verdicts;
 
 pub use accounts::{ForgeAccount, ForgeAccounts, UNAUTHORIZED, accounts_path};
 pub use issues::{IssueRef, parse_issue_url};
+pub use reviews::Reviews;
 pub use verdicts::{ForgeVerdict, LineRemark};
 
 /// A forge tool that has not answered by then waits for something it will never get, such as a login.
@@ -158,6 +161,7 @@ pub struct ForgeReading {
     pub has_conflicts: Option<bool>,
     /// The user merged it himself, in Atlas or on the forge.
     pub is_merged_by_viewer: bool,
+    pub reviews: Reviews,
 }
 
 /// A file as the branch had it and as the merge request leaves it, none on the side it is not on.
@@ -181,6 +185,9 @@ pub trait ForgeClient: Send + Sync {
     fn read(&self, merge_request: MergeRequestRef) -> ForgeFuture<ForgeReading>;
     /// Posts `body` as an answer in the thread; returns the id of the new comment.
     fn reply(&self, merge_request: MergeRequestRef, thread_id: String, body: String) -> ForgeFuture<String>;
+    /// The threads still open, whole.
+    fn threads(&self, merge_request: MergeRequestRef) -> ForgeFuture<Vec<ReviewThreadView>>;
+    fn resolve_thread(&self, merge_request: MergeRequestRef, thread_id: String) -> ForgeFuture<()>;
     fn changes(&self, merge_request: MergeRequestRef) -> ForgeFuture<Changes>;
     /// Merges at `head_sha`, and only there: the forge refuses if something was pushed since. A
     /// draft is marked ready first.
@@ -486,6 +493,16 @@ impl ForgeClient for RealForge {
                 Forge::Gitlab => gitlab::reply(&api, &merge_request, &thread_id, &body).await,
             }
         })
+    }
+
+    fn threads(&self, merge_request: MergeRequestRef) -> ForgeFuture<Vec<ReviewThreadView>> {
+        let api = self.api(merge_request.forge, &merge_request.host);
+        Box::pin(async move { reviews::threads(&api?, &merge_request).await })
+    }
+
+    fn resolve_thread(&self, merge_request: MergeRequestRef, thread_id: String) -> ForgeFuture<()> {
+        let api = self.api(merge_request.forge, &merge_request.host);
+        Box::pin(async move { reviews::resolve(&api?, &merge_request, &thread_id).await })
     }
 
     fn changes(&self, merge_request: MergeRequestRef) -> ForgeFuture<Changes> {
