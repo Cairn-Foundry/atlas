@@ -315,6 +315,8 @@ pub enum TaskState {
     Waiting,
     /// It came back: the master decides what becomes of it.
     Due,
+    /// It needs nothing from the master: Atlas does it when nothing else calls.
+    Pool,
     Running,
     Done,
     Dropped,

@@ -342,7 +342,11 @@ impl Store {
                     self.thread = None;
                 }
                 if is_snapshot {
-                    self.read_thread(false, cx);
+                    self.keep_seen_tasks(cx);
+                    self.read_thread(self.thread.clone(), false, cx);
+                    if let Some((_, id)) = self.discussion.clone() {
+                        self.read_thread(Some(id), false, cx);
+                    }
                 }
             }
         }
@@ -423,6 +427,28 @@ impl Store {
         };
         if Preferences::of(cx).seen_waits.keys().any(is_ended) {
             self.remember(cx, |preferences| preferences.seen_waits.retain(|id, _| !is_ended(id)));
+        }
+    }
+
+    /// The master has a task on the sheet.
+    pub fn see_task(&mut self, id: &str, cx: &mut Context<Self>) {
+        let seen = Preferences::of(cx).seen_tasks.as_ref();
+        if seen.is_some_and(|seen| !seen.contains(id)) {
+            self.remember(cx, |preferences| {
+                preferences.seen_tasks.get_or_insert_default().insert(id.to_owned());
+            });
+        }
+    }
+
+    /// Starts from the tasks of the first list, and lets go of those that are no longer there.
+    fn keep_seen_tasks(&self, cx: &mut Context<Self>) {
+        let listed = || self.factory.tasks.iter().map(|task| task.id.clone()).collect();
+        let kept: BTreeSet<String> = match &Preferences::of(cx).seen_tasks {
+            None => listed(),
+            Some(seen) => &listed() & seen,
+        };
+        if Preferences::of(cx).seen_tasks.as_ref() != Some(&kept) {
+            self.remember(cx, |preferences| preferences.seen_tasks = Some(kept));
         }
     }
 

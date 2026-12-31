@@ -10,7 +10,7 @@ use crate::format;
 use crate::model::{
     AgentStatus, AgentView, ApprovalRecord, BrickSummary, CardKind, CardState, CardView, ChannelState, ChannelView,
     ChatMessage, DecisionView, DeliveryView, HabitView, MessageRole, OnboardingStep, PlannedLaunchView, ProjectSummary,
-    QuotaView, ServerEvent, SettingScope, SettingView, TaskState, TaskView, ThreadActivity, ThreadView,
+    QuotaView, ServerEvent, SettingScope, SettingView, TaskAuthor, TaskState, TaskView, ThreadActivity, ThreadView,
 };
 
 /// Names a thread: the id of its channel, none for the main one.
@@ -73,6 +73,14 @@ fn shared<T>(items: Vec<T>) -> Vec<Arc<T>> {
 
 pub fn count_with(agents: &[Arc<AgentView>], status: AgentStatus) -> usize {
     agents.iter().filter(|agent| agent.status == status).count()
+}
+
+/// Whether the master never had this task on the sheet. The ones he wrote are no news to him, nor
+/// those that are over.
+pub fn is_new_task(task: &TaskView, seen: Option<&BTreeSet<String>>) -> bool {
+    let is_from_master = task.origins.iter().any(|origin| origin.author == TaskAuthor::Master);
+    let is_over = matches!(task.state, TaskState::Done | TaskState::Dropped);
+    !is_from_master && !is_over && seen.is_some_and(|seen| !seen.contains(&task.id))
 }
 
 /// Whether the channel waits for the master.

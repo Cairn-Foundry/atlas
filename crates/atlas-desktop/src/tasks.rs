@@ -18,13 +18,13 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use crate::factory::is_waiting;
+use crate::factory::{is_new_task, is_waiting};
 use crate::groups::{self, Sections};
 use crate::markdown::{is_external_link, markdown, plain_text};
 use crate::model::{
     ChannelState, ChannelView, LaunchCondition, MessageRole, TaskAuthor, TaskPriority, TaskState, TaskView,
 };
-use crate::navigation::search_field;
+use crate::navigation::{news_dot, search_field};
 use crate::preferences::Preferences;
 use crate::store::{LanguageChanged, Store};
 use crate::theme::{Palette, text};
@@ -51,12 +51,20 @@ fn is_ended(state: TaskState) -> bool {
     matches!(state, TaskState::Done | TaskState::Dropped)
 }
 
+/// Whether the master can still begin it, put it off or give it up.
+fn can_be_started(state: TaskState) -> bool {
+    matches!(
+        state,
+        TaskState::Due | TaskState::Proposed | TaskState::Waiting | TaskState::Pool
+    )
+}
+
 impl Tab {
     fn holds(self, state: TaskState) -> bool {
         match self {
             Self::All => true,
             Self::Active => matches!(state, TaskState::Due | TaskState::Running),
-            Self::Later => matches!(state, TaskState::Proposed | TaskState::Waiting),
+            Self::Later => matches!(state, TaskState::Proposed | TaskState::Waiting | TaskState::Pool),
             Self::Ended => is_ended(state),
         }
     }
@@ -69,16 +77,18 @@ enum Group {
     Decide,
     Ready,
     Running,
+    Pool,
     Proposed,
     Waiting,
     Done,
     Dropped,
 }
 
-const GROUPS: [Group; 7] = [
+const GROUPS: [Group; 8] = [
     Group::Decide,
     Group::Ready,
     Group::Running,
+    Group::Pool,
     Group::Proposed,
     Group::Waiting,
     Group::Done,
@@ -103,6 +113,7 @@ fn group_of(task: &TaskView, channel: Option<&ChannelView>) -> Group {
             Some(channel) if is_waiting(channel) => Group::Decide,
             _ => Group::Running,
         },
+        TaskState::Pool => Group::Pool,
         TaskState::Proposed => Group::Proposed,
         TaskState::Waiting => Group::Waiting,
         TaskState::Done => Group::Done,
@@ -115,6 +126,7 @@ fn group_title(group: Group) -> (IconName, String) {
         Group::Decide => (IconName::Chat, tr!("Réponse attendue", "Waiting for you")),
         Group::Ready => (IconName::Eye, tr!("Prêt à relire", "Ready to review")),
         Group::Running => (IconName::Refresh, tr!("En cours", "In progress")),
+        Group::Pool => (IconName::Agent, tr!("Autonomie", "On its own")),
         Group::Proposed => (IconName::Inbox, tr!("À valider", "To approve")),
         Group::Waiting => (IconName::Clock, tr!("Reporté", "Put off")),
         Group::Done => (IconName::Check, tr!("Terminé", "Done")),
@@ -185,6 +197,11 @@ fn state_text(
             project,
         ),
         TaskState::Waiting => (comes_back(task), palette.subtle, project),
+        TaskState::Pool => (
+            tr!("Je m'en charge dès que c'est calme", "I will do it when it is quiet"),
+            palette.subtle,
+            project,
+        ),
         TaskState::Done => (tr!("Terminé", "Done"), palette.success_text, ended_at),
         TaskState::Dropped => (tr!("Abandonné", "Given up"), palette.subtle, ended_at),
     }
@@ -460,6 +477,7 @@ impl TasksView {
         let store = self.store.read(cx);
         let channel = task.channel_id.as_deref().and_then(|id| store.factory.channel(id));
         let (state, color, note) = state_text(task, channel.map(AsRef::as_ref), store.now, palette);
+        let is_new = is_new_task(task, Preferences::of(cx).seen_tasks.as_ref());
         let (hover, box_hover) = (palette.selected.opacity(0.5), palette.accent_wash);
         let is_ended = is_ended(task.state);
         let (id, picked, clicked) = (task.id.clone(), task.id.clone(), task.id.clone());
@@ -518,6 +536,7 @@ impl TasksView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
                     this.menu = Some((clicked.clone(), event.position));
                     this.menu_focus.focus(window, cx);
                     cx.notify();
@@ -532,11 +551,27 @@ impl TasksView {
                     .min_w_0()
                     .child(
                         div()
-                            .truncate()
-                            .text_size(text::BODY)
+                            .flex()
+                            .items_center()
+                            .gap_2()
                             .line_height(px(20.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(task.title.clone()),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(text::BODY)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(task.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(text::SMALL)
+                                    .text_color(palette.muted_foreground)
+                                    .child(format::message_time(&task.created_at, store.now)),
+                            )
+                            .when(is_new, |line| line.child(news_dot(palette).mr_0())),
                     )
                     .child(
                         div()
@@ -691,7 +726,7 @@ impl TasksView {
             tr!("Ouvrir", "Open"),
             Box::new(|this, id, cx| this.show(Some(id.to_owned()), cx)),
         );
-        if matches!(task.state, TaskState::Due | TaskState::Proposed | TaskState::Waiting) {
+        if can_be_started(task.state) {
             let tomorrow = morning_in(store.now.with_timezone(&Local), 1);
             row(
                 "task-start",
@@ -745,7 +780,7 @@ impl TasksView {
                 decide(json!({ "type": "done" })),
             );
         }
-        if matches!(task.state, TaskState::Due | TaskState::Proposed | TaskState::Waiting) {
+        if can_be_started(task.state) {
             row(
                 "task-drop",
                 IconName::Close,
@@ -944,6 +979,11 @@ impl TasksView {
                 Some(put_off(tr!("Changer la date", "Change the date"))),
                 Some(drop()),
             ],
+            TaskState::Pool => vec![
+                Some(start()),
+                Some(put_off(tr!("Garder pour plus tard", "Keep for later"))),
+                Some(drop()),
+            ],
             TaskState::Running => vec![
                 open(Pill::Accent),
                 Some(act(
@@ -1071,6 +1111,11 @@ impl TasksView {
             .sections
             .iter()
             .map(|section| block(section.name.clone(), &section.name, &section.text));
+        let missing = task
+            .missing
+            .as_ref()
+            .filter(|_| can_be_started(task.state))
+            .map(|missing| block(tr!("Ce qu'il me manque", "What I am missing"), "missing", missing));
         let why_later = task
             .reason
             .as_ref()
@@ -1109,7 +1154,13 @@ impl TasksView {
             .flex()
             .flex_col()
             .gap_5()
-            .child(Self::origins(task, palette))
+            .child(Self::origins(task, palette).items_center().child(
+                div().text_size(text::LABEL).text_color(palette.subtle).child(tr!(
+                    "Créée le {}",
+                    "Created on {}",
+                    format::date_time(&task.created_at)
+                )),
+            ))
             .child(
                 div()
                     .flex()
@@ -1124,6 +1175,7 @@ impl TasksView {
                     )
                     .children(summary),
             )
+            .children(missing)
             .children(sections)
             .children(why_later)
             .children(back)
@@ -1225,6 +1277,14 @@ impl Render for TasksView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
         let task = self.shown(cx);
+        if let Some(id) = task
+            .as_ref()
+            .filter(|_| self.draft.is_none())
+            .map(|task| task.id.clone())
+        {
+            let store = self.store.clone();
+            cx.defer(move |cx| store.update(cx, |store, cx| store.see_task(&id, cx)));
+        }
         let (header, content) = match (&self.draft, task) {
             (Some(draft), _) => (None, self.writing(draft, &palette, cx)),
             (None, Some(task)) => (

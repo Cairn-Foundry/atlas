@@ -34,6 +34,9 @@ pub struct Preferences {
     pub seen_waits: HashMap<String, String>,
     /// When the last message the master read in each channel was written, by the id of the channel.
     pub channels_read_at: HashMap<String, String>,
+    /// The tasks the master already had on the sheet, by their id. None before the first list is read:
+    /// what was there already is no news.
+    pub seen_tasks: Option<BTreeSet<String>>,
     /// The groups folded in the lists of tasks and of merge requests.
     pub folded_groups: BTreeSet<String>,
     /// The sections of each list the master put in another order, by the name of the list.
@@ -54,6 +57,7 @@ impl Default for Preferences {
             main_read_at: None,
             seen_waits: HashMap::new(),
             channels_read_at: HashMap::new(),
+            seen_tasks: None,
             folded_groups: BTreeSet::new(),
             section_order: HashMap::new(),
         }
