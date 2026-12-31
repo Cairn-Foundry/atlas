@@ -272,6 +272,32 @@ pub fn round_button(
         .on_click(on_click)
 }
 
+/// A round button beside what it acts on, without a ground of its own until the pointer is on it.
+pub fn quiet_button(
+    id: impl Into<ElementId>,
+    icon: impl IntoElement,
+    label: impl Into<SharedString>,
+    side: f32,
+    palette: &Palette,
+) -> Stateful<Div> {
+    let (strong, hover, label) = (palette.foreground, palette.bubble, label.into());
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .size(px(side))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .text_color(palette.muted_foreground)
+        .cursor_pointer()
+        .keyboard_stop(palette)
+        .aria_label(label.clone())
+        .tooltip(tip(label))
+        .hover(move |style| style.bg(hover).text_color(strong))
+        .child(icon)
+}
+
 /// The round button that sends what is typed next to it, out of reach while there is nothing to send.
 pub fn send_button(
     id: &'static str,

@@ -1,33 +1,29 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The cards of the thread, whole and one under the other, on a sheet over the window.
+//! The cards of the thread, whole and one under the other, in the place of its messages.
 
 use std::sync::Arc;
 
-use adret::icon::IconName;
-use adret::theme::ActiveTheme as _;
+use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::{
-    AnyElement, Context, FocusHandle, Focusable as _, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    ListAlignment, ListOffset, ListState, MouseButton, ParentElement, SharedString, StatefulInteractiveElement, Styled,
-    Window, anchored, deferred, div, list, point, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, FocusHandle, Focusable as _, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    ListAlignment, ListOffset, ListState, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled,
+    Window, div, list, prelude::FluentBuilder, px,
 };
 
 use super::Thread;
-use crate::channel_text;
 use crate::icons::{self, icon};
 use crate::model::ChatMessage;
 use crate::theme::{Palette, text};
 use crate::thread_card::ZOOMED_WIDTH;
-use crate::ui::{KeyboardStop as _, round_button, tip};
+use crate::ui::{KeyboardStop as _, quiet_button};
 
-/// What the window keeps around the sheet.
-const SHEET_MARGIN: f32 = 28.0;
-/// What the sheet keeps at each side of its cards.
-const SIDE_MARGIN: f32 = 40.0;
 const OVERDRAW: f32 = 600.0;
+/// The way back and the arrows, above the cards.
+const BAR_HEIGHT: f32 = 56.0;
 
 pub(super) struct Zoom {
     /// The message whose card the arrows start from.
@@ -104,7 +100,7 @@ impl Thread {
         cx.notify();
     }
 
-    /// Keeps the sheet on the cards of the thread, which come and go while it is open.
+    /// Keeps the list on the cards of the thread, which come and go while it is open.
     pub(super) fn follow_zoom(&mut self, cx: &Context<Self>) {
         if self.zoom.is_none() {
             return;
@@ -175,183 +171,129 @@ impl Thread {
         cx.notify();
     }
 
-    /// The way to see a card over the window, beside it in the thread.
+    /// The way to see a card whole and wide, beside it in the thread.
     pub(super) fn zoom_button(&self, message_id: &str, palette: &Palette, cx: &Context<Self>) -> AnyElement {
-        let (id, strong, hover) = (message_id.to_owned(), palette.foreground, palette.bubble);
-        let label = tr!("Agrandir", "Enlarge");
-        div()
-            .id(SharedString::from(format!("enlarge:{message_id}")))
-            .flex()
-            .flex_none()
-            // At the head of the card: the middle of a long one may be out of sight.
-            .self_start()
-            .mt_2()
-            .size(px(32.0))
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .text_color(palette.muted_foreground)
-            .cursor_pointer()
-            .keyboard_stop(palette)
-            .aria_label(label.clone())
-            .tooltip(tip(label))
-            .hover(move |style| style.bg(hover).text_color(strong))
-            .on_click(cx.listener(move |this, _, window, cx| this.zoom_on(&id, window, cx)))
-            .child(icon(icons::EXPAND, 15.0))
-            .into_any_element()
+        let id = message_id.to_owned();
+        quiet_button(
+            SharedString::from(format!("enlarge:{message_id}")),
+            icon(icons::EXPAND, 15.0),
+            tr!("Agrandir", "Enlarge"),
+            32.0,
+            palette,
+        )
+        // At the head of the card: the middle of a long one may be out of sight.
+        .self_start()
+        .mt_2()
+        .on_click(cx.listener(move |this, _, window, cx| this.zoom_on(&id, window, cx)))
+        .into_any_element()
     }
 
-    /// A card of the sheet, marked when the arrows start from it.
-    fn zoomed_card(&self, index: usize, cx: &Context<Self>) -> AnyElement {
+    /// A card of the list, which shows `height` of them at once.
+    fn zoomed_card(&self, index: usize, height: Pixels, cx: &Context<Self>) -> AnyElement {
         let palette = Palette::of(cx);
         let cards = self.cards_in_order(cx);
-        let shown = cards.get(index).and_then(|message| {
-            let is_current = cards.len() > 1 && self.zoom.as_ref()?.message_id == message.id;
-            let card = self.card(message, true, &palette, cx)?;
-            Some((is_current, card))
-        });
-        let Some((is_current, card)) = shown else {
-            return div().into_any_element();
-        };
-        let mark = if is_current {
-            palette.accent
-        } else {
-            gpui_kit::transparent_black()
-        };
+        let card = cards
+            .get(index)
+            .and_then(|message| self.card(message, true, &palette, cx));
+        // With room under the last one, any card can be brought to the top.
+        let is_last = cards.len() > 1 && index + 1 == cards.len();
         div()
             .w_full()
-            .flex()
-            .justify_center()
-            .px(px(SIDE_MARGIN))
-            .pb_6()
-            .child(
-                div()
-                    .flex()
-                    .w_full()
-                    .max_w(px(ZOOMED_WIDTH + 19.0))
-                    .gap_4()
-                    .child(div().flex_none().w(px(3.0)).my_4().rounded(px(1.5)).bg(mark))
-                    .child(div().flex_1().min_w_0().child(card)),
-            )
+            .px(self.margin())
+            .pb_5()
+            .when(is_last, |row| row.min_h(height))
+            .child(div().mx_auto().w_full().max_w(px(ZOOMED_WIDTH)).children(card))
             .into_any_element()
     }
 
-    pub(super) fn zoomed(&self, palette: &Palette, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The cards, in the place of the messages; none when no card is enlarged.
+    pub(super) fn zoomed(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
         let zoom = self.zoom.as_ref()?;
         let place = zoom.place()?;
-        let turn = |id: &'static str, name, label: String, is_forward: bool, is_kept: bool| {
-            round_button(
-                id,
-                name,
-                label,
-                32.0,
-                palette,
-                cx.listener(move |this, _, _, cx| this.turn(is_forward, cx)),
-            )
-            .when(!is_kept, |button| button.opacity(0.4))
-        };
         let (number, count) = (place + 1, zoom.message_ids.len());
-        let channel = self.key.as_ref();
-        let title = channel.map_or_else(channel_text::main_title, |id| {
-            let channel = self.store.read(cx).factory.channel(id);
-            channel.map_or_else(|| "Discussion".to_owned(), |channel| channel_text::title(channel))
-        });
-        let header = div()
+        let turn = |id: &'static str, name, label: String, is_forward: bool, can_turn: bool| {
+            quiet_button(id, Icon::new(name), label, 32.0, palette)
+                .when(!can_turn, |button| button.opacity(0.4))
+                .on_click(cx.listener(move |this, _, _, cx| this.turn(is_forward, cx)))
+        };
+        let strong = palette.foreground;
+        let back = div()
+            .id("close-card")
             .flex()
-            .flex_none()
             .items_center()
             .gap_2()
-            .pl_6()
-            .pr_4()
-            .py_3()
-            .border_b_1()
-            .border_color(palette.line)
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(text::HEADING)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            )
+            .rounded(px(8.0))
+            .text_color(palette.muted_foreground)
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .keyboard_stop(palette)
+            .hover(move |style| style.text_color(strong))
+            .on_click(cx.listener(|this, _, window, cx| this.close_zoom(window, cx)))
+            .child(Icon::new(IconName::CaretLeft))
+            .child(tr!("Retour à la discussion", "Back to the discussion"));
+        let bar = div()
+            .mx_auto()
+            .w_full()
+            .max_w(px(ZOOMED_WIDTH))
+            .flex()
+            .items_center()
+            .text_size(text::LABEL)
+            .child(back)
             .child(div().flex_1())
             .when(count > 1, |bar| {
                 bar.child(
                     div()
-                        .flex_none()
-                        .px_1()
-                        .text_size(text::LABEL)
+                        .px_2()
                         .text_color(palette.subtle)
-                        .child(tr!("Carte {number} sur {count}", "Card {number} of {count}")),
+                        .child(tr!("{number} sur {count}", "{number} of {count}")),
                 )
                 .child(turn(
                     "card-before",
-                    IconName::ArrowUp,
+                    IconName::CaretUp,
                     tr!("Carte précédente", "Previous card"),
                     false,
                     place > 0,
                 ))
                 .child(turn(
                     "card-after",
-                    IconName::ArrowDown,
+                    IconName::CaretDown,
                     tr!("Carte suivante", "Next card"),
                     true,
                     number < count,
                 ))
-            })
-            .child(round_button(
-                "close-card",
-                IconName::Close,
-                tr!("Fermer", "Close"),
-                32.0,
-                palette,
-                cx.listener(|this, _, window, cx| this.close_zoom(window, cx)),
-            ));
+            });
+        // Until the cards are drawn once, they are about to take the place of the messages.
+        let height = match zoom.list.viewport_bounds().size.height {
+            height if height > px(0.0) => height,
+            _ => self.list.viewport_bounds().size.height - px(BAR_HEIGHT),
+        };
         let thread = cx.entity();
         let cards = list(zoom.list.clone(), move |index, _, cx| {
-            thread.update(cx, |thread, cx| thread.zoomed_card(index, cx))
+            thread.update(cx, |thread, cx| thread.zoomed_card(index, height, cx))
         });
-        let viewport = window.viewport_size();
-        let sheet = div()
-            .id("card-sheet")
-            .occlude()
+        let shown = div()
+            .track_focus(&zoom.focus)
+            .on_key_down(cx.listener(Self::press))
             .flex()
             .flex_col()
             .size_full()
-            .max_w(px(ZOOMED_WIDTH + 4.0 * SIDE_MARGIN))
-            .overflow_hidden()
-            .rounded(px(22.0))
-            .border_1()
-            .border_color(palette.line)
-            .bg(palette.background)
-            .child(header)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(BAR_HEIGHT))
+                    .px(self.margin())
+                    .child(bar),
+            )
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .pt_6()
                     .child(cards.size_full())
                     .vertical_scrollbar(&zoom.list),
             );
-        let layer = div()
-            .id("card-layer")
-            .occlude()
-            .track_focus(&zoom.focus)
-            .flex()
-            .justify_center()
-            .w(viewport.width)
-            .h(viewport.height)
-            .p(px(SHEET_MARGIN))
-            .bg(cx.theme().scrim)
-            .text_color(palette.foreground)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.close_zoom(window, cx)),
-            )
-            .on_key_down(cx.listener(Self::press))
-            .child(sheet);
-        let over = deferred(anchored().position(point(px(0.0), px(0.0))).child(layer)).with_priority(2);
-        Some(over.into_any_element())
+        Some(shown)
     }
 }

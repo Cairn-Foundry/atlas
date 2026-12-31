@@ -543,7 +543,7 @@ fn plain_card(
         look(kind)
     };
     let factory = &store.read(cx).factory;
-    // Its place in the thread and the one over the window each keep their own texts.
+    // In the thread and enlarged, it keeps its own texts.
     let place = if is_zoomed { "zoomed-" } else { "" };
     let body = [
         copy.title.map(card_title),

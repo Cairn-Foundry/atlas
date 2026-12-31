@@ -30,8 +30,8 @@ use crate::ui::{KeyboardStop as _, Pill, bare_pill, call_pill, disc, dot, link, 
 use crate::workflow::elapsed_label;
 
 pub const CARD_WIDTH: f32 = 600.0;
-/// Over the window.
-pub const ZOOMED_WIDTH: f32 = 860.0;
+/// Enlarged: as wide as the field under the thread.
+pub const ZOOMED_WIDTH: f32 = crate::thread::COLUMN_WIDTH;
 /// The corners of what lies against the outline of a card, inside it.
 pub const FRAME_INNER_RADIUS: Pixels = px(19.0);
 /// What is shown of a long text before the user unfolds it.
@@ -150,7 +150,7 @@ pub struct CardUse {
     pub is_copied: bool,
     /// Where the user writes what to change of a plan.
     pub changes: Option<Entity<TextInput>>,
-    /// Whether it is drawn over the window, whole and wide, on top of its place in the thread.
+    /// Whether it is drawn enlarged, whole and wide.
     pub is_zoomed: bool,
 }
 
@@ -228,7 +228,7 @@ impl Drawing<'_> {
         frame(self.palette).when(self.is_zoomed, |card| card.max_w(px(ZOOMED_WIDTH)))
     }
 
-    /// Names a text of the card: its two places, in the thread and over the window, each keep their own.
+    /// Names a text of the card: it keeps its own in the thread and enlarged.
     fn text_id(&self, part: &str) -> String {
         let place = if self.is_zoomed { "zoomed-card" } else { "card" };
         format!("{place}:{}:{part}", self.card.id)
@@ -286,7 +286,7 @@ impl Drawing<'_> {
             .text_color(self.palette.subtle)
     }
 
-    /// The link that shows the rest of a card, named by `closed`, or folds it back. Over the window a
+    /// The link that shows the rest of a card, named by `closed`, or folds it back. An enlarged
     /// card is whole.
     fn unfold(&self, is_unfolded: bool, closed: String) -> Option<Div> {
         if self.is_zoomed {

@@ -164,7 +164,7 @@ pub struct Thread {
     thinking_since: Option<Instant>,
     /// The long texts of the rows, held so that a row keeps its height while it is out of sight.
     texts: RefCell<HashSet<Entity<TextViewState>>>,
-    /// The card shown over the window.
+    /// The cards enlarged, in the place of the messages.
     zoom: Option<Zoom>,
     /// Whether it stands in a panel, with little room at its sides.
     is_narrow: bool,
@@ -342,7 +342,12 @@ impl Thread {
             self.rows = new;
             if has_new_end {
                 let last = self.last_message(cx);
-                if last.is_some_and(|message| is_from_user(message)) || self.is_at_end() {
+                let is_said = last.is_some_and(|message| is_from_user(message));
+                if is_said {
+                    // What they just wrote, and its answer, are in the thread.
+                    self.zoom = None;
+                }
+                if is_said || self.is_at_end() {
                     self.show_end();
                 } else {
                     self.unseen += came;
@@ -404,6 +409,7 @@ impl Thread {
 
     /// Brings a card in sight and lights it up for a moment.
     pub fn show_card(&mut self, card_id: &str, cx: &mut Context<Self>) {
+        self.zoom = None;
         self.wanted_card = Some(card_id.to_owned());
         self.seek_card(cx);
         cx.notify();
@@ -863,11 +869,15 @@ impl Thread {
             .w_full()
             .gap_4()
             .when(has_words, |column| column.child(self.said(message, palette, cx)))
-            .child(timed(shown, Some(self.zoom_button(&message.id, palette, cx))))
+            // In a panel there is no more room to give it.
+            .child(timed(
+                shown,
+                (!self.is_narrow).then(|| self.zoom_button(&message.id, palette, cx)),
+            ))
             .children(requests)
     }
 
-    /// The card a message shows, in its place or over the window; none when it only has words.
+    /// The card a message shows, in its place or enlarged; none when it only has words.
     fn card(
         &self,
         message: &ChatMessage,
@@ -1016,7 +1026,7 @@ impl Thread {
     }
 }
 
-/// Whether a message shows a card, which can then be seen over the window.
+/// Whether a message shows a card, which can then be enlarged.
 fn has_card(message: &ChatMessage, factory: &Factory) -> bool {
     if message.role == MessageRole::User || one_line(message, None).is_some() || is_only_ready(message) {
         return false;
@@ -1139,7 +1149,7 @@ impl Render for Thread {
         });
         let thread = self.store.read(cx).factory.thread(&self.key);
         let is_loaded = thread.is_some_and(|thread| thread.is_loaded);
-        self.is_read = is_loaded && window.is_window_active() && self.is_end_read();
+        self.is_read = is_loaded && window.is_window_active() && self.zoom.is_none() && self.is_end_read();
         if self.is_read {
             let (store, key) = (self.store.clone(), self.key.clone());
             cx.defer(move |cx| {
@@ -1177,6 +1187,9 @@ impl Render for Thread {
                     .child(hint),
             );
         }
+        if let Some(cards) = self.zoomed(&palette, cx) {
+            return cards;
+        }
         let thread = cx.entity();
         let rows = list(self.list.clone(), move |index, _, cx| {
             thread.update(cx, |thread, cx| thread.row(index, cx))
@@ -1190,7 +1203,6 @@ impl Render for Thread {
             .child(rows.size_full())
             .vertical_scrollbar(&self.list)
             .children(self.way_down(&palette, cx))
-            .children(self.zoomed(&palette, window, cx))
     }
 }
 
