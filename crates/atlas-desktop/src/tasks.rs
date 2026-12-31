@@ -18,7 +18,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
-use crate::factory::{is_new_task, is_waiting};
+use crate::factory::{Factory, is_new_task, is_waiting};
 use crate::groups::{self, Sections};
 use crate::markdown::{is_external_link, markdown, plain_text};
 use crate::model::{
@@ -30,7 +30,7 @@ use crate::store::{LanguageChanged, Store};
 use crate::theme::{Palette, text};
 use crate::ui::{
     KeyboardStop as _, Pill, call_pill, context_menu, disc, drag_area, empty_list, group_header, link, menu_row,
-    nothing_found, pill, pulsing_dot, round_button, scrolling, send_button, tip,
+    nothing_found, pill, pulsing_dot, round_button, scrolling_list, send_button, signal_bars, tip,
 };
 use crate::{channel_text, format};
 
@@ -41,7 +41,10 @@ const MORNING: NaiveTime = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
+    /// What the user has to do.
     Open,
+    /// What Atlas does without him.
+    Autonomy,
     Ended,
 }
 
@@ -54,17 +57,13 @@ fn can_be_started(state: TaskState) -> bool {
     matches!(state, TaskState::Planned | TaskState::Waiting | TaskState::Yours)
 }
 
-impl Tab {
-    fn holds(self, state: TaskState) -> bool {
-        is_ended(state) == (self == Self::Ended)
-    }
-}
-
 /// The groups of the list, by who has the hand, in the order they are read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Group {
-    /// The user decides, or the channel of the task waits for him.
+    /// The user answers or decides, on the sheet itself, before anything starts.
     Yours,
+    /// The work is under way, and its channel waits for him.
+    Channel,
     /// Atlas finds them no longer worth doing: they are given up together.
     Outdated,
     Atlas,
@@ -73,14 +72,25 @@ enum Group {
     Dropped,
 }
 
-const GROUPS: [Group; 6] = [
+const GROUPS: [Group; 7] = [
     Group::Yours,
+    Group::Channel,
     Group::Outdated,
     Group::Atlas,
     Group::Waiting,
     Group::Done,
     Group::Dropped,
 ];
+
+impl Group {
+    fn tab(self) -> Tab {
+        match self {
+            Self::Yours | Self::Channel | Self::Outdated => Tab::Open,
+            Self::Atlas | Self::Waiting => Tab::Autonomy,
+            Self::Done | Self::Dropped => Tab::Ended,
+        }
+    }
+}
 
 /// The name a group keeps its place under.
 fn group_key(group: Group) -> String {
@@ -97,7 +107,7 @@ fn group_of(task: &TaskView, channel: Option<&ChannelView>) -> Group {
         TaskState::Yours => Group::Yours,
         // Closing the task is up to the user, even when nothing of it waits for a review.
         TaskState::Running if channel.is_some_and(|it| is_waiting(it) || it.state == ChannelState::Done) => {
-            Group::Yours
+            Group::Channel
         }
         TaskState::Running | TaskState::Planned => Group::Atlas,
         TaskState::Waiting => Group::Waiting,
@@ -106,9 +116,36 @@ fn group_of(task: &TaskView, channel: Option<&ChannelView>) -> Group {
     }
 }
 
+fn group_in(task: &TaskView, factory: &Factory) -> Group {
+    let channel = task.channel_id.as_deref().and_then(|id| factory.channel(id));
+    group_of(task, channel.map(AsRef::as_ref))
+}
+
+fn priority_label(priority: TaskPriority) -> String {
+    match priority {
+        TaskPriority::High => tr!("Priorité haute", "High priority"),
+        TaskPriority::Normal => tr!("Priorité normale", "Normal priority"),
+        TaskPriority::Low => tr!("Priorité basse", "Low priority"),
+    }
+}
+
+/// The priority at a glance, in the manner of the risk of a merge request.
+fn priority_bars(priority: TaskPriority, scale: f32, palette: &Palette) -> Div {
+    let (lit, color) = match priority {
+        TaskPriority::High => (3, palette.blocked_text),
+        TaskPriority::Normal => (2, palette.waiting_text),
+        TaskPriority::Low => (1, palette.subtle),
+    };
+    signal_bars(lit, 3, scale, color, palette)
+}
+
 fn group_title(group: Group) -> (IconName, String) {
     match group {
-        Group::Yours => (IconName::Chat, tr!("À vous", "Yours")),
+        Group::Yours => (IconName::Edit, tr!("À cadrer", "To frame")),
+        Group::Channel => (
+            IconName::Chat,
+            tr!("À voir dans leur channel", "To look at in their channel"),
+        ),
         Group::Outdated => (IconName::Inbox, tr!("Dépassées", "Outdated")),
         Group::Atlas => (IconName::Agent, tr!("Atlas s'en charge", "Atlas takes care of it")),
         Group::Waiting => (IconName::Clock, tr!("En attente", "Waiting")),
@@ -221,6 +258,10 @@ impl TasksView {
         cx.observe(&store, |this, store, cx| {
             let is_wanted = store.read(cx).wanted_task.is_some();
             if is_wanted && let Some(id) = store.update(cx, |store, _| store.wanted_task.take()) {
+                let factory = &store.read(cx).factory;
+                if let Some(task) = factory.tasks.iter().find(|task| task.id == id) {
+                    this.tab = group_in(task, factory).tab();
+                }
                 this.show(Some(id), cx);
             }
             this.follow_discussion(cx);
@@ -248,6 +289,9 @@ impl TasksView {
         cx.subscribe(&comment, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Submitted) {
                 this.send_comment(cx);
+            } else if !this.comment.read(cx).text().is_empty() {
+                // The field ends the sheet and grows with what is typed: its last line stays in sight.
+                this.scroll.scroll_to_bottom();
             }
             cx.notify();
         })
@@ -299,20 +343,16 @@ impl TasksView {
     fn groups(&self, cx: &App) -> Vec<(Group, Vec<Arc<TaskView>>)> {
         let factory = &self.store.read(cx).factory;
         let query = self.search.read(cx).text().trim().to_lowercase();
-        let channel = |task: &TaskView| {
-            let id = task.channel_id.as_deref()?;
-            factory.channel(id).map(AsRef::as_ref)
-        };
         let order = groups::order(Sections::Tasks, &group_keys(), Preferences::of(cx));
         order
             .iter()
             .filter_map(|key| GROUPS.into_iter().find(|group| group_key(*group) == *key))
+            .filter(|group| group.tab() == self.tab)
             .filter_map(|group| {
                 let mut tasks: Vec<_> = factory
                     .tasks
                     .iter()
-                    .filter(|task| self.tab.holds(task.state) && is_found(task, &query))
-                    .filter(|task| group_of(task, channel(task)) == group)
+                    .filter(|task| is_found(task, &query) && group_in(task, factory) == group)
                     .cloned()
                     .collect();
                 if group == Group::Atlas {
@@ -404,10 +444,16 @@ impl TasksView {
 
     fn tabs(&self, palette: &Palette, cx: &Context<Self>) -> Div {
         let tabs = [
-            (Tab::Open, "tasks-open", tr!("À faire", "To do")),
-            (Tab::Ended, "tasks-ended", tr!("Terminé", "Over")),
+            (Tab::Open, "tasks-open", IconName::List, tr!("À faire", "To do")),
+            (
+                Tab::Autonomy,
+                "tasks-autonomy",
+                IconName::Agent,
+                tr!("Autonomie", "Autonomy"),
+            ),
+            (Tab::Ended, "tasks-ended", IconName::Check, tr!("Terminé", "Over")),
         ];
-        let tabs = tabs.map(|(tab, id, label)| {
+        let tabs = tabs.map(|(tab, id, icon, label)| {
             let is_shown = tab == self.tab;
             let hover = palette.selected.opacity(0.5);
             div()
@@ -416,7 +462,8 @@ impl TasksView {
                 .flex_none()
                 .h(px(36.0))
                 .items_center()
-                .px_3()
+                .gap(px(6.0))
+                .px(px(10.0))
                 .rounded(px(18.0))
                 .text_size(text::BODY)
                 .font_weight(FontWeight::SEMIBOLD)
@@ -435,6 +482,7 @@ impl TasksView {
                     this.tab = tab;
                     this.show(None, cx);
                 }))
+                .child(Icon::new(icon).color(if is_shown { palette.foreground } else { palette.subtle }))
                 .child(label)
         });
         div()
@@ -469,6 +517,15 @@ impl TasksView {
         } else {
             tr!("Marquer comme faite", "Mark as done")
         };
+        let priority = (!is_ended).then(|| {
+            div()
+                .id(SharedString::from(format!("task-priority:{id}")))
+                .flex()
+                .flex_none()
+                .items_center()
+                .tooltip(tip(priority_label(task.priority)))
+                .child(priority_bars(task.priority, 1.3, palette))
+        });
         let decision = json!({ "type": if is_ended { "reopen" } else { "done" } });
         // Apart from the row: a press on it must not also open the task.
         let mark = div()
@@ -571,7 +628,15 @@ impl TasksView {
                                     .text_color(color)
                                     .child(state),
                             )
-                            .child(div().min_w_0().truncate().text_color(palette.subtle).child(note)),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(palette.subtle)
+                                    .child(note),
+                            )
+                            .children(priority),
                     ),
             )
     }
@@ -592,10 +657,18 @@ impl TasksView {
             let (icon, title, hint) = match self.tab {
                 Tab::Open => (
                     IconName::List,
-                    tr!("Aucune tâche", "No task"),
+                    tr!("Rien ne vous attend", "Nothing waits for you"),
                     tr!(
-                        "Notez-en une avec le bouton + : je la range.",
-                        "Write one down with the + button: I sort it."
+                        "Notez une tâche avec le bouton + : je la range.",
+                        "Write a task down with the + button: I sort it."
+                    ),
+                ),
+                Tab::Autonomy => (
+                    IconName::Agent,
+                    tr!("Rien en cours de mon côté", "Nothing under way on my side"),
+                    tr!(
+                        "Ce que je fais sans vous, et ce que j'attends pour m'y mettre, se range ici.",
+                        "What I do without you, and what I wait for to begin, is put away here."
                     ),
                 ),
                 Tab::Ended => (
@@ -621,10 +694,26 @@ impl TasksView {
                 self.row(task, is_shown, &palette, cx).into_any_element()
             });
             let rows: Vec<_> = rows.collect();
+            let give_up = (group == Group::Outdated).then(|| {
+                let ids: Vec<_> = tasks.iter().map(|task| task.id.clone()).collect();
+                let label = tr!("Tout abandonner", "Give them all up");
+                let drop_all = cx.listener(move |this, _, _, cx| {
+                    // The header it is in folds the group.
+                    cx.stop_propagation();
+                    for id in &ids {
+                        this.post(id, routes::TASK_STATE, json!({ "type": "drop" }), cx);
+                    }
+                });
+                link("give-up-outdated".to_owned(), label, &palette)
+                    .flex_none()
+                    .on_click(drop_all)
+                    .into_any_element()
+            });
             let header = group_header(
                 key.clone(),
                 Icon::new(icon).color(palette.subtle),
                 format!("{title} {}", tasks.len()),
+                give_up,
                 is_folded,
                 &palette,
                 cx.listener(move |_, _, _, cx| {
@@ -634,25 +723,7 @@ impl TasksView {
             );
             let (name, usual) = (group_key(group), group_keys());
             let header = groups::movable(header, Sections::Tasks, &name, &title, usual, &palette, cx);
-            let give_up = (group == Group::Outdated && !is_folded).then(|| {
-                let ids: Vec<_> = tasks.iter().map(|task| task.id.clone()).collect();
-                let label = tr!("Tout abandonner", "Give them all up");
-                let drop_all = cx.listener(move |this, _, _, cx| {
-                    for id in &ids {
-                        this.post(id, routes::TASK_STATE, json!({ "type": "drop" }), cx);
-                    }
-                });
-                let link = link("give-up-outdated".to_owned(), label, &palette).on_click(drop_all);
-                div().flex().px_3().py_1().child(link)
-            });
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .pt_2()
-                .child(header)
-                .children(rows)
-                .children(give_up)
+            div().flex().flex_col().gap(px(2.0)).pt_2().child(header).children(rows)
         });
         let failure = self.store.read(cx).failure(
             NEW_TASK,
@@ -674,11 +745,7 @@ impl TasksView {
                     .text_color(palette.blocked_text)
                     .child(text)
             }))
-            .child(
-                scrolling("tasks", div().flex_1().min_h_0())
-                    .children(groups)
-                    .children(nothing),
-            )
+            .child(scrolling_list("tasks", div().children(groups).children(nothing)))
             .children(self.row_menu(&palette, cx))
     }
 
@@ -1187,21 +1254,39 @@ impl TasksView {
                 &comes_back(task),
             )
         });
-        let priority = match task.priority {
-            TaskPriority::High => Some(tr!("Priorité haute", "High priority")),
-            TaskPriority::Normal => None,
-            TaskPriority::Low => Some(tr!("Priorité basse", "Low priority")),
-        };
-        // Without a reason to show, the usual priority is not worth a line.
-        let priority = match (&priority, &task.priority_reason) {
-            (_, Some(reason)) => Some(block(
-                priority.unwrap_or_else(|| tr!("Priorité normale", "Normal priority")),
-                "priority",
-                reason,
-            )),
-            (Some(priority), None) => Some(div().child(heading(priority.clone()))),
-            (None, None) => None,
-        };
+        let priority = (!is_ended(task.state)).then(|| {
+            let reason = task.priority_reason.as_ref().map(|reason| {
+                let id = format!("task:{}:priority", task.id);
+                markdown(id, reason, &store.factory.agents, &[], &self.store)
+                    .text_size(text::BODY)
+                    .line_height(px(20.0))
+                    .text_color(palette.subtle)
+            });
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .rounded(px(16.0))
+                .bg(palette.bubble)
+                .px_4()
+                .py_3()
+                .child(priority_bars(task.priority, 2.2, palette))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(text::BODY)
+                                .line_height(px(20.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(priority_label(task.priority)),
+                        )
+                        .children(reason),
+                )
+        });
         let failure = store.failure(
             &format!("task:{}", task.id),
             tr!("L'action n'a pas abouti.", "The action did not go through."),
@@ -1234,11 +1319,11 @@ impl TasksView {
                     )
                     .children(summary),
             )
+            .children(priority)
             .children(missing)
             .children(sections)
             .children(why)
             .children(back)
-            .children(priority)
             .child(self.actions(task, palette, cx))
             .children(failure.map(|text| {
                 div()

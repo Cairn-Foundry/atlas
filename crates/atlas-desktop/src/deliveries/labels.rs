@@ -9,6 +9,7 @@ use gpui_kit::{Div, Hsla};
 
 use crate::model::{AssignedView, DeliveryApproval, DeliveryKind, DeliveryView, PipelineState, RiskLevel, Verdict};
 use crate::theme::Palette;
+use crate::ui::signal_bars;
 
 /// The groups of the list; none for what Atlas has not read yet.
 pub const LEVELS: [Option<RiskLevel>; 5] = [
@@ -114,17 +115,32 @@ pub fn approvers_label(delivery: &DeliveryView) -> Option<String> {
 /// Bars as those of a signal, more of them lit as the risk grows.
 pub fn risk_bars(risk: Option<RiskLevel>, palette: &Palette) -> Div {
     let lit = risk.map_or(0, |risk| risk as usize + 1);
-    let color = risk_color(risk, palette);
-    let bars = (0..4_u8).map(|index| {
-        div()
-            .w(px(2.5))
-            .h(px(4.0 + 3.0 * f32::from(index)))
-            .rounded(px(1.0))
-            .bg(if usize::from(index) < lit {
-                color
-            } else {
-                palette.selected
-            })
-    });
-    div().flex().flex_none().items_end().gap(px(1.5)).children(bars)
+    signal_bars(lit, 4, 1.0, risk_color(risk, palette), palette)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn names_everyone_who_approved_and_never_the_user_twice() {
+        let mut delivery: DeliveryView =
+            serde_json::from_value(json!({ "agentId": "a", "url": "https://example.com/1",
+            "headSha": "abc", "title": "feat: export", "project": "shop", "channelId": null, "state": "open",
+            "pipeline": "success", "kind": "feature", "risk": null, "reasons": [], "added": 1, "removed": 0,
+            "blocker": null, "isEnvironmentOpen": false, "targetBranch": "main", "hasConflicts": false,
+            "hasFeedback": false, "isApprovedOnForge": true, "approval": null, "assigned": null,
+            "findingsState": "current", "mergeOptions": { "deletesBranch": true, "squashes": false },
+            "approvers": [{ "login": "jane", "isViewer": true, "isOnHead": true },
+                { "login": "robin", "isViewer": false, "isOnHead": false }] }))
+            .expect("a delivery");
+        let others = "Approuvée par robin (avant le dernier push)";
+        assert_eq!(approvers_label(&delivery), Some(format!("{others}, vous")));
+        delivery.approval = Some(DeliveryApproval::User);
+        assert_eq!(approvers_label(&delivery).as_deref(), Some(others));
+        delivery.approvers.clear();
+        assert_eq!(approvers_label(&delivery), None);
+    }
 }

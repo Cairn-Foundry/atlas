@@ -363,6 +363,30 @@ pub fn scrolling(id: impl Into<SharedString>, column: Div) -> Scrollable<Div> {
     column.overflow_y_scrollbar().id(id.into())
 }
 
+/// The rows of a list that fills what is left of its column: the bar runs beside them, in the margin
+/// of the column.
+pub fn scrolling_list(id: impl Into<SharedString>, rows: impl IntoElement) -> Div {
+    div()
+        .flex_1()
+        .min_h_0()
+        .mr(px(-8.0))
+        .child(scrolling(id, div().size_full()).child(div().pr(px(12.0)).child(rows)))
+}
+
+/// Bars as those of a signal, `lit` of them in `color`, `scale` times their size in a list.
+pub fn signal_bars(lit: usize, count: u8, scale: f32, color: Hsla, palette: &Palette) -> Div {
+    // Seen on any ground, that of a selected row included.
+    let unlit = palette.foreground.opacity(0.18);
+    let bars = (0..count).map(|index| {
+        div()
+            .w(px(2.5 * scale))
+            .h(px((4.0 + 3.0 * f32::from(index)) * scale))
+            .rounded(px(scale))
+            .bg(if usize::from(index) < lit { color } else { unlit })
+    });
+    div().flex().flex_none().items_end().gap(px(1.5 * scale)).children(bars)
+}
+
 /// How many things wait, over the corner of the relative element it is put in. Nothing when none does.
 pub fn count_badge(count: usize, palette: &Palette) -> Option<Div> {
     let text = match count {
@@ -530,6 +554,7 @@ pub fn group_header(
     id: String,
     mark: impl IntoElement,
     title: String,
+    action: Option<AnyElement>,
     is_folded: bool,
     palette: &Palette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -561,6 +586,7 @@ pub fn group_header(
         .on_click(on_click)
         .child(mark)
         .child(div().flex_1().min_w_0().truncate().child(title))
+        .children(action)
         .child(
             div()
                 .flex_none()

@@ -49,7 +49,7 @@ use crate::store::{LanguageChanged, Section, Store};
 use crate::theme::{Palette, text};
 use crate::ui::{
     KeyboardStop as _, Pill, bare_pill, disc, dot, empty_list, group_header, menu, menu_row, nothing_found, pill,
-    round_button, scrolling,
+    round_button, scrolling_list,
 };
 
 /// The merge of several at once, apart from what is done on each.
@@ -922,11 +922,7 @@ impl DeliveriesView {
                     .child(reason)
             }))
             .children(self.merge_bar(&palette, cx))
-            .child(
-                scrolling("deliveries", div().flex_1().min_h_0())
-                    .children(groups)
-                    .children(nothing),
-            )
+            .child(scrolling_list("deliveries", div().children(groups).children(nothing)))
             .children(self.row_menu(&palette, cx))
     }
 }

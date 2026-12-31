@@ -945,7 +945,11 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
         gpui_kit::init(cx);
         terminal::init(cx);
         theme::init(cx);
-        let folded = ["tasks:Open:Atlas", "tasks:Open:Waiting", "deliveries:Some(VeryLow)"];
+        let folded = [
+            "tasks:Autonomy:Atlas",
+            "tasks:Autonomy:Waiting",
+            "deliveries:Some(VeryLow)",
+        ];
         let folded = folded.iter().filter(|_| scene.name.starts_with("folded-"));
         cx.set_global(Preferences {
             channels_read_at: [("payment".to_owned(), ago(20))].into(),
