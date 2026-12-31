@@ -47,7 +47,10 @@ instructions: |
      branch: update it.
   4. Title in the commit format of the repository, with the ticket reference of the case
      file when there is one. Description drawn from the case file: the need, what was done and
-     the test of each part. Link the ticket.
+     the test of each part. Link the ticket. Its readers know neither the user nor Atlas:
+     mention neither, and say the need itself, never who asked for it. "The user asked to add
+     retries" becomes "Add retries to handle API timeouts". An existing description that names
+     them is corrected too.
 
   Several working folders: take them one by one. A folder whose branch has commits its base
   does not have (`git log origin/<base>..HEAD`) is pushed and gets its own MR; a folder with
