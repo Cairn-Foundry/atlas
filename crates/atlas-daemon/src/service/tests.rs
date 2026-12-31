@@ -1458,7 +1458,7 @@ mod review_passes {
         let card = env.store.open_cards().expect("cards").remove(0);
         assert_eq!(card.content.board.expect("board").text.as_deref(), Some(report));
         let expected = format!(
-            "Le rapport de **{}** est prêt : j'attends vos retours pour la suite.",
+            "Mon rapport sur **{}** est prêt : j'attends vos retours pour la suite.",
             agent.title
         );
         assert_eq!(told_in_main(&env), [expected]);
@@ -1500,8 +1500,8 @@ mod review_passes {
         assert_eq!(
             told_in_main(&env),
             [
-                format!("La MR de **{title}** est ouverte, à relire."),
-                format!("**{title}** est mergé."),
+                format!("J'ai terminé **{title}** : la MR vous attend dans Livraison."),
+                format!("**{title}** vient d'être mergé."),
             ]
         );
         let there: Vec<_> = env.messages().into_iter().map(|message| message.text).collect();

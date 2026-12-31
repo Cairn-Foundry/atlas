@@ -131,7 +131,9 @@ impl AgentService {
                     ..MessageExtras::default()
                 };
                 self.post_message(&text, Some(&fresh.id), extras)?;
-                if !self.is_reviewing(&fresh)? {
+                // Merged by the master himself, he has nothing to learn from it.
+                let is_his_doing = reading.as_ref().is_ok_and(|reading| reading.is_merged_by_viewer);
+                if !is_his_doing && !self.is_reviewing(&fresh)? {
                     self.announce(&fresh, NewsEvent::Merged)?;
                 }
             }

@@ -83,53 +83,45 @@ impl NewsEvent {
         let subject = subject(agent);
         match self {
             Self::Opened => {
-                let target = match agent.merge_requests.as_slice() {
-                    [only] => only.target_branch.as_deref(),
-                    _ => None,
-                };
-                let target = target.map_or_else(String::new, |target| tr!(", vers {target}", ", to {target}"));
                 if agent.merge_requests.len() > 1 {
                     tr!(
-                        "Les MR de **{subject}** sont ouvertes, à relire.",
-                        "The MRs of **{subject}** are open, ready for your review."
+                        "J'ai terminé **{subject}** : les MR vous attendent dans Livraison.",
+                        "I finished **{subject}**: the MRs wait for you under Deliveries."
                     )
                 } else {
                     tr!(
-                        "La MR de **{subject}** est ouverte{target}, à relire.",
-                        "The MR of **{subject}** is open{target}, ready for your review."
+                        "J'ai terminé **{subject}** : la MR vous attend dans Livraison.",
+                        "I finished **{subject}**: the MR waits for you under Deliveries."
                     )
                 }
             }
             Self::FeedbackHandled => tr!(
-                "Les retours sur **{subject}** sont traités, la MR est à relire.",
-                "The feedback on **{subject}** is handled, the MR is ready for your review."
+                "J'ai traité les retours sur **{subject}**, vous pouvez reprendre la relecture.",
+                "I handled the feedback on **{subject}**, you can go on with your review."
             ),
             Self::Updated => tr!(
-                "La MR de **{subject}** est à jour et relue de mon côté.",
-                "The MR of **{subject}** is up to date and reviewed on my side."
+                "J'ai mis à jour **{subject}** et relu mes changements : la MR vous attend dans Livraison.",
+                "I brought **{subject}** up to date and reviewed my changes: the MR waits for you under Deliveries."
             ),
-            Self::Merged => tr!("**{subject}** est mergé.", "**{subject}** is merged."),
+            Self::Merged => tr!("**{subject}** vient d'être mergé.", "**{subject}** was just merged."),
             Self::Reviewed => tr!(
-                "La review de **{subject}** est faite, le rapport est dans Livraison.",
-                "The review of **{subject}** is done, the report is under Deliveries."
+                "J'ai relu **{subject}** : mon rapport est dans Livraison.",
+                "I reviewed **{subject}**: my report is under Deliveries."
             ),
             Self::Done { report } => {
-                let done = tr!("**{subject}** est terminé.", "**{subject}** is done.");
+                let done = tr!("J'ai terminé **{subject}**.", "I finished **{subject}**.");
                 match report {
-                    Some(report) => {
-                        let report = first_words(report);
-                        done + &tr!("\n- **Résultat** : {report}", "\n- **Result**: {report}")
-                    }
+                    Some(report) => format!("{done} {}", first_words(report)),
                     None => done,
                 }
             }
             Self::Reported => tr!(
-                "Le rapport de **{subject}** est prêt : j'attends vos retours pour la suite.",
-                "The report of **{subject}** is ready: I wait for your remarks before going on."
+                "Mon rapport sur **{subject}** est prêt : j'attends vos retours pour la suite.",
+                "My report on **{subject}** is ready: I wait for your remarks before going on."
             ),
             Self::Held { reason } => tr!(
-                "**{subject}** est terminé.\n- **À décider** : {reason}",
-                "**{subject}** is done.\n- **To decide**: {reason}"
+                "J'ai terminé **{subject}**, mais il me faut votre décision : {reason}.",
+                "I finished **{subject}**, but I need your decision: {reason}."
             ),
         }
     }
@@ -163,7 +155,10 @@ impl AgentService {
                 let found = self.tasks_found_by(&agent)?;
                 if !found.is_empty() && news.event != NewsEvent::Merged {
                     let found = found.join(", ");
-                    text.push_str(&tr!("\n- **Noté** : {found}", "\n- **Noted**: {found}"));
+                    text.push_str(&tr!(
+                        "\nEn chemin, j'ai aussi noté dans vos tâches : {found}.",
+                        "\nOn the way, I also wrote down in your tasks: {found}."
+                    ));
                 }
                 text
             }
@@ -211,13 +206,12 @@ impl AgentService {
         );
         lines.extend(agent.merge_requests.iter().map(|request| {
             let title = request.title.as_deref().unwrap_or("no title read yet");
-            let target = request.target_branch.as_deref().unwrap_or("not read yet");
             let state = match request.state {
                 Some(MergeRequestState::Merged) => "merged",
                 Some(MergeRequestState::Closed) => "closed",
                 _ => "open",
             };
-            format!("Merge request: {title} ({state}), target branch: {target}")
+            format!("Merge request: {title} ({state})")
         }));
         let outputs = agent
             .steps
@@ -319,6 +313,9 @@ mod tests {
         );
         assert!(!facts.contains("Une idée du maître"), "{facts}");
         let told = env.service.tell_news(&news, None).expect("news");
-        assert!(told.ends_with("\n- **Noté** : Accents perdus dans les devis"), "{told}");
+        assert!(
+            told.ends_with("j'ai aussi noté dans vos tâches : Accents perdus dans les devis."),
+            "{told}"
+        );
     }
 }

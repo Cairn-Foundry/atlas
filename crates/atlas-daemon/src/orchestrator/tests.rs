@@ -1836,7 +1836,7 @@ async fn words_the_end_of_a_work_and_lets_the_main_session_know_what_was_told() 
         .collect();
     assert_eq!(told[0], words);
     assert!(
-        told[1].starts_with(&format!("**{}** est terminé.", titles[1])),
+        told[1].starts_with(&format!("J'ai terminé **{}**.", titles[1])),
         "{told:?}"
     );
     let news = &script.runs()[1];

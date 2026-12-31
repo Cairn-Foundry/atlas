@@ -268,5 +268,9 @@ pub(super) fn parse(
         threads,
         target_branch: details["target_branch"].as_str().unwrap_or_default().to_owned(),
         has_conflicts: details["has_conflicts"].as_bool().filter(|_| !is_checking),
+        is_merged_by_viewer: viewer.is_some()
+            && ["/merge_user/username", "/merged_by/username"]
+                .into_iter()
+                .any(|path| details.pointer(path).and_then(Value::as_str) == viewer),
     })
 }

@@ -156,6 +156,8 @@ pub struct ForgeReading {
     pub target_branch: String,
     /// None while the forge is still working it out.
     pub has_conflicts: Option<bool>,
+    /// The master merged it himself, in Atlas or on the forge.
+    pub is_merged_by_viewer: bool,
 }
 
 /// A file as the branch had it and as the merge request leaves it, none on the side it is not on.

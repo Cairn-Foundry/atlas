@@ -16,6 +16,7 @@ use crate::language::tr;
 use crate::risk::is_test;
 
 const READ: &str = "query($owner: String!, $name: String!, $number: Int!) {
+  viewer { login }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       title state mergedBy { login } isDraft mergeable baseRefName headRefOid headRefName headRepository { nameWithOwner }
@@ -339,5 +340,7 @@ pub(super) fn parse(answer: &Value, activity: &Value) -> Option<ForgeReading> {
             Some("MERGEABLE") => Some(false),
             _ => None,
         },
+        is_merged_by_viewer: text_at(pull, "/mergedBy/login")
+            .is_some_and(|login| text_at(answer, "/data/viewer/login") == Some(login)),
     })
 }

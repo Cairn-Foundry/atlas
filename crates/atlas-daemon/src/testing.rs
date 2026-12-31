@@ -416,6 +416,7 @@ impl ForgeClient for FakeForge {
         let key = Self::key(&merge_request);
         if let Some(Ok(reading)) = self.readings.lock().expect("readings").get_mut(&key) {
             reading.state = MergeRequestState::Merged;
+            reading.is_merged_by_viewer = true;
         }
         self.merged.lock().expect("merged").push((key, head_sha, options));
         Box::pin(async { Ok(()) })
@@ -522,6 +523,7 @@ pub(crate) fn reading() -> ForgeReading {
         threads: Vec::new(),
         target_branch: "main".to_owned(),
         has_conflicts: Some(false),
+        is_merged_by_viewer: false,
     }
 }
 
