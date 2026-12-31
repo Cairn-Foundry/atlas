@@ -132,7 +132,11 @@ fn agent_row(agent: &UsageAgent, is_first: bool, palette: &Palette) -> Div {
         .py_2()
         .when(!is_first, |row| row.border_t_1().border_color(palette.line))
         .child(counted(
-            format!("{} {}", agent.ticket_ref, agent.title),
+            if agent.ticket_ref == agent.title {
+                agent.title.clone()
+            } else {
+                format!("{} {}", agent.ticket_ref, agent.title)
+            },
             total_tokens(&agent.tokens),
         ))
         .child(detail(joined(about.into_iter().flatten()), palette))

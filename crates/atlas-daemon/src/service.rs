@@ -666,7 +666,7 @@ impl AgentService {
             merge_requests: Vec::new(),
             detail: None,
             report: None,
-            ticket_ref: Some(agent.ticket_ref.clone()),
+            ticket_ref: agent.ticket().map(str::to_owned),
             steps: agent
                 .steps
                 .iter()
@@ -691,7 +691,7 @@ impl AgentService {
         let extras = MessageExtras {
             kind: Some(MessageKind::MergeRequest),
             card: Some(MessageCard {
-                ticket_ref: Some(agent.ticket_ref.clone()),
+                ticket_ref: agent.ticket().map(str::to_owned),
                 steps: Vec::new(),
                 merge_requests: urls,
                 detail: None,
@@ -717,7 +717,7 @@ impl AgentService {
             card_id = Some(shown.id);
         }
         let card = MessageCard {
-            ticket_ref: agent.map(|agent| agent.ticket_ref.clone()),
+            ticket_ref: agent.and_then(|agent| agent.ticket().map(str::to_owned)),
             steps: Vec::new(),
             merge_requests: alert.merge_requests,
             detail: alert.detail,

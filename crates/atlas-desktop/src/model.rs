@@ -549,6 +549,13 @@ pub struct AgentView {
     pub created_at: String,
 }
 
+impl AgentView {
+    /// None when `ticket_ref` only holds the title again, as it does for a work without a ticket.
+    pub fn ticket(&self) -> Option<&str> {
+        (self.ticket_ref != self.title).then_some(self.ticket_ref.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MessageKind {

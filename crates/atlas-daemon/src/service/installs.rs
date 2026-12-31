@@ -101,7 +101,7 @@ impl AgentService {
             let extras = MessageExtras {
                 kind: Some(MessageKind::InstallFailed),
                 card: Some(MessageCard {
-                    ticket_ref: Some(agent.ticket_ref.clone()),
+                    ticket_ref: agent.ticket().map(str::to_owned),
                     steps: Vec::new(),
                     merge_requests: Vec::new(),
                     detail: Some(tr!("{}, voir {}", "{}, see {}", started.command, started.log_path)),

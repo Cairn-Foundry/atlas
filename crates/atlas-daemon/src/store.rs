@@ -172,6 +172,7 @@ pub struct MessageExtras {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRecord {
     pub id: String,
+    /// What the agent goes by: its ticket, or its title when it has none. `ticket` tells them apart.
     pub ticket_ref: String,
     pub title: String,
     pub repo_name: String,
@@ -205,6 +206,18 @@ pub struct AgentRecord {
 }
 
 impl AgentRecord {
+    pub fn ticket(&self) -> Option<&str> {
+        (self.ticket_ref != self.title).then_some(self.ticket_ref.as_str())
+    }
+
+    /// Its ticket and its title, or its title alone.
+    pub fn full_name(&self) -> String {
+        match self.ticket() {
+            Some(ticket) => format!("{ticket} ({})", self.title),
+            None => self.title.clone(),
+        }
+    }
+
     pub fn current_step(&self) -> Option<&StepRecord> {
         self.steps.iter().find(|step| step.state == StepState::Current)
     }

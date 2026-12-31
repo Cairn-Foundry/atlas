@@ -204,7 +204,8 @@ impl SessionView {
             move |_, _, cx| store.update(cx, |store, cx| store.back_to_thread(cx)),
         );
         let elapsed = elapsed_label(agent, self.store.read(cx).now);
-        let about = [progress_text(agent, elapsed.as_deref()), agent.ticket_ref.clone()];
+        let ticket = agent.ticket().unwrap_or_default().to_owned();
+        let about = [progress_text(agent, elapsed.as_deref()), ticket];
         let about = about.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
         let name = div()
             .flex()

@@ -1142,9 +1142,8 @@ impl Orchestrator {
             seen.push(agent_id);
             if let Some(agent) = self.0.store.get_agent(agent_id)? {
                 lines.push(format!(
-                    "- {} ({}): agentId {}, step {}, status {}",
-                    agent.ticket_ref,
-                    agent.title,
+                    "- {}: agentId {}, step {}, status {}",
+                    agent.full_name(),
                     agent.id,
                     current_step_name(&agent),
                     agent.status.as_str()
@@ -1227,7 +1226,7 @@ impl Orchestrator {
             "no"
         };
         Ok([
-            format!("Anomaly: the agent {} working on {} ({}) {situation}", agent.id, agent.ticket_ref, agent.title),
+            format!("Anomaly: the agent {} working on {} {situation}", agent.id, agent.full_name()),
             format!("Session open: {is_open}."),
             "Act once:".to_owned(),
             "- Session closed: reopen it with resume_agent, which keeps the context of the agent.".to_owned(),
@@ -1244,10 +1243,9 @@ impl Orchestrator {
         let agent = self.0.store.require_agent(agent_id)?;
         Ok([
             format!(
-                "Anomaly: the session of the agent {} working on {} ({}) waits for input during the step {}, while it asked the master no question. Nothing will move it on by itself.",
+                "Anomaly: the session of the agent {} working on {} waits for input during the step {}, while it asked the master no question. Nothing will move it on by itself.",
                 agent.id,
-                agent.ticket_ref,
-                agent.title,
+                agent.full_name(),
                 current_step_name(&agent)
             ),
             "Read its screen first with read_agent_terminal, then act once:".to_owned(),
@@ -1295,8 +1293,10 @@ impl Orchestrator {
             .collect();
         let mut lines = vec![
             format!(
-                "Validation requested: the agent {} on {} ({}) hands in its step {}.",
-                agent.id, agent.ticket_ref, agent.title, step.name
+                "Validation requested: the agent {} on {} hands in its step {}.",
+                agent.id,
+                agent.full_name(),
+                step.name
             ),
             match agent.note.as_deref().filter(|note| !note.is_empty()) {
                 Some(note) => format!("Note of the master at launch: {note}"),

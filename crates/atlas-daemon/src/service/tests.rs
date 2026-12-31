@@ -360,6 +360,26 @@ mod launching_an_agent {
     }
 
     #[tokio::test]
+    async fn never_makes_up_a_ticket_for_a_work_that_has_none() {
+        let env = Env::new();
+        let input = CreateAgentInput {
+            ticket_ref: String::new(),
+            title: Some("Corriger l'envoi".to_owned()),
+            ..env.launch_input()
+        };
+        let agent = env.launch(input.validated().expect("input")).await;
+        assert_eq!((agent.ticket(), agent.full_name().as_str()), (None, "Corriger l'envoi"));
+        assert_eq!(agent.branch.matches("corrigerLEnvoi").count(), 1, "{}", agent.branch);
+        env.walk_to(&agent.id, "implementation").await;
+        let brief = env.service.next_step(&agent.id).expect("brief");
+        assert!(!brief.contains("of the ticket"), "{brief}");
+        assert!(env.messages().iter().all(|message| {
+            let card = message.card.as_ref();
+            card.is_none_or(|card| card.ticket_ref.is_none())
+        }));
+    }
+
+    #[tokio::test]
     async fn takes_a_brick_the_master_edited_without_a_restart_and_refuses_one_that_does_not_hold() {
         let env = Env::new();
         let brick = env.home.join("bricks/qualification.yml");

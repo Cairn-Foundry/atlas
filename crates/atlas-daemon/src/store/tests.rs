@@ -233,6 +233,25 @@ fn opens_a_registry_from_before_the_captures_and_the_test_environments() {
 }
 
 #[test]
+fn takes_back_the_tickets_an_earlier_version_made_up() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = dir.path().join("atlas.db");
+    let store = Store::open(&path, TestClock::new().clock()).expect("store");
+    let agent = |ticket_ref: &str| {
+        let input = NewAgent {
+            title: "Corriger l'envoi".to_owned(),
+            ..new_agent(ticket_ref, workflow())
+        };
+        store.create_agent(&input).expect("agent").id
+    };
+    let (made_up, real) = (agent("corrigerLEnvoi"), agent("SHOP-1"));
+    drop(store);
+    let store = Store::open(&path, TestClock::new().clock()).expect("migrated");
+    let ticket = |id: &str| store.require_agent(id).expect("agent").ticket().map(str::to_owned);
+    assert_eq!((ticket(&made_up), ticket(&real)), (None, Some("SHOP-1".to_owned())));
+}
+
+#[test]
 fn opens_a_registry_whose_merge_requests_never_named_their_target() {
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("atlas.db");

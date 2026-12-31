@@ -476,7 +476,7 @@ impl AgentService {
             Some(author) => drop(self.send_to_agent(&author.id, &words)?),
             None => {
                 let input = CreateAgentInput {
-                    ticket_ref: agent.ticket_ref.clone(),
+                    ticket_ref: agent.ticket().unwrap_or_default().to_owned(),
                     title: Some(tr!("Conflits de {}", "Conflicts of {}", agent.ticket_ref)),
                     repo_path: Some(agent.repo_path.clone()),
                     mr_url: Some(merge_request.url.clone()),

@@ -6,6 +6,7 @@
 use rusqlite::{Connection, params};
 
 use crate::contract::StepState;
+use crate::text::to_camel_case;
 
 use super::{NewStep, insert_steps};
 
@@ -429,8 +430,24 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     add_column(db, "merge_requests", "target_branch", "TEXT")?;
     add_column(db, "merge_requests", "has_conflicts", "INTEGER NOT NULL DEFAULT 0")?;
     db.execute_batch("CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id)")?;
+    forget_made_up_tickets(db)?;
     retire_upkeep_channels(db)?;
     migrate_legacy_agents(db)
+}
+
+/// An earlier version drew a reference from the title of a work without a ticket, which ended up in
+/// its commits as if it were one.
+fn forget_made_up_tickets(db: &Connection) -> rusqlite::Result<()> {
+    let works: Vec<(String, String, String)> = db
+        .prepare("SELECT id, ticket_ref, title FROM agents WHERE ticket_ref != title")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, reference, title) in works {
+        if to_camel_case(&title) == reference {
+            db.execute("UPDATE agents SET ticket_ref = title WHERE id = ?", [id])?;
+        }
+    }
+    Ok(())
 }
 
 /// An earlier version opened a permanent channel for each project. Those nothing happened in go, the

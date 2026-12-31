@@ -517,8 +517,10 @@ impl AgentService {
             for (event, words) in &events {
                 if content.moments.contains(&HabitMoment::Event { event: *event }) {
                     content.occurrences.push(format!(
-                        "{words} {} ({}, {}), agentId {}",
-                        after.url, agent.ticket_ref, agent.title, agent.id
+                        "{words} {} - {}, agentId {}",
+                        after.url,
+                        agent.full_name(),
+                        agent.id
                     ));
                 }
             }

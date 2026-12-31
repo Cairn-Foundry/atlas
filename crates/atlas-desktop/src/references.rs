@@ -90,11 +90,12 @@ pub fn references(factory: &Factory, channel_id: &str) -> Vec<(String, Vec<Refer
         }
     }
     let named = channel.and_then(|channel| channel.ticket_ref.as_ref());
-    for ticket_ref in named.into_iter().chain(agents.iter().map(|agent| &agent.ticket_ref)) {
-        if !ticket_ref.is_empty() && !tickets.iter().any(|known| known.title.contains(ticket_ref.as_str())) {
+    let named = named.map(String::as_str).into_iter();
+    for ticket_ref in named.chain(agents.iter().filter_map(|agent| agent.ticket())) {
+        if !ticket_ref.is_empty() && !tickets.iter().any(|known| known.title.contains(ticket_ref)) {
             tickets.push(Reference {
                 icon: IconName::Tag,
-                title: ticket_ref.clone(),
+                title: ticket_ref.to_owned(),
                 note: String::new(),
                 target: Target::Nowhere,
             });

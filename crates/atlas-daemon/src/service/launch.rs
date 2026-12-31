@@ -39,7 +39,7 @@ impl AgentService {
     fn new_branch_name(&self, input: &CreateAgentInput, repo_path: &str) -> Result<String> {
         let title = input.title.as_deref();
         // Without a ticket, the reference is only the title again: the project says more.
-        let has_ticket = title.is_none_or(|title| to_camel_case(title) != input.ticket_ref);
+        let has_ticket = title != Some(input.ticket_ref.as_str());
         let ticket = if has_ticket {
             branch_part(&input.ticket_ref)
         } else {

@@ -8,7 +8,6 @@ use serde::Deserialize;
 use super::{Issue, is_brick_id};
 use crate::brick::Effort;
 use crate::language::tr;
-use crate::text::to_camel_case;
 
 /// Longest model name a planned step takes.
 const MODEL_MAX_CHARS: usize = 100;
@@ -95,7 +94,7 @@ fn parse_effort(value: &str) -> Result<Effort, String> {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateAgentInput {
-    /// Without a ticket, `validated` draws a short name from the title.
+    /// Without a ticket, `validated` puts the title there.
     #[serde(default)]
     pub ticket_ref: String,
     #[serde(default)]
@@ -174,11 +173,10 @@ impl CreateAgentInput {
         self.repos = self
             .repos
             .map(|names| names.iter().map(|name| name.trim().to_owned()).collect());
+        self.title = trimmed(self.title);
         self.ticket_ref = self.ticket_ref.trim().to_owned();
-        if self.ticket_ref.is_empty()
-            && let Some(title) = self.title.as_deref().filter(|title| !title.trim().is_empty())
-        {
-            self.ticket_ref = to_camel_case(title);
+        if self.ticket_ref.is_empty() {
+            self.ticket_ref = self.title.clone().unwrap_or_default();
         }
         non_empty("ticketRef", &Some(self.ticket_ref.clone()));
         non_empty("title", &self.title);

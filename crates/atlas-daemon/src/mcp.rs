@@ -131,9 +131,9 @@ pub fn describe_agent_line(agent: &AgentRecord, is_session_open: bool) -> String
         .as_ref()
         .map(|channel| format!(" | channel {} (channelId {})", channel.title, channel.id))
         .unwrap_or_default();
+    let ticket = agent.ticket().map(|ticket| format!("{ticket} | ")).unwrap_or_default();
     format!(
-        "{} | {} | project {}{channel} | {}{reason} | session {} | {} | agentId {}",
-        agent.ticket_ref,
+        "{ticket}{} | project {}{channel} | {}{reason} | session {} | {} | agentId {}",
         agent.title,
         agent.repo_name,
         agent.status.as_str(),

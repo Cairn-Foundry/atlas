@@ -14,6 +14,9 @@ use crate::text::to_command_line_text;
 use crate::workflow::{describe_path, looping_review, render_command};
 
 pub const NO_BRANCH_NOTICE: &str = "You have no branch yet: this work is about code that already exists elsewhere. Before reading or changing the code, find the branch to take over (for a merge request: its source branch, and its target branch as the base) then call work_on_branch. Atlas settles you there.";
+/// An agent asked for the reference of its ticket would otherwise make one up, down to the title of
+/// the merge request.
+const NO_TICKET_NOTICE: &str = "This work has no ticket: no reference in the commits, the branch or the title of the merge request, even when the convention of the repository ends with one, unless the master or the code gives you a real one. Never make one up, and do not mention its absence.";
 pub const NEW_STEP_PROMPT: &str =
     "New Atlas step: call next_step of the atlas MCP server for its instructions, then do it.";
 /// First prompt of a session reopened to hand it a message: the message itself comes through the
@@ -95,13 +98,21 @@ fn working_folder_lines(agent: &AgentRecord) -> Vec<String> {
         .collect()
 }
 
+/// The ticket and the title of an agent, each cut on its own: a long ticket must not hide the title.
+fn command_line_name(agent: &AgentRecord) -> String {
+    let title = to_command_line_text(&agent.title);
+    match agent.ticket() {
+        Some(ticket) => format!("{} ({title})", to_command_line_text(ticket)),
+        None => title,
+    }
+}
+
 /// First prompt of a fresh session: it only sends the agent to `next_step`.
 pub fn launch_prompt(agent: &AgentRecord) -> String {
     // One line, and no double quote on Windows: the prompt is a command-line argument.
     format!(
-        "You are an Atlas agent in charge of {} ({}). Now call the next_step tool of the atlas MCP server and follow its instructions.",
-        to_command_line_text(&agent.ticket_ref),
-        to_command_line_text(&agent.title)
+        "You are an Atlas agent in charge of {}. Now call the next_step tool of the atlas MCP server and follow its instructions.",
+        command_line_name(agent)
     )
 }
 
@@ -170,7 +181,7 @@ pub fn command_prompt(
         _ if agent.branch.is_empty() => "the commit HEAD".to_owned(),
         _ => format!("the branch {}", agent.branch),
     };
-    let default_need = format!("{} ({})", agent.ticket_ref, agent.title);
+    let default_need = agent.full_name();
     let fail_on: Vec<&str> = brick
         .fail_on
         .iter()
@@ -198,7 +209,7 @@ pub fn command_prompt(
             ("worktree", &agent.worktree_path),
             ("branch", &agent.branch),
             ("base", &agent.base_branch),
-            ("ticket", &to_command_line_text(&agent.ticket_ref)),
+            ("ticket", &to_command_line_text(agent.ticket().unwrap_or_default())),
             ("title", &to_command_line_text(&agent.title)),
             (
                 "need",
@@ -263,10 +274,9 @@ fn dossier_lines(agent: &AgentRecord, brick: &Brick, held: &[String]) -> Vec<Str
 /// The rule that moves the ticket of the launch on entering a brick that stands for a stage of it:
 /// written once here, for every brick that declares a `ticketStatus`.
 fn ticket_status_lines(agent: &AgentRecord, brick: &Brick) -> Vec<String> {
-    let Some(status) = brick.ticket_status else {
+    let (Some(status), Some(ticket)) = (brick.ticket_status, agent.ticket()) else {
         return Vec::new();
     };
-    let ticket = &agent.ticket_ref;
     vec![
         String::new(),
         "Ticket, before the work of the step:".to_owned(),
@@ -382,10 +392,10 @@ pub fn session_start_brief(
     global_notes: &[String],
     repos: &[RepoView],
 ) -> String {
-    let mut lines = vec![format!(
-        "You are the Atlas agent in charge of {} ({}).",
-        agent.ticket_ref, agent.title
-    )];
+    let mut lines = vec![format!("You are the Atlas agent in charge of {}.", agent.full_name())];
+    if agent.ticket().is_none() {
+        lines.push(NO_TICKET_NOTICE.to_owned());
+    }
     if !agent.workspaces.is_empty() {
         lines.extend(working_folder_lines(agent).into_iter().map(|line| format!("{line}.")));
     } else if agent.branch.is_empty() {
@@ -579,6 +589,17 @@ mod tests {
             &sample_repos(),
         );
         assert_fixture(&brief, "session-start-review.txt");
+    }
+
+    #[test]
+    fn tells_a_session_without_a_ticket_not_to_make_one_up() {
+        let agent = AgentRecord {
+            ticket_ref: review_agent().title,
+            ..review_agent()
+        };
+        let brief = session_start_brief(&agent, None, &[], &[]);
+        assert!(brief.contains(NO_TICKET_NOTICE), "{brief}");
+        assert!(!session_start_brief(&review_agent(), None, &[], &[]).contains(NO_TICKET_NOTICE));
     }
 
     #[test]

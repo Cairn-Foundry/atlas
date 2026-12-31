@@ -156,6 +156,7 @@ impl AgentService {
                     }
                 }
             }
+            (state, None)
         } else {
             (ChannelState::Quiet, None)
         };
@@ -753,7 +754,8 @@ fn describe_work(agent: &AgentRecord) -> String {
         .filter(|step| step.is_finished())
         .map(|step| step.name.as_str())
         .collect();
-    let mut lines = vec![format!("**{}** ({})", agent.title, agent.ticket_ref)];
+    let ticket = agent.ticket().map(|ticket| format!(" ({ticket})")).unwrap_or_default();
+    let mut lines = vec![format!("**{}**{ticket}", agent.title)];
     if !steps.is_empty() {
         lines.push(tr!("Fait : {}.", "Done: {}.", steps.join(", ")));
     }
