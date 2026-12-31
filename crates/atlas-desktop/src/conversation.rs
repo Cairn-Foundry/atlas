@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use adret::components::dialog::Dialog;
 use adret::components::text_input::{InputEvent, TextInput};
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
@@ -36,8 +37,8 @@ use crate::thread_card::{
     agent_dot, agent_state, answer_key, progress_row, progress_text, step_bar, step_mark, step_note,
 };
 use crate::ui::{
-    Pill, bare_pill, call_pill, disc, drag_area, link, menu, menu_row, panel_card, panel_line, pill, pressable,
-    recap_row, round_button, scrolling, side_panel, skeleton, tip_about,
+    ButtonVariant, Pill, bare_pill, button, disc, drag_area, link, menu, menu_row, panel_card, panel_line, pill,
+    pressable, recap_row, round_button, scrolling, side_panel, skeleton, tip, tip_about,
 };
 use crate::welcome;
 use crate::workflow::{active_ms, elapsed_label, weighted_tokens};
@@ -47,7 +48,7 @@ const MAX_SUGGESTIONS: usize = 3;
 /// Agents whose progress is shown above the field: the others are one click away.
 const MAX_PROGRESS: usize = 2;
 
-/// What stands between the header and the messages until the master closes it.
+/// What a dialog says over the window until the master answers.
 enum Notice {
     /// Asks before a channel is deleted for good.
     Delete {
@@ -155,18 +156,6 @@ impl ConversationView {
             Some((_, ChannelAct::Rename)) => self.start_renaming(window, cx),
             Some((_, ChannelAct::Delete)) => self.ask_deletion(cx),
             None => {}
-        }
-    }
-
-    /// Writes in the field what another view asked to talk about here.
-    fn take_wanted_words(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let wanted = self.store.read(cx).wanted_words.as_ref();
-        if wanted.is_none_or(|(id, _)| self.key.as_ref() != Some(id)) {
-            return;
-        }
-        if let Some((_, words)) = self.store.update(cx, |store, _| store.wanted_words.take()) {
-            self.composer
-                .update(cx, |composer, cx| composer.quote(&words, window, cx));
         }
     }
 
@@ -574,114 +563,97 @@ impl ConversationView {
             .border_color(palette.line)
             .child(mark)
             .child(name.flex_1())
+            .children(self.standing(palette, cx))
             .children(references)
             .children(workflow)
             .child(more);
         drag_area(bar, "conversation-header", window, cx)
     }
 
-    /// A band that says something and what to do about it.
-    fn band(&self, fill: gpui_kit::Hsla, text: String, actions: Vec<AnyElement>) -> Div {
-        div().flex_none().px_8().pt_4().pb_2().child(
-            div()
-                .mx_auto()
-                .w_full()
-                .max_w(px(COLUMN_WIDTH))
-                .flex()
-                .items_center()
-                .gap_3()
-                .rounded(px(28.0))
-                .bg(fill)
-                .py(px(10.0))
-                .pl_5()
-                .pr(px(10.0))
-                .text_size(text::BODY)
-                .line_height(px(20.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .py_2()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(text),
-                )
-                .children(actions),
-        )
-    }
-
-    fn notice(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
-        let dismiss = |label: String| {
-            pill(
-                "dismiss",
-                label,
-                Pill::Quiet,
-                false,
-                palette,
-                cx.listener(|this, _, _, cx| {
-                    this.notice = None;
-                    cx.notify();
-                }),
-            )
-            .into_any_element()
-        };
-        let cancel = tr!("Annuler", "Cancel");
-        Some(match self.notice.as_ref()? {
-            Notice::Refused(reason) => self.band(
-                palette.waiting_wash,
+    /// What stops the master before something that cannot be undone, or tells why it was refused.
+    fn dialog(&self, cx: &Context<Self>) -> Option<Dialog> {
+        let (title, words, action) = match self.notice.as_ref()? {
+            Notice::Refused(reason) => (
+                tr!("Suppression impossible", "It cannot be deleted"),
                 reason.clone(),
-                vec![dismiss(tr!("Compris", "Got it"))],
+                None,
             ),
             Notice::Delete { dependents } => {
-                let ask = tr!(
-                    "Supprimer ce channel et ses messages ? Rien ne permettra de les retrouver.",
-                    "Delete this channel and its messages? Nothing will bring them back."
+                let words = tr!(
+                    "Ses messages partent avec lui, et rien ne permettra de les retrouver.",
+                    "Its messages go with it, and nothing will bring them back."
                 );
-                let text = if dependents.is_empty() {
-                    ask
+                let words = if dependents.is_empty() {
+                    words
                 } else {
                     let names = dependents.join(", ");
                     tr!(
-                        "{ask} Des travaux programmés l'attendent : {names}.",
-                        "{ask} Planned work waits for it: {names}."
+                        "{words} Des travaux programmés l'attendent : {names}.",
+                        "{words} Planned work waits for it: {names}."
                     )
                 };
-                let delete = pill(
+                let delete = button(
                     "confirm-delete",
                     tr!("Supprimer", "Delete"),
-                    Pill::Danger,
+                    ButtonVariant::Destructive,
                     false,
-                    palette,
                     cx.listener(|this, _, _, cx| this.delete(cx)),
                 );
-                self.band(
-                    palette.waiting_wash,
-                    text,
-                    vec![dismiss(cancel), delete.into_any_element()],
+                (
+                    tr!("Supprimer ce channel ?", "Delete this channel?"),
+                    words,
+                    Some(delete),
                 )
             }
             Notice::Reset => {
-                let text = tr!(
-                    "Effacer les messages du fil principal et repartir de zéro ? Vos channels restent.",
-                    "Erase the messages of the main thread and start over? Your channels stay."
+                let words = tr!(
+                    "Les messages du fil principal seront effacés. Vos channels restent.",
+                    "The messages of the main thread will be erased. Your channels stay."
                 );
-                let reset = pill(
+                let reset = button(
                     "confirm-reset",
                     tr!("Repartir de zéro", "Start over"),
-                    Pill::Danger,
+                    ButtonVariant::Destructive,
                     false,
-                    palette,
                     cx.listener(|this, _, _, cx| {
                         this.notice = None;
                         this.post("reset", routes::ORCHESTRATOR_RESET.to_owned(), cx);
                     }),
                 );
-                self.band(
-                    palette.waiting_wash,
-                    text,
-                    vec![dismiss(cancel), reset.into_any_element()],
+                (
+                    tr!("Repartir d'un fil neuf ?", "Start a fresh thread?"),
+                    words,
+                    Some(reset),
                 )
             }
+        };
+        let label = if action.is_some() {
+            tr!("Annuler", "Cancel")
+        } else {
+            tr!("Compris", "Got it")
+        };
+        let dismiss = button(
+            "dismiss",
+            label,
+            ButtonVariant::Secondary,
+            false,
+            cx.listener(|this, _, _, cx| this.dismiss(cx)),
+        );
+        let view = cx.entity();
+        let dialog = Dialog::new("conversation-dialog", title, move |_, cx| {
+            view.update(cx, |this, cx| this.dismiss(cx));
+        });
+        // The first action has the focus: the one that loses nothing.
+        let dialog = dialog.without_close_button().child(words).action(dismiss);
+        Some(match action {
+            Some(action) => dialog.action(action),
+            None => dialog,
         })
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        cx.notify();
     }
 
     /// Why the last call of the menu failed, or why the thread cannot be read.
@@ -698,8 +670,9 @@ impl ConversationView {
             .or_else(|| store.thread_failure.clone())
     }
 
-    /// The archive the channel is in, or the plan it waits for: its card may be out of sight.
-    fn banner(&self, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
+    /// The archive the channel is in, or the plan it waits for, whose card may be out of sight: a tag of
+    /// the header, one click away from what to do about it.
+    fn standing(&self, palette: &Palette, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let channel = self.channel(cx)?;
         let store = self.store.read(cx);
         if let Some(plan) = store
@@ -708,31 +681,39 @@ impl ConversationView {
             .find(|card| card.kind == CardKind::Plan)
         {
             let card_id = plan.id.clone();
-            let show = pill(
+            let label = tr!("Dossier à valider", "Plan to approve");
+            let show = bare_pill(
                 "show-plan",
-                tr!("Voir le plan", "See the plan"),
-                Pill::Accent,
+                label.clone(),
+                Pill::Waiting,
                 false,
                 palette,
                 cx.listener(move |this, _, _, cx| {
                     this.thread.update(cx, |thread, cx| thread.show_card(&card_id, cx));
                 }),
             );
-            let text = tr!("Un dossier attend votre décision", "A plan waits for your decision");
-            return Some(self.band(palette.waiting_wash, text, vec![show.into_any_element()]));
+            return Some(
+                show.tooltip(tip(tr!("Voir le dossier", "See the plan")))
+                    .child(Icon::new(IconName::File).color(palette.waiting_text))
+                    .child(label),
+            );
         }
         let at = format::message_time(channel.archived_at.as_ref()?, store.now);
-        let key = format!("reopen:{}", channel.id);
-        let reopen = call_pill(
-            &key,
-            tr!("Rouvrir", "Reopen"),
-            Pill::Accent,
-            store,
+        let label = tr!("Rouvrir", "Reopen");
+        let reopen = bare_pill(
+            "reopen-channel",
+            label.clone(),
+            Pill::Quiet,
+            store.is_pending(&format!("reopen:{}", channel.id)),
             palette,
             cx.listener(|this, _, _, cx| this.post("reopen", this.channel_path(routes::CHANNEL_REOPEN), cx)),
         );
-        let text = tr!("Channel archivé, {at}", "Channel archived, {at}");
-        Some(self.band(palette.bubble, text, vec![reopen.into_any_element()]))
+        Some(
+            reopen
+                .tooltip(tip(tr!("Channel archivé, {at}", "Channel archived, {at}")))
+                .child(Icon::new(IconName::Refresh))
+                .child(label),
+        )
     }
 
     /// The agents at work in the channel, always in sight above the field. The workflow panel says the
@@ -1251,7 +1232,6 @@ impl Render for ConversationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
         self.take_wanted_act(window, cx);
-        self.take_wanted_words(window, cx);
         if let Some(id) = self.key.clone().filter(|_| window.is_window_active()) {
             let store = self.store.clone();
             cx.defer(move |cx| store.update(cx, |store, cx| store.see_channel(&id, cx)));
@@ -1290,7 +1270,6 @@ impl Render for ConversationView {
             .flex_1()
             .min_w_0()
             .h_full()
-            .children(self.notice(&palette, cx).or_else(|| self.banner(&palette, cx)))
             .children(failure)
             .child(div().flex_1().min_h_0().child(self.thread.clone()))
             .child(form);
@@ -1300,6 +1279,7 @@ impl Render for ConversationView {
             .size_full()
             .child(header)
             .child(div().flex().flex_1().min_h_0().child(column).children(panel))
+            .children(self.dialog(cx))
     }
 }
 

@@ -11,14 +11,14 @@ use atlas_i18n::tr;
 use atlas_link::routes;
 use chrono::{DateTime, TimeDelta, Utc};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle, FontWeight, Hsla,
-    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable as _,
+    FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point,
+    Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::channel_text;
 use crate::format;
-use crate::model::{ChannelView, OnboardingStep};
+use crate::model::{ChannelState, ChannelView, OnboardingStep};
 use crate::preferences::Preferences;
 use crate::store::{ChannelAct, LanguageChanged, Section, Store};
 use crate::theme::{Palette, text};
@@ -128,7 +128,7 @@ pub fn list_row(
 }
 
 /// Marks a row that holds something the master did not see yet.
-fn news_dot(palette: &Palette) -> Stateful<Div> {
+pub fn news_dot(palette: &Palette) -> Stateful<Div> {
     dot(9.0, palette.accent)
         .id("news")
         .mr_1()
@@ -188,6 +188,10 @@ pub struct ChannelList {
     /// The channel that was right clicked, and where.
     menu: Option<(Arc<ChannelView>, Point<Pixels>)>,
     menu_focus: FocusHandle,
+    /// The states the open channels are narrowed to, none for all of them.
+    states: Vec<ChannelState>,
+    state_search: Entity<TextInput>,
+    is_filter_open: bool,
 }
 
 fn is_found(channel: &ChannelView, query: &str) -> bool {
@@ -216,15 +220,144 @@ impl ChannelList {
             cx.notify();
         })
         .detach();
-        cx.subscribe(&store, |_, _, _: &LanguageChanged, cx| cx.notify())
-            .detach();
+        cx.subscribe(&store, |list, _, _: &LanguageChanged, cx| {
+            list.state_search
+                .update(cx, |search, cx| search.set_placeholder(Self::state_search_text(), cx));
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()).detach();
         Self {
             store,
             search,
             menu: None,
             menu_focus: cx.focus_handle(),
+            states: Vec::new(),
+            state_search: search_input(Self::state_search_text(), cx),
+            is_filter_open: false,
         }
+    }
+
+    fn state_search_text() -> String {
+        tr!("Rechercher un statut", "Search a status")
+    }
+
+    /// Whether the filter lets a channel through.
+    fn is_kept(&self, channel: &ChannelView) -> bool {
+        self.states.is_empty() || self.states.contains(&channel.state)
+    }
+
+    fn state_row(&self, state: ChannelState, count: usize, palette: &Palette, cx: &Context<Self>) -> Stateful<Div> {
+        let is_picked = self.states.contains(&state);
+        let (name, hover) = (channel_text::state_name(state), palette.bubble);
+        div()
+            .id(SharedString::from(format!("state:{state:?}")))
+            .flex()
+            .flex_none()
+            .h(px(36.0))
+            .items_center()
+            .gap_2()
+            .px_3()
+            .rounded(px(12.0))
+            .text_size(text::BODY)
+            .cursor_pointer()
+            .keyboard_stop(palette)
+            .aria_label(name.clone())
+            .aria_selected(is_picked)
+            .hover(move |style| style.bg(hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                match this.states.iter().position(|picked| *picked == state) {
+                    Some(place) => drop(this.states.remove(place)),
+                    None => this.states.push(state),
+                }
+                cx.notify();
+            }))
+            .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(text::LABEL)
+                    .text_color(palette.subtle)
+                    .child(count.to_string()),
+            )
+            .when(is_picked, |row| {
+                row.child(Icon::new(IconName::Check).color(palette.accent_text))
+            })
+    }
+
+    /// Narrows the list to the channels of some states, beside the search.
+    fn state_filter(&self, palette: &Palette, cx: &Context<Self>) -> Div {
+        let label = if self.states.is_empty() {
+            tr!("Filtrer par statut", "Filter by status")
+        } else {
+            let names = self.states.iter().map(|state| channel_text::state_name(*state));
+            tr!("Filtré : {}", "Filtered: {}", names.collect::<Vec<_>>().join(", "))
+        };
+        let button = round_button(
+            "channel-filter",
+            IconName::Filter,
+            label,
+            40.0,
+            palette,
+            cx.listener(|this, _, window, cx| {
+                this.is_filter_open = !this.is_filter_open;
+                if this.is_filter_open {
+                    this.state_search.update(cx, |search, cx| search.set_text("", cx));
+                    this.state_search.focus_handle(cx).focus(window, cx);
+                }
+                cx.notify();
+            }),
+        )
+        .bg(if self.states.is_empty() {
+            palette.floating
+        } else {
+            palette.accent_wash
+        });
+        let popover = self.is_filter_open.then(|| {
+            let channels = &self.store.read(cx).factory.channels;
+            let query = self.state_search.read(cx).text().trim().to_lowercase();
+            let rows = channel_text::STATES.into_iter().filter_map(|state| {
+                let count = channels.iter().filter(|channel| channel.state == state).count();
+                let is_offered = count > 0 || self.states.contains(&state);
+                let is_found = channel_text::state_name(state).to_lowercase().contains(&query);
+                (is_offered && is_found).then(|| self.state_row(state, count, palette, cx))
+            });
+            let rows: Vec<_> = rows.collect();
+            let nothing = rows.is_empty().then(|| {
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(text::LABEL)
+                    .text_color(palette.subtle)
+                    .child(tr!("Aucun statut", "No status"))
+            });
+            let clear = (!self.states.is_empty()).then(|| {
+                menu_row(
+                    "clear-states",
+                    IconName::Close,
+                    tr!("Tout afficher", "Show all"),
+                    palette.subtle,
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.states.clear();
+                        this.is_filter_open = false;
+                        cx.notify();
+                    }),
+                )
+            });
+            let content = div()
+                .flex()
+                .flex_col()
+                .w(px(260.0))
+                .gap_1()
+                .child(search_field(&self.state_search, palette).bg(palette.bubble))
+                .children(rows)
+                .children(nothing)
+                .children(clear);
+            let close = |this: &mut Self, _: &mut Context<Self>| this.is_filter_open = false;
+            menu(&self.menu_focus, palette, cx, close, [content])
+        });
+        div().relative().flex_none().child(button).children(popover)
     }
 
     /// What can be done with the channel that was right clicked, without opening it first.
@@ -353,6 +486,7 @@ impl ChannelList {
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
                 this.menu = Some((clicked.clone(), event.position));
                 this.menu_focus.focus(window, cx);
                 cx.notify();
@@ -396,15 +530,26 @@ impl ChannelList {
         let found: Vec<_> = factory
             .channels
             .iter()
-            .filter(|channel| is_found(channel, &query))
+            .filter(|channel| self.is_kept(channel) && is_found(channel, &query))
             .collect();
         let count = found.len();
         let rows = found.into_iter().enumerate().map(|(index, channel)| {
             let row = self.channel_row(channel, channel_text::live_state(channel, factory), palette, cx);
             hanging(index, row.into_any_element())
         });
-        let is_searching = !query.is_empty();
-        let nothing = (is_searching && count == 0).then(|| nothing_found(&query, palette));
+        let is_searching = !query.is_empty() || !self.states.is_empty();
+        let nothing = (is_searching && count == 0).then(|| {
+            if query.is_empty() {
+                div()
+                    .pl(px(48.0))
+                    .py_2()
+                    .text_size(text::LABEL)
+                    .text_color(palette.subtle)
+                    .child(tr!("Aucun channel avec ce statut", "No channel with this status"))
+            } else {
+                nothing_found(&query, palette)
+            }
+        });
         let new = (!is_searching).then(|| {
             let (handle, hover) = (self.store.clone(), palette.selected.opacity(0.5));
             let label = tr!("Nouveau channel", "New channel");
@@ -573,7 +718,14 @@ impl Render for ChannelList {
             .size_full()
             .gap_2()
             .children(back.map(|row| div().flex().flex_none().child(row)))
-            .child(search_field(&self.search, &palette))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_2()
+                    .child(search_field(&self.search, &palette).flex_1().min_w_0())
+                    .children((!is_archives).then(|| self.state_filter(&palette, cx))),
+            )
             .child(scrolling(list, div().flex_1().min_h_0()).child(rows))
             .children(archives.map(|row| div().flex().flex_none().child(row)))
             .children(self.menu(&palette, cx))

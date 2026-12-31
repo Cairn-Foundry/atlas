@@ -61,9 +61,23 @@ pub fn live_state(channel: &ChannelView, factory: &Factory) -> String {
     }
 }
 
-pub fn state(channel: &ChannelView) -> String {
-    let detail = channel.state_detail.as_deref();
-    match channel.state {
+/// The states a list can be narrowed to, those that wait for the master first.
+pub const STATES: [ChannelState; 11] = [
+    ChannelState::Question,
+    ChannelState::Plan,
+    ChannelState::Blocked,
+    ChannelState::Report,
+    ChannelState::Ready,
+    ChannelState::Working,
+    ChannelState::Planned,
+    ChannelState::Answered,
+    ChannelState::Quiet,
+    ChannelState::Done,
+    ChannelState::Merged,
+];
+
+pub fn state_name(state: ChannelState) -> String {
+    match state {
         ChannelState::Question => tr!("Réponse attendue", "Waiting for your answer"),
         ChannelState::Plan => tr!("Dossier à valider", "Plan to approve"),
         ChannelState::Blocked => tr!("Bloqué", "Blocked"),
@@ -73,15 +87,17 @@ pub fn state(channel: &ChannelView) -> String {
         ChannelState::Done => tr!("Terminé", "Done"),
         ChannelState::Merged => tr!("Mergé", "Merged"),
         ChannelState::Quiet => tr!("Rien en cours", "Nothing under way"),
-        ChannelState::Working => match (channel.agent_count, detail) {
-            (2.., _) => tr!("{} agents au travail", "{} agents at work", channel.agent_count),
-            (_, Some(step)) => tr!("{step} en cours", "{step} in progress"),
-            _ => tr!("En cours", "In progress"),
-        },
-        ChannelState::Planned => match detail {
-            Some(awaited) => tr!("Attend {awaited}", "Waits for {awaited}"),
-            None => tr!("Programmé", "Planned"),
-        },
+        ChannelState::Working => tr!("En cours", "In progress"),
+        ChannelState::Planned => tr!("Programmé", "Planned"),
+    }
+}
+
+pub fn state(channel: &ChannelView) -> String {
+    match (channel.state, channel.agent_count, channel.state_detail.as_deref()) {
+        (ChannelState::Working, 2.., _) => tr!("{} agents au travail", "{} agents at work", channel.agent_count),
+        (ChannelState::Working, _, Some(step)) => tr!("{step} en cours", "{step} in progress"),
+        (ChannelState::Planned, _, Some(awaited)) => tr!("Attend {awaited}", "Waits for {awaited}"),
+        (state, ..) => state_name(state),
     }
 }
 

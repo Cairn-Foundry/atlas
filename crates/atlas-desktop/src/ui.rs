@@ -120,6 +120,8 @@ pub enum Pill {
     /// The main action: one per card.
     Accent,
     Quiet,
+    /// Something waits for the master behind it.
+    Waiting,
     /// A reply that is offered.
     Outline,
     Danger,
@@ -150,6 +152,11 @@ pub fn bare_pill(
     let (fill, hover, text) = match look {
         Pill::Accent => (palette.accent, palette.accent.opacity(0.88), gpui_kit::white()),
         Pill::Quiet => (palette.bubble, palette.bubble_hover, palette.foreground),
+        Pill::Waiting => (
+            palette.waiting_wash,
+            palette.waiting_text.opacity(0.22),
+            palette.waiting_text,
+        ),
         Pill::Outline => (palette.background, palette.bubble, palette.foreground),
         Pill::Danger => (
             palette.destructive,
