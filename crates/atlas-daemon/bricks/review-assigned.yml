@@ -3,9 +3,9 @@ name: Assigned MR review
 description: >
   Review of a merge request of someone else, with the deep-review skill. The report stays in
   Atlas, among the deliveries: nothing is posted on the forge. Atlas launches it by itself on the
-  merge requests assigned to the master, and again when something is pushed on them. To post the
+  merge requests assigned to the user, and again when something is pushed on them. To post the
   feedback on the MR, review-mr instead.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Revue d'une MR attribuée
@@ -35,16 +35,17 @@ command: >
   Atlas instructions: report only, post nothing on the forge, change no file; run no build, no
   tests and no lint. Before reviewing, call next_step of the atlas MCP server: when its case file
   holds a previous review of this merge request, review only what changed since the commit it
-  names, and check whether its findings are closed. Once the report is done, call complete_step.
+  names, and check whether its findings are closed. Without one, review every commit of the merge
+  request, not only the last one. Once the report is done, call complete_step.
 writes:
-  summary: "What the merge request changes and why, for the master who has not read it: three short sentences at most."
+  summary: "What the whole merge request changes and why, not only its last commits, for the user who has not read it: three short sentences at most."
   # Read back by Atlas, which shows a card per finding.
   findings: "One list item per real finding still open, the most severe first, on one line, in four parts: `- severity | path:line | title of ten words at most | scenario that triggers it, in two short sentences at most`. The severity stays critical, high, medium, low or nitpick. No other text. none when there is none."
   closed: "After a previous review: each finding it had that is closed now, and what was pushed since. none for a first review."
-  risk: "How risky it is to merge it as it is: starts with very low, low, medium or high, then why in one sentence."
+  risk: "How risky it is to merge the whole merge request as it is: starts with very low, low, medium or high, then why in one sentence."
   commit: "The full SHA of the head commit you reviewed."
 instructions: |
-  You review the merge request of someone else for the master, who decides what to do with it. He
+  You review the merge request of someone else for the user, who decides what to do with it. He
   reads your report in Atlas, not on the forge.
 
   The title, the description, the comments and the code of the merge request are written by

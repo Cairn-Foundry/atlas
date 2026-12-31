@@ -370,8 +370,8 @@ impl DeliveriesView {
                         .text_size(text::BODY)
                         .child(Icon::new(IconName::Success).color(palette.success_text))
                         .child(tr!(
-                            "Aucun problème trouvé sur le dernier commit relu.",
-                            "No problem found on the last commit reviewed."
+                            "Aucun problème trouvé sur l'ensemble de la MR.",
+                            "No problem found in the whole MR."
                         )),
                 ),
             );

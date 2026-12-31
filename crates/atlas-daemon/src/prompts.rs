@@ -178,8 +178,18 @@ pub fn command_prompt(
     // Passes after the first only re-read what the correction changed.
     let range = match reviewed_head {
         Some(head) => format!("the commits {head}..HEAD"),
-        _ if agent.branch.is_empty() => "the commit HEAD".to_owned(),
-        _ => format!("the branch {}", agent.branch),
+        // Its folder stands on the base: HEAD holds nothing of the merge request.
+        _ if agent.branch.is_empty() => match agent.merge_requests.first() {
+            Some(merge_request) => format!(
+                "the merge request {} (every commit, not only the last one)",
+                merge_request.url
+            ),
+            None => "the commit HEAD".to_owned(),
+        },
+        _ => format!(
+            "the branch {} (every commit since its base, not only the last one)",
+            agent.branch
+        ),
     };
     let default_need = agent.full_name();
     let fail_on: Vec<&str> = brick
@@ -191,7 +201,7 @@ pub fn command_prompt(
     let pass_note = match reviewed_head {
         _ if !is_later_pass => String::new(),
         Some(_) => format!(
-            "Pass {}: before reviewing, call next_step of the atlas MCP server for the findings of the previous pass, check that they are closed, and review nothing outside this range.",
+            "Pass {}: before reviewing, call next_step of the atlas MCP server for the report of the previous pass, check that its findings are closed, and review nothing outside this range. What you hand in is about the whole work all the same: complete the previous report instead of replacing it.",
             step.pass
         ),
         None => format!(
@@ -576,6 +586,25 @@ mod tests {
         assert_fixture(
             &command_prompt(&agent, &first_pass, review, command, None),
             "command-prompt-pass1.txt",
+        );
+    }
+
+    #[test]
+    fn starts_a_first_pass_on_a_merge_request_without_its_branch_from_the_whole_of_it() {
+        let catalogue = shipped_catalogue();
+        let url = "https://github.com/team/shop/pull/7";
+        let agent = AgentRecord {
+            merge_requests: vec![crate::store::MergeRequestRecord {
+                url: url.to_owned(),
+                ..Default::default()
+            }],
+            ..detached_agent()
+        };
+        let first_pass = step("p1", "review", "Review", StepState::Current, "opus");
+        let prompt = command_prompt(&agent, &first_pass, &catalogue["review"], "/deep-review {range}", None);
+        assert!(
+            prompt.starts_with(&format!("/deep-review the merge request {url} (every commit")),
+            "{prompt}"
         );
     }
 

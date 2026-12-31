@@ -1354,7 +1354,7 @@ mod review_passes {
         let first_pass = env.terminals.last();
         assert_eq!(first_pass.arg("--model"), Some("opus"));
         assert!(first_pass.prompt().starts_with(&format!(
-            "/deep-review the branch {DEFAULT_BRANCH} of the repository {}",
+            "/deep-review the branch {DEFAULT_BRANCH} (every commit since its base, not only the last one) of the repository {}",
             agent.worktree_path
         )));
         assert_eq!(first_pass.arg("--disallowedTools"), None);
