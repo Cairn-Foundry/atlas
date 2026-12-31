@@ -3,6 +3,7 @@
 
 //! The deliveries: the merge requests of the agents, the safest first, and what to read before merging one.
 
+mod discussion;
 mod evidence;
 mod hunks;
 pub mod labels;
@@ -30,6 +31,7 @@ use gpui_kit::{
 };
 use serde_json::{Value, json};
 
+use self::discussion::Discussion;
 use self::labels::{LEVELS, by_author, is_approved, is_mergeable, kind_label, risk_bars, risk_label, subject};
 use self::patch::Files;
 pub use self::selection::init;
@@ -122,6 +124,7 @@ pub struct DeliveriesView {
     file_search: Entity<TextInput>,
     /// What the master is writing about the merge request on the sheet.
     change: Option<Writing>,
+    discussion: Option<Discussion>,
     /// The merge requests picked one by one, while they are.
     picked: Option<HashSet<String>>,
     /// The files folded by hand.
@@ -644,6 +647,7 @@ impl DeliveriesView {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
                     this.row_menu = Some((clicked_url.clone(), event.position));
                     this.focus.focus(window, cx);
                     cx.notify();
@@ -892,7 +896,22 @@ impl Render for DeliveriesView {
             return Self::nothing(&palette).into_any_element();
         };
         self.prepare(cx);
+        self.follow_discussion(&delivery, window, cx);
         let header = self.header(&delivery, &palette, window, cx);
+        let sheet = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(
+                div()
+                    .id(SharedString::from(format!("delivery-sheet:{}", delivery.url)))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(div().px_8().py_8().child(self.sheet(&delivery, &palette, cx))),
+            )
+            .vertical_scrollbar(&self.scroll);
         div()
             .flex()
             .flex_col()
@@ -900,18 +919,11 @@ impl Render for DeliveriesView {
             .child(header)
             .child(
                 div()
-                    .relative()
+                    .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("delivery-sheet:{}", delivery.url)))
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .child(div().px_8().py_8().child(self.sheet(&delivery, &palette, cx))),
-                    )
-                    .vertical_scrollbar(&self.scroll),
+                    .child(sheet)
+                    .children(self.discussion_panel(&palette, cx)),
             )
             .into_any_element()
     }

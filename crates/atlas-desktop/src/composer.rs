@@ -156,7 +156,8 @@ impl Composer {
                 tr!("Écrire ici rouvre le channel", "Writing here reopens the channel")
             }
             Some(channel) => tr!("Répondre dans {}", "Reply in {}", channel_text::title(channel)),
-            None => String::new(),
+            // The discussion of a merge request is no channel of the list.
+            None => tr!("Une question sur cette MR", "A question about this MR"),
         }
     }
 

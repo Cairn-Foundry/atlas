@@ -3,7 +3,7 @@
 
 //! The state every view reads: the factory as the daemon tells it, the connection, and the calls in flight.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,8 +18,8 @@ use crate::client::{ApiError, DaemonClient};
 use crate::connection;
 use crate::factory::{Factory, ThreadData, ThreadKey, is_waiting};
 use crate::model::{
-    AgentView, ChannelView, DeliveryDetail, DeliveryView, FindingsState, JobView, OnboardingStep, PipelineState,
-    ReviewProgress, ServerEvent, ThreadView, TriageField, TriageView,
+    AgentView, ChannelView, DeliveryDetail, DeliveryView, DiscussionView, FindingsState, JobView, OnboardingStep,
+    PipelineState, ReviewProgress, ServerEvent, ThreadView, TriageField, TriageView,
 };
 use crate::preferences::Preferences;
 use crate::settings::Tab;
@@ -164,8 +164,10 @@ pub struct Store {
     pub wanted_task: Option<String>,
     /// What to begin in a channel, until its view takes it.
     pub wanted_act: Option<(String, ChannelAct)>,
-    /// What to write in the field of a channel, until its view takes it.
-    pub wanted_words: Option<(String, String)>,
+    /// The merge request that is discussed beside its sheet, and the thread of its discussion.
+    pub discussion: Option<(String, String)>,
+    /// What to write in the field of the discussion, until its panel takes it.
+    pub wanted_words: Option<String>,
     /// Who the delivery on the sheet is given to and its labels.
     pub triage: Option<ReadTriage>,
     /// What was read of the deliveries that left the sheet, by address: it is shown at once when
@@ -259,6 +261,7 @@ impl Store {
             wanted_delivery: None,
             wanted_task: None,
             wanted_act: None,
+            discussion: None,
             wanted_words: None,
             triage: None,
             aside: HashMap::new(),
@@ -288,6 +291,7 @@ impl Store {
             wanted_delivery: None,
             wanted_task: None,
             wanted_act: None,
+            discussion: None,
             wanted_words: None,
             triage: None,
             aside: HashMap::new(),
@@ -362,6 +366,10 @@ impl Store {
 
     /// Whether the messages of a thread are what the window shows.
     pub fn is_showing(&self, key: &ThreadKey) -> bool {
+        let is_discussion = key.is_some() && self.discussion.as_ref().map(|(_, id)| id) == key.as_ref();
+        if self.section == Section::Deliveries {
+            return is_discussion;
+        }
         matches!(self.section, Section::Channels | Section::Archives)
             && self.opened_agent_id.is_none()
             && self.thread == *key
@@ -426,9 +434,8 @@ impl Store {
         }
     }
 
-    /// Reads the shown thread, or the messages before the first one held of it.
-    pub fn read_thread(&mut self, is_older: bool, cx: &mut Context<Self>) {
-        let key = self.thread.clone();
+    /// Reads a thread, or the messages before the first one held of it.
+    pub fn read_thread(&mut self, key: ThreadKey, is_older: bool, cx: &mut Context<Self>) {
         self.factory.hold_thread(key.clone());
         self.thread_failure = None;
         let mut path = key.as_ref().map_or_else(
@@ -465,7 +472,7 @@ impl Store {
         }
         self.thread = key;
         if !self.factory.thread(&self.thread).is_some_and(|thread| thread.is_loaded) {
-            self.read_thread(false, cx);
+            self.read_thread(self.thread.clone(), false, cx);
         }
         cx.notify();
     }
@@ -511,10 +518,37 @@ impl Store {
         self.open_channel(channel_id, cx);
     }
 
-    /// Opens a channel with these words in its field, for the master to go on from.
-    pub fn discuss_in_channel(&mut self, channel_id: &str, words: String, cx: &mut Context<Self>) {
-        self.wanted_words = Some((channel_id.to_owned(), words));
-        self.open_channel(channel_id, cx);
+    /// Opens the discussion of a merge request, with these words in its field for the master to go on from.
+    pub fn open_discussion(&mut self, delivery: &DeliveryView, words: Option<String>, cx: &mut Context<Self>) {
+        self.wanted_words = words;
+        if self.discussion.as_ref().is_some_and(|(url, _)| *url == delivery.url) {
+            cx.notify();
+            return;
+        }
+        let body =
+            serde_json::json!({ "agentId": delivery.agent_id, "url": delivery.url, "headSha": delivery.head_sha });
+        let (url, store) = (delivery.url.clone(), cx.weak_entity());
+        self.act_then(
+            format!("delivery:{url}"),
+            cx,
+            move |client| client.post_for::<DiscussionView>(routes::DELIVERY_DISCUSSION, &body),
+            move |found, cx| {
+                // Once the call is noted: this runs inside the update that ends it.
+                cx.defer(move |cx| {
+                    let _ = store.update(cx, |store, cx| {
+                        store.discussion = Some((url, found.channel_id.clone()));
+                        store.read_thread(Some(found.channel_id), false, cx);
+                        cx.notify();
+                    });
+                });
+            },
+        );
+    }
+
+    pub fn close_discussion(&mut self, cx: &mut Context<Self>) {
+        self.discussion = None;
+        self.wanted_words = None;
+        cx.notify();
     }
 
     /// Posts to a channel one of the calls that take no argument, under the key its view looks at.

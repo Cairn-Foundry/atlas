@@ -152,7 +152,7 @@ fn quote(finding: &FindingView, url: &str) -> String {
 }
 
 impl DeliveriesView {
-    /// The button that takes a finding to the channel of its merge request.
+    /// The button that takes a finding to the discussion of its merge request.
     fn discuss(
         &self,
         id: String,
@@ -161,7 +161,6 @@ impl DeliveriesView {
         cx: &Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let delivery = self.shown(cx)?;
-        let channel_id = delivery.channel_id?;
         let words = quote(finding, &delivery.url);
         let label = tr!("Discuter", "Discuss");
         Some(
@@ -169,7 +168,7 @@ impl DeliveriesView {
                 .text_size(text::LABEL)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.store.update(cx, |store, cx| {
-                        store.discuss_in_channel(&channel_id, words.clone(), cx);
+                        store.open_discussion(&delivery, Some(words.clone()), cx);
                     });
                 })),
         )

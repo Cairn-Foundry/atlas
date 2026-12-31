@@ -1016,6 +1016,65 @@ impl Thread {
     }
 }
 
+/// Whether a message shows a card, which can then be seen over the window.
+fn has_card(message: &ChatMessage, factory: &Factory) -> bool {
+    if message.role == MessageRole::User || one_line(message, None).is_some() || is_only_ready(message) {
+        return false;
+    }
+    let is_known = message
+        .card_id
+        .as_ref()
+        .is_some_and(|id| factory.cards.contains_key(id));
+    is_known || !(is_plain_text(message) || message.kind == MessageKind::Card)
+}
+
+/// Which conversation wrote a request in the place of the master.
+fn sender_line(sender: &MessageSender, palette: &Palette) -> Div {
+    let (name, title) = match sender {
+        MessageSender::MainThread => (IconName::Agent, channel_text::main_title()),
+        MessageSender::Channel { title } => (IconName::Components, title.clone()),
+        MessageSender::Task { title } => (IconName::List, title.clone()),
+        MessageSender::Discussion { title } => (IconName::Merge, title.clone()),
+    };
+    div()
+        .flex()
+        .max_w(px(512.0))
+        .items_center()
+        .gap(px(6.0))
+        .pr_2()
+        .text_size(text::SMALL)
+        .line_height(px(16.0))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(palette.muted_foreground)
+        .child(Icon::new(name).size(px(13.0)))
+        .child(div().min_w_0().truncate().child(title))
+}
+
+/// What stands before a line, after what it tells.
+fn notice_icon(message: &ChatMessage) -> IconName {
+    if let Some(topic) = message.topic {
+        return match topic {
+            MessageTopic::Handover => IconName::Chat,
+            MessageTopic::Archive => IconName::Folder,
+            MessageTopic::Habit => IconName::Calendar,
+            MessageTopic::Merge => IconName::Merge,
+            MessageTopic::Review => IconName::Eye,
+            MessageTopic::Setting => IconName::Settings,
+            MessageTopic::Start => IconName::Play,
+            MessageTopic::Ticket => IconName::Tag,
+        };
+    }
+    match message.kind {
+        MessageKind::Launch => IconName::Play,
+        MessageKind::Decision => IconName::Branch,
+        MessageKind::Workflow => IconName::Roadmap,
+        MessageKind::MergeRequest | MessageKind::Delivered => IconName::Merge,
+        _ if message.actions.contains(&MessageAction::Habits) => IconName::Calendar,
+        _ if linked_channels(message).next().is_some() => IconName::Chat,
+        _ => IconName::Info,
+    }
+}
+
 /// The channels a message leads to.
 fn linked_channels(message: &ChatMessage) -> impl Iterator<Item = &String> {
     message.actions.iter().filter_map(|action| match action {
@@ -1096,6 +1155,11 @@ impl Render for Thread {
                 (true, None) => tr!(
                     "Donnez une idée, un ticket ou une question : je l'oriente vers le bon channel.",
                     "Give an idea, a ticket or a question: I send it to the right channel."
+                ),
+                // The discussion of a merge request is no channel of the list.
+                (true, Some(id)) if factory.channel(id).is_none() => tr!(
+                    "Posez vos questions sur cette MR. Je la lis sans y toucher : si vous voulez la changer, je transmets à son channel.",
+                    "Ask your questions about this MR. I read it without touching it: to change it, I pass it on to its channel."
                 ),
                 (true, Some(_)) => tr!(
                     "Dites ce que vous voulez faire ici. Le channel prendra son nom tout seul.",

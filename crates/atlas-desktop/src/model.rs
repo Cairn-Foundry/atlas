@@ -675,6 +675,30 @@ pub enum MessageRole {
     Assistant,
 }
 
+/// Another conversation of Atlas that wrote where the master usually does.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum MessageSender {
+    MainThread,
+    Channel { title: String },
+    Task { title: String },
+    Discussion { title: String },
+}
+
+/// What a notice tells was done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MessageTopic {
+    Handover,
+    Archive,
+    Habit,
+    Merge,
+    Review,
+    Setting,
+    Start,
+    Ticket,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
@@ -1206,6 +1230,8 @@ mod tests {
         assert_eq!(read::<ThreadView>(&sample["thread"]), page);
         assert_eq!(read::<ChannelDeletionView>(&sample["channelDeletion"]), left_aside(&[]));
         assert_eq!(read::<DeliveryDetail>(&sample["deliveryDetail"]), left_aside(&[]));
+        assert_eq!(read::<DiscussionView>(&sample["deliveryDiscussion"]), left_aside(&[]));
+        assert_eq!(read::<Vec<MessageSender>>(&sample["messageSenders"]), left_aside(&[]));
         assert_eq!(read::<Vec<JobView>>(&sample["deliveryJobs"]), left_aside(&[]));
         assert_eq!(read::<FileText>(&sample["deliveryFile"]), left_aside(&[]));
         assert_eq!(read::<FilePictures>(&sample["deliveryPictures"]), left_aside(&[]));

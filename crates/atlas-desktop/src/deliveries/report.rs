@@ -6,8 +6,8 @@
 use adret::icon::{Icon, IconName};
 use atlas_i18n::tr;
 use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, Stateful, Styled, Window,
-    div, px, relative,
+    AnyElement, ClipboardItem, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
 };
 
 use super::evidence::captures;
@@ -26,6 +26,12 @@ const CHANGES_WIDTH: f32 = 1240.0;
 
 /// What a row of the menu of a merge request does with it.
 type DeliveryAction = Box<dyn Fn(&mut DeliveriesView, &DeliveryView, &mut Window, &mut Context<DeliveriesView>)>;
+
+/// Whether an agent can go over the work of someone else once more: not while it already does.
+fn can_be_reviewed_again(delivery: &DeliveryView) -> bool {
+    let assigned = delivery.assigned.as_ref();
+    assigned.is_some_and(|assigned| assigned.review != ReviewProgress::UnderWay)
+}
 
 impl DeliveriesView {
     /// Where a merge request leads to, in the menu of its sheet and in the one of its row.
@@ -135,23 +141,23 @@ impl DeliveriesView {
                     }),
                 );
             }
-            match &delivery.assigned {
-                None => row(
-                    "delivery-change",
-                    IconName::Edit,
-                    tr!("Demander un changement", "Ask for a change"),
-                    Box::new(|this, delivery, window, cx| {
-                        this.show(delivery.url.clone(), cx);
-                        this.start_change(None, window, cx);
-                    }),
-                ),
-                Some(assigned) if assigned.review == ReviewProgress::UnderWay => {}
-                Some(_) => row(
+            row(
+                "delivery-discuss",
+                IconName::Chat,
+                tr!("En discuter", "Discuss it"),
+                Box::new(|this, delivery, _, cx| {
+                    this.show(delivery.url.clone(), cx);
+                    this.store
+                        .update(cx, |store, cx| store.open_discussion(delivery, None, cx));
+                }),
+            );
+            if can_be_reviewed_again(delivery) {
+                row(
                     "delivery-review",
                     IconName::Refresh,
                     tr!("Relire à nouveau", "Review again"),
                     Box::new(|this, delivery, _, cx| this.review_again(delivery, cx)),
-                ),
+                );
             }
         }
         rows.extend(Self::link_rows(delivery, palette, cx));
@@ -169,28 +175,31 @@ impl DeliveriesView {
         let key = call_key(delivery);
         let (icon, kind) = kind_label(delivery.kind);
         let verdict = delivery.assigned.as_ref().and_then(|assigned| assigned.verdict);
-        let change = match &delivery.assigned {
-            None => Some(call_pill(
+        let picked = delivery.clone();
+        let again = can_be_reviewed_again(delivery).then(|| {
+            call_pill(
                 &key,
-                tr!("Demander un changement", "Ask for a change"),
+                tr!("Relire à nouveau", "Review again"),
                 Pill::Quiet,
                 store,
                 palette,
-                cx.listener(|this, _, window, cx| this.start_change(None, window, cx)),
-            )),
-            Some(assigned) if assigned.review == ReviewProgress::UnderWay => None,
-            Some(_) => {
-                let picked = delivery.clone();
-                Some(call_pill(
-                    &key,
-                    tr!("Relire à nouveau", "Review again"),
-                    Pill::Quiet,
-                    store,
-                    palette,
-                    cx.listener(move |this, _, _, cx| this.review_again(&picked, cx)),
-                ))
-            }
-        };
+                cx.listener(move |this, _, _, cx| this.review_again(&picked, cx)),
+            )
+        });
+        let picked = delivery.clone();
+        let is_discussing = self.is_discussing(delivery, cx);
+        let discuss = bare_pill(
+            "delivery-discussion",
+            "Discussion",
+            Pill::Quiet,
+            store.is_pending(&key),
+            palette,
+            cx.listener(move |this, _, _, cx| this.toggle_discussion(&picked, cx)),
+        )
+        .when(is_discussing, |pill| pill.bg(palette.selected))
+        .aria_expanded(is_discussing)
+        .child(Icon::new(IconName::Chat))
+        .child("Discussion");
         let picked = delivery.clone();
         let feedback = delivery.has_feedback.then(|| {
             call_pill(
@@ -293,7 +302,8 @@ impl DeliveriesView {
                     ),
             )
             .children(feedback)
-            .children(change)
+            .children(again)
+            .child(discuss)
             .child(approve)
             .child(advance)
             .child(

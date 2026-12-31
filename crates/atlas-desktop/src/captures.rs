@@ -669,7 +669,46 @@ fn play(gesture: Gesture, window: &mut Window, cx: &mut App) {
     }
 }
 
-const SCENES: [Scene; 50] = [
+const SCENES: [Scene; 59] = [
+    scene("discussion", "done", Section::Deliveries, None),
+    after(
+        scene("text-menu", "done", Section::Channels, None),
+        Gesture::Click(MouseButton::Right, 700.0, 270.0),
+    ),
+    after(
+        scene("window-menu", "done", Section::Channels, None),
+        Gesture::Click(MouseButton::Right, 700.0, 330.0),
+    ),
+    after(
+        scene("field-menu", "done", Section::Channels, None),
+        Gesture::Click(MouseButton::Right, 700.0, 845.0),
+    ),
+    after(
+        scene("options", "done", Section::Deliveries, None),
+        Gesture::Click(MouseButton::Left, 1070.0, 86.0),
+    ),
+    after(
+        scene("enlarged", "done", Section::Channels, Some("guide")),
+        Gesture::Click(MouseButton::Left, 1121.0, 210.0),
+    ),
+    after(
+        after(
+            scene("next-card", "done", Section::Channels, Some("guide")),
+            Gesture::Click(MouseButton::Left, 1121.0, 210.0),
+        ),
+        Gesture::Key("left"),
+    ),
+    after(
+        scene("way-down", "done", Section::Channels, Some("guide")),
+        Gesture::Scroll((900.0, 400.0), -500.0),
+    ),
+    after(
+        after(
+            scene("delete-channel", "done", Section::Channels, Some("export")),
+            Gesture::Click(MouseButton::Right, 250.0, 210.0),
+        ),
+        Gesture::Click(MouseButton::Left, 330.0, 415.0),
+    ),
     after(
         scene("verdict-menu", "done", Section::Deliveries, None),
         Gesture::Click(MouseButton::Left, 1259.0, 44.0),
@@ -856,6 +895,9 @@ fn capture(scene: &Scene, is_dark: bool, folder: &Path) {
                     let shown = shown.expect("the delivery that is read");
                     (shown.assigned, shown.findings_state) = (None, state);
                     (delivery.review, delivery.findings_state) = (None, state);
+                }
+                if scene.name == "discussion" {
+                    store.discussion = Some((delivery.url.clone(), "talk".to_owned()));
                 }
                 store.delivery = Some(delivery);
                 store.opened_agent_id = match scene.name {

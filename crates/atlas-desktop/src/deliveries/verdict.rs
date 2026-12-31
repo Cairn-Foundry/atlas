@@ -1,8 +1,8 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the master answers to a merge request: a change asked of its agent, or, when it is someone
-//! else's, an approval, a request for changes or a comment on the forge.
+//! What the master answers to a merge request: an approval, or, when it is someone else's, a request
+//! for changes or a comment on the forge.
 
 use adret::components::choice::Switch;
 use adret::components::text_input::TextInput;
@@ -23,8 +23,7 @@ use crate::ui::{Pill, bare_pill, call_pill, menu, menu_row, pill};
 /// What the master is writing about the merge request on the sheet.
 pub(super) struct Writing {
     field: Entity<TextInput>,
-    /// None for a change asked of its agent.
-    verdict: Option<Verdict>,
+    verdict: Verdict,
     /// Whether the findings of the agent go with it.
     has_findings: bool,
 }
@@ -40,27 +39,16 @@ fn unpublished(delivery: &DeliveryView, view: &DeliveriesView, cx: &App) -> usiz
 }
 
 impl DeliveriesView {
-    pub(super) fn start_change(&mut self, verdict: Option<Verdict>, window: &mut Window, cx: &mut Context<Self>) {
-        let (label, example) = match verdict {
-            None => (
-                tr!("Ce qui doit changer", "What must change"),
-                tr!(
-                    "Par exemple : le bouton doit rester visible quand la liste est vide",
-                    "For example: the button must stay visible when the list is empty"
-                ),
-            ),
-            Some(_) => (
-                tr!("Votre message", "Your message"),
-                tr!("Votre message pour l'auteur", "Your message for the author"),
-            ),
-        };
+    fn start_change(&mut self, verdict: Verdict, window: &mut Window, cx: &mut Context<Self>) {
+        let label = tr!("Votre message", "Your message");
+        let example = tr!("Votre message pour l'auteur", "Your message for the author");
         let field = cx.new(|cx| TextInput::area(label, 3, cx).placeholder(example));
         field.focus_handle(cx).focus(window, cx);
         self.is_verdict_menu_open = false;
         self.change = Some(Writing {
             field,
             verdict,
-            has_findings: verdict == Some(Verdict::RequestChanges),
+            has_findings: verdict == Verdict::RequestChanges,
         });
         // It is written at the top of the sheet.
         self.scroll.set_offset(point(px(0.0), px(0.0)));
@@ -74,18 +62,7 @@ impl DeliveriesView {
         if words.is_empty() && !has_findings {
             return;
         }
-        match writing.verdict {
-            Some(verdict) => self.give_verdict(delivery, verdict, &words, has_findings, cx),
-            None => {
-                let mut body = delivery_ref(delivery);
-                body["text"] = words.into();
-                self.store.update(cx, |store, cx| {
-                    store.act(call_key(delivery), cx, move |client| {
-                        client.post(routes::DELIVERY_CHANGE, Some(&body))
-                    });
-                });
-            }
-        }
+        self.give_verdict(delivery, writing.verdict, &words, has_findings, cx);
         self.change = None;
         cx.notify();
     }
@@ -189,7 +166,7 @@ impl DeliveriesView {
                     label,
                     palette.foreground,
                     palette,
-                    cx.listener(move |this, _, window, cx| this.start_change(Some(verdict), window, cx)),
+                    cx.listener(move |this, _, window, cx| this.start_change(verdict, window, cx)),
                 )
             };
             let rows = [
@@ -216,18 +193,14 @@ impl DeliveriesView {
     pub(super) fn change_card(&self, delivery: &DeliveryView, palette: &Palette, cx: &Context<Self>) -> Option<Div> {
         let writing = self.change.as_ref()?;
         let (title, send) = match writing.verdict {
-            None => (
-                tr!("Ce qui doit changer", "What must change"),
-                tr!("Envoyer à l'agent", "Send to the agent"),
-            ),
-            Some(Verdict::RequestChanges) => (
+            Verdict::RequestChanges => (
                 tr!("Demander des changements", "Request changes"),
                 tr!("Demander les changements", "Request the changes"),
             ),
-            Some(Verdict::Comment) => (tr!("Commenter", "Comment"), tr!("Publier", "Publish")),
+            Verdict::Comment => (tr!("Commenter", "Comment"), tr!("Publier", "Publish")),
         };
         let count = unpublished(delivery, self, cx);
-        let findings = (writing.verdict.is_some() && count > 0).then(|| {
+        let findings = (count > 0).then(|| {
             let label = match count {
                 1 => tr!("Joindre le retour de l'agent", "Join the finding of the agent"),
                 _ => tr!(
