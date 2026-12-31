@@ -146,6 +146,11 @@
       "report",
       "change"
     ],
+    "dayPoint": [
+      "morning",
+      "afternoon",
+      "evening"
+    ],
     "taskAuthor": [
       "master",
       "orchestrator",
@@ -1423,7 +1428,15 @@
             "problem": "Quel moment du matin ?",
             "nextAt": "2026-01-02T08:00:00.000Z",
             "script": "import atlas",
-            "lastRunAt": "2026-01-01T08:00:00.000Z"
+            "lastRunAt": "2026-01-01T08:00:00.000Z",
+            "point": {
+              "kind": "morning",
+              "time": "09:00",
+              "days": [
+                1,
+                2
+              ]
+            }
           }
         ],
         "quota": {
@@ -2298,7 +2311,15 @@
           "problem": "Quel moment du matin ?",
           "nextAt": "2026-01-02T08:00:00.000Z",
           "script": "import atlas",
-          "lastRunAt": "2026-01-01T08:00:00.000Z"
+          "lastRunAt": "2026-01-01T08:00:00.000Z",
+          "point": {
+            "kind": "morning",
+            "time": "09:00",
+            "days": [
+              1,
+              2
+            ]
+          }
         }
       ]
     },

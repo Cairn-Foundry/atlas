@@ -407,8 +407,8 @@ impl AgentService {
         Ok(tasks.filter_map(|task| Some((news(&task)?, task))).collect())
     }
 
-    /// Tells the master of his tasks in one message, at most once in a while. Only what is urgent
-    /// comes before.
+    /// Tells the master of his tasks in one message, at most once in a while, or leaves it to the
+    /// next point of the day. Only what is urgent comes before.
     pub(super) fn tell_of_tasks(&self) -> Result<()> {
         let now = self.now();
         let (is_planning, told_at) = {
@@ -419,7 +419,7 @@ impl AgentService {
         if is_planning {
             return Ok(());
         }
-        let is_time = told_at.is_none_or(|at| now - at >= TOLD_EVERY);
+        let is_time = told_at.is_none_or(|at| now - at >= TOLD_EVERY) && !self.is_point_coming()?;
         let mut untold = self.untold_tasks()?;
         if !is_time {
             untold.retain(|(news, task)| *news == TaskNews::Asked && task.content.priority == TaskPriority::High);
@@ -438,7 +438,7 @@ impl AgentService {
             ..MessageExtras::default()
         };
         let is_asking = untold.iter().any(|(news, _)| *news == TaskNews::Asked);
-        self.mark_told(untold)?;
+        self.mark_told(&untold)?;
         if is_time {
             self.planning().told_at = Some(now);
         }
@@ -449,14 +449,52 @@ impl AgentService {
         Ok(())
     }
 
-    fn mark_told(&self, untold: Vec<(TaskNews, TaskRecord)>) -> Result<()> {
-        for (news, mut task) in untold {
-            task.content.told = Some(news);
-            task.content.news = None;
+    fn mark_told(&self, untold: &[(TaskNews, TaskRecord)]) -> Result<()> {
+        for (news, told) in untold {
+            let Some(mut task) = self.store().get_task(&told.id)? else {
+                continue;
+            };
+            task.content.told = Some(*news);
+            // One that came since is still to tell.
+            if task.content.news == told.content.news {
+                task.content.news = None;
+            }
             self.store().save_task(&task)?;
         }
         Ok(())
     }
+
+    /// What was kept for the point under way.
+    pub fn news_for_point(&self) -> Result<PointNews> {
+        let untold = self.untold_tasks()?;
+        let line = |(news, task): &(TaskNews, TaskRecord)| {
+            let what = match news {
+                TaskNews::Started => "You started by yourself",
+                TaskNews::Delivered => "Done",
+                TaskNews::Asked => "Waits for him",
+                TaskNews::Outdated => "Looks outdated, for him to give up or keep",
+            };
+            // A session reads this one.
+            format!("{what}: {}", line_of(*news, &task.clone().without_raw_text()))
+        };
+        Ok(PointNews {
+            lines: untold.iter().map(line).collect(),
+            untold,
+        })
+    }
+
+    /// The point told what was kept for it.
+    pub fn end_point(&self, news: &PointNews) -> Result<()> {
+        self.planning().told_at = Some(self.now());
+        self.mark_told(&news.untold)
+    }
+}
+
+/// What a point of the day tells of the tasks.
+#[derive(Debug, Default)]
+pub struct PointNews {
+    pub lines: Vec<String>,
+    untold: Vec<(TaskNews, TaskRecord)>,
 }
 
 /// One task as a line says it.

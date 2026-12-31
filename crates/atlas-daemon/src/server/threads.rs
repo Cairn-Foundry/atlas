@@ -322,6 +322,13 @@ pub(super) async fn change_habit(State(state): State<AppState>, Path(id): Path<S
         Ok(input) => input,
         Err(response) => return *response,
     };
+    if input.time.is_some() || input.days.is_some() {
+        return done(
+            state
+                .service
+                .set_point(&id, input.time.as_deref(), input.days.as_deref()),
+        );
+    }
     done(state.service.change_habit(&id, input.text.as_deref(), input.is_on))
 }
 

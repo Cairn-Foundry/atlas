@@ -1977,6 +1977,46 @@ async fn does_the_habits_due_together_in_the_conversation_of_the_main_thread() {
 }
 
 #[tokio::test]
+async fn tells_at_the_point_of_the_day_what_was_kept_for_it_and_only_then_counts_it_as_told() {
+    let (env, script) = (Env::new(), Script::default());
+    script.answer(said("-", "main-1"));
+    script.answer(said("Une question vous attend.", "main-1"));
+    let orchestrator = orchestrator(&env, &script);
+    let input = serde_json::json!({ "title": "Couleur", "canDoAlone": false, "missing": "Laquelle ?" });
+    env.service
+        .save_task(None, serde_json::from_value(input).expect("input"), None, true)
+        .expect("task");
+    env.service
+        .set_onboarding_step(crate::contract::OnboardingStep::Done)
+        .expect("welcomed");
+    env.service.set_up_points().expect("points");
+    for habit in env.service.habit_views().expect("habits") {
+        env.service.change_habit(&habit.id, None, Some(true)).expect("on");
+        let every_day = [1, 2, 3, 4, 5, 6, 7];
+        env.service
+            .set_point(&habit.id, Some("09:00"), Some(&every_day))
+            .expect("same hour");
+    }
+    let untold = || env.service.news_for_point().expect("news").lines.len();
+    for left in [1, 0] {
+        // The three of them are due at once: one only is told.
+        for _ in 0..24 {
+            env.clock.advance_minutes(60);
+            orchestrator
+                .check_habits(env.service.take_due_habits().expect("due"))
+                .await;
+            if script.runs().len() == 2 - left {
+                break;
+            }
+        }
+        assert_eq!(untold(), left);
+    }
+    let prompt = &prompts(&script)[1];
+    assert_eq!(prompt.matches(" point: he ").count(), 1, "{prompt}");
+    assert!(prompt.contains("Couleur") && prompt.contains("Laquelle ?"), "{prompt}");
+}
+
+#[tokio::test]
 async fn asks_the_master_about_a_habit_whose_reading_understood_nothing() {
     let (env, script) = (Env::new(), Script::default());
     script.answer(said("-", "errand-1"));

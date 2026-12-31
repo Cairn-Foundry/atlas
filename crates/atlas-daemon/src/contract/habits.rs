@@ -41,6 +41,28 @@ pub struct HabitView {
     /// The Python Atlas wrote to check it, which only wakes it when there is something to tell.
     pub script: Option<String>,
     pub last_run_at: Option<String>,
+    /// None for a habit of the master.
+    pub point: Option<PointView>,
+}
+
+/// The points of the day, which every master has, turned on or not.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DayPoint {
+    Morning,
+    Afternoon,
+    Evening,
+}
+
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PointView {
+    pub kind: DayPoint,
+    /// `HH:MM`, on the clock of the machine.
+    pub time: String,
+    /// From 1 for Monday to 7 for Sunday.
+    pub days: Vec<u8>,
 }
 
 /// Body of `POST /api/habits`: the master writes one in his words.
@@ -57,4 +79,7 @@ pub struct CreateHabitInput {
 pub struct ChangeHabitInput {
     pub text: Option<String>,
     pub is_on: Option<bool>,
+    /// The hour and the days of a point of the day, as in `PointView`.
+    pub time: Option<String>,
+    pub days: Option<Vec<u8>>,
 }

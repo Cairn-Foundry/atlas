@@ -854,6 +854,11 @@ mod tests {
             next_at: Some("2026-01-02T08:00:00.000Z".into()),
             script: Some("import atlas".into()),
             last_run_at: Some("2026-01-01T08:00:00.000Z".into()),
+            point: Some(PointView {
+                kind: DayPoint::Morning,
+                time: "09:00".into(),
+                days: vec![1, 2],
+            }),
         }];
         let deliveries = vec![DeliveryView {
             agent_id: "agent-1".into(),
@@ -1016,6 +1021,7 @@ mod tests {
                 "onboardingStep": names_of::<OnboardingStep>(),
                 "taskState": names_of::<TaskState>(),
                 "taskKind": names_of::<TaskKind>(),
+                "dayPoint": names_of::<DayPoint>(),
                 "taskAuthor": names_of::<TaskAuthor>(),
                 "taskPriority": names_of::<TaskPriority>(),
                 "habitState": names_of::<HabitState>(),

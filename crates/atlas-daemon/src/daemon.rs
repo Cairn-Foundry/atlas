@@ -212,6 +212,7 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
     ))?;
     orchestrator.listen();
     service.read_habits_again()?;
+    service.set_up_points()?;
     service.plan_again()?;
 
     let speaker = orchestrator.clone();

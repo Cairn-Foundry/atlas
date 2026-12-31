@@ -24,7 +24,7 @@ use crate::contract::{
 use crate::error::{Error, Result, refuse};
 use crate::language::tr;
 use crate::orchestrator_prompt::{ERRAND_ROLE, digest_role, discussion_role, naming_role, news_role, thread_role};
-use crate::service::{AgentService, Anomaly, ApprovalRequest, DueHabit, Event, ThreadMessage, Wakeup};
+use crate::service::{AgentService, Anomaly, ApprovalRequest, DueHabit, Event, ThreadMessage, Wakeup, brief_of};
 use crate::store::{
     AgentRecord, ChannelPatch, ChannelRecord, MessageExtras, OrchestratorRun, OrchestratorRunKind, Store,
 };
@@ -1052,10 +1052,19 @@ impl Orchestrator {
         self.enqueue(None, QueuedRun::Chat, Vec::new(), async move {
             let notes = orchestrator.run_actions(&None).unwrap_or_default();
             notes.lock().unwrap_or_else(PoisonError::into_inner).is_habit = true;
-            let words = orchestrator.describe_habits(&due);
+            let service = &orchestrator.0.service;
+            let news = if due.iter().any(|habit| habit.content.point.is_some()) {
+                Some(service.news_for_point()?)
+            } else {
+                None
+            };
+            let words = orchestrator.describe_habits(&due, news.as_ref().map_or(&[], |news| &news.lines));
             let answer = orchestrator
                 .converse(&None, words, &[], OrchestratorRunKind::Errand)
                 .await?;
+            if let Some(news) = news.filter(|_| answer.is_some()) {
+                service.end_point(&news)?;
+            }
             if let Some(answer) = answer {
                 let first_line = answer.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
                 return orchestrator.0.service.notify(first_line.trim_matches(['#', '*', ' ']));
@@ -1079,13 +1088,22 @@ impl Orchestrator {
         })
     }
 
-    fn describe_habits(&self, due: &[DueHabit]) -> String {
+    /// `news` is what was kept for the point of the day, when one is due.
+    fn describe_habits(&self, due: &[DueHabit], news: &[String]) -> String {
         let mut lines = vec![
             "Atlas, not the master: the moment of these habits of his came. He is not writing to you and may be away."
                 .to_owned(),
         ];
         for habit in due {
             let content = &habit.content;
+            if let Some(point) = content.point {
+                lines.push(format!("\n{}", brief_of(point)));
+                if !news.is_empty() {
+                    lines.push("- He was not told this yet, and nothing else will tell him: say it here, in your words, put together.".to_owned());
+                    lines.extend(news.iter().map(|news| format!("  - {news}")));
+                }
+                continue;
+            }
             lines.push(format!("\nHabit, in his words: {}", content.text));
             let facts = [
                 ("Do", &content.action),

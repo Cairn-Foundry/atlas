@@ -6,7 +6,7 @@
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
-use crate::contract::HabitState;
+use crate::contract::{DayPoint, HabitState};
 use crate::error::{Error, Result};
 use crate::language::tr;
 
@@ -95,6 +95,9 @@ pub struct HabitContent {
     pub script_failures: u8,
     #[serde(default)]
     pub last_run_at: Option<String>,
+    /// Which point of the day it is, none for a habit of the master.
+    #[serde(default)]
+    pub point: Option<DayPoint>,
 }
 
 impl HabitContent {
@@ -116,6 +119,7 @@ impl HabitContent {
             script_memory: None,
             script_failures: 0,
             last_run_at: None,
+            point: None,
         }
     }
 }

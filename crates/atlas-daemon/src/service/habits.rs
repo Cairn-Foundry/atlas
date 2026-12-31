@@ -20,6 +20,7 @@ use crate::store::{
 use super::moments::{
     awaits_event, check_moments, is_event_time, is_watching, is_worth_catching_up, next_of, when_label,
 };
+use super::points::{detail_of, name_of, point_view};
 use super::{AgentService, Event, Wakeup};
 
 const TEXT_MAX_CHARS: usize = 1000;
@@ -84,9 +85,15 @@ impl AgentService {
     fn habit_view(&self, habit: HabitRecord) -> Result<HabitView> {
         let when = when_label(&habit.content);
         let project = self.habit_project(&habit.content)?;
-        let content = habit.content;
+        let point = point_view(&habit.content);
+        let mut content = habit.content;
+        if let Some(point) = content.point {
+            content.text = name_of(point);
+            content.action = Some(detail_of(point));
+        }
         Ok(HabitView {
             id: habit.id,
+            point,
             text: content.text,
             state: content.state,
             when,
@@ -131,6 +138,12 @@ impl AgentService {
     /// The master changes the words of a habit, or turns it on or off.
     pub fn change_habit(&self, id: &str, text: Option<&str>, is_on: Option<bool>) -> Result<()> {
         let mut habit = self.store().require_habit(id)?;
+        if text.is_some() && habit.content.point.is_some() {
+            refuse!(
+                "un point de la journée n'a que son heure et ses jours à régler",
+                "a point of the day only has its time and its days to set"
+            );
+        }
         if let Some(text) = text {
             habit.content.text = clean_text(text)?;
             habit.content.state = HabitState::Reading;
@@ -169,7 +182,9 @@ impl AgentService {
     }
 
     pub fn remove_habit(&self, id: &str) -> Result<()> {
-        self.store().require_habit(id)?;
+        if self.store().require_habit(id)?.content.point.is_some() {
+            return self.change_habit(id, None, Some(false));
+        }
         self.store().delete_habit(id)?;
         self.emit(Event::Habits);
         Ok(())
@@ -197,6 +212,15 @@ impl AgentService {
             },
         };
         let content = &mut habit.content;
+        if content.point.is_some() {
+            let moments = input.moments.as_deref().unwrap_or(&content.moments);
+            if !matches!(moments, [HabitMoment::Daily { .. }]) || input.problem.is_some() || input.script.is_some() {
+                refuse!(
+                    "un point de la journée n'a qu'un moment daily et isOn à régler",
+                    "a point of the day only has one daily moment and isOn to set"
+                );
+            }
+        }
         if let Some(text) = &input.text {
             content.text = clean_text(text)?;
         }
@@ -378,6 +402,7 @@ impl AgentService {
             return Ok(Vec::new());
         }
         let now = self.now();
+        let is_welcomed = self.is_welcomed()?;
         let mut due = Vec::new();
         for mut habit in self.store().list_habits()? {
             let content = &mut habit.content;
@@ -389,6 +414,14 @@ impl AgentService {
                 .as_deref()
                 .and_then(parse_iso)
                 .filter(|next_at| *next_at <= now);
+            // Still choosing his points.
+            if content.point.is_some() && !is_welcomed {
+                if time.is_some() {
+                    content.next_at = next_of(content, now);
+                    self.store().save_habit(&habit)?;
+                }
+                continue;
+            }
             let has_event = !content.occurrences.is_empty() && is_event_time(content, now);
             if time.is_none() && !has_event {
                 continue;
@@ -416,6 +449,7 @@ impl AgentService {
         if !due.is_empty() {
             self.emit(Event::Habits);
         }
+        self.keep_one_point(&mut due)?;
         Ok(due)
     }
 }
