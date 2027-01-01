@@ -8,30 +8,42 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod archives;
-mod board;
-mod board_view;
-mod card_effects;
+mod accounts;
+mod behaviour;
+#[cfg(all(test, target_os = "macos"))]
+mod captures;
+mod channel_text;
 mod chat_card;
 mod client;
 mod composer;
 mod connection;
+mod conversation;
 mod daemon;
+mod deliveries;
 mod factory;
+mod file_icons;
 mod format;
 mod frames;
+mod groups;
+#[cfg(any(target_os = "linux", test))]
+mod gtk_modules;
+mod habits;
 mod icons;
+mod lazy;
 mod logger;
 mod markdown;
 mod mentions;
+mod merge_request_card;
 mod merge_requests;
 mod message_history;
 mod model;
-mod orchestrator;
-mod plan_panel;
+mod navigation;
 mod points;
 mod preferences;
+mod projects;
+mod quota;
 mod recap;
+mod references;
 mod resident;
 mod session_sidebar;
 mod session_view;
@@ -41,19 +53,23 @@ mod shell;
 mod single_instance;
 mod sticky;
 mod store;
+mod syntax;
+mod tasks;
 mod terminal;
 mod terminal_keys;
+mod text_menu;
 mod theme;
+mod thread;
+mod thread_card;
 mod tray;
 mod ui;
 mod update;
 mod updater;
+mod welcome;
 mod workflow;
 
 use async_channel::Receiver;
-use gpui_kit::{
-    App, AppContext as _, Bounds, QuitMode, TaskExt as _, TitlebarOptions, WindowBounds, WindowOptions, px, size,
-};
+use gpui_kit::{App, AppContext as _, Bounds, QuitMode, TaskExt as _, WindowBounds, WindowOptions, px, size};
 
 use crate::preferences::Preferences;
 use crate::shell::Shell;
@@ -61,6 +77,7 @@ use crate::store::Store;
 
 fn window_options(cx: &App) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
+    let name = atlas_link::CHANNEL.app_name();
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(960.0), px(600.0))),
@@ -68,19 +85,16 @@ fn window_options(cx: &App) -> WindowOptions {
         app_id: std::env::current_exe()
             .ok()
             .and_then(|binary| Some(binary.file_stem()?.to_string_lossy().into_owned())),
-        titlebar: Some(TitlebarOptions {
-            title: Some(atlas_link::CHANNEL.app_name().into()),
-            ..TitlebarOptions::default()
-        }),
-        ..WindowOptions::default()
+        ..adret::window_options(name, cx)
     }
 }
 
 fn start(preferences: Preferences, launches: Receiver<()>, cx: &mut App) {
     gpui_kit::init(cx);
     terminal::init(cx);
-    theme::load_fonts(cx);
-    store::speak(atlas_i18n::current());
+    deliveries::init(cx);
+    theme::init(cx);
+    store::speak(atlas_i18n::current(), cx);
     let is_dark = preferences
         .is_dark
         .unwrap_or_else(|| theme::is_dark(cx.window_appearance()));
@@ -94,7 +108,7 @@ fn start(preferences: Preferences, launches: Receiver<()>, cx: &mut App) {
         resident::keep_window(shell.clone(), window, cx);
         window
             .observe_window_appearance(|window, cx| {
-                // The theme the master picked holds, whatever the system shows.
+                // The theme the user picked holds, whatever the system shows.
                 if Preferences::of(cx).is_dark.is_none() {
                     theme::show(theme::is_dark(window.appearance()), cx);
                 }
@@ -107,6 +121,8 @@ fn start(preferences: Preferences, launches: Receiver<()>, cx: &mut App) {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    gtk_modules::drop_built_in();
     logger::start();
     let preferences = Preferences::load();
     // Until the daemon tells which one the factory speaks.

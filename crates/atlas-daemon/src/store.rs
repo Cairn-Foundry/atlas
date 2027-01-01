@@ -19,17 +19,36 @@ use uuid::Uuid;
 use crate::brick::Effort;
 use crate::clock::{Clock, iso};
 use crate::contract::{
-    AgentStatus, ChatMessage, FeatureView, MergeRequestState, MessageAction, MessageCard, MessageKind, MessageRole,
-    PipelineState, RepoView, SessionView, StepOutput, StepState, StepUsage,
+    AgentStatus, ChannelRef, ChatMessage, MergeRequestState, MessageAction, MessageCard, MessageKind, MessageRole,
+    MessageSender, MessageTopic, PipelineState, RepoView, SessionView, StepOutput, StepState, StepUsage,
 };
 use crate::error::{Error, Result};
-use crate::forge::{FailedJob, ForgeReading, ForgeThread};
+use crate::forge::{FailedJob, ForgeReading, ForgeThread, Reviews};
 use crate::language::tr;
 
+mod captures;
+mod cards;
+mod channels;
+mod conversion;
+mod deliveries;
+mod habits;
 mod rows;
 mod schema;
+mod settings;
+mod tasks;
 #[cfg(test)]
 pub(crate) mod tests;
+mod tickets;
+
+pub use captures::CaptureRecord;
+pub use cards::NewCard;
+pub use channels::{ChannelPatch, ChannelRecord, NewChannel, NewDecision, PlannedLaunch};
+pub use conversion::CONVERTED_KEY;
+pub use deliveries::{Assignment, DeliveryContent, SettledCommit};
+pub use habits::{HabitContent, HabitEvent, HabitMoment, HabitRecord, HabitWindow};
+pub use settings::SettingChange;
+pub use tasks::{TaskContent, TaskNews, TaskRecord};
+pub use tickets::TicketMove;
 
 use rows::{to_agent, to_merge_request, to_message, to_repo, to_session, to_step, to_usage_run, to_usage_step};
 pub use rows::{to_agent_view, to_archived_workflow_view};
@@ -60,9 +79,9 @@ pub struct StepRecord {
     pub head_sha: Option<String>,
     /// Review steps: findings at the threshold reported by the pass.
     pub findings: Option<u32>,
-    /// ISO date `output` was handed to the master, none when no decision of his is awaited.
+    /// ISO date `output` was handed to the user, none when no decision of his is awaited.
     pub submitted_at: Option<String>,
-    /// How many times the step was handed to the master: tells his decision which version it is about.
+    /// How many times the step was handed to the user: tells his decision which version it is about.
     pub submissions: u32,
 }
 
@@ -91,6 +110,9 @@ pub struct MergeRequestRecord {
     pub answers: BTreeMap<String, ThreadAnswer>,
     pub checked_at: Option<String>,
     pub read_error: Option<String>,
+    pub target_branch: Option<String>,
+    pub has_conflicts: bool,
+    pub reviews: Reviews,
 }
 
 impl MergeRequestRecord {
@@ -109,7 +131,7 @@ fn is_pending(thread: &ForgeThread, answer: Option<&ThreadAnswer>) -> bool {
     let Some(last) = thread.notes.last() else {
         return true;
     };
-    // The agent shares the master's account: its last word in a thread of someone else is an answer.
+    // The agent shares the user's account: its last word in a thread of someone else is an answer.
     if last.is_viewer {
         return answer.is_none() && thread.notes.iter().all(|note| note.is_viewer);
     }
@@ -138,14 +160,33 @@ pub struct ThreadAnswer {
 #[derive(Debug, Clone, Default)]
 pub struct MessageExtras {
     pub kind: Option<MessageKind>,
+    pub topic: Option<MessageTopic>,
+    pub sender: Option<MessageSender>,
     pub card: Option<MessageCard>,
     pub actions: Vec<MessageAction>,
+    /// The channel it goes to; the one of its agent when none is given, else the main thread.
+    pub channel_id: Option<String>,
+    /// The card it shows.
+    pub card_id: Option<String>,
+    pub suggestions: Vec<String>,
+}
+
+impl MessageExtras {
+    /// Those of a line that tells what Atlas did.
+    pub fn notice(topic: MessageTopic) -> Self {
+        Self {
+            kind: Some(MessageKind::Notice),
+            topic: Some(topic),
+            ..Self::default()
+        }
+    }
 }
 
 /// Internal agent state: the public view plus the bookkeeping the daemon needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentRecord {
     pub id: String,
+    /// What the agent goes by: its ticket, or its title when it has none. `ticket` tells them apart.
     pub ticket_ref: String,
     pub title: String,
     pub repo_name: String,
@@ -160,7 +201,7 @@ pub struct AgentRecord {
     pub status: AgentStatus,
     pub status_reason: Option<String>,
     pub step_started_at: String,
-    /// Milliseconds spent waiting for the master during the current step, excluded from thresholds.
+    /// Milliseconds spent waiting for the user during the current step, excluded from thresholds.
     pub step_wait_ms: i64,
     pub waiting_since: Option<String>,
     pub merge_requests: Vec<MergeRequestRecord>,
@@ -173,12 +214,24 @@ pub struct AgentRecord {
     pub owns_worktree: bool,
     /// ISO date the agent left the board, none while it is on it.
     pub archived_at: Option<String>,
-    pub feature: Option<FeatureView>,
+    pub channel: Option<ChannelRef>,
     pub created_at: String,
     pub updated_at: String,
 }
 
 impl AgentRecord {
+    pub fn ticket(&self) -> Option<&str> {
+        (self.ticket_ref != self.title).then_some(self.ticket_ref.as_str())
+    }
+
+    /// Its ticket and its title, or its title alone.
+    pub fn full_name(&self) -> String {
+        match self.ticket() {
+            Some(ticket) => format!("{ticket} ({})", self.title),
+            None => self.title.clone(),
+        }
+    }
+
     pub fn current_step(&self) -> Option<&StepRecord> {
         self.steps.iter().find(|step| step.state == StepState::Current)
     }
@@ -217,7 +270,7 @@ pub struct AgentPatch {
     pub stop_blocks: Option<u32>,
     pub owns_worktree: Option<bool>,
     pub archived_at: Option<Option<String>>,
-    pub feature_id: Option<Option<String>>,
+    pub channel_id: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,6 +305,7 @@ pub enum OrchestratorRunKind {
     Chat,
     Approval,
     Anomaly,
+    Errand,
 }
 
 impl OrchestratorRunKind {
@@ -260,6 +314,7 @@ impl OrchestratorRunKind {
             Self::Chat => "chat",
             Self::Approval => "approval",
             Self::Anomaly => "anomaly",
+            Self::Errand => "errand",
         }
     }
 }
@@ -312,7 +367,7 @@ pub struct NewAgent {
     pub note: Option<String>,
     pub owns_worktree: bool,
     pub mr_url: Option<String>,
-    pub feature_id: Option<String>,
+    pub channel_id: Option<String>,
     /// The whole workflow; exactly one step is `current`.
     pub steps: Vec<NewStep>,
 }
@@ -336,10 +391,11 @@ pub struct RepoRecord {
     pub base_branch: Option<String>,
 }
 
-/// Agents with the name of their project, null when the repository is not a declared project, and their feature.
-const SELECT_AGENTS: &str = "SELECT agents.*, repos.name AS repo_name, features.title AS feature_title, features.epic_ref AS feature_epic_ref
-     FROM agents LEFT JOIN repos ON repos.path = agents.repo_path LEFT JOIN features ON features.id = agents.feature_id";
+/// Agents with the name of their project, null when the repository is not a declared project, and their channel.
+const SELECT_AGENTS: &str = "SELECT agents.*, repos.name AS repo_name, channels.title AS channel_title, channels.ticket_ref AS channel_ticket_ref
+     FROM agents LEFT JOIN repos ON repos.path = agents.repo_path LEFT JOIN channels ON channels.id = agents.channel_id";
 
+#[cfg(test)]
 const DEFAULT_MESSAGE_LIMIT: usize = 200;
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -450,8 +506,19 @@ struct StoreInner {
 pub struct Store(Arc<StoreInner>);
 
 impl Store {
+    /// Opens the registry, brought up to date first. A failure leaves it as it was, with its copy.
     pub fn open(path: &Path, now: Clock) -> Result<Self> {
-        Self::with_connection(Connection::open(path)?, now)
+        let db = Connection::open(path)?;
+        db.busy_timeout(BUSY_TIMEOUT)?;
+        let copy = conversion::copy_before(&db, path)?;
+        Self::with_connection(db, now).map_err(|error| match copy {
+            None => error,
+            Some(copy) => Error::internal(tr!(
+                "{error}\nLe registre n'a pas été modifié. Une copie est dans {}.",
+                "{error}\nThe registry was not changed. A copy is in {}.",
+                copy.display()
+            )),
+        })
     }
 
     #[cfg(test)]
@@ -463,8 +530,11 @@ impl Store {
         // A daemon replaced by a newer one may still be closing the registry when the next opens it.
         db.busy_timeout(BUSY_TIMEOUT)?;
         db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        let transaction = db.unchecked_transaction()?;
         db.execute_batch(SCHEMA)?;
         migrate(&db)?;
+        conversion::convert(&db, &iso(now()))?;
+        transaction.commit()?;
         Ok(Self(Arc::new(StoreInner {
             db: Mutex::new(db),
             now,
@@ -498,7 +568,7 @@ impl Store {
             // The agent and its steps go together: an agent without steps is one nobody can move.
             let transaction = db.unchecked_transaction()?;
             db.execute(
-                "INSERT INTO agents (id, ticket_ref, title, repo_path, worktree_path, branch, base_branch, step_id, status, step_started_at, note, owns_worktree, feature_id, created_at, updated_at)
+                "INSERT INTO agents (id, ticket_ref, title, repo_path, worktree_path, branch, base_branch, step_id, status, step_started_at, note, owns_worktree, channel_id, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'working', ?, ?, ?, ?, ?, ?)",
                 params![
                     id,
@@ -512,7 +582,7 @@ impl Store {
                     stamp,
                     input.note,
                     input.owns_worktree,
-                    input.feature_id,
+                    input.channel_id,
                     stamp,
                     stamp
                 ],
@@ -527,32 +597,6 @@ impl Store {
             transaction.commit()?;
         }
         self.require_agent(&id)
-    }
-
-    pub fn create_feature(&self, title: &str, epic_ref: Option<&str>) -> Result<FeatureView> {
-        let feature = FeatureView {
-            id: new_id(),
-            title: title.to_owned(),
-            epic_ref: epic_ref.map(str::to_owned),
-        };
-        self.db().execute(
-            "INSERT INTO features (id, title, epic_ref, created_at) VALUES (?, ?, ?, ?)",
-            params![feature.id, feature.title, feature.epic_ref, self.stamp()],
-        )?;
-        Ok(feature)
-    }
-
-    pub fn get_feature(&self, id: &str) -> Result<Option<FeatureView>> {
-        Ok(self
-            .db()
-            .query_row("SELECT id, title, epic_ref FROM features WHERE id = ?", [id], |row| {
-                Ok(FeatureView {
-                    id: row.get("id")?,
-                    title: row.get("title")?,
-                    epic_ref: row.get("epic_ref")?,
-                })
-            })
-            .optional()?)
     }
 
     pub fn add_workspace(&self, agent_id: &str, workspace: &ExtraWorkspace) -> Result<()> {
@@ -615,8 +659,10 @@ impl Store {
         let stamp = self.stamp();
         let db = self.db();
         match reading {
+            // A forge still working out whether there is a conflict leaves the last answer in place.
             Ok(reading) => db.execute(
                 "UPDATE merge_requests SET title = ?, state = ?, pipeline = ?, head_sha = ?, threads = ?, failed_jobs = ?,
+                   target_branch = ?, has_conflicts = COALESCE(?, has_conflicts), reviews = ?,
                    checked_at = ?, read_error = NULL WHERE agent_id = ? AND url = ?",
                 params![
                     reading.title,
@@ -625,6 +671,9 @@ impl Store {
                     reading.head_sha,
                     serde_json::to_string(&reading.threads)?,
                     serde_json::to_string(&reading.failed_jobs)?,
+                    reading.target_branch,
+                    reading.has_conflicts,
+                    serde_json::to_string(&reading.reviews)?,
                     stamp,
                     agent_id,
                     url
@@ -699,6 +748,16 @@ impl Store {
         Ok(agents)
     }
 
+    /// The folders of all the agents, those of one that can no longer be read included.
+    pub fn known_worktrees(&self) -> Result<Vec<String>> {
+        let folders = self
+            .db()
+            .prepare("SELECT worktree_path FROM agents UNION SELECT worktree_path FROM agent_workspaces")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(folders)
+    }
+
     /// Agents taken off the board, the most recently archived first.
     pub fn list_archived_agents(&self) -> Result<Vec<AgentRecord>> {
         let db = self.db();
@@ -767,8 +826,8 @@ impl Store {
         if let Some(value) = patch.archived_at {
             set("archived_at = ?", text(value));
         }
-        if let Some(value) = patch.feature_id {
-            set("feature_id = ?", text(value));
+        if let Some(value) = patch.channel_id {
+            set("channel_id = ?", text(value));
         }
         set("updated_at = ?", Value::Text(self.stamp()));
         values.push(Value::Text(id.to_owned()));
@@ -990,7 +1049,8 @@ impl Store {
         let id = new_id();
         let db = self.db();
         db.execute(
-            "INSERT INTO messages (id, role, text, agent_id, kind, card, actions, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO messages (id, role, text, agent_id, kind, card, actions, channel_id, card_id, suggestions, sender, created_at, topic)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, (SELECT channel_id FROM agents WHERE id = ?4)), ?9, ?10, ?11, ?12, ?13)",
             params![
                 id,
                 role.as_str(),
@@ -999,7 +1059,15 @@ impl Store {
                 extras.kind.unwrap_or(MessageKind::Text).as_str(),
                 extras.card.map(|card| serde_json::to_string(&card)).transpose()?,
                 serde_json::to_string(&extras.actions)?,
-                self.stamp()
+                extras.channel_id,
+                extras.card_id,
+                serde_json::to_string(&extras.suggestions)?,
+                extras
+                    .sender
+                    .map(|sender| serde_json::to_string(&sender))
+                    .transpose()?,
+                self.stamp(),
+                extras.topic.map(|topic| serde_json::to_string(&topic)).transpose()?,
             ],
         )?;
         Ok(db.query_row("SELECT * FROM messages WHERE id = ?", [&id], to_message)?)
@@ -1012,7 +1080,7 @@ impl Store {
             .optional()?)
     }
 
-    /// Replaces the buttons of a message, such as one whose proposal the master decided.
+    /// Replaces the buttons of a message, such as one whose proposal the user decided.
     pub fn set_message_actions(&self, id: &str, actions: &[MessageAction]) -> Result<ChatMessage> {
         let db = self.db();
         db.execute(
@@ -1022,7 +1090,7 @@ impl Store {
         Ok(db.query_row("SELECT * FROM messages WHERE id = ?", [id], to_message)?)
     }
 
-    /// Takes messages out of the registry for good, such as a request the master withdrew.
+    /// Takes messages out of the registry for good, such as a request the user withdrew.
     pub fn delete_messages(&self, ids: &[String]) -> Result<()> {
         let db = self.db();
         for id in ids {
@@ -1077,7 +1145,8 @@ impl Store {
         Ok(runs)
     }
 
-    /// The latest messages, oldest first; `after` keeps only those created after that ISO date.
+    /// The latest messages of every thread, oldest first; `after` keeps only those created after that ISO date.
+    #[cfg(test)]
     pub fn list_messages(&self, after: Option<&str>) -> Result<Vec<ChatMessage>> {
         let db = self.db();
         let messages = db
@@ -1141,6 +1210,13 @@ impl Store {
             .db()
             .execute("UPDATE repos SET setup = ? WHERE name = ?", params![setup, name])?
             > 0)
+    }
+
+    /// Sets the command that runs a project's application.
+    pub fn set_repo_preview(&self, name: &str, preview: Option<&str>) -> Result<()> {
+        self.db()
+            .execute("UPDATE repos SET preview = ? WHERE name = ?", params![preview, name])?;
+        Ok(())
     }
 
     /// Replaces the memory of a project; false when the project is unknown.

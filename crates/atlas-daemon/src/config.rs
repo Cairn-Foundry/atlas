@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! `~/.atlas/config.yml`: what the master tunes.
+//! `~/.atlas/config.yml`: what the user tunes.
 
 use crate::language::{self, Language, tr};
 use std::path::{Path, PathBuf};
@@ -25,9 +25,10 @@ repos: []
 #  - name: atlas
 #    path: /chemin/vers/le/depot
 #    setup: pnpm install --frozen-lockfile   # lancée dans chaque worktree neuf
+#    preview: pnpm dev --port $PORT          # lance l'application pour essayer une livraison
 supervisorIntervalSeconds: 30
 # Parcours d'un agent lancé sans parcours précis (briques de {home}/bricks)
-defaultSteps: [qualification, plan, implementation, tests, review, correction, ship]
+defaultSteps: [implementation, review, correction, ship]
 # Nom d'une branche neuve
 branchPattern: "{type}/{ticket}/{name}"
 "#;
@@ -45,9 +46,10 @@ repos: []
 #  - name: atlas
 #    path: /path/to/the/repository
 #    setup: pnpm install --frozen-lockfile   # run in each new worktree
+#    preview: pnpm dev --port $PORT          # runs the application to try a delivery
 supervisorIntervalSeconds: 30
 # Workflow of an agent launched without a precise one (bricks of {home}/bricks)
-defaultSteps: [qualification, plan, implementation, tests, review, correction, ship]
+defaultSteps: [implementation, review, correction, ship]
 # Name of a new branch
 branchPattern: "{type}/{ticket}/{name}"
 "#;
@@ -67,7 +69,7 @@ fn default_config_yaml(channel: Channel, language: Language) -> String {
 /// The longest delay a setting may ask for: thirty days.
 const MAX_DELAY_SECONDS: u64 = 30 * 24 * 3600;
 
-/// A problem in a file the master edits, worded so a typo is fixed without reading a stack trace.
+/// A problem in a file the user edits, worded so a typo is fixed without reading a stack trace.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct ConfigError(pub String);
@@ -94,18 +96,21 @@ fn default_orchestrator_timeout() -> u64 {
     600
 }
 fn default_steps() -> Vec<String> {
-    [
-        "qualification",
-        "plan",
-        "implementation",
-        "tests",
-        "review",
-        "correction",
-        "ship",
-    ]
-    .map(str::to_owned)
-    .to_vec()
+    ["implementation", "review", "correction", "ship"]
+        .map(str::to_owned)
+        .to_vec()
 }
+/// The default workflow earlier versions wrote in the file on first run: found as it was, nobody
+/// chose it, and the current default takes its place.
+const EARLIER_DEFAULT_STEPS: [&str; 7] = [
+    "qualification",
+    "plan",
+    "implementation",
+    "tests",
+    "review",
+    "correction",
+    "ship",
+];
 fn default_branch_pattern() -> String {
     "{type}/{ticket}/{name}".to_owned()
 }
@@ -236,7 +241,7 @@ impl AtlasConfig {
     }
 }
 
-/// Parses a YAML file the master edits, then checks it with `validate`. Every problem becomes a
+/// Parses a YAML file the user edits, then checks it with `validate`. Every problem becomes a
 /// `ConfigError` naming the file and each invalid key.
 pub fn parse_yaml_file<T: DeserializeOwned>(
     source: &str,
@@ -275,7 +280,11 @@ pub fn load_config(home: &Path) -> Result<AtlasConfig, ConfigError> {
             .map_err(|error| unreadable(&path, error))?;
     }
     let source = std::fs::read_to_string(&path).map_err(|error| unreadable(&path, error))?;
-    parse_config(&source, &path.to_string_lossy())
+    let mut config = parse_config(&source, &path.to_string_lossy())?;
+    if config.default_steps == EARLIER_DEFAULT_STEPS {
+        config.default_steps = default_steps();
+    }
+    Ok(config)
 }
 
 #[cfg(test)]
@@ -291,6 +300,20 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(home.path().join("config.yml")).expect("file"),
             default_config_yaml(Channel::Stable, language::current())
+        );
+    }
+
+    #[test]
+    fn replaces_the_default_workflow_of_an_earlier_version_but_not_one_the_user_chose() {
+        let home = tempfile::tempdir().expect("home");
+        let steps_of = |steps: &str| {
+            std::fs::write(home.path().join("config.yml"), format!("defaultSteps: [{steps}]\n")).expect("file");
+            load_config(home.path()).expect("config").default_steps
+        };
+        assert_eq!(steps_of(&EARLIER_DEFAULT_STEPS.join(", ")), default_steps());
+        assert_eq!(
+            steps_of("plan, implementation, ship"),
+            ["plan", "implementation", "ship"]
         );
     }
 

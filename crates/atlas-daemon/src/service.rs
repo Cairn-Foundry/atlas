@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Agent lifecycle: launching sessions, moving each agent through its own workflow, waiting for
-//! the master, review passes and the end of life.
+//! the user, review passes and the end of life.
 //!
 //! The service is written for a single-threaded runtime: between two `.await` nothing else touches
 //! the registry, so a sequence of reads and writes on an agent is atomic. The pseudo-terminals read
@@ -11,28 +11,33 @@
 //! This file holds the shared state and what every part of the lifecycle needs; each submodule
 //! adds the methods of one part to `AgentService`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use atlas_link::settings::{AUTO, KEEP_AWAKE, KEEP_AWAKE_NOW, MANUAL, NONE, NOTIFICATIONS};
 use chrono::{DateTime, Utc};
 use foundry_pty::{PtyEvent, TerminalMirror};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::brick::{Brick, CacheTtl, Effort};
-use crate::catalogue::{Catalogue, LiveCatalogue, Refresh, apply_change, check_change, describe_change, set_cache_ttl};
+use crate::catalogue::{
+    Catalogue, LiveCatalogue, Refresh, apply_change, check_change, describe_change, described_brick, set_cache_ttl,
+};
 use crate::clock::Clock;
 use crate::config::AtlasConfig;
 use crate::contract::{
-    AgentStatus, CardStep, CatalogueChange, CatalogueDecision, ChatMessage, MessageAction, MessageCard, MessageKind,
-    MessageRole, parse_repo_note,
+    AgentStatus, BrickInput, CardContent, CardKind, CardStep, CardView, CatalogueChange, CatalogueDecision,
+    ChannelView, ChatMessage, DecisionView, MessageAction, MessageCard, MessageKind, MessageRole, OnboardingStep,
+    PlannedLaunchView, TaskView, ThreadActivity, parse_repo_note,
 };
 use crate::error::{Error, Result, refuse};
 use crate::forge::ForgeClient;
 use crate::language::tr;
 use crate::notifier::Notifier;
+use crate::preview::Preview;
 use crate::projects::ProjectRegistry;
 use crate::setup::SetupResult;
 use crate::store::{AgentPatch, AgentRecord, MessageExtras, StepRecord, Store};
@@ -40,23 +45,63 @@ use crate::terminal::{TerminalLauncher, TerminalProcess, Utf8Chunks};
 use crate::workflow::require_brick;
 
 mod approvals;
-mod features;
+mod captures;
+mod cards;
+mod channels;
+mod connections;
+mod deliveries;
+mod discussions;
+mod disk;
+mod feedback;
+mod follow_ups;
+mod habits;
 mod hooks;
 mod installs;
+mod issues;
 mod language;
 mod launch;
+mod launches;
 mod merge_requests;
+mod moments;
+mod news;
+mod own_reviews;
+mod permissions;
+mod plan;
 mod plan_reviews;
+mod points;
+mod previews;
+mod quota;
+mod reports;
+mod review_threads;
+mod reviews;
+mod scripts;
 mod sessions;
+mod settings;
 mod steps;
 mod supervision;
+mod tasks;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_tests;
+mod tickets;
+mod verdicts;
 mod workspaces;
 
+pub use cards::{SUGGESTION_LIMIT, ThreadMessage};
+pub use follow_ups::FollowUp;
+pub use habits::DueHabit;
+pub use launches::ConditionInput;
+pub use news::News;
+pub use permissions::{Permission, Requester};
+pub use plan::PlanEntry;
+pub use points::brief_of;
+pub use reports::tidy_board;
+pub use scripts::ScriptCall;
 pub use steps::CompleteStepInput;
 #[cfg(test)]
 pub use steps::FieldValue;
+pub use tasks::Errand;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Anomaly {
@@ -81,12 +126,17 @@ impl Anomaly {
     }
 }
 
-/// What an alert to the master is made of, besides its sentence.
+/// What an alert to the user is made of, besides its sentence.
 struct Alert {
     kind: MessageKind,
     actions: Vec<MessageAction>,
     merge_requests: Vec<String>,
     detail: Option<String>,
+    /// What a finished work leaves to read, in Markdown.
+    report: Option<String>,
+    suggestions: Vec<String>,
+    /// The card of the agent it shows, which the user answers.
+    card: Option<(CardKind, CardContent)>,
 }
 
 impl Alert {
@@ -96,7 +146,15 @@ impl Alert {
             actions,
             merge_requests: Vec::new(),
             detail: None,
+            report: None,
+            suggestions: Vec::new(),
+            card: None,
         }
+    }
+
+    fn with_card(mut self, kind: CardKind, content: CardContent) -> Self {
+        self.card = Some((kind, content));
+        self
     }
 
     fn with_detail(mut self, detail: &str) -> Self {
@@ -114,11 +172,16 @@ pub struct ApprovalRequest {
     pub step_id: String,
 }
 
-/// What wakes the orchestrator outside the master's messages.
+/// What wakes the orchestrator outside the user's messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wakeup {
     Anomaly(Anomaly),
     Approval(ApprovalRequest),
+    Errand(Errand),
+    /// The user wrote this habit: work out when it applies.
+    Habit(String),
+    /// A work moved: put it in words for the main thread.
+    News(News),
 }
 
 /// What the clients of the factory are told as it happens.
@@ -128,15 +191,33 @@ pub enum Event {
     /// The agent left the board.
     Archived(String),
     Message(Box<ChatMessage>),
-    /// The orchestrator started or stopped thinking.
-    Busy(bool),
-    /// The master's messages that wait their turn with the orchestrator changed: all of them.
-    Queued(Vec<String>),
-    /// The run the master may stop changed: its id, none when there is none.
-    Running(Option<String>),
-    /// The master withdrew a message: the ids that left the thread.
+    /// What the session of a thread is doing changed.
+    Activity(ThreadActivity),
+    /// A channel was opened, or anything the list shows of it changed.
+    Channel(Box<ChannelView>),
+    /// The user deleted a channel.
+    ChannelRemoved(String),
+    Card(Box<CardView>),
+    /// The decisions or the planned launches of a channel changed: all of them.
+    Notes {
+        channel_id: String,
+        decisions: Vec<DecisionView>,
+        launches: Vec<PlannedLaunchView>,
+    },
+    /// A task was written down, or anything of it changed.
+    Task(Box<TaskView>),
+    /// A habit was written, or anything of it changed.
+    Habits,
+    /// What is used of the subscription, or a limit, changed.
+    Quota,
+    /// A merge request, or what was decided about it, changed.
+    Deliveries,
+    /// A setting changed.
+    Settings,
+    Onboarding(OnboardingStep),
+    /// The user withdrew a message: the ids that left the thread.
     Withdrawn(Vec<String>),
-    /// The master started a new conversation with the orchestrator.
+    /// The user started a new conversation with the orchestrator.
     Reset,
     /// The factory changed language: the catalogue and every text to come are in the new one.
     Language,
@@ -187,7 +268,7 @@ pub struct ServiceDeps {
 }
 
 struct LiveState {
-    /// Prompts Atlas typed into the session (the first one, the orchestrator's): their UserPromptSubmit is not the master answering.
+    /// Prompts Atlas typed into the session (the first one, the orchestrator's): their UserPromptSubmit is not the user answering.
     atlas_prompts: Vec<String>,
     mirror: TerminalMirror,
     decoder: Utf8Chunks,
@@ -245,14 +326,37 @@ struct Inner {
     live: Mutex<HashMap<String, Arc<LiveSession>>>,
     approvals: Mutex<HashMap<String, PendingApproval>>,
     setups: Mutex<HashMap<String, Vec<SetupRun>>>,
+    /// The applications running for the user to try, by agent.
+    previews: Mutex<HashMap<String, Preview>>,
     events: broadcast::Sender<Event>,
     terminal: broadcast::Sender<TerminalEvent>,
     wakeups: Mutex<Option<mpsc::UnboundedSender<Wakeup>>>,
     pty_reports: mpsc::UnboundedSender<PtyReport>,
     next_token: AtomicU64,
     is_keeping_awake: AtomicBool,
-    /// For each agent whose watch sees every pipeline green: the commits it saw them on, and since when.
-    quiet_since: Mutex<HashMap<String, (String, DateTime<Utc>)>>,
+    /// The sessions that wait for the user to allow an action, by the card that asks him.
+    confirmations: Mutex<HashMap<String, oneshot::Sender<Permission>>>,
+    /// For each awaited merge request, its readings that failed in a row.
+    failed_readings: Mutex<HashMap<String, u32>>,
+    /// The agents a restart stopped at work, to resume as room allows.
+    interrupted: Mutex<VecDeque<String>>,
+    /// The agents stopped by the limit of the subscription, and when it is reset.
+    paused: Mutex<HashMap<String, DateTime<Utc>>>,
+    /// Why a server connected with a token could not be read the last time, by its address or host.
+    connection_problems: Mutex<HashMap<String, String>>,
+    /// The comments of the user Atlas has yet to answer, counted by task.
+    unanswered: Mutex<HashMap<String, usize>>,
+    /// The channels whose name is being drawn from their first words.
+    naming: Mutex<HashSet<String>>,
+    /// Held while Atlas looks for the merge requests given to the user: two looks at once would
+    /// review the same one twice.
+    assigning: tokio::sync::Mutex<()>,
+    /// Held while the folders of the agents are removed or made again.
+    folders: tokio::sync::Mutex<()>,
+    /// The folder being removed: a session must not open in it.
+    leaving: Mutex<Option<String>>,
+    scripts: Mutex<scripts::Scripts>,
+    planning: Mutex<plan::Planning>,
 }
 
 pub const DEFAULT_CLOSE_DELAY: Duration = Duration::from_millis(1500);
@@ -283,13 +387,25 @@ impl AgentService {
             live: Mutex::new(HashMap::new()),
             approvals: Mutex::new(HashMap::new()),
             setups: Mutex::new(HashMap::new()),
+            previews: Mutex::new(HashMap::new()),
             events,
             terminal,
             wakeups: Mutex::new(None),
             pty_reports,
             next_token: AtomicU64::new(1),
             is_keeping_awake: AtomicBool::new(false),
-            quiet_since: Mutex::new(HashMap::new()),
+            confirmations: Mutex::new(HashMap::new()),
+            failed_readings: Mutex::new(HashMap::new()),
+            interrupted: Mutex::new(VecDeque::new()),
+            paused: Mutex::new(HashMap::new()),
+            connection_problems: Mutex::new(HashMap::new()),
+            unanswered: Mutex::new(HashMap::new()),
+            naming: Mutex::new(HashSet::new()),
+            assigning: tokio::sync::Mutex::default(),
+            folders: tokio::sync::Mutex::default(),
+            leaving: Mutex::default(),
+            scripts: Mutex::default(),
+            planning: Mutex::default(),
         }));
         let weak: Weak<Inner> = Arc::downgrade(&service.0);
         tokio::spawn(async move {
@@ -311,8 +427,8 @@ impl AgentService {
         service
     }
 
-    /// The catalogue in service, read again first if the master changed a brick file. A change that
-    /// does not hold is refused, the master told why, and the catalogue he had stays.
+    /// The catalogue in service, read again first if the user changed a brick file. A change that
+    /// does not hold is refused, the user told why, and the catalogue he had stays.
     pub fn catalogue(&self) -> Arc<Catalogue> {
         match self.0.deps.catalogue.refresh() {
             Refresh::Unchanged => {}
@@ -324,7 +440,7 @@ impl AgentService {
                     "Les briques modifiées ne sont pas prises en compte, le catalogue précédent reste en service. {reason}",
                     "The changed bricks are not taken into account, the previous catalogue stays in service. {reason}"
                 );
-                if let Err(error) = self.report_to_master(&text, MessageKind::CatalogueRejected) {
+                if let Err(error) = self.report_to_user(&text, MessageKind::CatalogueRejected) {
                     tracing::error!(
                         "{}",
                         tr!(
@@ -355,7 +471,17 @@ impl AgentService {
         *self.0.wakeups.lock().unwrap_or_else(PoisonError::into_inner) = Some(wakeups);
     }
 
-    /// Whether Atlas keeps the machine from sleeping on idle, for the agents still at work.
+    /// Whether the machine must be kept awake. In auto, an agent that waits for the user counts: its
+    /// channel is not finished.
+    pub fn should_keep_awake(&self, is_thread_busy: bool) -> Result<bool> {
+        match self.setting(KEEP_AWAKE, None)?.as_str() {
+            AUTO => Ok(is_thread_busy || self.active_agent_count()? > 0),
+            MANUAL => self.is_on(KEEP_AWAKE_NOW, None),
+            _ => Ok(false),
+        }
+    }
+
+    /// Whether Atlas keeps the machine from sleeping on idle.
     pub fn is_keeping_awake(&self) -> bool {
         self.0.is_keeping_awake.load(Ordering::Relaxed)
     }
@@ -392,8 +518,20 @@ impl AgentService {
         self.0.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn quiet_since(&self) -> MutexGuard<'_, HashMap<String, (String, DateTime<Utc>)>> {
-        self.0.quiet_since.lock().unwrap_or_else(PoisonError::into_inner)
+    fn confirmations(&self) -> MutexGuard<'_, HashMap<String, oneshot::Sender<Permission>>> {
+        self.0.confirmations.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn failed_readings(&self) -> MutexGuard<'_, HashMap<String, u32>> {
+        self.0.failed_readings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn interrupted(&self) -> MutexGuard<'_, VecDeque<String>> {
+        self.0.interrupted.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn paused(&self) -> MutexGuard<'_, HashMap<String, DateTime<Utc>>> {
+        self.0.paused.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn live(&self, agent_id: &str) -> Option<Arc<LiveSession>> {
@@ -456,19 +594,36 @@ impl AgentService {
     fn update(&self, agent_id: &str, patch: AgentPatch) -> Result<AgentRecord> {
         let agent = self.store().update_agent(agent_id, patch)?;
         self.emit(Event::Agent(Box::new(agent.clone())));
+        if !agent.merge_requests.is_empty() {
+            self.emit(Event::Deliveries);
+        }
+        self.close_stale_cards(&agent)?;
+        self.emit_channel(agent.channel.as_ref().map(|channel| channel.id.as_str()))?;
         Ok(agent)
     }
 
     fn post_message(&self, text: &str, agent_id: Option<&str>, extras: MessageExtras) -> Result<ChatMessage> {
-        let message = self
-            .store()
-            .add_message(MessageRole::Assistant, text, agent_id, extras)?;
+        self.post_message_as(MessageRole::Assistant, text, agent_id, extras)
+    }
+
+    /// Adds a message to its thread, and tells the clients of it and of the channel it moves up.
+    pub fn post_message_as(
+        &self,
+        role: MessageRole,
+        text: &str,
+        agent_id: Option<&str>,
+        extras: MessageExtras,
+    ) -> Result<ChatMessage> {
+        let message = self.store().add_message(role, text, agent_id, extras)?;
         self.emit(Event::Message(Box::new(message.clone())));
+        if let Some(channel_id) = &message.channel_id {
+            self.touch_channel(channel_id)?;
+        }
         Ok(message)
     }
 
     /// An agent offers something it just learnt to the memory of its project. Nothing is kept until
-    /// the master says so: the message carries the button that saves it.
+    /// the user says so: the message carries the button that saves it.
     pub fn propose_note(
         &self,
         agent_id: &str,
@@ -518,9 +673,9 @@ impl AgentService {
             repo: repo.map(|repo| repo.name),
             note: clean_note,
         };
-        self.alert_master(&text, Some(&agent), Alert::new(MessageKind::Note, vec![save]))?;
+        self.alert_user(&text, Some(&agent), Alert::new(MessageKind::Note, vec![save]))?;
         Ok(
-            "Proposal passed on to the master, who will decide whether to keep it. Go on with your work without waiting."
+            "Proposal passed on to the user, who will decide whether to keep it. Go on with your work without waiting."
                 .to_owned(),
         )
     }
@@ -530,7 +685,8 @@ impl AgentService {
         let card = MessageCard {
             merge_requests: Vec::new(),
             detail: None,
-            ticket_ref: Some(agent.ticket_ref.clone()),
+            report: None,
+            ticket_ref: agent.ticket().map(str::to_owned),
             steps: agent
                 .steps
                 .iter()
@@ -544,6 +700,7 @@ impl AgentService {
             kind: Some(kind),
             card: Some(card),
             actions: vec![MessageAction::Session],
+            ..MessageExtras::default()
         };
         self.post_message(reason, Some(&agent.id), extras)?;
         Ok(())
@@ -554,35 +711,52 @@ impl AgentService {
         let extras = MessageExtras {
             kind: Some(MessageKind::MergeRequest),
             card: Some(MessageCard {
-                ticket_ref: Some(agent.ticket_ref.clone()),
+                ticket_ref: agent.ticket().map(str::to_owned),
                 steps: Vec::new(),
                 merge_requests: urls,
                 detail: None,
+                report: None,
             }),
             actions: vec![MessageAction::Session],
+            ..MessageExtras::default()
         };
         self.post_message(text, Some(&agent.id), extras)?;
         Ok(())
     }
 
-    /// A card that calls for the master: shown in the thread and notified by the system.
-    fn alert_master(&self, text: &str, agent: Option<&AgentRecord>, alert: Alert) -> Result<ChatMessage> {
+    /// A card that calls for the user: shown in the thread and notified by the system.
+    /// An agent that calls again about what it already waits for only brings its card up to date.
+    fn alert_user(&self, text: &str, agent: Option<&AgentRecord>, alert: Alert) -> Result<()> {
+        let mut card_id = None;
+        if let (Some(agent), Some((kind, content))) = (agent, alert.card) {
+            let is_shown = self.store().open_card_of(&agent.id, kind)?.is_some();
+            let shown = self.agent_card(agent, kind, content)?;
+            if is_shown {
+                return Ok(());
+            }
+            card_id = Some(shown.id);
+        }
         let card = MessageCard {
-            ticket_ref: agent.map(|agent| agent.ticket_ref.clone()),
+            ticket_ref: agent.and_then(|agent| agent.ticket().map(str::to_owned)),
             steps: Vec::new(),
             merge_requests: alert.merge_requests,
             detail: alert.detail,
+            report: alert.report,
         };
         let extras = MessageExtras {
             kind: Some(alert.kind),
             card: Some(card),
             actions: alert.actions,
+            suggestions: alert.suggestions,
+            card_id,
+            ..MessageExtras::default()
         };
-        self.notify_master_of(text, agent.map(|agent| agent.id.as_str()), extras)
+        self.notify_user_of(text, agent.map(|agent| agent.id.as_str()), extras)?;
+        Ok(())
     }
 
-    /// The orchestrator warns the master, it never relays the agent's words.
-    pub fn warn_master(&self, text: &str, agent_id: Option<&str>) -> Result<ChatMessage> {
+    /// The orchestrator warns the user, it never relays the agent's words.
+    pub fn warn_user(&self, text: &str, agent_id: Option<&str>) -> Result<ChatMessage> {
         let actions = if agent_id.is_some() {
             vec![MessageAction::Session]
         } else {
@@ -592,10 +766,10 @@ impl AgentService {
             actions,
             ..MessageExtras::default()
         };
-        self.notify_master_of(text, agent_id, extras)
+        self.notify_user_of(text, agent_id, extras)
     }
 
-    /// Shows the master a change to the catalogue the orchestrator proposes, once it holds: nothing
+    /// Shows the user a change to the catalogue the orchestrator proposes, once it holds: nothing
     /// is written before he validates it.
     pub fn propose_catalogue_change(&self, change: CatalogueChange, reason: &str) -> Result<String> {
         let reason = reason.trim();
@@ -611,15 +785,15 @@ impl AgentService {
             "The orchestrator proposes to {what}. {reason}"
         );
         let apply = MessageAction::ApplyCatalogueChange { change, decision: None };
-        self.alert_master(
+        self.alert_user(
             &text,
             None,
             Alert::new(MessageKind::Catalogue, vec![apply]).with_detail(reason),
         )?;
-        Ok("Proposal shown to the master: nothing changes until he has validated it in the chat. Do not wait for his answer.".to_owned())
+        Ok("Proposal shown to the user: nothing changes until he has validated it in the chat. Do not wait for his answer.".to_owned())
     }
 
-    /// The master's decision on the change the message `message_id` proposes: applied, checked again
+    /// The user's decision on the change the message `message_id` proposes: applied, checked again
     /// against the catalogue as it is now, or refused. The message keeps the decision, so the card
     /// shows it from then on; a change is decided once. Only the change the message holds is
     /// applied, never one sent along with the decision.
@@ -660,8 +834,22 @@ impl AgentService {
         Ok(message)
     }
 
-    /// The master puts a brick out of service, or back in, from the settings: the same checks as
-    /// a change the orchestrator proposes, without the proposal.
+    /// Applies a change the user makes from the settings: the same checks as one the orchestrator
+    /// proposes, without the proposal.
+    fn change_catalogue(&self, change: &CatalogueChange) -> Result<()> {
+        let deps = &self.0.deps;
+        apply_change(&deps.home, &self.catalogue(), &deps.config.default_steps, change)?;
+        self.catalogue();
+        self.emit(Event::Catalogue);
+        Ok(())
+    }
+
+    /// The user adds a brick of his own.
+    pub fn create_brick(&self, input: &BrickInput) -> Result<()> {
+        self.change_catalogue(&described_brick(&self.catalogue(), input)?)
+    }
+
+    /// The user puts a brick out of service, or back in.
     pub fn set_brick_enabled(&self, brick_id: &str, is_enabled: bool) -> Result<()> {
         let change = if is_enabled {
             CatalogueChange::Enable {
@@ -672,14 +860,10 @@ impl AgentService {
                 id: brick_id.to_owned(),
             }
         };
-        let deps = &self.0.deps;
-        apply_change(&deps.home, &self.catalogue(), &deps.config.default_steps, &change)?;
-        self.catalogue();
-        self.emit(Event::Catalogue);
-        Ok(())
+        self.change_catalogue(&change)
     }
 
-    /// The master picks the prompt cache TTL of a brick from the settings, for the sessions it
+    /// The user picks the prompt cache TTL of a brick from the settings, for the sessions it
     /// opens from then on.
     pub fn set_brick_cache_ttl(&self, brick_id: &str, cache_ttl: CacheTtl) -> Result<()> {
         set_cache_ttl(&self.0.deps.home, &self.catalogue(), brick_id, cache_ttl)?;
@@ -689,17 +873,31 @@ impl AgentService {
     }
 
     /// A failure of Atlas itself, about no agent.
-    pub fn report_to_master(&self, text: &str, kind: MessageKind) -> Result<ChatMessage> {
-        let extras = MessageExtras {
-            kind: Some(kind),
-            ..MessageExtras::default()
-        };
-        self.notify_master_of(text, None, extras)
+    pub fn report_to_user(&self, text: &str, kind: MessageKind) -> Result<ChatMessage> {
+        self.report_in_thread(text, kind, None)
     }
 
-    fn notify_master_of(&self, text: &str, agent_id: Option<&str>, extras: MessageExtras) -> Result<ChatMessage> {
+    /// The same in the thread of a channel, or in the main one without.
+    pub fn report_in_thread(&self, text: &str, kind: MessageKind, channel_id: Option<&str>) -> Result<ChatMessage> {
+        let extras = MessageExtras {
+            kind: Some(kind),
+            channel_id: channel_id.map(str::to_owned),
+            ..MessageExtras::default()
+        };
+        self.notify_user_of(text, None, extras)
+    }
+
+    fn notify_user_of(&self, text: &str, agent_id: Option<&str>, extras: MessageExtras) -> Result<ChatMessage> {
         let message = self.post_message(text, agent_id, extras)?;
-        self.0.deps.notifier.notify(atlas_link::CHANNEL.app_name(), text);
+        self.notify(text)?;
         Ok(message)
+    }
+
+    /// A notification of the system, unless the user turned them off.
+    pub fn notify(&self, text: &str) -> Result<()> {
+        if self.setting(NOTIFICATIONS, None)? != NONE {
+            self.0.deps.notifier.notify(atlas_link::CHANNEL.app_name(), text);
+        }
+        Ok(())
     }
 }

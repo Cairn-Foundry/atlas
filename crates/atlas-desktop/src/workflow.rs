@@ -85,10 +85,7 @@ pub fn group_loops<'a>(steps: &'a [AgentStepView], bricks: &'a [BrickSummary]) -
             }
         }
         let looping = bricks.iter().find(|brick| {
-            brick.id == step.brick_id
-                && brick.max_passes.is_some()
-                && !brick.fixed_by.is_empty()
-                && can_run_again(brick, steps.get(index + 1))
+            brick.id == step.brick_id && !brick.fixed_by.is_empty() && can_run_again(brick, steps.get(index + 1))
         });
         items.push(match looping {
             Some(brick) => RowItem::Loop(WorkflowLoop {
@@ -120,11 +117,6 @@ impl LoopIteration<'_> {
 }
 
 impl WorkflowLoop<'_> {
-    /// Board columns the loop takes: those of one iteration, however many passes it runs.
-    pub fn column_count(&self) -> usize {
-        1 + self.brick.fixed_by.len()
-    }
-
     /// The iteration the loop stands at: the one in progress, else the last that ran. A converged
     /// loop ends on removed passes and one not reached yet only plans them: neither says where it stands.
     pub fn active_index(&self) -> usize {
@@ -135,86 +127,9 @@ impl WorkflowLoop<'_> {
             .or_else(|| self.iterations.iter().rposition(state_at(IterationState::Done)))
             .unwrap_or_default()
     }
-
-    /// The cells of an iteration, one per column of the loop. A pass that found nothing to fix plans
-    /// no fix: its column shows the fix crossed out once the pass is over, still to come before.
-    pub fn cells(&self, index: usize) -> Vec<AgentStepView> {
-        let iteration = &self.iterations[index];
-        let state = match iteration.state() {
-            IterationState::Done | IterationState::Skipped => StepState::Skipped,
-            IterationState::Current if iteration.pass.state == StepState::Skipped => StepState::Skipped,
-            IterationState::Current | IterationState::Upcoming => StepState::Upcoming,
-        };
-        let missing = self
-            .brick
-            .fixed_by
-            .iter()
-            .filter(|brick_id| !iteration.fixes.iter().any(|fix| fix.brick_id == **brick_id))
-            .map(|brick_id| {
-                let ran = self
-                    .iterations
-                    .iter()
-                    .flat_map(|other| &other.fixes)
-                    .find(|fix| fix.brick_id == *brick_id);
-                AgentStepView {
-                    id: format!("{}:{brick_id}", iteration.pass.id),
-                    brick_id: brick_id.clone(),
-                    name: ran.map_or_else(|| brick_id.clone(), |fix| fix.name.clone()),
-                    state,
-                    started_at: None,
-                    ended_at: None,
-                    wait_ms: 0,
-                    usage: None,
-                    tool_calls: None,
-                    findings: None,
-                    delivered: Vec::new(),
-                    ..iteration.pass.clone()
-                }
-            });
-        std::iter::once(iteration.pass)
-            .chain(iteration.fixes.iter().copied())
-            .cloned()
-            .chain(missing)
-            .collect()
-    }
 }
 
-/// How `feedback` of the daemon (`service/merge_requests.rs`) heads what a watch pass found.
-const PIPELINE_FAILED_MARKER: &str = "Pipeline failed.";
-const THREADS_MARKER: &str = "Threads waiting for an answer:";
-
-/// Why a loop ran one more pass.
-#[derive(Debug, PartialEq, Eq)]
-pub enum PassReason {
-    Findings(Option<u32>),
-    Feedback {
-        is_pipeline_failed: bool,
-        has_threads: bool,
-        count: Option<u32>,
-    },
-}
-
-/// Read from the iteration before: what its pass reported.
-pub fn pass_reason(previous: &LoopIteration<'_>, brick: &BrickSummary) -> PassReason {
-    let count = previous.pass.findings;
-    if !brick.is_watch {
-        return PassReason::Findings(count);
-    }
-    // Whole lines only: an excerpt of a thread is quoted, so it cannot pass for a heading.
-    let feedback = previous
-        .pass
-        .delivered
-        .iter()
-        .find(|field| field.name == "feedback")
-        .map_or("", |field| &field.text);
-    PassReason::Feedback {
-        is_pipeline_failed: feedback.lines().any(|line| line.starts_with(PIPELINE_FAILED_MARKER)),
-        has_threads: feedback.lines().any(|line| line == THREADS_MARKER),
-        count,
-    }
-}
-
-/// Milliseconds the agent actually worked on a step, its wait for the master excluded; none while it has not ended.
+/// Milliseconds the agent actually worked on a step, its wait for the user excluded; none while it has not ended.
 pub fn active_ms(step: &AgentStepView) -> Option<i64> {
     let at = |date: &Option<String>| crate::format::parse_date(date.as_deref()?);
     let span = at(&step.ended_at)? - at(&step.started_at)?;
@@ -279,10 +194,7 @@ pub mod tests {
         let items = group_loops(&steps, &bricks);
         assert_eq!(items.len(), 3);
         let found = the_loop(&items);
-        assert_eq!(
-            (found.iterations.len(), found.active_index(), found.column_count()),
-            (2, 1, 2)
-        );
+        assert_eq!((found.iterations.len(), found.active_index()), (2, 1));
         assert!(matches!(items[2], RowItem::Step(last) if last.id == "5"));
     }
 
@@ -310,17 +222,6 @@ pub mod tests {
     }
 
     #[test]
-    fn a_pass_without_fix_shows_it_crossed_out_once_over_and_to_come_before() {
-        let bricks = [brick("review", &["fix"], false)];
-        let steps = [step("1", "review", "done", 1), step("2", "review", "current", 2)];
-        let items = group_loops(&steps, &bricks);
-        let found = the_loop(&items);
-        let states = |index| found.cells(index).iter().map(|cell| cell.state).collect::<Vec<_>>();
-        assert_eq!(states(0), [StepState::Done, StepState::Skipped]);
-        assert_eq!(states(1), [StepState::Current, StepState::Upcoming]);
-    }
-
-    #[test]
     fn a_converged_loop_stands_at_the_last_pass_that_ran() {
         let bricks = [brick("review", &["fix"], false)];
         let steps = [
@@ -333,29 +234,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_quoted_heading_is_not_a_reason_to_run_again() {
-        let watch = brick("watch", &["answer"], true);
-        let mut pass = step("1", "watch", "done", 1);
-        pass.delivered = vec![crate::model::StepField {
-            name: "feedback".to_owned(),
-            text: "Pipeline failed. See the job\n> Threads waiting for an answer:".to_owned(),
-        }];
-        let iteration = LoopIteration {
-            pass: &pass,
-            fixes: Vec::new(),
-        };
-        assert_eq!(
-            pass_reason(&iteration, &watch),
-            PassReason::Feedback {
-                is_pipeline_failed: true,
-                has_threads: false,
-                count: None
-            }
-        );
-    }
-
-    #[test]
-    fn the_wait_for_the_master_is_not_active_time() {
+    fn the_wait_for_the_user_is_not_active_time() {
         let mut ended = step("1", "code", "done", 1);
         ended.started_at = Some("2026-01-01T10:00:00Z".to_owned());
         assert_eq!(active_ms(&ended), None);

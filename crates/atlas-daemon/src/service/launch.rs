@@ -8,9 +8,10 @@ use foundry_git::{Workspace, WorkspaceRequest};
 
 use crate::contract::{CreateAgentInput, MessageKind, PlannedStep, RepoView, StepState};
 use crate::error::{Result, refuse};
+use crate::projects::{LaunchRepo, ticket_prefix};
 use crate::store::{AgentRecord, NewAgent};
 use crate::text::to_camel_case;
-use crate::workflow::{command_placeholders, workflow_issues};
+use crate::workflow::{command_placeholders, default_workflow, workflow_issues};
 
 use super::AgentService;
 use super::steps::brick_ids;
@@ -18,47 +19,92 @@ use super::workspaces::discard_new_folders;
 
 const DEFAULT_BRANCH_TYPE: &str = "feat";
 
-impl AgentService {
-    fn new_branch_name(&self, input: &CreateAgentInput) -> String {
-        let mut ticket = String::new();
-        let mut is_in_invalid_run = false;
-        for character in input.ticket_ref.trim().chars() {
-            let is_valid = character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-');
-            if is_valid {
-                ticket.push(character);
-            } else if !is_in_invalid_run {
-                ticket.push('-');
-            }
-            is_in_invalid_run = !is_valid;
+/// `value` as one part of a branch name.
+fn branch_part(value: &str) -> String {
+    let mut part = String::new();
+    let mut is_in_invalid_run = false;
+    for character in value.trim().chars() {
+        let is_valid = character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-');
+        if is_valid {
+            part.push(character);
+        } else if !is_in_invalid_run {
+            part.push('-');
         }
-        let name_source = input
-            .branch_name
-            .as_deref()
-            .or(input.title.as_deref())
-            .unwrap_or(&input.ticket_ref);
-        self.0
+        is_in_invalid_run = !is_valid;
+    }
+    part
+}
+
+impl AgentService {
+    fn new_branch_name(&self, input: &CreateAgentInput, repo_path: &str) -> Result<String> {
+        let title = input.title.as_deref();
+        // Without a ticket, the reference is only the title again: the project says more.
+        let has_ticket = title != Some(input.ticket_ref.as_str());
+        let ticket = if has_ticket {
+            branch_part(&input.ticket_ref)
+        } else {
+            let project = self.projects().find_by_path(repo_path)?.map(|project| project.name);
+            let folder = || std::path::Path::new(repo_path).file_name()?.to_str().map(str::to_owned);
+            branch_part(&project.or_else(folder).unwrap_or_default())
+        };
+        let name = to_camel_case(input.branch_name.as_deref().or(title).unwrap_or(&input.ticket_ref));
+        Ok(self
+            .0
             .deps
             .config
             .branch_pattern
             .replace("{type}", input.branch_type.as_deref().unwrap_or(DEFAULT_BRANCH_TYPE))
             .replace("{ticket}", &ticket)
-            .replace("{name}", &to_camel_case(name_source))
+            .replace("{name}", &name))
     }
 
-    pub async fn launch(&self, input: CreateAgentInput) -> Result<AgentRecord> {
-        let repo = self.projects().resolve_for_launch(&input)?;
-        if let Some(feature_id) = &input.feature_id {
-            self.require_feature(feature_id)?;
+    /// The projects of a launch: the ones it names or its ticket tells, else the one of its channel.
+    pub(super) fn launch_repo(&self, input: &CreateAgentInput) -> Result<LaunchRepo> {
+        let found = self.projects().resolve_for_launch(input);
+        if found.is_ok() || input.repos.is_some() || input.repo_path.is_some() {
+            return found;
         }
+        let channel = match &input.channel_id {
+            Some(id) => self.store().get_channel(id)?,
+            None => None,
+        };
+        match channel.and_then(|channel| channel.repo_path) {
+            Some(repo_path) => self.projects().resolve_for_launch(&CreateAgentInput {
+                repo_path: Some(repo_path),
+                ..input.clone()
+            }),
+            None => found,
+        }
+    }
+
+    /// The channel a launch joins, opened in its name when it gives none.
+    pub(super) fn launch_channel(&self, input: &CreateAgentInput, repo_path: &str) -> Result<String> {
+        let ticket_ref = Some(input.ticket_ref.as_str()).filter(|reference| !ticket_prefix(reference).is_empty());
+        let title = input.title.as_deref().unwrap_or(&input.ticket_ref);
+        self.channel_for_launch(input.channel_id.as_deref(), title, ticket_ref, repo_path)
+    }
+
+    /// The workflow of a launch, refused when its bricks do not follow each other.
+    pub(super) fn launch_steps(&self, input: &CreateAgentInput) -> Result<Vec<PlannedStep>> {
+        let catalogue = self.catalogue();
         let planned: Vec<PlannedStep> = input.steps.clone().unwrap_or_else(|| {
-            let defaults = self.0.deps.config.default_steps.iter();
-            defaults.cloned().map(PlannedStep::from).collect()
+            let defaults = default_workflow(&catalogue, &self.0.deps.config.default_steps);
+            defaults.into_iter().map(PlannedStep::from).collect()
         });
-        let brick_ids = brick_ids(&planned);
-        let issues = workflow_issues(&self.catalogue(), &brick_ids, &[]);
+        let issues = workflow_issues(&catalogue, &brick_ids(&planned), &[]);
         if !issues.is_empty() {
             refuse!("parcours refusé : {}", "workflow refused: {}", issues.join(" ; "));
         }
+        Ok(planned)
+    }
+
+    pub async fn launch(&self, input: CreateAgentInput) -> Result<AgentRecord> {
+        let repo = self.launch_repo(&input)?;
+        if let Some(channel_id) = &input.channel_id {
+            self.store().require_channel(channel_id)?;
+        }
+        let planned = self.launch_steps(&input)?;
+        let brick_ids = brick_ids(&planned);
         let start_index = match &input.start_at {
             None => 0,
             Some(start_at) => match brick_ids.iter().position(|brick_id| brick_id == start_at) {
@@ -88,9 +134,9 @@ impl AgentService {
             repo_path: repo.path.clone(),
             base_branch: input.base_branch.clone().or_else(|| repo.base_branch.clone()),
             new_worktree_path: self.new_worktree_path(&[&input.ticket_ref])?,
-            new_branch: self.new_branch_name(&input),
+            new_branch: self.new_branch_name(&input, &repo.path)?,
             branch: input.branch.clone(),
-            // A base named at launch says where a branch found nowhere starts: the master chose
+            // A base named at launch says where a branch found nowhere starts: the user chose
             // its name, often the same across several repositories.
             create_missing_branch: input.base_branch.is_some(),
             worktree_path: input.worktree_path.clone(),
@@ -145,6 +191,7 @@ impl AgentService {
                 std::cmp::Ordering::Greater => {}
             }
         }
+        let channel_id = self.launch_channel(&input, &repo.path)?;
         let created = self.store().create_agent(&NewAgent {
             title: input.title.clone().unwrap_or_else(|| input.ticket_ref.clone()),
             ticket_ref: input.ticket_ref,
@@ -155,7 +202,7 @@ impl AgentService {
             note: input.note,
             owns_worktree: workspace.is_created,
             mr_url: input.mr_url,
-            feature_id: input.feature_id,
+            channel_id: Some(channel_id.clone()),
             steps,
         });
         let agent = match created {
@@ -172,6 +219,7 @@ impl AgentService {
             .map(|(secondary, extra)| self.record_extra_workspace(&agent.id, secondary, extra))
             .collect();
         let agent = self.store().require_agent(&agent.id)?;
+        self.emit_channel(Some(&channel_id))?;
         let mut announcement = input.reason.clone().unwrap_or_else(|| {
             tr!(
                 "Lancé avec le parcours par défaut.",

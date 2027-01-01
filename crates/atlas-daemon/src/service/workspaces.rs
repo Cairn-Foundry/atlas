@@ -15,11 +15,12 @@ use crate::text::slugify;
 
 use super::{AgentService, Alert, blocking};
 
+pub(super) const WORKTREES_DIR: &str = "worktrees";
 const WORKTREE_SUFFIX_CHARS: usize = 6;
 
 /// What git refused, in the language in service: the crate that finds the folders is shared with
 /// other programs and words its errors once.
-fn workspace_error_text(error: &WorkspaceError) -> String {
+pub(super) fn workspace_error_text(error: &WorkspaceError) -> String {
     match error {
         WorkspaceError::MainWorktreeDetached => tr!(
             "le dossier principal du projet n'est sur aucune branche",
@@ -58,7 +59,7 @@ fn workspace_error_text(error: &WorkspaceError) -> String {
     }
 }
 
-/// A git refusal in the words of Atlas: what the master must ask for when the main folder is involved.
+/// A git refusal in the words of Atlas: what the user must ask for when the main folder is involved.
 fn describe_workspace_error(error: &WorkspaceError) -> String {
     let what = workspace_error_text(error);
     match error {
@@ -67,12 +68,12 @@ fn describe_workspace_error(error: &WorkspaceError) -> String {
             "{what}: Atlas does not change branch there"
         ),
         WorkspaceError::WorktreeIsMain => tr!(
-            "{what} : le maître doit le demander explicitement (inPlace)",
-            "{what}: the master must explicitly ask for it (inPlace)"
+            "{what} : l'utilisateur doit le demander explicitement (inPlace)",
+            "{what}: the user must explicitly ask for it (inPlace)"
         ),
         WorkspaceError::BranchOpenInMain { .. } => tr!(
-            "{what} : le maître doit demander explicitement d'y travailler (inPlace)",
-            "{what}: the master must explicitly ask to work there (inPlace)"
+            "{what} : l'utilisateur doit demander explicitement d'y travailler (inPlace)",
+            "{what}: the user must explicitly ask to work there (inPlace)"
         ),
         _ => what,
     }
@@ -123,7 +124,7 @@ fn extra_workspace(repo: &RepoView, workspace: &Workspace) -> ExtraWorkspace {
 
 impl AgentService {
     pub(super) fn new_worktree_path(&self, name_parts: &[&str]) -> Result<String> {
-        let dir = self.0.deps.home.join("worktrees");
+        let dir = self.0.deps.home.join(WORKTREES_DIR);
         std::fs::create_dir_all(&dir)?;
         // As git will report it: two agents are kept apart by comparing these paths. Not on Windows,
         // where the resolved form is a verbatim path git and cmd.exe do not take.
@@ -359,8 +360,8 @@ impl AgentService {
         self.store().add_workspace(agent_id, &extra_workspace(repo, workspace))
     }
 
-    /// The project of a second folder, as that folder tells it when the master has removed it since.
-    fn project_of(&self, extra: &ExtraWorkspace) -> Result<RepoView> {
+    /// The project of a second folder, as that folder tells it when the user has removed it since.
+    pub(super) fn project_of(&self, extra: &ExtraWorkspace) -> Result<RepoView> {
         Ok(self
             .projects()
             .find_by_path(&extra.repo_path)?
@@ -371,6 +372,7 @@ impl AgentService {
                 base_branch: Some(extra.base_branch.clone()),
                 notes: Vec::new(),
                 setup: None,
+                preview: None,
             }))
     }
 
@@ -386,7 +388,7 @@ impl AgentService {
                 agent.ticket_ref
             );
             let alert = Alert::new(MessageKind::RepoUndeclared, vec![MessageAction::Session]).with_detail(repo_name);
-            self.alert_master(&text, Some(&agent), alert)?;
+            self.alert_user(&text, Some(&agent), alert)?;
             let names: Vec<String> = self
                 .projects()
                 .list()?
@@ -394,8 +396,8 @@ impl AgentService {
                 .map(|candidate| candidate.name)
                 .collect();
             refuse!(
-                "projet inconnu : {repo_name}. Projets déclarés : {}. Le maître est prévenu : appelle ask_user, puis rappelle request_repo quand il a ajouté le projet.",
-                "unknown project: {repo_name}. Declared projects: {}. The master is told: call ask_user, then call request_repo again once he has added the project.",
+                "projet inconnu : {repo_name}. Projets déclarés : {}. L'utilisateur est prévenu : appelle ask_user, puis rappelle request_repo quand il a ajouté le projet.",
+                "unknown project: {repo_name}. Declared projects: {}. The user is told: call ask_user, then call request_repo again once he has added the project.",
                 if names.is_empty() {
                     tr!("aucun", "none")
                 } else {

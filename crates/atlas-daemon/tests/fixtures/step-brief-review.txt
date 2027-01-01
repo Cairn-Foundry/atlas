@@ -3,17 +3,17 @@ Workflow: Qualification (done) > Plan (done outside Atlas) > Review (done) > Cor
 Working folder (project shop, main): /wt/shop-12, branch fix/SHOP-12/renameShopAccount (base main)
 Working folder (project web): /wt/shop-12-web, branch fix/SHOP-12/renameShopAccount (base develop)
 Merge request: https://forge.test/mr/4
-Review pass 2 of 3, threshold: critical, high, medium
+Review pass 2, threshold: critical, high, medium
 
 Case file:
-## Note of the master
+## Note of the user
 Garder l'ancien nom en alias.
 ## Qualification
 need: Renommer le compte
 boutique
 size: petit
 ## Plan
-Done outside Atlas: its result is to be read where it is, according to the note of the master (the merge request, its comments, the code).
+Done outside Atlas: its result is to be read where it is, according to the note of the user (the merge request, its comments, the code).
 ## Review
 findings: un finding
 criteria: couverts
@@ -38,24 +38,29 @@ follow the threshold. This changes nothing to what a finding is: a candidate wit
 concrete trigger is dropped, and an unverified QUESTION is not a finding.
 
 To do:
-1. Pass 1: for each acceptance criterion of the case file, look for the code that carries it
-   out and the test that checks it. A criterion without one or the other is a critical
-   finding.
-2. Passes 2 and 3: for each finding of the previous pass (review section of the case file),
-   check that it is closed. A finding left open counts again.
-3. Count the findings at the threshold, uncovered criteria and every data integrity or
+1. Pass 1: list what the case file asks for (the user's note, the plan he validated, the
+   need), and for each one look for the code that carries it out and the test that checks it.
+   One without the other is a critical finding. The implementation section is what its author
+   claims: check it, do not trust it.
+2. Later passes: for each finding of the previous pass (review section of the case file),
+   check that it is closed. A finding left open counts again. Report nothing new outside the
+   fix commits: the loop goes on until nothing is left, so a doubt or a matter of taste would
+   make it turn for nothing. Only your last report is shown: carry over from the previous one
+   every finding that is still open, whatever its severity, and every criterion.
+3. Count the findings at the threshold, uncovered requests and every data integrity or
    concurrency finding included, and give this number in findingsAboveThreshold. Announcing
    zero while some remain lets an incomplete work go out.
 
 Forbidden: changing a file, running the build or the tests, reviewing outside the range
-given to passes 2 and 3.
+given to a later pass.
 
 Done when: each finding has its severity, its location and its scenario.
 
 To hand in through fields of complete_step, once the step is done and checked:
-- findings: Each real finding: severity, category when it is Data Integrity or Stability, file and line, scenario that triggers it.
-- criteria: For each acceptance criterion: covered or not, with the code and the test.
+- findings: Of the whole work: after a later pass, the findings of the previous report still open, those below the threshold included, with the new ones. One list item per real finding, the most severe first, on one line, in four parts: `- severity, category | path:line | title of ten words at most | scenario that triggers it, in two short sentences at most`. The severity stays critical, high, medium, low or nitpick; the category only when it is Data Integrity or Stability. No other text. none when there is none.
+- criteria: For each thing asked for in the whole work, whatever the pass: covered or not, with the code and the test.
 - dropped: False positives set aside and their reason.
+- risk: How risky it is to merge the whole work, not only the last commits, once the findings are fixed: starts with very low, low, medium or high, then why in one sentence.
 - and findingsAboveThreshold: the number of findings at the threshold.
 
-The master reads French: write to him in French (what you say in this terminal, your questions, a plan or a report he reads). Code, commits and merge requests follow the conventions of the repository.
+The user reads French: write to him in French (what you say in this terminal, your questions, a plan or a report he reads). Code, commits and merge requests follow the conventions of the repository.

@@ -2,10 +2,10 @@ id: review-mr
 name: MR review
 description: >
   Review of an existing merge request with the deep-review skill, and publication of the
-  feedback on the MR. A single pass, no correction. To use alone when the master gives the
+  feedback on the MR. A single pass, no correction. To use alone when the user gives the
   link of an MR to review. Followed by correction, tests, review and ship when he also asks to
   fix the feedback.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Revue de MR
@@ -31,7 +31,8 @@ subagentTypes: [minos]
 maxPasses: 1
 command: /deep-review {mrUrl} post
 writes:
-  findings: "Each finding published: severity, file and line, scenario."
+  # Read back by Atlas, which shows a card per finding.
+  findings: "One list item per finding published, the most severe first, on one line, in four parts: `- severity | path:line | title of ten words at most | scenario that triggers it, in two short sentences at most`. The severity stays critical, high, medium, low or nitpick. No other text. none when there is none."
   published: "Link of the summary note posted on the MR."
 instructions: |
   Your session started with /deep-review on the MR, with publication: the report is above and

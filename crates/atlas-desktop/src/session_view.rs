@@ -1,34 +1,37 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The session of an agent: its column on the left, then its plan, its report, its terminal or the recap of a step.
+//! The session of an agent on the sheet: its header, its report, its terminal or the recap of a step, and
+//! its workflow beside them.
 
 use std::sync::Arc;
 
+use adret::icon::IconName;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement, Render, SharedString, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
 
 use crate::format;
 use crate::icons;
 use crate::markdown::markdown;
 use crate::model::{AgentReport, AgentStatus, AgentStepView, AgentView, PipelineState, StepState};
-use crate::plan_panel::PlanPanel;
 use crate::preferences::Preferences;
 use crate::recap::{pass_label, step_recap};
-use crate::store::Store;
+use crate::store::{Call, Store};
 use crate::terminal::TerminalView;
-use crate::theme::{MONO_FONT, Palette};
-use crate::ui::{ButtonLook, KeyboardStop as _, button, call_button, dot, icon_button};
+use crate::theme::{Palette, READING_WIDTH, text};
+use crate::thread_card::{agent_dot, agent_state, progress_text};
+use crate::ui::{Pill, drag_area, empty_list, icon_button, pill, round_button, scrolling, segments};
+use crate::workflow::elapsed_label;
 
-/// The step after which the master may go on without waiting for the threads.
+/// The step after which the user may go on without waiting for the threads.
 const SKIPPABLE_BRICK: &str = "address-threads";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pane {
-    Plan,
     Report,
     Terminal,
     /// The recap of a closed step picked in the timeline.
@@ -44,11 +47,10 @@ struct Keyed<V> {
 pub struct SessionView {
     pub(crate) store: Entity<Store>,
     agent_id: String,
-    /// The pane the master picked, none until then.
+    /// The pane the user picked, none until then.
     chosen_pane: Option<Pane>,
     selected_step_id: Option<String>,
     terminal: Option<Keyed<TerminalView>>,
-    plan: Option<Keyed<PlanPanel>>,
     /// The merge requests whose pipeline failed, as last seen.
     failed_urls: Vec<String>,
     error: Option<String>,
@@ -69,7 +71,6 @@ impl SessionView {
             chosen_pane: None,
             selected_step_id: None,
             terminal: None,
-            plan: None,
             failed_urls: Vec::new(),
             error: None,
             is_pending: false,
@@ -97,7 +98,6 @@ impl SessionView {
 
     fn panes(&self, agent: &AgentView) -> Vec<Pane> {
         [
-            agent.pending_plan.as_ref().map(|_| Pane::Plan),
             agent.report.as_ref().map(|_| Pane::Report),
             Some(Pane::Terminal),
             self.selected_step(agent).map(|_| Pane::Step),
@@ -107,12 +107,10 @@ impl SessionView {
         .collect()
     }
 
-    /// The pane picked while it still exists, else a plan to decide on, else the report of a closed session.
+    /// The pane picked while it still exists, else the report of a closed session.
     fn pane(&self, agent: &AgentView) -> Pane {
         if let Some(chosen) = self.chosen_pane.filter(|chosen| self.panes(agent).contains(chosen)) {
             chosen
-        } else if agent.pending_plan.is_some() {
-            Pane::Plan
         } else if agent.report.is_some() && agent.live_session_id.is_none() {
             Pane::Report
         } else {
@@ -145,18 +143,6 @@ impl SessionView {
             self.terminal = session_id.map(|key| Keyed {
                 key,
                 view: cx.new(|cx| TerminalView::new(&self.store, &self.agent_id, window, cx)),
-            });
-        }
-
-        // Kept while another pane is shown: a comment being written must not be lost.
-        let plan = agent
-            .pending_plan
-            .clone()
-            .map(|plan| (format!("{}-{}", plan.step_id, plan.version), plan));
-        if self.plan.as_ref().map(|shown| &shown.key) != plan.as_ref().map(|(key, _)| key) {
-            self.plan = plan.map(|(key, plan)| Keyed {
-                key,
-                view: cx.new(|cx| PlanPanel::new(self.store.clone(), self.agent_id.clone(), plan, window, cx)),
             });
         }
     }
@@ -200,137 +186,145 @@ impl SessionView {
         .detach();
     }
 
-    fn actions(&self, agent: &AgentView, palette: &Palette, cx: &Context<Self>) -> Div {
-        let call = |action: &'static str, label: String, failure: String, look| {
-            let on_click = cx.listener(move |this: &mut Self, _, _, cx| this.run(action, failure.clone(), cx));
-            button(action, label, look, self.is_pending, palette, on_click)
-                .h(px(36.0))
-                .px(px(14.0))
-                .text_size(px(13.0))
-        };
-        let is_done = agent.status == AgentStatus::Done;
-        let is_skippable = crate::workflow::current_step(agent).is_some_and(|step| step.brick_id == SKIPPABLE_BRICK);
-        let main = if agent.live_session_id.is_some() {
-            call(
-                "close",
-                tr!("Fermer la session", "Close the session"),
-                tr!("La fermeture n'a pas abouti.", "Closing did not work."),
-                ButtonLook::Outline,
+    /// Who the agent is and where it stands, as the header of a thread does, with the way back to it.
+    fn header(
+        &self,
+        agent: &AgentView,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let store = self.store.clone();
+        let back = round_button(
+            "back",
+            IconName::CaretLeft,
+            tr!("Revenir au channel", "Back to the channel"),
+            36.0,
+            palette,
+            move |_, _, cx| store.update(cx, |store, cx| store.back_to_thread(cx)),
+        );
+        let elapsed = elapsed_label(agent, self.store.read(cx).now);
+        let ticket = agent.ticket().unwrap_or_default().to_owned();
+        let about = [progress_text(agent, elapsed.as_deref()), ticket];
+        let about = about.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
+        let name = div()
+            .flex()
+            .flex_1()
+            .flex_col()
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .text_size(text::HEADING)
+                    .line_height(px(20.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(agent.title.clone()),
             )
-        } else {
-            call(
-                "resume",
-                tr!("Relancer", "Resume"),
-                tr!("La relance n'a pas abouti.", "Resuming did not work."),
-                if is_done {
-                    ButtonLook::Outline
-                } else {
-                    ButtonLook::Primary
-                },
-            )
-        };
-        div()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(text::LABEL)
+                    .line_height(px(17.0))
+                    .text_color(palette.muted_foreground)
+                    .child(agent_dot(agent.status, palette))
+                    .children(agent_state(agent.status, palette))
+                    .child(div().min_w_0().truncate().child(about.join(", "))),
+            );
+        let panes = self.panes(agent);
+        let tabs = (panes.len() > 1).then(|| {
+            let labels: Vec<_> = panes.iter().map(|pane| self.pane_label(*pane, agent)).collect();
+            let shown = self.pane(agent);
+            let picked = panes.iter().position(|pane| *pane == shown);
+            let session = cx.entity();
+            let name = tr!("Contenu de la session", "Session content");
+            segments("panes", name, labels, picked, move |index, window, cx| {
+                session.update(cx, |session, cx| session.choose(Some(panes[*index]), window, cx));
+            })
+        });
+        let bar = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap_2()
-            .py_2()
-            .when(is_skippable, |actions| {
-                actions.child(call(
-                    "skip-step",
-                    tr!("Forcer l'étape suivante", "Force the next step"),
-                    tr!(
-                        "Impossible de forcer l'étape suivante.",
-                        "Could not force the next step."
-                    ),
-                    ButtonLook::Outline,
-                ))
-            })
-            .child(main)
-            .when(is_done, |actions| {
-                let (key, agent_id) = (format!("archive:{}", agent.id), agent.id.clone());
-                let (store, call_key) = (self.store.clone(), key.clone());
-                let archive = call_button(
-                    key,
-                    tr!("Archiver", "Archive"),
-                    ButtonLook::Primary,
-                    true,
-                    self.store.read(cx),
-                    palette,
-                    move |_, _, cx| {
-                        let agent_id = agent_id.clone();
-                        store.update(cx, |store, cx| {
-                            store.act(call_key.clone(), cx, move |client| {
-                                client.agent_action(&agent_id, "archive")
-                            });
-                        });
-                    },
-                );
-                actions.child(archive.h(px(36.0)).px(px(14.0)).text_size(px(13.0)))
-            })
+            .gap_3()
+            .py(px(14.0))
+            .pl_6()
+            .pr_5()
+            .border_b_1()
+            .border_color(palette.line)
+            .child(back)
+            .child(name)
+            .children(tabs.map(|tabs| div().flex_none().child(tabs)))
+            .children(self.actions(agent, palette, cx));
+        drag_area(bar, "session-header", window, cx)
     }
 
-    fn tabs(&self, agent: &AgentView, shown: Pane, palette: &Palette, cx: &Context<Self>) -> Div {
-        let panes = self.panes(agent);
-        let tabs = div().flex().min_w_0().items_end().gap_5();
-        if panes.len() < 2 {
-            return tabs;
-        }
-        tabs.children(panes.into_iter().enumerate().map(|(index, pane)| {
-            let label = match pane {
-                Pane::Plan => tr!("Plan à valider", "Plan to review"),
-                Pane::Report => tr!("Rapport", "Report"),
-                Pane::Terminal => "Terminal".to_owned(),
-                Pane::Step => self.selected_step(agent).map_or_else(String::new, |step| {
-                    pass_label(step.pass).map_or_else(|| step.name.clone(), |pass| format!("{}, {pass}", step.name))
-                }),
+    fn actions(&self, agent: &AgentView, palette: &Palette, cx: &Context<Self>) -> Vec<AnyElement> {
+        let call = |action: &'static str, label: String, failure: String, look| {
+            let on_click = cx.listener(move |this: &mut Self, _, _, cx| this.run(action, failure.clone(), cx));
+            pill(action, label, look, self.is_pending, palette, on_click).into_any_element()
+        };
+        let is_done = agent.status == AgentStatus::Done;
+        let is_skippable = crate::workflow::current_step(agent).is_some_and(|step| step.brick_id == SKIPPABLE_BRICK);
+        let skip = is_skippable.then(|| {
+            call(
+                routes::AGENT_SKIP_STEP,
+                tr!("Forcer l'étape suivante", "Force the next step"),
+                tr!(
+                    "Impossible de forcer l'étape suivante.",
+                    "Could not force the next step."
+                ),
+                Pill::Quiet,
+            )
+        });
+        let main = if agent.live_session_id.is_some() {
+            call(
+                routes::AGENT_CLOSE,
+                tr!("Arrêter l'agent", "Stop the agent"),
+                tr!("L'arrêt n'a pas abouti.", "Stopping did not work."),
+                Pill::Quiet,
+            )
+        } else {
+            call(
+                routes::AGENT_RESUME,
+                tr!("Relancer", "Resume"),
+                tr!("La relance n'a pas abouti.", "Resuming did not work."),
+                if is_done { Pill::Quiet } else { Pill::Accent },
+            )
+        };
+        let archive = is_done.then(|| {
+            let (key, agent_id) = (format!("archive:{}", agent.id), agent.id.clone());
+            let (store, call_key) = (self.store.clone(), key.clone());
+            let state = self.store.read(cx).call(&key);
+            let label = if matches!(state, Some(Call::Failed(_))) {
+                tr!("Échec, réessayer", "Failed, retry")
+            } else {
+                tr!("Archiver", "Archive")
             };
-            let (is_shown, strong) = (pane == shown, palette.foreground);
-            let tab = div()
-                .id(("pane", index))
-                .flex()
-                .min_h(px(44.0))
-                .items_center()
-                .gap_2()
-                .border_b_2()
-                .px(px(2.0))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::MEDIUM)
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .keyboard_stop(palette)
-                .map(|tab| {
-                    if is_shown {
-                        tab.border_color(strong).text_color(strong)
-                    } else {
-                        tab.border_color(gpui_kit::transparent_black())
-                            .text_color(palette.muted_foreground)
-                            .hover(move |style| style.text_color(strong))
-                    }
-                })
-                .on_click(cx.listener(move |this, _, window, cx| this.choose(Some(pane), window, cx)))
-                .when(pane == Pane::Plan, |tab| tab.child(dot(6.0, palette.waiting)))
-                .child(label);
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .child(tab)
-                .when(pane == Pane::Step, |line| {
-                    line.child(icon_button(
-                        "close-step",
-                        icons::CLOSE,
-                        12.0,
-                        28.0,
-                        tr!("Fermer le récapitulatif", "Close the recap"),
-                        palette,
-                        cx.listener(|this, _, window, cx| {
-                            this.selected_step_id = None;
-                            this.choose(None, window, cx);
-                        }),
-                    ))
-                })
-        }))
+            let is_disabled = matches!(state, Some(Call::Pending | Call::Done));
+            let id = SharedString::from(key);
+            pill(id, label, Pill::Accent, is_disabled, palette, move |_, _, cx| {
+                let agent_id = agent_id.clone();
+                store.update(cx, |store, cx| {
+                    store.act(call_key.clone(), cx, move |client| {
+                        client.agent_action(&agent_id, routes::AGENT_ARCHIVE)
+                    });
+                });
+            })
+            .into_any_element()
+        });
+        skip.into_iter().chain([main]).chain(archive).collect()
+    }
+
+    fn pane_label(&self, pane: Pane, agent: &AgentView) -> String {
+        match pane {
+            Pane::Report => tr!("Rapport", "Report"),
+            Pane::Terminal => "Terminal".to_owned(),
+            Pane::Step => self.selected_step(agent).map_or_else(String::new, |step| {
+                pass_label(step.pass).map_or_else(|| step.name.clone(), |pass| format!("{}, {pass}", step.name))
+            }),
+        }
     }
 
     fn report(&self, agent: &AgentView, report: &AgentReport, palette: &Palette, cx: &Context<Self>) -> AnyElement {
@@ -338,10 +332,7 @@ impl SessionView {
         let time = format::message_time(&report.written_at, store.now);
         let id = format!("report:{}:{}", agent.id, report.written_at);
         let text = markdown(id, &report.markdown, &store.factory.agents, &[], &self.store);
-        div()
-            .id("report")
-            .size_full()
-            .overflow_y_scroll()
+        scrolling("report", div().size_full())
             .child(
                 div()
                     .mx_auto()
@@ -353,7 +344,7 @@ impl SessionView {
                     .child(
                         div()
                             .mb_4()
-                            .text_size(px(12.0))
+                            .text_size(text::SMALL)
                             .text_color(palette.muted_foreground)
                             .child(format!("{}, {time}", report.step_name)),
                     )
@@ -364,88 +355,97 @@ impl SessionView {
 
     fn content(&self, agent: &Arc<AgentView>, pane: Pane, palette: &Palette, cx: &Context<Self>) -> AnyElement {
         match (pane, &agent.report, self.selected_step(agent)) {
-            (Pane::Plan, ..) => div()
-                .size_full()
-                .children(self.plan.as_ref().map(|plan| plan.view.clone()))
-                .into_any_element(),
             (Pane::Report, Some(report), _) => self.report(agent, report, palette, cx),
-            (Pane::Step, _, Some(step)) => div()
-                .id(SharedString::from(format!("step:{}", step.id)))
-                .size_full()
-                .overflow_y_scroll()
+            (Pane::Step, _, Some(step)) => scrolling(format!("step:{}", step.id), div().size_full())
                 .child(
                     div()
                         .mx_auto()
                         .w_full()
-                        .max_w(px(720.0))
+                        .max_w(READING_WIDTH)
                         .px_8()
                         .pt_6()
                         .pb_12()
+                        .child(div().flex().justify_end().child(icon_button(
+                            "close-step",
+                            icons::CLOSE,
+                            tr!("Fermer le récapitulatif", "Close the recap"),
+                            palette,
+                            cx.listener(|this, _, window, cx| {
+                                this.selected_step_id = None;
+                                this.choose(None, window, cx);
+                            }),
+                        )))
                         .child(step_recap(agent, step, &self.store, cx)),
                 )
                 .into_any_element(),
-            _ => div()
-                .size_full()
-                .bg(palette.terminal)
-                .px_7()
-                .pt_5()
-                .pb_6()
-                .map(|ground| match &self.terminal {
-                    Some(terminal) => ground.child(terminal.view.clone()),
-                    None => ground
-                        .font_family(MONO_FONT)
-                        .text_size(px(13.0))
-                        .line_height(px(21.0))
-                        .text_color(palette.terminal_foreground.opacity(0.7))
-                        .child(tr!(
-                            "Session fermée. Relancer la rouvre là où elle s'est arrêtée.",
-                            "Session closed. Resume reopens it where it stopped."
-                        )),
-                })
-                .into_any_element(),
+            _ => match &self.terminal {
+                Some(terminal) => div()
+                    .size_full()
+                    .rounded(px(24.0))
+                    .bg(palette.terminal)
+                    .px_6()
+                    .py_5()
+                    .child(terminal.view.clone())
+                    .into_any_element(),
+                None => div()
+                    .flex()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .child(empty_list(
+                        IconName::Terminal,
+                        tr!("Agent arrêté", "Agent stopped"),
+                        tr!(
+                            "Relancer le reprend là où il en était.",
+                            "Resume picks up where it was."
+                        ),
+                        palette,
+                    ))
+                    .into_any_element(),
+            },
         }
     }
 }
 
 impl Render for SessionView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::of(cx);
-        let root = div().flex().size_full().min_w_0().bg(palette.background);
-        // Archived while it was open: the shell is about to go back to the board.
+        // Without a ground of its own: it would square the rounded corners of the sheet it lies on.
+        let root = div().flex().flex_col().size_full().min_w_0();
+        // Archived while it was open: the shell is about to go back to the thread.
         let Some(agent) = self.agent(cx) else { return root };
+        let header = self.header(&agent, &palette, window, cx).into_any_element();
         let pane = self.pane(&agent);
-        root.child(self.sidebar(&agent, &palette, cx)).child(
+        let content = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .children(self.error.clone().map(|error| {
+                div()
+                    .flex_none()
+                    .px_8()
+                    .pt_3()
+                    .text_size(text::LABEL)
+                    .text_color(palette.blocked_text)
+                    .child(error)
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    // The side panel brings the margin between the two.
+                    .when(pane == Pane::Terminal, |pane| pane.py_3().pl_3())
+                    .child(self.content(&agent, pane, &palette, cx)),
+            );
+        root.child(header).child(
             div()
                 .flex()
-                .flex_col()
                 .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_end()
-                        .justify_between()
-                        .gap_4()
-                        .border_b_1()
-                        .border_color(palette.line)
-                        .pl_7()
-                        .pr_3()
-                        .pt_2()
-                        .child(self.tabs(&agent, pane, &palette, cx))
-                        .child(self.actions(&agent, &palette, cx)),
-                )
-                .children(self.error.clone().map(|error| {
-                    div()
-                        .border_b_1()
-                        .border_color(palette.line)
-                        .px_7()
-                        .py_2()
-                        .text_size(px(12.0))
-                        .text_color(palette.blocked_text)
-                        .child(error)
-                }))
-                .child(div().flex_1().min_h_0().child(self.content(&agent, pane, &palette, cx))),
+                .min_h_0()
+                .child(content)
+                .child(self.sidebar(&agent, &palette, cx)),
         )
     }
 }

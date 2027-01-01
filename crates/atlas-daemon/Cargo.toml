@@ -16,6 +16,7 @@ anyhow = "1"
 atlas-i18n = { path = "../atlas-i18n" }
 atlas-link = { path = "../atlas-link" }
 axum = { version = "0.8", features = ["ws"] }
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 foundry-git = { path = "../foundry-git" }
 foundry-pty = { path = "../foundry-pty" }
@@ -31,6 +32,7 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 unicode-normalization = "0.1"
+ureq.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]

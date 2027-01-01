@@ -45,7 +45,7 @@ impl AgentService {
 
     /// Installs the project's dependencies in a worktree Atlas just created, in the background: the
     /// agent starts on what needs no build (qualification, plan) meanwhile. A folder that already
-    /// existed has its dependencies already, or the master's own.
+    /// existed has its dependencies already, or the user's own.
     pub(super) fn start_setup(
         &self,
         agent_id: &str,
@@ -101,12 +101,13 @@ impl AgentService {
             let extras = MessageExtras {
                 kind: Some(MessageKind::InstallFailed),
                 card: Some(MessageCard {
-                    ticket_ref: Some(agent.ticket_ref.clone()),
+                    ticket_ref: agent.ticket().map(str::to_owned),
                     steps: Vec::new(),
                     merge_requests: Vec::new(),
                     detail: Some(tr!("{}, voir {}", "{}, see {}", started.command, started.log_path)),
+                    report: None,
                 }),
-                actions: Vec::new(),
+                ..MessageExtras::default()
             };
             if let Err(error) = service.post_message(&text, Some(&agent_id), extras) {
                 tracing::error!(

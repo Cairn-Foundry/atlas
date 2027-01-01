@@ -1,9 +1,11 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What the factory consumed over a period the master picks, added up by the daemon.
+//! What the factory consumed over a period the user picks, added up by the daemon.
 
+use adret::metrics::radius;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::{
     Context, Div, Entity, FontWeight, IntoElement, ParentElement, Render, Styled, Task, Window, div,
     prelude::FluentBuilder, px, relative,
@@ -13,7 +15,7 @@ use crate::format::{self, MIDDLE_DOT};
 use crate::model::{StepUsage, UsageAgent, UsageLine, UsageOrchestrator, UsageReport};
 use crate::settings::{Loaded, failed_line, muted_line};
 use crate::store::Store;
-use crate::theme::Palette;
+use crate::theme::{Palette, text};
 use crate::ui::segments;
 
 /// The periods the report covers, in days; none is all time.
@@ -54,16 +56,17 @@ fn time(milliseconds: u64) -> String {
 }
 
 fn section(title: String) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(div().text_size(px(13.0)).font_weight(FontWeight::MEDIUM).child(title))
+    div().flex().flex_col().gap_2().child(
+        div()
+            .text_size(text::LABEL)
+            .font_weight(FontWeight::MEDIUM)
+            .child(title),
+    )
 }
 
 fn detail(text: String, palette: &Palette) -> Div {
     div()
-        .text_size(px(11.0))
+        .text_size(text::TINY)
         .text_color(palette.muted_foreground)
         .child(text)
 }
@@ -74,7 +77,7 @@ fn counted(label: String, count: u64) -> Div {
         .items_baseline()
         .justify_between()
         .gap_4()
-        .text_size(px(12.0))
+        .text_size(text::SMALL)
         .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(label))
         .child(div().flex_none().child(format::tokens(count)))
 }
@@ -103,10 +106,10 @@ fn breakdown(title: String, lines: &[UsageLine], palette: &Palette) -> Div {
                 .gap_1()
                 .child(counted(line.label.clone(), total))
                 .child(
-                    div().h(px(6.0)).rounded_full().bg(palette.secondary).child(
+                    div().h(px(6.0)).rounded(radius::MARK).bg(palette.secondary).child(
                         div()
                             .h_full()
-                            .rounded_full()
+                            .rounded(radius::MARK)
                             .bg(palette.foreground.opacity(0.6))
                             .w(relative(format::bar_share(total, largest))),
                     ),
@@ -129,7 +132,11 @@ fn agent_row(agent: &UsageAgent, is_first: bool, palette: &Palette) -> Div {
         .py_2()
         .when(!is_first, |row| row.border_t_1().border_color(palette.line))
         .child(counted(
-            format!("{} {}", agent.ticket_ref, agent.title),
+            if agent.ticket_ref == agent.title {
+                agent.title.clone()
+            } else {
+                format!("{} {}", agent.ticket_ref, agent.title)
+            },
             total_tokens(&agent.tokens),
         ))
         .child(detail(joined(about.into_iter().flatten()), palette))
@@ -155,7 +162,7 @@ fn orchestrator(usage: &UsageOrchestrator, palette: &Palette) -> Div {
             ),
             palette,
         ))
-        .child(div().text_size(px(12.0)).child(joined(about)))
+        .child(div().text_size(text::SMALL).child(joined(about)))
         .child(detail(token_detail(&usage.tokens), palette))
 }
 
@@ -182,12 +189,17 @@ fn tiles(report: &UsageReport, palette: &Palette) -> Div {
                 .flex()
                 .flex_col()
                 .min_w_0()
-                .rounded(px(8.0))
+                .rounded(radius::CONTROL)
                 .bg(palette.secondary.opacity(0.5))
                 .px_3()
                 .py_2()
                 .child(muted_line(label, palette))
-                .child(div().text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD).child(value))
+                .child(
+                    div()
+                        .text_size(text::HEADING)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(value),
+                )
         }))
 }
 
@@ -263,8 +275,8 @@ impl UsageView {
         self.report = Loaded::Loading;
         cx.notify();
         let path = match PERIODS[self.period] {
-            Some(days) => format!("/api/usage?days={days}"),
-            None => "/api/usage".to_owned(),
+            Some(days) => format!("{}?days={days}", routes::USAGE),
+            None => routes::USAGE.to_owned(),
         };
         let answer = self.store.read(cx).request(cx, move |client| client.get(&path));
         // Replacing the read before drops its answer.
@@ -314,16 +326,10 @@ impl Render for UsageView {
                     .border_color(palette.line)
                     .px_6()
                     .py_3()
-                    .child(segments(
-                        "period",
-                        periods,
-                        Some(self.period),
-                        &palette,
-                        cx.listener(|this, picked: &usize, _, cx| {
-                            this.period = *picked;
-                            this.read(cx);
-                        }),
-                    ))
+                    .child(segments("period", tr!("Période", "Period"), periods, Some(self.period), cx.listener(|this, picked: &usize, _, cx| {
+                        this.period = *picked;
+                        this.read(cx);
+                    })))
                     .child(muted_line(
                         tr!(
                             "Sont comptés l'orchestrateur et les étapes terminées des agents. Les étapes en cours, sautées ou interrompues et les sessions rouvertes après la fin d'un workflow ne le sont pas. Les jours sont ceux de cette machine.",

@@ -12,6 +12,16 @@ const FRENCH_MONTHS: [&str; 12] = [
 const ENGLISH_MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
+const FRENCH_DAYS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+const ENGLISH_DAYS: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
 /// French groups digits with a narrow space that never breaks.
 const NARROW_SPACE: char = '\u{202f}';
 /// Parts two facts written on one line.
@@ -44,6 +54,20 @@ pub fn message_time(iso: &str, now: DateTime<Utc>) -> String {
     } else {
         format!("{} {time}", day_and_month(&sent))
     }
+}
+
+/// A moment to come within a week, in local time: its time alone today, with its day otherwise.
+pub fn coming_time(iso: &str, now: DateTime<Utc>) -> String {
+    let Some(date) = parse_date(iso).map(|date| date.with_timezone(&Local)) else {
+        return String::new();
+    };
+    let time = date.format("%H:%M");
+    if date.date_naive() == now.with_timezone(&Local).date_naive() {
+        return tr!("à {time}", "at {time}");
+    }
+    let day = date.weekday().num_days_from_monday() as usize;
+    let (french, english) = (FRENCH_DAYS[day], ENGLISH_DAYS[day]);
+    tr!("{french} à {time}", "{english} at {time}")
 }
 
 fn long_day(date: &impl Datelike) -> String {

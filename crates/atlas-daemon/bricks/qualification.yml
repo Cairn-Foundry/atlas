@@ -4,7 +4,7 @@ description: >
   Reads the ticket and the code, sets the acceptance criteria and estimates the size of the
   work. To put at the head of any work that starts from a ticket or from a request to
   clarify. Useless when the work is already defined (review of an existing MR).
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Qualification
@@ -32,7 +32,7 @@ writes:
   approach: "The approach chosen, in five lines at most."
   size: "small, medium or large."
   risks: "Risks noticed, empty list when there are none."
-  questions: "Questions left open for the master, empty list when there are none."
+  questions: "Questions left open for the user, empty list when there are none."
 instructions: |
   Goal: know exactly what to build, where, and how it will be checked that it is done.
 
@@ -47,18 +47,20 @@ instructions: |
   3. Write the acceptance criteria. The ticket gives none: propose them.
   4. Decide yourself what the ticket or the code decides. The rest is a question.
   5. The ticket reference is the one of the launch, given at the head of your session: take
-     it as it is, even if it looks like an example. It is a question for the master only when
+     it as it is, even if it looks like an example. It is a question for the user only when
      the launch gave a name in words, without a reference.
   6. Estimate the size. Small: one or two files, no design choice, no risk. Large: several
      modules, a migration, or a contract that changes. Medium: the rest.
 
   Forbidden: writing code, running the build or the tests, launching a subagent.
 
-  If questions remain for the master: ask_user once, all numbered, each with your default
-  answer. Then wait.
+  Questions for the user: ask_user only for an answer without which you cannot tell what to
+  build, once, the question alone: no restated need, no approach, no list of files. Every other
+  question goes in the field questions with the default answer you take: he settles it on the
+  plan. He is never asked to read the same thing twice.
 
-  Done when: you can fill each field without assuming anything.
+  Done when: you can fill each field without assuming anything he alone knows.
 
   The rest of the workflow may change after this step: the orchestrator reads your estimate
-  and decides whether a plan validated by the master is needed. Call next_step again to learn
+  and decides whether a plan validated by the user is needed. Call next_step again to learn
   what comes next.

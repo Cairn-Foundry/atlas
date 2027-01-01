@@ -56,7 +56,19 @@
       "install-failed",
       "orchestrator-error",
       "catalogue-rejected",
-      "broadcast"
+      "broadcast",
+      "card",
+      "notice"
+    ],
+    "messageTopic": [
+      "handover",
+      "archive",
+      "habit",
+      "merge",
+      "review",
+      "setting",
+      "start",
+      "ticket"
     ],
     "messageRole": [
       "user",
@@ -77,6 +89,756 @@
       "signed-out",
       "unavailable",
       "unsupported"
+    ],
+    "channelState": [
+      "quiet",
+      "working",
+      "question",
+      "plan",
+      "blocked",
+      "planned",
+      "report",
+      "ready",
+      "answered",
+      "done",
+      "merged"
+    ],
+    "cardKind": [
+      "question",
+      "plan",
+      "progress",
+      "result",
+      "block",
+      "exploration",
+      "confirmation",
+      "setting",
+      "content",
+      "report"
+    ],
+    "cardState": [
+      "open",
+      "answered",
+      "closed"
+    ],
+    "decisionAuthor": [
+      "user",
+      "agent",
+      "orchestrator"
+    ],
+    "onboardingStep": [
+      "discover",
+      "tone",
+      "autonomy",
+      "habits",
+      "projects",
+      "done"
+    ],
+    "taskState": [
+      "planned",
+      "running",
+      "waiting",
+      "yours",
+      "done",
+      "dropped"
+    ],
+    "taskKind": [
+      "fix",
+      "report",
+      "change"
+    ],
+    "dayPoint": [
+      "morning",
+      "afternoon",
+      "evening"
+    ],
+    "taskAuthor": [
+      "user",
+      "orchestrator",
+      "agent",
+      "external"
+    ],
+    "taskPriority": [
+      "high",
+      "normal",
+      "low"
+    ],
+    "habitState": [
+      "reading",
+      "on",
+      "off",
+      "unclear"
+    ],
+    "riskLevel": [
+      "very-low",
+      "low",
+      "medium",
+      "high"
+    ],
+    "deliveryKind": [
+      "feature",
+      "fix",
+      "docs",
+      "tests",
+      "config",
+      "other"
+    ],
+    "deliveryApproval": [
+      "user",
+      "atlas",
+      "suggested"
+    ],
+    "reviewProgress": [
+      "under-way",
+      "up-to-date",
+      "outdated"
+    ],
+    "findingsState": [
+      "current",
+      "fixable",
+      "outdated",
+      "renewing"
+    ],
+    "findingSeverity": [
+      "critical",
+      "high",
+      "medium",
+      "low",
+      "nitpick"
+    ],
+    "jobState": [
+      "pending",
+      "running",
+      "success",
+      "failed",
+      "canceled",
+      "skipped"
+    ],
+    "fileStatus": [
+      "added",
+      "removed",
+      "changed"
+    ],
+    "awaitingState": [
+      "waiting",
+      "answered"
+    ]
+  },
+  "thread": {
+    "channelId": "channel-1",
+    "messages": [
+      {
+        "id": "message-1",
+        "role": "assistant",
+        "sender": null,
+        "kind": "launch",
+        "topic": "review",
+        "text": "Lancé avec le parcours par défaut.",
+        "card": {
+          "ticketRef": "SHOP-12",
+          "steps": [
+            {
+              "name": "Review",
+              "state": "current"
+            }
+          ],
+          "mergeRequests": [
+            "https://github.test/team/shop/pull/4"
+          ],
+          "detail": "un test échoue",
+          "report": "Trois causes trouvées."
+        },
+        "actions": [
+          {
+            "type": "session"
+          },
+          {
+            "type": "link",
+            "label": "Ouvrir la MR",
+            "url": "https://forge.test/mr/4"
+          },
+          {
+            "type": "resume"
+          },
+          {
+            "type": "archive"
+          },
+          {
+            "type": "save-note",
+            "repo": "shop",
+            "note": "host"
+          },
+          {
+            "type": "save-note",
+            "repo": null,
+            "note": "host"
+          },
+          {
+            "type": "apply-catalogue-change",
+            "change": {
+              "type": "brick",
+              "id": "review",
+              "content": "name: Review"
+            },
+            "decision": "applied"
+          },
+          {
+            "type": "apply-catalogue-change",
+            "change": {
+              "type": "skill",
+              "name": "rust",
+              "files": {
+                "SKILL.md": "# Rust"
+              }
+            },
+            "decision": "applied"
+          },
+          {
+            "type": "apply-catalogue-change",
+            "change": {
+              "type": "subagent",
+              "name": "relecteur",
+              "content": "# Relecteur"
+            },
+            "decision": "applied"
+          },
+          {
+            "type": "apply-catalogue-change",
+            "change": {
+              "type": "disable",
+              "id": "review"
+            },
+            "decision": "applied"
+          },
+          {
+            "type": "apply-catalogue-change",
+            "change": {
+              "type": "enable",
+              "id": "review"
+            },
+            "decision": "applied"
+          },
+          {
+            "type": "channel",
+            "channelId": "channel-1"
+          },
+          {
+            "type": "tasks"
+          },
+          {
+            "type": "habits"
+          },
+          {
+            "type": "deliveries"
+          },
+          {
+            "type": "undo",
+            "target": {
+              "kind": "habit",
+              "habitId": "habit-1"
+            },
+            "isUndone": false
+          },
+          {
+            "type": "undo",
+            "target": {
+              "kind": "route",
+              "messageId": "message-3"
+            },
+            "isUndone": false
+          },
+          {
+            "type": "undo",
+            "target": {
+              "kind": "archive",
+              "channelId": "channel-1"
+            },
+            "isUndone": true
+          },
+          {
+            "type": "undo",
+            "target": {
+              "kind": "setting",
+              "changeId": "change-1"
+            },
+            "isUndone": false
+          }
+        ],
+        "agentId": "agent-1",
+        "channelId": "channel-1",
+        "cardId": "card-1",
+        "suggestions": [
+          "Vas-y"
+        ],
+        "createdAt": "2026-01-01T10:00:00.000Z"
+      }
+    ],
+    "cards": [
+      {
+        "id": "card-1",
+        "channelId": "channel-1",
+        "agentId": "agent-1",
+        "kind": "question",
+        "state": "answered",
+        "content": {
+          "title": "Quel prestataire ?",
+          "body": "Deux conviennent.",
+          "language": "rust",
+          "options": [
+            {
+              "label": "Le premier",
+              "detail": "Déjà en place",
+              "isAdvised": true
+            }
+          ],
+          "advice": "Le premier, déjà en place.",
+          "sections": [
+            {
+              "name": "Pourquoi le faire",
+              "text": "Demandé souvent."
+            }
+          ],
+          "suggestions": [
+            "Pourquoi pas le second ?"
+          ],
+          "command": "git push",
+          "stepId": "plan",
+          "version": 2,
+          "mergeRequests": [
+            "https://github.test/team/shop/pull/4"
+          ],
+          "setting": {
+            "key": "tone.style",
+            "value": "direct",
+            "scope": {
+              "type": "project",
+              "name": "shop"
+            }
+          },
+          "launchId": "launch-1",
+          "board": {
+            "level": "watch",
+            "figures": [
+              {
+                "value": "3",
+                "label": "prestataires comparés",
+                "level": "neutral"
+              }
+            ],
+            "topics": [
+              {
+                "title": "Frais",
+                "level": "problem",
+                "text": "Ils doublent au-delà de 100 euros.",
+                "action": "Négocier avant de signer."
+              }
+            ],
+            "text": "## Frais\n\nDétail."
+          }
+        },
+        "answer": "Le premier",
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "updatedAt": "2026-01-01T10:05:00.000Z"
+      }
+    ],
+    "agents": [
+      {
+        "id": "agent-1",
+        "ticketRef": "SHOP-12",
+        "title": "Renommer le \"compte\" boutique",
+        "repoName": "shop",
+        "repoPath": "/repos/shop",
+        "worktreePath": "/wt/shop-12",
+        "branch": "fix/SHOP-12/renameShopAccount",
+        "extraRepos": [
+          "web"
+        ],
+        "stepId": "review",
+        "steps": [
+          {
+            "id": "s1",
+            "brickId": "qualification",
+            "name": "Qualification",
+            "state": "done",
+            "pass": 1,
+            "model": "sonnet",
+            "effort": "high",
+            "startedAt": "2026-01-01T09:00:00.000Z",
+            "endedAt": "2026-01-01T10:05:00.000Z",
+            "waitMs": 0,
+            "usage": {
+              "inputTokens": 1200,
+              "outputTokens": 340,
+              "cacheReadTokens": 5600,
+              "cacheWriteTokens": 78
+            },
+            "toolCalls": 42,
+            "findings": 2,
+            "delivered": [
+              {
+                "name": "need",
+                "text": "Renommer le compte\nboutique"
+              },
+              {
+                "name": "size",
+                "text": "petit"
+              }
+            ]
+          },
+          {
+            "id": "s2",
+            "brickId": "plan",
+            "name": "Plan",
+            "state": "external",
+            "pass": 1,
+            "model": "opus",
+            "effort": null,
+            "startedAt": null,
+            "endedAt": null,
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": []
+          },
+          {
+            "id": "s3",
+            "brickId": "implementation",
+            "name": "Implémentation",
+            "state": "skipped",
+            "pass": 1,
+            "model": "sonnet",
+            "effort": null,
+            "startedAt": null,
+            "endedAt": null,
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": []
+          },
+          {
+            "id": "s4",
+            "brickId": "review",
+            "name": "Review",
+            "state": "done",
+            "pass": 1,
+            "model": "opus",
+            "effort": null,
+            "startedAt": null,
+            "endedAt": "2026-01-01T11:00:00.000Z",
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": [
+              {
+                "name": "findings",
+                "text": "un finding"
+              },
+              {
+                "name": "criteria",
+                "text": "couverts"
+              },
+              {
+                "name": "dropped",
+                "text": "aucun"
+              }
+            ]
+          },
+          {
+            "id": "s5",
+            "brickId": "correction",
+            "name": "Correction",
+            "state": "done",
+            "pass": 1,
+            "model": "sonnet",
+            "effort": null,
+            "startedAt": null,
+            "endedAt": "2026-01-01T11:30:00.000Z",
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": [
+              {
+                "name": "fixed",
+                "text": "corrigé"
+              }
+            ]
+          },
+          {
+            "id": "s6",
+            "brickId": "review",
+            "name": "Review",
+            "state": "current",
+            "pass": 2,
+            "model": "sonnet",
+            "effort": null,
+            "startedAt": null,
+            "endedAt": null,
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": []
+          },
+          {
+            "id": "s7",
+            "brickId": "ship",
+            "name": "Ship",
+            "state": "upcoming",
+            "pass": 1,
+            "model": "sonnet",
+            "effort": null,
+            "startedAt": null,
+            "endedAt": null,
+            "waitMs": 0,
+            "usage": null,
+            "toolCalls": null,
+            "findings": null,
+            "delivered": []
+          }
+        ],
+        "summary": {
+          "tokens": {
+            "inputTokens": 1200,
+            "outputTokens": 340,
+            "cacheReadTokens": 5600,
+            "cacheWriteTokens": 78
+          },
+          "activeMs": 3900000,
+          "waitMs": 0,
+          "toolCalls": 42,
+          "doneStepCount": 4,
+          "stepCount": 6,
+          "loopPassCount": 1
+        },
+        "status": "working",
+        "statusReason": "Attend une réponse.",
+        "stepStartedAt": "2026-01-01T11:30:00.000Z",
+        "waitingSince": "2026-01-01T11:40:00.000Z",
+        "mergeRequests": [
+          {
+            "url": "https://github.test/team/shop/pull/4",
+            "forge": "github",
+            "project": "team/shop",
+            "number": 4,
+            "title": "Renommer le compte",
+            "state": "open",
+            "pipeline": "running",
+            "pendingThreads": 1,
+            "answeredThreads": 2,
+            "checkedAt": "2026-01-01T11:45:00.000Z",
+            "readError": "accès refusé"
+          }
+        ],
+        "liveSessionId": "session-1",
+        "report": {
+          "stepName": "Qualification",
+          "markdown": "# Rapport",
+          "writtenAt": "2026-01-01T10:05:00.000Z"
+        },
+        "channel": {
+          "id": "feature-1",
+          "title": "Compte boutique",
+          "ticketRef": "SHOP-10"
+        },
+        "pendingPlan": null,
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "updatedAt": "2026-01-01T11:30:00.000Z"
+      }
+    ],
+    "decisions": [
+      {
+        "id": "decision-1",
+        "channelId": "channel-1",
+        "agentId": "agent-1",
+        "author": "agent",
+        "subject": "Nom de la table",
+        "choice": "payments",
+        "reason": "Comme les autres.",
+        "correction": "payment_plans",
+        "createdAt": "2026-01-01T10:00:00.000Z"
+      }
+    ],
+    "launches": [
+      {
+        "id": "launch-1",
+        "channelId": "channel-1",
+        "title": "Export",
+        "conditions": [
+          {
+            "type": "agent-merged",
+            "agentId": "agent-1",
+            "label": "SHOP-1",
+            "mergeRequests": [
+              "https://github.test/team/shop/pull/4"
+            ]
+          },
+          {
+            "type": "merge-request-merged",
+            "url": "https://github.test/team/shop/pull/4"
+          },
+          {
+            "type": "date",
+            "at": "2026-01-05T09:00:00.000Z"
+          },
+          {
+            "type": "check",
+            "about": "la relecture du document",
+            "script": "atlas.tell('relu')",
+            "nextAt": "2026-01-05T09:00:00.000Z",
+            "failures": 1
+          }
+        ],
+        "problem": "Fermée sans être mergée",
+        "createdAt": "2026-01-01T10:00:00.000Z"
+      }
+    ],
+    "hasMore": true
+  },
+  "messageSenders": [
+    {
+      "kind": "main-thread"
+    },
+    {
+      "kind": "channel",
+      "title": "Panier"
+    },
+    {
+      "kind": "task",
+      "title": "Export"
+    },
+    {
+      "kind": "discussion",
+      "title": "feat: export"
+    }
+  ],
+  "deliveryDiscussion": {
+    "channelId": "discussion-1"
+  },
+  "deliveryDetail": {
+    "sections": [
+      {
+        "title": "Tests",
+        "text": "12 passent",
+        "isMain": true
+      }
+    ],
+    "findings": [
+      {
+        "severity": "high",
+        "category": "Data Integrity",
+        "path": "src/export.rs",
+        "line": 12,
+        "title": "Le fichier perd une ligne",
+        "text": "Avec plus de mille factures."
+      }
+    ],
+    "riskNote": "Un seul écran change.",
+    "captures": [
+      {
+        "screen": "Factures",
+        "before": {
+          "caption": "Aucun export",
+          "path": "/home/.atlas/agents/agent-1/captures/before.png"
+        },
+        "after": {
+          "caption": "Un bouton",
+          "path": "/home/.atlas/agents/agent-1/captures/after.png"
+        }
+      }
+    ],
+    "environment": {
+      "type": "online",
+      "url": "https://preview.example.com"
+    },
+    "files": [
+      {
+        "path": "src/export.rs",
+        "previousPath": "src/csv.rs",
+        "status": "changed",
+        "added": 2,
+        "removed": 1,
+        "patch": "@@ -1 +1,2 @@",
+        "isTest": true
+      }
+    ]
+  },
+  "deliveryJobs": [
+    {
+      "name": "lint",
+      "stage": "test",
+      "state": "failed",
+      "isOptional": true,
+      "url": "https://gitlab.com/cairn/shop/-/jobs/1",
+      "startedAt": "2026-01-01T10:00:00.000Z",
+      "endedAt": "2026-01-01T10:02:00.000Z"
+    }
+  ],
+  "deliveryFile": {
+    "text": "fn main() {}"
+  },
+  "deliveryTriage": {
+    "author": "jane",
+    "people": [
+      {
+        "login": "john",
+        "name": "John Doe"
+      }
+    ],
+    "labels": [
+      {
+        "name": "bug",
+        "color": "d9534f"
+      }
+    ],
+    "assignees": [
+      "jane"
+    ],
+    "reviewers": [
+      "john"
+    ],
+    "chosenLabels": [
+      "bug"
+    ],
+    "branches": [
+      "main",
+      "release"
+    ],
+    "target": "main",
+    "viewer": "jane"
+  },
+  "deliveryThreads": [
+    {
+      "id": "thread-1",
+      "url": "https://gitlab.com/cairn/shop/-/merge_requests/1#note_1",
+      "path": "src/export.rs",
+      "line": 4,
+      "comments": [
+        {
+          "author": "john",
+          "isViewer": true,
+          "text": "Pourquoi ici ?",
+          "createdAt": "2026-01-01T10:00:00.000Z"
+        }
+      ]
+    }
+  ],
+  "deliveryPictures": {
+    "before": "iVA=",
+    "after": "iVA="
+  },
+  "localEnvironment": {
+    "type": "local"
+  },
+  "environmentAddress": {
+    "url": "http://localhost:4000"
+  },
+  "channelDeletion": {
+    "refusal": "Un agent travaille",
+    "dependents": [
+      "Export"
     ]
   },
   "tools": [
@@ -84,6 +846,21 @@
       "id": "claude",
       "state": "ready",
       "detail": "2.1.0"
+    }
+  ],
+  "jira": [
+    {
+      "site": "https://example.atlassian.net",
+      "account": "Jane Doe",
+      "problem": "Jira refuse le jeton"
+    }
+  ],
+  "forges": [
+    {
+      "forge": "gitlab",
+      "host": "gitlab.example.com",
+      "account": "jane",
+      "problem": "gitlab.example.com refuse le jeton"
     }
   ],
   "archivedWorkflows": [
@@ -340,21 +1117,41 @@
               "markdown": "# Rapport",
               "writtenAt": "2026-01-01T10:05:00.000Z"
             },
-            "feature": {
+            "channel": {
               "id": "feature-1",
               "title": "Compte boutique",
-              "epicRef": "SHOP-10"
+              "ticketRef": "SHOP-10"
             },
             "pendingPlan": null,
             "createdAt": "2026-01-01T10:00:00.000Z",
             "updatedAt": "2026-01-01T11:30:00.000Z"
           }
         ],
+        "channels": [
+          {
+            "id": "channel-1",
+            "title": "Paiement",
+            "isNaming": true,
+            "project": "shop",
+            "ticketRef": "SHOP-1",
+            "summary": "Payer en deux fois.",
+            "origin": "github",
+            "state": "question",
+            "stateDetail": "Attend une réponse",
+            "waitingCount": 1,
+            "agentCount": 2,
+            "activeAt": "2026-01-01T10:00:00.000Z",
+            "archivedAt": "2026-01-03T10:00:00.000Z"
+          }
+        ],
+        "archivedChannelCount": 12,
         "messages": [
           {
             "id": "message-1",
             "role": "assistant",
+            "sender": null,
             "kind": "launch",
+            "topic": "review",
             "text": "Lancé avec le parcours par défaut.",
             "card": {
               "ticketRef": "SHOP-12",
@@ -367,7 +1164,8 @@
               "mergeRequests": [
                 "https://github.test/team/shop/pull/4"
               ],
-              "detail": "un test échoue"
+              "detail": "un test échoue",
+              "report": "Trois causes trouvées."
             },
             "actions": [
               {
@@ -438,27 +1236,320 @@
                   "id": "review"
                 },
                 "decision": "applied"
+              },
+              {
+                "type": "channel",
+                "channelId": "channel-1"
+              },
+              {
+                "type": "tasks"
+              },
+              {
+                "type": "habits"
+              },
+              {
+                "type": "deliveries"
+              },
+              {
+                "type": "undo",
+                "target": {
+                  "kind": "habit",
+                  "habitId": "habit-1"
+                },
+                "isUndone": false
+              },
+              {
+                "type": "undo",
+                "target": {
+                  "kind": "route",
+                  "messageId": "message-3"
+                },
+                "isUndone": false
+              },
+              {
+                "type": "undo",
+                "target": {
+                  "kind": "archive",
+                  "channelId": "channel-1"
+                },
+                "isUndone": true
+              },
+              {
+                "type": "undo",
+                "target": {
+                  "kind": "setting",
+                  "changeId": "change-1"
+                },
+                "isUndone": false
               }
             ],
             "agentId": "agent-1",
+            "channelId": "channel-1",
+            "cardId": "card-1",
+            "suggestions": [
+              "Vas-y"
+            ],
             "createdAt": "2026-01-01T10:00:00.000Z"
           },
           {
             "id": "message-2",
             "role": "user",
+            "sender": {
+              "kind": "channel",
+              "title": "Panier"
+            },
             "kind": "text",
+            "topic": null,
             "text": "Bonjour",
             "card": null,
             "actions": [],
             "agentId": null,
+            "channelId": null,
+            "cardId": null,
+            "suggestions": [],
             "createdAt": "2026-01-01T10:01:00.000Z"
           }
         ],
-        "orchestratorBusy": true,
-        "queuedMessageIds": [
-          "message-2"
+        "cards": [
+          {
+            "id": "card-1",
+            "channelId": "channel-1",
+            "agentId": "agent-1",
+            "kind": "question",
+            "state": "answered",
+            "content": {
+              "title": "Quel prestataire ?",
+              "body": "Deux conviennent.",
+              "language": "rust",
+              "options": [
+                {
+                  "label": "Le premier",
+                  "detail": "Déjà en place",
+                  "isAdvised": true
+                }
+              ],
+              "advice": "Le premier, déjà en place.",
+              "sections": [
+                {
+                  "name": "Pourquoi le faire",
+                  "text": "Demandé souvent."
+                }
+              ],
+              "suggestions": [
+                "Pourquoi pas le second ?"
+              ],
+              "command": "git push",
+              "stepId": "plan",
+              "version": 2,
+              "mergeRequests": [
+                "https://github.test/team/shop/pull/4"
+              ],
+              "setting": {
+                "key": "tone.style",
+                "value": "direct",
+                "scope": {
+                  "type": "project",
+                  "name": "shop"
+                }
+              },
+              "launchId": "launch-1",
+              "board": {
+                "level": "watch",
+                "figures": [
+                  {
+                    "value": "3",
+                    "label": "prestataires comparés",
+                    "level": "neutral"
+                  }
+                ],
+                "topics": [
+                  {
+                    "title": "Frais",
+                    "level": "problem",
+                    "text": "Ils doublent au-delà de 100 euros.",
+                    "action": "Négocier avant de signer."
+                  }
+                ],
+                "text": "## Frais\n\nDétail."
+              }
+            },
+            "answer": "Le premier",
+            "createdAt": "2026-01-01T10:00:00.000Z",
+            "updatedAt": "2026-01-01T10:05:00.000Z"
+          }
         ],
-        "stoppableRunId": "run-1",
+        "activities": [
+          {
+            "channelId": "channel-1",
+            "isBusy": true,
+            "queuedMessageIds": [
+              "message-2"
+            ],
+            "stoppableRunId": "run-1"
+          }
+        ],
+        "tasks": [
+          {
+            "id": "task-1",
+            "title": "Index de recherche",
+            "summary": "Chaque recherche relit toute la liste.",
+            "sections": [
+              {
+                "name": "Ce que je propose",
+                "text": "Ajouter un index."
+              }
+            ],
+            "state": "waiting",
+            "project": "shop",
+            "channelId": "channel-1",
+            "origins": [
+              {
+                "author": "external",
+                "label": "SHOP-12",
+                "url": "https://example.com/SHOP-12"
+              }
+            ],
+            "kind": "change",
+            "rank": 2,
+            "isSorted": true,
+            "isOutdated": true,
+            "reason": "La lenteur se voit à peine.",
+            "conditions": [
+              {
+                "type": "date",
+                "at": "2026-01-05T09:00:00.000Z"
+              }
+            ],
+            "priority": "high",
+            "priorityReason": "Le catalogue double.",
+            "missing": "Quel champ faut-il indexer ?",
+            "comments": [
+              {
+                "id": "comment-1",
+                "role": "user",
+                "text": "Sur quelle table ?",
+                "createdAt": "2026-01-01T11:00:00.000Z"
+              }
+            ],
+            "isAnswering": true,
+            "createdAt": "2026-01-01T10:00:00.000Z",
+            "updatedAt": "2026-01-01T11:00:00.000Z"
+          }
+        ],
+        "habits": [
+          {
+            "id": "habit-1",
+            "text": "Le matin, dis-moi par quoi commencer.",
+            "state": "on",
+            "when": "Chaque jour à 9 h",
+            "action": "Un point sur ce qui attend",
+            "exception": "Le vendredi",
+            "project": "shop",
+            "problem": "Quel moment du matin ?",
+            "nextAt": "2026-01-02T08:00:00.000Z",
+            "script": "import atlas",
+            "lastRunAt": "2026-01-01T08:00:00.000Z",
+            "point": {
+              "kind": "morning",
+              "time": "09:00",
+              "days": [
+                1,
+                2
+              ]
+            }
+          }
+        ],
+        "quota": {
+          "fiveHour": {
+            "usedPercent": 42,
+            "limitPercent": 80,
+            "resetsAt": "2026-01-01T13:10:00.000Z"
+          },
+          "week": {
+            "usedPercent": 31,
+            "limitPercent": 50,
+            "resetsAt": "2026-01-01T13:10:00.000Z"
+          }
+        },
+        "deliveries": [
+          {
+            "agentId": "agent-1",
+            "url": "https://github.com/cairn/shop/pull/12",
+            "headSha": "abc123",
+            "title": "feat: export",
+            "project": "cairn/shop",
+            "channelId": "channel-1",
+            "state": "open",
+            "pipeline": "success",
+            "kind": "feature",
+            "risk": "very-low",
+            "reasons": [
+              "change la configuration"
+            ],
+            "added": 17,
+            "removed": 1,
+            "blocker": "pipeline en cours",
+            "approval": "suggested",
+            "isApprovedOnForge": true,
+            "isEnvironmentOpen": true,
+            "assigned": {
+              "author": "jane",
+              "review": "up-to-date",
+              "verdict": "request-changes",
+              "isPublished": true
+            },
+            "targetBranch": "main",
+            "hasConflicts": true,
+            "hasFeedback": true,
+            "findingsState": "fixable",
+            "mergeOptions": {
+              "deletesBranch": true,
+              "squashes": false
+            },
+            "approvers": [
+              {
+                "login": "john",
+                "isViewer": true,
+                "isOnHead": true
+              }
+            ],
+            "awaiting": "waiting",
+            "discussion": {
+              "channelId": "channel-2",
+              "answeredAt": "2026-01-01T10:00:00.000Z"
+            }
+          }
+        ],
+        "approvalRecord": {
+          "agreed": 11,
+          "disagreed": 1
+        },
+        "onboarding": "tone",
+        "settings": [
+          {
+            "key": "tone.style",
+            "value": "direct",
+            "scope": {
+              "type": "everywhere"
+            }
+          },
+          {
+            "key": "tone.style",
+            "value": "direct",
+            "scope": {
+              "type": "project",
+              "name": "shop"
+            }
+          },
+          {
+            "key": "tone.style",
+            "value": "direct",
+            "scope": {
+              "type": "channel",
+              "id": "channel-1"
+            }
+          }
+        ],
         "isKeepingAwake": true
       }
     },
@@ -661,10 +1752,10 @@
           "markdown": "# Rapport",
           "writtenAt": "2026-01-01T10:05:00.000Z"
         },
-        "feature": {
+        "channel": {
           "id": "feature-1",
           "title": "Compte boutique",
-          "epicRef": "SHOP-10"
+          "ticketRef": "SHOP-10"
         },
         "pendingPlan": null,
         "createdAt": "2026-01-01T10:00:00.000Z",
@@ -861,10 +1952,10 @@
         ],
         "liveSessionId": null,
         "report": null,
-        "feature": {
+        "channel": {
           "id": "feature-1",
           "title": "Compte boutique",
-          "epicRef": "SHOP-10"
+          "ticketRef": "SHOP-10"
         },
         "pendingPlan": {
           "stepId": "s6",
@@ -891,7 +1982,9 @@
       "message": {
         "id": "message-1",
         "role": "assistant",
+        "sender": null,
         "kind": "launch",
+        "topic": "review",
         "text": "Lancé avec le parcours par défaut.",
         "card": {
           "ticketRef": "SHOP-12",
@@ -904,7 +1997,8 @@
           "mergeRequests": [
             "https://github.test/team/shop/pull/4"
           ],
-          "detail": "un test échoue"
+          "detail": "un test échoue",
+          "report": "Trois causes trouvées."
         },
         "actions": [
           {
@@ -975,25 +2069,394 @@
               "id": "review"
             },
             "decision": "applied"
+          },
+          {
+            "type": "channel",
+            "channelId": "channel-1"
+          },
+          {
+            "type": "tasks"
+          },
+          {
+            "type": "habits"
+          },
+          {
+            "type": "deliveries"
+          },
+          {
+            "type": "undo",
+            "target": {
+              "kind": "habit",
+              "habitId": "habit-1"
+            },
+            "isUndone": false
+          },
+          {
+            "type": "undo",
+            "target": {
+              "kind": "route",
+              "messageId": "message-3"
+            },
+            "isUndone": false
+          },
+          {
+            "type": "undo",
+            "target": {
+              "kind": "archive",
+              "channelId": "channel-1"
+            },
+            "isUndone": true
+          },
+          {
+            "type": "undo",
+            "target": {
+              "kind": "setting",
+              "changeId": "change-1"
+            },
+            "isUndone": false
           }
         ],
         "agentId": "agent-1",
+        "channelId": "channel-1",
+        "cardId": "card-1",
+        "suggestions": [
+          "Vas-y"
+        ],
         "createdAt": "2026-01-01T10:00:00.000Z"
       }
     },
     {
-      "type": "orchestrator",
-      "busy": false
+      "type": "activity",
+      "activity": {
+        "channelId": "channel-1",
+        "isBusy": true,
+        "queuedMessageIds": [
+          "message-2"
+        ],
+        "stoppableRunId": "run-1"
+      }
     },
     {
-      "type": "queued",
-      "messageIds": [
-        "message-2"
+      "type": "channel",
+      "channel": {
+        "id": "channel-1",
+        "title": "Paiement",
+        "isNaming": true,
+        "project": "shop",
+        "ticketRef": "SHOP-1",
+        "summary": "Payer en deux fois.",
+        "origin": "github",
+        "state": "question",
+        "stateDetail": "Attend une réponse",
+        "waitingCount": 1,
+        "agentCount": 2,
+        "activeAt": "2026-01-01T10:00:00.000Z",
+        "archivedAt": "2026-01-03T10:00:00.000Z"
+      },
+      "archivedCount": 12
+    },
+    {
+      "type": "channelRemoved",
+      "channelId": "channel-1",
+      "archivedCount": 11
+    },
+    {
+      "type": "card",
+      "card": {
+        "id": "card-1",
+        "channelId": "channel-1",
+        "agentId": "agent-1",
+        "kind": "question",
+        "state": "answered",
+        "content": {
+          "title": "Quel prestataire ?",
+          "body": "Deux conviennent.",
+          "language": "rust",
+          "options": [
+            {
+              "label": "Le premier",
+              "detail": "Déjà en place",
+              "isAdvised": true
+            }
+          ],
+          "advice": "Le premier, déjà en place.",
+          "sections": [
+            {
+              "name": "Pourquoi le faire",
+              "text": "Demandé souvent."
+            }
+          ],
+          "suggestions": [
+            "Pourquoi pas le second ?"
+          ],
+          "command": "git push",
+          "stepId": "plan",
+          "version": 2,
+          "mergeRequests": [
+            "https://github.test/team/shop/pull/4"
+          ],
+          "setting": {
+            "key": "tone.style",
+            "value": "direct",
+            "scope": {
+              "type": "project",
+              "name": "shop"
+            }
+          },
+          "launchId": "launch-1",
+          "board": {
+            "level": "watch",
+            "figures": [
+              {
+                "value": "3",
+                "label": "prestataires comparés",
+                "level": "neutral"
+              }
+            ],
+            "topics": [
+              {
+                "title": "Frais",
+                "level": "problem",
+                "text": "Ils doublent au-delà de 100 euros.",
+                "action": "Négocier avant de signer."
+              }
+            ],
+            "text": "## Frais\n\nDétail."
+          }
+        },
+        "answer": "Le premier",
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "updatedAt": "2026-01-01T10:05:00.000Z"
+      }
+    },
+    {
+      "type": "notes",
+      "channelId": "channel-1",
+      "decisions": [
+        {
+          "id": "decision-1",
+          "channelId": "channel-1",
+          "agentId": "agent-1",
+          "author": "agent",
+          "subject": "Nom de la table",
+          "choice": "payments",
+          "reason": "Comme les autres.",
+          "correction": "payment_plans",
+          "createdAt": "2026-01-01T10:00:00.000Z"
+        }
+      ],
+      "launches": [
+        {
+          "id": "launch-1",
+          "channelId": "channel-1",
+          "title": "Export",
+          "conditions": [
+            {
+              "type": "agent-merged",
+              "agentId": "agent-1",
+              "label": "SHOP-1",
+              "mergeRequests": [
+                "https://github.test/team/shop/pull/4"
+              ]
+            },
+            {
+              "type": "merge-request-merged",
+              "url": "https://github.test/team/shop/pull/4"
+            },
+            {
+              "type": "date",
+              "at": "2026-01-05T09:00:00.000Z"
+            },
+            {
+              "type": "check",
+              "about": "la relecture du document",
+              "script": "atlas.tell('relu')",
+              "nextAt": "2026-01-05T09:00:00.000Z",
+              "failures": 1
+            }
+          ],
+          "problem": "Fermée sans être mergée",
+          "createdAt": "2026-01-01T10:00:00.000Z"
+        }
       ]
     },
     {
-      "type": "running",
-      "runId": "run-1"
+      "type": "task",
+      "task": {
+        "id": "task-1",
+        "title": "Index de recherche",
+        "summary": "Chaque recherche relit toute la liste.",
+        "sections": [
+          {
+            "name": "Ce que je propose",
+            "text": "Ajouter un index."
+          }
+        ],
+        "state": "waiting",
+        "project": "shop",
+        "channelId": "channel-1",
+        "origins": [
+          {
+            "author": "external",
+            "label": "SHOP-12",
+            "url": "https://example.com/SHOP-12"
+          }
+        ],
+        "kind": "change",
+        "rank": 2,
+        "isSorted": true,
+        "isOutdated": true,
+        "reason": "La lenteur se voit à peine.",
+        "conditions": [
+          {
+            "type": "date",
+            "at": "2026-01-05T09:00:00.000Z"
+          }
+        ],
+        "priority": "high",
+        "priorityReason": "Le catalogue double.",
+        "missing": "Quel champ faut-il indexer ?",
+        "comments": [
+          {
+            "id": "comment-1",
+            "role": "user",
+            "text": "Sur quelle table ?",
+            "createdAt": "2026-01-01T11:00:00.000Z"
+          }
+        ],
+        "isAnswering": true,
+        "createdAt": "2026-01-01T10:00:00.000Z",
+        "updatedAt": "2026-01-01T11:00:00.000Z"
+      }
+    },
+    {
+      "type": "habits",
+      "habits": [
+        {
+          "id": "habit-1",
+          "text": "Le matin, dis-moi par quoi commencer.",
+          "state": "on",
+          "when": "Chaque jour à 9 h",
+          "action": "Un point sur ce qui attend",
+          "exception": "Le vendredi",
+          "project": "shop",
+          "problem": "Quel moment du matin ?",
+          "nextAt": "2026-01-02T08:00:00.000Z",
+          "script": "import atlas",
+          "lastRunAt": "2026-01-01T08:00:00.000Z",
+          "point": {
+            "kind": "morning",
+            "time": "09:00",
+            "days": [
+              1,
+              2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "type": "quota",
+      "quota": {
+        "fiveHour": {
+          "usedPercent": 42,
+          "limitPercent": 80,
+          "resetsAt": "2026-01-01T13:10:00.000Z"
+        },
+        "week": {
+          "usedPercent": 31,
+          "limitPercent": 50,
+          "resetsAt": "2026-01-01T13:10:00.000Z"
+        }
+      }
+    },
+    {
+      "type": "deliveries",
+      "deliveries": [
+        {
+          "agentId": "agent-1",
+          "url": "https://github.com/cairn/shop/pull/12",
+          "headSha": "abc123",
+          "title": "feat: export",
+          "project": "cairn/shop",
+          "channelId": "channel-1",
+          "state": "open",
+          "pipeline": "success",
+          "kind": "feature",
+          "risk": "very-low",
+          "reasons": [
+            "change la configuration"
+          ],
+          "added": 17,
+          "removed": 1,
+          "blocker": "pipeline en cours",
+          "approval": "suggested",
+          "isApprovedOnForge": true,
+          "isEnvironmentOpen": true,
+          "assigned": {
+            "author": "jane",
+            "review": "up-to-date",
+            "verdict": "request-changes",
+            "isPublished": true
+          },
+          "targetBranch": "main",
+          "hasConflicts": true,
+          "hasFeedback": true,
+          "findingsState": "fixable",
+          "mergeOptions": {
+            "deletesBranch": true,
+            "squashes": false
+          },
+          "approvers": [
+            {
+              "login": "john",
+              "isViewer": true,
+              "isOnHead": true
+            }
+          ],
+          "awaiting": "waiting",
+          "discussion": {
+            "channelId": "channel-2",
+            "answeredAt": "2026-01-01T10:00:00.000Z"
+          }
+        }
+      ],
+      "approvalRecord": {
+        "agreed": 11,
+        "disagreed": 1
+      }
+    },
+    {
+      "type": "settings",
+      "settings": [
+        {
+          "key": "tone.style",
+          "value": "direct",
+          "scope": {
+            "type": "everywhere"
+          }
+        },
+        {
+          "key": "tone.style",
+          "value": "direct",
+          "scope": {
+            "type": "project",
+            "name": "shop"
+          }
+        },
+        {
+          "key": "tone.style",
+          "value": "direct",
+          "scope": {
+            "type": "channel",
+            "id": "channel-1"
+          }
+        }
+      ]
+    },
+    {
+      "type": "onboarding",
+      "step": "done"
     },
     {
       "type": "messagesRemoved",

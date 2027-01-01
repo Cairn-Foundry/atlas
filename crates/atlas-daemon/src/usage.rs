@@ -35,7 +35,7 @@ fn token_count(usage: StepUsage) -> u64 {
     usage.input_tokens + usage.output_tokens + usage.cache_read_tokens + usage.cache_write_tokens
 }
 
-/// Milliseconds a step worked, the wait for the master excluded; none when its dates are unreadable.
+/// Milliseconds a step worked, the wait for the user excluded; none when its dates are unreadable.
 fn active_ms(started_at: Option<&str>, ended_at: &str, wait_ms: i64) -> Option<u64> {
     let (start, end) = started_at.and_then(parse_iso).zip(parse_iso(ended_at))?;
     Some(u64::try_from((end - start).num_milliseconds() - wait_ms).unwrap_or(0))

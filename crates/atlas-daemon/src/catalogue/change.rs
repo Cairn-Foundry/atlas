@@ -1,16 +1,20 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Changes to the catalogue the orchestrator proposes: checked before the master sees them, and again when he applies them.
+//! Changes to the catalogue the orchestrator proposes: checked before the user sees them, and again when he applies them.
 
 use crate::language::tr;
 use std::path::{Component, Path};
 
-use crate::brick::{Brick, CacheTtl, catalogue_issues};
+use serde_json::json;
+
+use crate::brick::{Brick, CacheTtl, NOTE_SECTION, catalogue_issues};
 use crate::config::parse_yaml_file;
-use crate::contract::{CatalogueChange, is_brick_id};
+use crate::contract::{BrickInput, CatalogueChange, is_brick_id};
 use crate::error::{Error, Result, refuse};
 use crate::files::write_whole;
+use crate::text::{slugify, without_accents};
+use crate::workflow::default_workflow_issues;
 
 use super::{
     BRICK_EXTENSION, BRICKS_DIR, CACHE_TTL_FILE, Catalogue, DISABLED_FILE, SKILL_FILE, SKILLS_DIR, SUBAGENT_EXTENSION,
@@ -19,8 +23,12 @@ use super::{
 
 /// Past this, a skill is not text a model wrote or copied: it is refused rather than shown.
 const MAX_SKILL_BYTES: usize = 512 * 1024;
+/// What a brick the user describes is handed of the work done before it.
+const DESCRIBED_READS: [&str; 3] = ["qualification", "plan", "implementation"];
+/// How long such a brick runs before Atlas finds it long.
+const DESCRIBED_THRESHOLD_MINUTES: u32 = 20;
 
-/// What the change does, as the master reads it in the chat: "ajouter la brique plan".
+/// What the change does, as the user reads it in the chat: "ajouter la brique plan".
 pub fn describe_change(home: &Path, catalogue: &Catalogue, change: &CatalogueChange) -> String {
     match change {
         CatalogueChange::Brick { id, .. } if catalogue.contains_key(id) => {
@@ -84,7 +92,7 @@ fn require_known<'a>(catalogue: &'a Catalogue, id: &str) -> Result<&'a Brick> {
 }
 
 /// Refuses the catalogue `bricks` would make, with every reason. The skills and subagents a brick
-/// names are only required when it is applied: an import proposes them alongside, and the master
+/// names are only required when it is applied: an import proposes them alongside, and the user
 /// validates them first.
 fn require_sound_catalogue(home: &Path, bricks: &[Brick], is_applying: bool) -> Result<()> {
     let mut issues = catalogue_issues(bricks);
@@ -117,7 +125,7 @@ fn proposed_brick(id: &str, content: &str) -> Result<Brick> {
 }
 
 /// Refuses a change that would not hold once applied, in words the orchestrator can act on.
-/// `default_steps` are the bricks of config.yml, which must stay in service.
+/// `default_steps` are the bricks of config.yml: those left in service must still follow each other.
 pub fn check_change(
     home: &Path,
     catalogue: &Catalogue,
@@ -170,13 +178,18 @@ pub fn check_change(
                     "the brick {id} is already disabled"
                 );
             }
-            if default_steps.contains(id) {
+            let bricks = with_disabled(catalogue, id, true);
+            let dependents = dependents_of(id, &bricks);
+            if !dependents.is_empty() {
                 refuse!(
-                    "la brique {id} fait partie de defaultSteps dans config.yml : retirez-la d'abord",
-                    "the brick {id} is part of defaultSteps in config.yml: remove it first"
+                    "la brique {id} sert encore, désactivez d'abord {} : {}",
+                    "the brick {id} is still used, first disable {}: {}",
+                    dependents.join(", "),
+                    catalogue_issues(&bricks).join(" ; ")
                 );
             }
-            require_sound_catalogue(home, &with_disabled(catalogue, id, true), is_applying)
+            require_sound_catalogue(home, &bricks, is_applying)?;
+            require_default_workflow(bricks, default_steps)
         }
         CatalogueChange::Enable { id } => {
             if !require_known(catalogue, id)?.is_disabled {
@@ -186,9 +199,72 @@ pub fn check_change(
                 );
             }
             // A brick back in service may cite one disabled meanwhile: the daemon would no longer start.
-            require_sound_catalogue(home, &with_disabled(catalogue, id, false), is_applying)
+            let bricks = with_disabled(catalogue, id, false);
+            require_sound_catalogue(home, &bricks, is_applying)?;
+            require_default_workflow(bricks, default_steps)
         }
     }
+}
+
+/// The bricks in service that cannot do without `id`, once it is disabled in `bricks`.
+fn dependents_of<'a>(id: &str, bricks: &'a [Brick]) -> Vec<&'a str> {
+    let is_disabled = |id: &String| bricks.iter().any(|brick| brick.id == *id && brick.is_disabled);
+    let is_dependent = |brick: &&Brick| {
+        let has_lost_all =
+            brick.requires.iter().any(|required| required == id) && brick.requires.iter().all(is_disabled);
+        !brick.is_disabled && (has_lost_all || brick.fixed_by.iter().any(|fixed_by| fixed_by == id))
+    };
+    let dependents = bricks.iter().filter(is_dependent);
+    dependents.map(|brick| brick.id.as_str()).collect()
+}
+
+/// Refuses bricks the default workflow would not hold with: the daemon would no longer start.
+fn require_default_workflow(bricks: Vec<Brick>, default_steps: &[String]) -> Result<()> {
+    let catalogue: Catalogue = bricks.into_iter().map(|brick| (brick.id.clone(), brick)).collect();
+    let issues = default_workflow_issues(&catalogue, default_steps);
+    if !issues.is_empty() {
+        refuse!(
+            "le parcours par défaut ne tiendrait plus : {}",
+            "the default workflow would no longer hold: {}",
+            issues.join(" ; ")
+        );
+    }
+    Ok(())
+}
+
+/// The file of a brick the user describes in the settings, under an id made from its name.
+pub fn described_brick(catalogue: &Catalogue, input: &BrickInput) -> Result<CatalogueChange> {
+    let id = slugify(&without_accents(&input.name));
+    if input.name.trim().is_empty() || !is_brick_id(&id) {
+        refuse!(
+            "le nom de la brique commence par une lettre",
+            "the name of the brick starts with a letter"
+        );
+    }
+    if catalogue.contains_key(&id) {
+        refuse!("la brique {id} existe déjà", "the brick {id} already exists");
+    }
+    let known = |ids: &[&str]| -> Vec<String> {
+        let known = ids.iter().filter(|id| catalogue.contains_key(**id));
+        known.map(|id| (*id).to_owned()).collect()
+    };
+    let mut reads = vec![NOTE_SECTION.to_owned()];
+    reads.extend(known(&DESCRIBED_READS));
+    let content = serde_yaml_ng::to_string(&json!({
+        "id": id,
+        "name": input.name.trim(),
+        "description": input.description.trim(),
+        "model": input.model.trim(),
+        "session": id,
+        "thresholdMinutes": DESCRIBED_THRESHOLD_MINUTES,
+        "reads": reads,
+        "approval": if input.needs_approval { "user" } else { "none" },
+        "requiresCleanTree": true,
+        "writes": { "result": input.result.trim() },
+        "instructions": input.instructions.trim(),
+    }))
+    .map_err(|error| Error::refusal(error.to_string()))?;
+    Ok(CatalogueChange::Brick { id, content })
 }
 
 /// The bricks of `catalogue`, with `id` put out of service or back into it.
@@ -224,7 +300,7 @@ fn write_disabled(home: &Path, change: impl FnOnce(&mut Vec<String>)) -> Result<
     )
 }
 
-/// Records the prompt cache TTL the master picks for the sessions of a brick. Not a change of the
+/// Records the prompt cache TTL the user picks for the sessions of a brick. Not a change of the
 /// catalogue: the orchestrator does not propose it.
 pub fn set_cache_ttl(home: &Path, catalogue: &Catalogue, id: &str, cache_ttl: CacheTtl) -> Result<()> {
     if require_known(catalogue, id)?.watch.is_some() {
@@ -287,22 +363,17 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().expect("home");
+            crate::catalogue::tests::keep_retired_bricks(dir.path());
             let live = LiveCatalogue::load(dir.path()).expect("catalogue");
             Self { dir, live }
         }
 
         fn check(&self, change: &CatalogueChange) -> Result<()> {
-            check_change(
-                self.dir.path(),
-                &self.live.current(),
-                &["plan".to_owned()],
-                change,
-                false,
-            )
+            check_change(self.dir.path(), &self.live.current(), &default_steps(), change, false)
         }
 
         fn apply(&self, change: &CatalogueChange) -> Result<()> {
-            apply_change(self.dir.path(), &self.live.current(), &["plan".to_owned()], change)?;
+            apply_change(self.dir.path(), &self.live.current(), &default_steps(), change)?;
             self.live.refresh();
             Ok(())
         }
@@ -310,6 +381,12 @@ mod tests {
         fn describe(&self, change: &CatalogueChange) -> String {
             describe_change(self.dir.path(), &self.live.current(), change)
         }
+    }
+
+    fn default_steps() -> Vec<String> {
+        ["qualification", "plan", "implementation", "tests"]
+            .map(str::to_owned)
+            .to_vec()
     }
 
     fn refusal(result: Result<()>) -> String {
@@ -396,7 +473,12 @@ mod tests {
     fn disables_and_enables_a_brick_without_deleting_it() {
         let home = Home::new();
         let disable = |id: &str| CatalogueChange::Disable { id: id.to_owned() };
-        assert!(refusal(home.check(&disable("plan"))).contains("defaultSteps"));
+        // One of the default workflow goes too, unless the bricks left no longer follow each other.
+        home.check(&disable("plan")).expect("disable plan");
+        assert_eq!(
+            refusal(home.check(&disable("implementation"))),
+            "le parcours par défaut ne tiendrait plus : tests doit venir après implementation ou correction"
+        );
         assert!(
             refusal(home.check(&disable("correction"))).contains("fixedBy cite une brique désactivée (correction)")
         );

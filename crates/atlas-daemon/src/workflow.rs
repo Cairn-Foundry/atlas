@@ -55,13 +55,29 @@ pub fn workflow_issues(catalogue: &Catalogue, brick_ids: &[String], before: &[St
     issues
 }
 
+/// The bricks of `default_steps` an agent goes through: those the user disabled are left out.
+pub fn default_workflow(catalogue: &Catalogue, default_steps: &[String]) -> Vec<String> {
+    let is_in_service = |id: &&String| catalogue.get(*id).is_none_or(|brick| !brick.is_disabled);
+    default_steps.iter().filter(is_in_service).cloned().collect()
+}
+
+/// Why the default workflow would not hold, empty when it does.
+pub fn default_workflow_issues(catalogue: &Catalogue, default_steps: &[String]) -> Vec<String> {
+    let steps = default_workflow(catalogue, default_steps);
+    if steps.is_empty() {
+        return vec![tr!("il n'aurait plus aucune brique", "it would have no brick left")];
+    }
+    workflow_issues(catalogue, &steps, &[])
+}
+
 /// What makes a brick a review whose findings call for a correction and another pass: a review
-/// by an agent, or the feedback of the merge requests the daemon watches.
+/// by an agent, or the feedback of the merge requests the daemon reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LoopingReview<'a> {
     /// Severities an agent's review counts; none for the feedback of a merge request, which all counts.
     pub fail_on: &'a [Severity],
-    pub max_passes: u32,
+    /// Passes before the user is asked; none to go on until nothing is left.
+    pub max_passes: Option<u32>,
     /// The bricks that fix the findings, in order, before the next pass.
     pub fixed_by: &'a [String],
     /// The pass is the feedback of the merge requests: it is there to be fixed.
@@ -74,7 +90,8 @@ pub fn looping_review(brick: &Brick) -> Option<LoopingReview<'_>> {
     }
     Some(LoopingReview {
         fail_on: brick.fail_on.as_deref().unwrap_or_default(),
-        max_passes: brick.max_passes?,
+        // The passes of a watch are rounds that nothing chains: they limit what starts one.
+        max_passes: brick.max_passes.filter(|_| brick.watch.is_none()),
         fixed_by: &brick.fixed_by,
         is_watch: brick.watch.is_some(),
     })
@@ -93,8 +110,7 @@ pub fn loop_pass_count(steps: &[StepRecord], catalogue: &Catalogue) -> u32 {
                 let next = steps.get(index + 1).map(|next| &next.brick_id);
                 open = catalogue.get(&step.brick_id).filter(|brick| {
                     // A watch always runs again; a review alone merely reports its findings.
-                    brick.max_passes.is_some()
-                        && !brick.fixed_by.is_empty()
+                    !brick.fixed_by.is_empty()
                         && (brick.watch.is_some()
                             || next.is_some_and(|next| *next == brick.id || brick.fixed_by.contains(next)))
                 });
@@ -123,7 +139,7 @@ pub enum ReviewOutcome {
     ReportOnly,
     /// Findings to fix, then a fresh pass on the fixes.
     FixAndReview,
-    /// Findings left after the last pass: the master decides.
+    /// Findings left after the last pass: the user decides.
     Exhausted,
 }
 
@@ -140,7 +156,7 @@ pub fn evaluate_review_pass(
         ReviewOutcome::Converged
     } else if !is_fix_expected && !review.is_watch {
         ReviewOutcome::ReportOnly
-    } else if pass >= review.max_passes {
+    } else if review.max_passes.is_some_and(|max_passes| pass >= max_passes) {
         ReviewOutcome::Exhausted
     } else {
         ReviewOutcome::FixAndReview
@@ -175,6 +191,7 @@ pub fn can_share_session(
         && current.effort == next_effort
         && current.cache_ttl == next.effective_cache_ttl()
         && next.command.is_none()
+        && next.fail_on.is_none()
         && next.max_passes.is_none()
         && next.watch.is_none()
         && !next.fresh_session
@@ -223,7 +240,7 @@ pub fn command_placeholders(template: &str) -> Vec<&str> {
     placeholders(template).into_iter().map(|(_, name)| name).collect()
 }
 
-/// Milliseconds the agent has actively spent in its step: waiting for the master does not count.
+/// Milliseconds the agent has actively spent in its step: waiting for the user does not count.
 pub fn active_step_ms(agent: &AgentRecord, now: DateTime<Utc>) -> i64 {
     let total = crate::clock::parse_iso(&agent.step_started_at).map_or(0, |start| (now - start).num_milliseconds());
     let current_wait = agent.waiting_since.as_deref().map_or(0, |since| elapsed_ms(since, now));
@@ -310,15 +327,7 @@ mod tests {
     #[test]
     fn accepts_the_default_workflow_and_names_what_breaks_another() {
         let catalogue = shipped_catalogue();
-        let default_steps = ids(&[
-            "qualification",
-            "plan",
-            "implementation",
-            "tests",
-            "review",
-            "correction",
-            "ship",
-        ]);
+        let default_steps = ids(&["implementation", "review", "correction", "ship"]);
         assert!(workflow_issues(&catalogue, &default_steps, &[]).is_empty());
         let issues = workflow_issues(&catalogue, &ids(&["correction", "ghost"]), &[]);
         assert_eq!(
@@ -368,11 +377,16 @@ mod tests {
         let review = looping_review(&catalogue["review"]).expect("looping review");
         assert_eq!(evaluate_review_pass(review, 1, 0, true), ReviewOutcome::Converged);
         assert_eq!(evaluate_review_pass(review, 1, 2, false), ReviewOutcome::ReportOnly);
-        assert_eq!(evaluate_review_pass(review, 1, 2, true), ReviewOutcome::FixAndReview);
-        assert_eq!(
-            evaluate_review_pass(review, review.max_passes, 2, true),
-            ReviewOutcome::Exhausted
-        );
+        // The shipped review has no limit: it goes on until nothing is left.
+        for pass in [1, 3, 12] {
+            assert_eq!(evaluate_review_pass(review, pass, 2, true), ReviewOutcome::FixAndReview);
+        }
+        let limited = LoopingReview {
+            max_passes: Some(2),
+            ..review
+        };
+        assert_eq!(evaluate_review_pass(limited, 1, 2, true), ReviewOutcome::FixAndReview);
+        assert_eq!(evaluate_review_pass(limited, 2, 2, true), ReviewOutcome::Exhausted);
         assert!(looping_review(&catalogue["plan"]).is_none());
     }
 

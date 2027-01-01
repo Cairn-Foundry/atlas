@@ -1,13 +1,15 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Where the master writes to the orchestrator: mentions, history on the arrows, broadcast, and the stop of a run.
+//! Where the user writes in a thread: mentions, history on the arrows, broadcast, and the stop of a run.
 
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
+use adret::theme::ActiveTheme as _;
 use atlas_i18n::tr;
+use atlas_link::routes;
 use gpui_kit::component::input::{Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState};
 use gpui_kit::{
     Action, AnyElement, App, AppContext as _, Bounds, Context, Entity, Focusable as _, FontWeight, InteractiveElement,
@@ -16,23 +18,25 @@ use gpui_kit::{
 };
 use serde_json::json;
 
-use crate::client::path_segment;
-use crate::icons::{self, icon};
+use crate::channel_text;
+use crate::factory::ThreadKey;
 use crate::mentions::{self, MentionTarget};
 use crate::message_history::{Browse, recall_next, recall_previous};
-use crate::model::MessageRole;
+use crate::model::{MessageRole, OnboardingStep};
 use crate::store::{LanguageChanged, Store};
-use crate::theme::{MONO_FONT, Palette, SANS_FONT};
-use crate::ui::{KeyboardStop as _, soft_shadow, tip};
+use crate::text_menu;
+use crate::theme::{MONO_FONT, Palette, SANS_FONT, text};
+use crate::thread::is_from_user;
+use crate::ui::{KeyboardStop as _, link, send_button, tip};
 
-const TEXT_SIZE: Pixels = px(14.0);
-const LINE_HEIGHT: Pixels = px(21.0);
+const TEXT_SIZE: Pixels = px(15.0);
+const LINE_HEIGHT: Pixels = px(22.0);
 /// What the field keeps around its text, at its default size.
 const FIELD_PADDING_X: Pixels = px(10.0);
 const FIELD_PADDING_Y: Pixels = px(8.0);
-const MIN_ROWS: usize = 2;
-const MAX_ROWS: usize = 16;
-const BUTTON_SIDE: f32 = 44.0;
+const MIN_ROWS: usize = 1;
+const MAX_ROWS: usize = 12;
+const SIDE: f32 = 48.0;
 
 /// What the mention being typed may name.
 struct Suggestions {
@@ -43,12 +47,16 @@ struct Suggestions {
 
 pub struct Composer {
     store: Entity<Store>,
+    /// The thread its messages go to.
+    key: ThreadKey,
     field: Entity<TextareaState>,
     /// The width the text wraps in, known once the field is laid out.
     field_width: Rc<Cell<Pixels>>,
     is_broadcast: bool,
     is_sending: bool,
     error: Option<String>,
+    /// What was typed when a withdrawn message took its place, the last one first to come back.
+    set_aside: Vec<String>,
     browse: Option<Browse>,
     highlighted: usize,
     list_scroll: ScrollHandle,
@@ -94,7 +102,7 @@ fn caret_lines(text: &str, caret: usize, width: Pixels, window: &Window) -> (boo
 }
 
 impl Composer {
-    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<Store>, key: ThreadKey, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(MIN_ROWS, MAX_ROWS)
@@ -118,11 +126,13 @@ impl Composer {
             .detach();
         Self {
             store,
+            key,
             field,
             field_width: Rc::default(),
             is_broadcast: false,
             is_sending: false,
             error: None,
+            set_aside: Vec::new(),
             browse: None,
             highlighted: 0,
             list_scroll: ScrollHandle::new(),
@@ -130,15 +140,35 @@ impl Composer {
         }
     }
 
-    fn placeholder(&self) -> String {
+    fn placeholder(&self, cx: &App) -> String {
         if self.is_broadcast {
-            tr!("Message pour tous les agents", "Message for all agents")
-        } else {
-            tr!(
-                "Écrire à l'orchestrateur, @ pour un agent ou un projet",
-                "Write to the orchestrator, @ for an agent or a project"
-            )
+            return tr!("Message pour tous les agents", "Message for all agents");
         }
+        let factory = &self.store.read(cx).factory;
+        let Some(id) = &self.key else {
+            return if factory.onboarding == OnboardingStep::Done {
+                tr!("Demandez n'importe quoi", "Ask anything")
+            } else {
+                tr!("Ou répondez avec vos mots", "Or answer in your own words")
+            };
+        };
+        match factory.channel(id) {
+            Some(channel) if channel.archived_at.is_some() => {
+                tr!("Écrire ici rouvre le channel", "Writing here reopens the channel")
+            }
+            Some(channel) => tr!("Répondre dans {}", "Reply in {}", channel_text::title(channel)),
+            // The discussion of a merge request is no channel of the list.
+            None => tr!("Une question sur cette MR", "A question about this MR"),
+        }
+    }
+
+    pub fn is_broadcast(&self) -> bool {
+        self.is_broadcast
+    }
+
+    pub fn set_broadcast(&mut self, is_broadcast: bool, cx: &mut Context<Self>) {
+        self.is_broadcast = is_broadcast;
+        cx.notify();
     }
 
     fn text(&self, cx: &App) -> String {
@@ -152,12 +182,41 @@ impl Composer {
         });
     }
 
-    /// Puts a withdrawn message back in the field, unless something is already typed there.
+    /// Puts a withdrawn message back in the field. What was typed there waits aside until this one
+    /// is sent or dropped.
     pub fn recall(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.text(cx).trim().is_empty() {
-            self.put(text, text.len(), window, cx);
-            self.field.update(cx, |field, cx| field.focus(window, cx));
+        let typed = self.text(cx);
+        if !typed.trim().is_empty() && typed != text {
+            self.set_aside.push(typed);
         }
+        self.browse = None;
+        self.put(text, text.len(), window, cx);
+        self.field.update(cx, |field, cx| field.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Empties the field, which gets back what was typed before a message came back in it.
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.set_aside.pop().unwrap_or_default();
+        self.put(&typed, typed.len(), window, cx);
+        cx.notify();
+    }
+
+    /// Whether leaving loses nothing: no word typed, kept aside or on its way.
+    pub fn is_untouched(&self, cx: &App) -> bool {
+        !self.is_sending && self.set_aside.is_empty() && self.text(cx).trim().is_empty()
+    }
+
+    /// Writes what the user wants to talk about, after what he already typed.
+    pub fn quote(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.text(cx);
+        let text = if typed.trim().is_empty() {
+            words.to_owned()
+        } else {
+            format!("{}\n\n{words}", typed.trim_end())
+        };
+        self.put(&text, text.len(), window, cx);
+        self.field.update(cx, |field, cx| field.focus(window, cx));
     }
 
     fn suggestions(&self, window: &Window, cx: &App) -> Option<Suggestions> {
@@ -214,9 +273,10 @@ impl Composer {
             .store
             .read(cx)
             .factory
-            .messages
-            .iter()
-            .filter(|message| message.role == MessageRole::User)
+            .thread(&self.key)
+            .into_iter()
+            .flat_map(|thread| &thread.messages)
+            .filter(|message| is_from_user(message))
             .map(|message| message.text.clone())
             .collect();
         // An edit, a picked mention or a cleared field all end browsing: the text is no longer the recalled one.
@@ -266,17 +326,25 @@ impl Composer {
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.text(cx).trim().to_owned();
+        let text = self.text(cx);
+        self.send_text(&text, window, cx);
+    }
+
+    /// Sends words of the user: those of the field, or a reply that was offered.
+    pub fn send_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.trim().to_owned();
         if text.is_empty() || self.is_sending {
             return;
         }
         self.is_sending = true;
         self.error = None;
         cx.notify();
+        self.store.update(cx, |store, _| store.keep_channel(&self.key));
         let store = self.store.read(cx);
         let (agents, projects) = mentions::mentioned(&text, &store.factory.agents, &store.factory.projects);
-        let body = json!({ "text": text, "broadcast": self.is_broadcast, "mentions": agents, "projects": projects });
-        let answer = store.request(cx, move |client| client.post("/api/messages", Some(&body)));
+        let body = json!({ "text": text, "channelId": self.key, "broadcast": self.is_broadcast, "mentions": agents,
+            "projects": projects });
+        let answer = store.request(cx, move |client| client.post(routes::MESSAGES, Some(&body)));
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -285,7 +353,7 @@ impl Composer {
                     Ok(()) => {
                         // What was typed while the message was leaving stays in the field.
                         if this.text(cx).trim() == text {
-                            this.put("", 0, window, cx);
+                            this.clear(window, cx);
                         }
                         this.browse = None;
                         this.is_broadcast = false;
@@ -309,19 +377,35 @@ impl Composer {
         .detach();
     }
 
-    fn stop(&mut self, run_id: &str, cx: &mut Context<Self>) {
+    /// The message the running request answers: the last one that does not wait for its turn.
+    fn message_under_way(&self, cx: &App) -> Option<String> {
+        let factory = &self.store.read(cx).factory;
+        let queued = factory.activity(&self.key).map(|activity| &activity.queued_message_ids);
+        let mut sent = factory.thread(&self.key)?.messages.iter().rev();
+        let message = sent.find(|message| {
+            message.role == MessageRole::User && queued.is_none_or(|queued| !queued.contains(&message.id))
+        })?;
+        // The words of another conversation are not his to take back.
+        is_from_user(message).then(|| message.text.clone())
+    }
+
+    fn stop(&mut self, run_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
         cx.notify();
-        let path = format!("/api/orchestrator/runs/{}/stop", path_segment(run_id));
+        let stopped = self.message_under_way(cx);
+        let path = routes::path(routes::ORCHESTRATOR_RUN_STOP, &[run_id]);
         let answer = self.store.read(cx).request(cx, move |client| client.post(&path, None));
-        cx.spawn(async move |this, cx| {
-            if let Err(error) = answer.await {
-                let _ = this.update(cx, |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update_in(cx, |this, window, cx| match (answer, stopped) {
+                (Ok(()), Some(text)) => this.recall(&text, window, cx),
+                (Ok(()), None) => {}
+                (Err(error), _) => {
                     this.error =
                         Some(error.message_or(tr!("Impossible d'arrêter la requête.", "Could not stop the request.")));
                     cx.notify();
-                });
-            }
+                }
+            });
         })
         .detach();
     }
@@ -339,9 +423,9 @@ impl Composer {
             .min_h(px(40.0))
             .items_center()
             .gap(px(10.0))
-            .rounded(px(10.0))
+            .rounded(px(12.0))
             .px(px(10.0))
-            .text_size(px(13.0))
+            .text_size(text::LABEL)
             .when(index == self.highlighted, |line| line.bg(palette.secondary))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.highlighted != index {
@@ -362,7 +446,7 @@ impl Composer {
                 div()
                     .flex_none()
                     .font_family(MONO_FONT)
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .child(target.name().to_owned()),
             )
             .children(title.map(|title| {
@@ -383,7 +467,7 @@ impl Composer {
                     .flex_none()
                     .px(px(10.0))
                     .pt_1()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.subtle)
                     .child(label)
@@ -396,9 +480,10 @@ impl Composer {
         div()
             .id("mentions")
             .absolute()
-            .left_4()
-            .right_4()
+            .left_0()
+            .right_0()
             .bottom(relative(1.0))
+            .mb_2()
             .occlude()
             .flex()
             .flex_col()
@@ -406,11 +491,11 @@ impl Composer {
             .max_h(px(320.0))
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll)
-            .rounded(px(14.0))
+            .rounded(px(18.0))
             .border_1()
             .border_color(palette.border)
             .bg(palette.card)
-            .shadow(soft_shadow())
+            .shadow(vec![cx.theme().shadow_float()])
             .p(px(6.0))
             .children(group("Agents".to_owned(), 0..agent_count))
             .children(group(tr!("Projets", "Projects"), agent_count..targets.len()))
@@ -421,47 +506,40 @@ impl Composer {
             .store
             .read(cx)
             .factory
-            .stoppable_run_id
-            .clone()
+            .activity(&self.key)
+            .and_then(|activity| activity.stoppable_run_id.clone())
             .filter(|_| is_empty);
-        let round = |id: &'static str, label: String| {
-            div()
-                .id(id)
+        if let Some(run_id) = run_id {
+            let label = tr!("Arrêter", "Stop");
+            return div()
+                .id("stop")
                 .flex()
                 .flex_none()
-                .size(px(BUTTON_SIDE))
+                .size(px(SIDE))
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(palette.primary)
-                .text_color(palette.primary_foreground)
+                .bg(palette.accent)
                 .keyboard_stop(palette)
                 .aria_label(label.clone())
                 .tooltip(tip(label))
-        };
-        if let Some(run_id) = run_id {
-            return round("stop", tr!("Arrêter", "Stop"))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
+                .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, window, cx| {
                     // The second click of a double click on Send lands here once the field empties.
                     if event.click_count() <= 1 {
-                        this.stop(&run_id, cx);
+                        this.stop(&run_id, window, cx);
                     }
                 }))
-                .child(div().size(px(8.0)).bg(palette.primary_foreground));
+                .child(div().size(px(12.0)).rounded(px(3.0)).bg(gpui_kit::white()));
         }
         let can_send = !is_empty && !self.is_sending;
-        round("send", tr!("Envoyer", "Send"))
-            .map(|button| {
-                if can_send {
-                    button
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
-                } else {
-                    button.opacity(0.3)
-                }
-            })
-            .child(icon(icons::SEND, 16.0))
+        send_button(
+            "send",
+            SIDE,
+            can_send,
+            palette,
+            cx.listener(|this, _, window, cx| this.send(window, cx)),
+        )
     }
 }
 
@@ -476,116 +554,157 @@ impl Render for Composer {
         let is_focused = self.field.focus_handle(cx).is_focused(window);
         let is_empty = self.text(cx).trim().is_empty();
         let width = Rc::clone(&self.field_width);
-        let hover = palette.secondary;
-        let broadcast = div()
-            .id("broadcast")
-            .flex()
-            .h(px(BUTTON_SIDE))
-            .items_center()
-            .gap(px(6.0))
-            .rounded(px(10.0))
+        let field = div()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(SIDE))
+            .rounded(px(SIDE / 2.0))
+            .border_1()
+            .border_color(if is_focused { palette.accent } else { palette.border })
+            .bg(palette.background)
             .px(px(10.0))
-            .text_size(px(13.0))
-            .cursor_pointer()
-            .keyboard_stop(&palette)
-            .aria_toggled(self.is_broadcast.into())
-            .map(|toggle| {
-                if self.is_broadcast {
-                    toggle.bg(palette.secondary).text_color(palette.foreground)
-                } else {
-                    toggle
-                        .text_color(palette.muted_foreground)
-                        .hover(move |style| style.bg(hover))
-                }
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.is_broadcast = !this.is_broadcast;
-                cx.notify();
+            .py(px(4.0))
+            .capture_action(Self::before_field(cx, |this, _: &MoveUp, window, cx| {
+                this.press_arrow(true, window, cx)
             }))
-            .child(icon(icons::BROADCAST, 16.0))
-            .child(tr!("Diffuser à tous", "Broadcast to all"));
+            .capture_action(Self::before_field(cx, |this, _: &MoveDown, window, cx| {
+                this.press_arrow(false, window, cx)
+            }))
+            .capture_action(Self::before_field(cx, |this, enter: &Enter, window, cx| {
+                !enter.shift && this.press_pick(window, cx)
+            }))
+            .capture_action(Self::before_field(cx, |this, _: &IndentInline, window, cx| {
+                this.press_pick(window, cx)
+            }))
+            .capture_action(Self::before_field(cx, |this, _: &Escape, window, cx| {
+                this.press_escape(window, cx)
+            }))
+            .child(
+                div()
+                    .relative()
+                    .text_size(TEXT_SIZE)
+                    .line_height(LINE_HEIGHT)
+                    .child(
+                        canvas(
+                            move |bounds: Bounds<Pixels>, _, _| width.set(bounds.size.width),
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(FIELD_PADDING_X)
+                        .right(FIELD_PADDING_X),
+                    )
+                    // The field draws its own on a single line, cut at the edge.
+                    .when(self.field.read(cx).value().is_empty(), |field| {
+                        field.child(
+                            div()
+                                .absolute()
+                                .top(FIELD_PADDING_Y)
+                                .left(FIELD_PADDING_X)
+                                .right(FIELD_PADDING_X)
+                                .truncate()
+                                .text_color(palette.muted_foreground)
+                                .child(self.placeholder(cx)),
+                        )
+                    })
+                    // Before the field, which would open the menu of the system.
+                    .capture_any_mouse_down({
+                        let focus = self.field.focus_handle(cx);
+                        move |event, window, cx| {
+                            if event.button == MouseButton::Right {
+                                focus.focus(window, cx);
+                                text_menu::open(event.position, text_menu::writing_rows(&focus), window, cx);
+                            }
+                        }
+                    })
+                    .child(Textarea::new(&self.field).appearance(false).aria_label("Message")),
+            );
         div()
             .relative()
-            .flex_none()
-            .px_4()
-            .pt_3()
-            .pb_5()
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .rounded(px(18.0))
-                    .border_1()
-                    .border_color(if is_focused { palette.ring } else { palette.border })
-                    .bg(palette.background)
-                    .p_3()
-                    .capture_action(Self::before_field(cx, |this, _: &MoveUp, window, cx| {
-                        this.press_arrow(true, window, cx)
-                    }))
-                    .capture_action(Self::before_field(cx, |this, _: &MoveDown, window, cx| {
-                        this.press_arrow(false, window, cx)
-                    }))
-                    .capture_action(Self::before_field(cx, |this, enter: &Enter, window, cx| {
-                        !enter.shift && this.press_pick(window, cx)
-                    }))
-                    .capture_action(Self::before_field(cx, |this, _: &IndentInline, window, cx| {
-                        this.press_pick(window, cx)
-                    }))
-                    .capture_action(Self::before_field(cx, |this, _: &Escape, window, cx| {
-                        this.press_escape(window, cx)
-                    }))
-                    .child(
-                        div()
-                            .relative()
-                            .text_size(TEXT_SIZE)
-                            .line_height(LINE_HEIGHT)
-                            .child(
-                                canvas(
-                                    move |bounds: Bounds<Pixels>, _, _| width.set(bounds.size.width),
-                                    |_, (), _, _| {},
-                                )
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(FIELD_PADDING_X)
-                                .right(FIELD_PADDING_X),
-                            )
-                            // The field draws its own on a single line, cut at the edge.
-                            .when(self.field.read(cx).value().is_empty(), |field| {
-                                field.child(
-                                    div()
-                                        .absolute()
-                                        .top(FIELD_PADDING_Y)
-                                        .left(FIELD_PADDING_X)
-                                        .right(FIELD_PADDING_X)
-                                        .text_color(palette.muted_foreground)
-                                        .child(self.placeholder()),
-                                )
-                            })
-                            .child(
-                                Textarea::new(&self.field)
-                                    .appearance(false)
-                                    .aria_label(tr!("Message à l'orchestrateur", "Message to the orchestrator")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(broadcast)
-                            .child(self.main_button(is_empty, &palette, cx)),
-                    ),
+                    .items_end()
+                    .gap(px(10.0))
+                    .child(field)
+                    .child(self.main_button(is_empty, &palette, cx)),
             )
+            .when(!self.set_aside.is_empty(), |column| {
+                column.child(
+                    div()
+                        .mt_2()
+                        .flex()
+                        .gap_2()
+                        .text_size(text::SMALL)
+                        .text_color(palette.muted_foreground)
+                        .child(tr!(
+                            "Votre brouillon revient après l'envoi.",
+                            "Your draft comes back once this is sent."
+                        ))
+                        .child(
+                            link(
+                                "drop-recalled".to_owned(),
+                                tr!("Abandonner ce message", "Drop this message"),
+                                &palette,
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| this.clear(window, cx))),
+                        ),
+                )
+            })
             .children(self.error.clone().map(|error| {
                 div()
                     .mt_2()
-                    .text_size(px(12.0))
+                    .text_size(text::SMALL)
                     .text_color(palette.blocked_text)
                     .child(error)
             }))
             .children(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::factory::tests::loaded;
+    use crate::store::Section;
+
+    #[gpui_kit::test]
+    fn a_withdrawn_message_takes_the_place_of_a_draft_that_comes_back(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            crate::theme::show(false, cx);
+        });
+        let store = cx.new(|_| Store::showing(loaded(), Section::Channels, None));
+        let window = cx.add_window(|window, cx| Composer::new(store, None, window, cx));
+        let texts = window.update(cx, |composer, window, cx| {
+            composer.put("a draft", 7, window, cx);
+            composer.recall("sent too soon", window, cx);
+            let recalled = composer.text(cx);
+            composer.put("", 0, window, cx);
+            assert!(!composer.is_untouched(cx), "the draft still waits aside");
+            composer.clear(window, cx);
+            let restored = composer.text(cx);
+            composer.clear(window, cx);
+            (recalled, restored, composer.is_untouched(cx))
+        });
+        let (recalled, restored, is_untouched) = texts.expect("a window");
+        assert_eq!((recalled.as_str(), restored.as_str()), ("sent too soon", "a draft"));
+        assert!(is_untouched);
+    }
+
+    #[gpui_kit::test]
+    fn the_message_under_way_is_not_one_that_waits(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx);
+            crate::theme::show(false, cx);
+        });
+        // The second message of that factory is queued behind the first.
+        let store = cx.new(|_| Store::showing(loaded(), Section::Channels, None));
+        let window = cx.add_window(|window, cx| Composer::new(store, None, window, cx));
+        let text = window.update(cx, |composer, _, cx| composer.message_under_way(cx));
+        assert_eq!(text.expect("a window").as_deref(), Some("one"));
     }
 }

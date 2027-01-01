@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::contract::{Issue, is_brick_id};
 
-/// Section of the agent's file that is not written by a brick: the master's note at launch.
+/// Section of the agent's file that is not written by a brick: the user's note at launch.
 pub const NOTE_SECTION: &str = "note";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -23,7 +23,9 @@ pub const NOTE_SECTION: &str = "note";
 pub enum BrickApproval {
     #[default]
     None,
-    Master,
+    /// The bricks edited under an earlier version still say `master`.
+    #[serde(alias = "master")]
+    User,
     Orchestrator,
 }
 
@@ -131,7 +133,7 @@ pub struct Brick {
     /// What the brick does and when to use it: all the orchestrator reads to assemble a workflow.
     #[schemars(length(min = 1))]
     pub description: String,
-    /// What the master reads of the brick in the settings, in his language; without it he reads
+    /// What the user reads of the brick in the settings, in his language; without it he reads
     /// `name` and `description`, written for the orchestrator.
     #[serde(default)]
     pub labels: Option<BrickLabels>,
@@ -154,7 +156,7 @@ pub struct Brick {
     #[serde(default)]
     #[schemars(inner(regex(pattern = "^[a-z][a-z0-9-]*$")))]
     pub requires: Vec<String>,
-    /// Sections of the agent's file handed to the brick: brick ids, or `note` for the master's note.
+    /// Sections of the agent's file handed to the brick: brick ids, or `note` for the user's note.
     #[serde(default)]
     #[schemars(inner(regex(pattern = "^[a-z][a-z0-9-]*$")))]
     pub reads: Vec<String>,
@@ -191,7 +193,8 @@ pub struct Brick {
     #[serde(default)]
     #[schemars(length(min = 1))]
     pub command: Option<String>,
-    /// Review bricks: passes allowed before the master is asked.
+    /// Review bricks: passes allowed before the user is asked; without it, a review goes on until
+    /// nothing is left at the threshold.
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub max_passes: Option<u32>,
@@ -208,12 +211,12 @@ pub struct Brick {
     #[serde(default, deserialize_with = "one_or_many")]
     #[schemars(with = "Option<OneOrMany>")]
     pub fixed_by: Vec<String>,
-    /// Run by the daemon itself, without a session: the step waits for the merge requests of the
-    /// agent, then hands over their failed pipelines and their open threads as findings.
+    /// Run by the daemon itself, without a session: the step hands over at once the failed
+    /// pipelines and the open threads of the merge requests of the agent, as findings.
     #[serde(default)]
     pub watch: Option<WatchSettings>,
     /// Bricks after which the daemon adds this one by itself, as long as it is in service: the
-    /// master turns it off by disabling the brick.
+    /// user turns it off by disabling the brick. Without effect on a `watch` brick.
     #[serde(default)]
     #[schemars(inner(regex(pattern = "^[a-z][a-z0-9-]*$")))]
     pub follows: Vec<String>,
@@ -255,7 +258,7 @@ impl Brick {
     }
 }
 
-/// The name and the description of a brick as the master reads them.
+/// The name and the description of a brick as the user reads them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BrickLabels {
@@ -293,12 +296,12 @@ impl Localized {
     }
 }
 
-/// What a `watch` brick waits for before it hands over the feedback of the merge requests.
+/// When the daemon plans a `watch` brick on a delivered agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WatchSettings {
-    /// Minutes without any new comment once every pipeline is green, so that the reviewers that
-    /// come after the pipeline (bots included) have their say.
+    /// Minutes without any new comment before it does, so that the reviewers (bots included) are
+    /// done writing.
     #[serde(default = "default_quiet_minutes")]
     #[schemars(range(min = 1))]
     pub quiet_minutes: u32,
@@ -338,14 +341,14 @@ fn id_rule() -> String {
 }
 
 impl Brick {
-    /// The name the master reads, in `language`.
+    /// The name the user reads, in `language`.
     pub fn label_name(&self, language: Language) -> &str {
         self.labels
             .as_ref()
             .map_or(&self.name, |labels| labels.name.get(language))
     }
 
-    /// The description the master reads, in `language`.
+    /// The description the user reads, in `language`.
     pub fn label_description(&self, language: Language) -> &str {
         self.labels
             .as_ref()
@@ -469,14 +472,9 @@ impl Brick {
             ),
         );
         require(
-            self.fail_on.is_none() || self.max_passes.is_some(),
-            "maxPasses",
-            &tr!("failOn demande maxPasses", "failOn requires maxPasses"),
-        );
-        require(
-            self.later_pass_model.is_none() || self.max_passes.is_some(),
+            self.later_pass_model.is_none() || self.fail_on.is_some(),
             "laterPassModel",
-            &tr!("laterPassModel demande maxPasses", "laterPassModel requires maxPasses"),
+            &tr!("laterPassModel demande failOn", "laterPassModel requires failOn"),
         );
         require(
             self.fixed_by.is_empty() || self.fail_on.is_some() || is_watch,
@@ -601,7 +599,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn speaks_to_the_master_in_his_language_and_falls_back_on_the_name() {
+    fn reads_the_approval_of_a_brick_edited_under_an_earlier_version() {
+        let brick = brick(&format!("{MINIMAL}approval: master\n")).expect("brick");
+        assert_eq!(brick.approval, BrickApproval::User);
+    }
+
+    #[test]
+    fn speaks_to_the_user_in_his_language_and_falls_back_on_the_name() {
         assert_eq!(brick(MINIMAL).expect("brick").label_name(Language::Fr), "Plan");
         let labelled = brick(&format!(
             "{MINIMAL}labels:\n  name: {{ fr: ' Plan détaillé ', en: Detailed plan }}\n  description: {{ fr: Un plan, en: A plan }}\n"
@@ -669,14 +673,14 @@ pub(crate) mod tests {
         ))
         .expect_err("issues");
         let paths: Vec<&str> = issues.iter().map(|issue| issue.path.as_str()).collect();
-        assert_eq!(paths, ["id", "thresholdMinutes", "requires", "requires", "maxPasses"]);
+        assert_eq!(paths, ["id", "thresholdMinutes", "requires", "requires"]);
     }
 
     #[test]
     fn refuses_review_options_without_what_they_depend_on() {
         let issues = brick(&format!("{MINIMAL}laterPassModel: sonnet\nfixedBy: correction\n")).expect_err("issues");
         let messages: Vec<&str> = issues.iter().map(|issue| issue.message.as_str()).collect();
-        assert_eq!(messages, ["laterPassModel demande maxPasses", "fixedBy demande failOn"]);
+        assert_eq!(messages, ["laterPassModel demande failOn", "fixedBy demande failOn"]);
     }
 
     #[test]

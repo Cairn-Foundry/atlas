@@ -42,12 +42,14 @@ impl AgentService {
         )
     }
 
-    /// Takes the agent off the board. Its session closes; its branch and folder stay.
+    /// Takes the agent off the board. Its session closes and its branch stays;
+    /// `tidy_disk` removes its folder later.
     pub fn archive(&self, agent_id: &str) -> Result<()> {
         self.close_session(agent_id, "archived", Duration::ZERO)?;
+        self.close_environment(agent_id);
         self.withdraw_plan(agent_id)?;
         // Approving would let the waiting step close on an agent off the board, and tell the
-        // master it waits for his review.
+        // user it waits for his review.
         if let Some(pending) = self.approvals().remove(agent_id) {
             let _ = pending
                 .settle
@@ -64,7 +66,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// Puts an archived agent back on the board. Its session stays closed: the master resumes it.
+    /// Puts an archived agent back on the board. Its session stays closed: the user resumes it.
     pub fn restore(&self, agent_id: &str) -> Result<()> {
         let agent = self.store().require_agent(agent_id)?;
         if agent.archived_at.is_none() {
@@ -106,13 +108,13 @@ impl AgentService {
         let now = self.now();
         let mut found = Vec::new();
         for agent in self.store().list_agents(false)? {
-            if agent.status != AgentStatus::Working || agent.threshold_alerted {
+            if agent.status != AgentStatus::Working || agent.threshold_alerted || self.is_paused(&agent.id) {
                 continue;
             }
             let Some(step) = agent.current_step() else {
                 continue;
             };
-            // A brick the master deleted costs this agent its alert, not the agents listed after it.
+            // A brick the user deleted costs this agent its alert, not the agents listed after it.
             let brick = match self.brick(&step.brick_id) {
                 Ok(brick) => brick,
                 Err(error) => {

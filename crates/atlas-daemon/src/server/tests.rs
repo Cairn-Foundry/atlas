@@ -7,17 +7,28 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::Method;
+use axum::http::header::{
+    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_REQUEST_METHOD, AUTHORIZATION,
+    CONTENT_TYPE, HOST, ORIGIN,
+};
 use futures_util::{SinkExt, StreamExt};
+use serde_json::Value;
 use tokio::sync::Semaphore;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
+use super::access::{hostname, is_same_secret};
+use super::sockets::to_server_event;
 use super::*;
 use crate::clock::iso;
-use crate::contract::{AgentStatus, CreateAgentInput, RepoInput, StepState, StepUsage, ToolId, ToolState, ToolView};
+use crate::contract::{
+    AgentStatus, CardAnswerInput, CardKind, CreateAgentInput, MessageKind, RepoInput, StepState, StepUsage,
+    ThreadActivity, ToolId, ToolState, ToolView,
+};
 use crate::orchestrator::{ClaudeResult, ClaudeRun, ClaudeRunner};
+use crate::service::Event;
 use crate::store::{AgentRecord, ExtraWorkspace, OrchestratorRun, OrchestratorRunKind, StepPatch};
 use crate::testing::{Env, TOKEN, git, ids, init_repository, settle};
 
@@ -33,6 +44,24 @@ struct Factory {
 
 fn factory() -> Factory {
     factory_whose_runs_wait_for(None)
+}
+
+/// Serves the factory on a free port, as the daemon does.
+async fn served(factory: &Factory) -> u16 {
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let router = factory.router.clone();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    port
+}
+
+/// A factory that answers over HTTP, and its address.
+pub(crate) async fn served_factory() -> (Env, String) {
+    let factory = factory();
+    let port = served(&factory).await;
+    (factory.env, format!("http://127.0.0.1:{port}"))
 }
 
 /// With a gate, a run of the orchestrator only ends once the test lets it go.
@@ -275,7 +304,7 @@ mod rest_api {
         let review = bricks.iter().find(|brick| brick["id"] == "review").expect("review");
         assert_eq!(
             (&review["name"], &review["isDisabled"], &review["maxPasses"]),
-            (&json!("Revue"), &json!(false), &json!(3))
+            (&json!("Revue"), &json!(false), &json!(null))
         );
         assert!(
             review["description"]
@@ -302,8 +331,16 @@ mod rest_api {
         // The public view holds none of the daemon's bookkeeping.
         assert!(agent["steps"][0].get("output").is_none() && agent.get("stopBlocks").is_none());
         assert_eq!(agent["report"], Value::Null);
-        assert_eq!(body["messages"][0]["kind"], "launch");
-        assert_eq!(body["orchestratorBusy"], false);
+        // The launch is told in the channel it opened, not in the main thread.
+        assert_eq!(body["messages"], json!([]));
+        let channel = &body["channels"][0];
+        assert_eq!(
+            (&channel["id"], &channel["state"]),
+            (&agent["channel"]["id"], &json!("working"))
+        );
+        let path = format!("/api/channels/{}/thread", channel["id"].as_str().expect("channel"));
+        assert_eq!(factory.get(&path).await.json()["messages"][0]["kind"], "launch");
+        assert_eq!(body["activities"], json!([]));
         assert_eq!(body["language"], "fr");
     }
 
@@ -352,7 +389,7 @@ mod rest_api {
                 .expect("brick")["isDisabled"]
                 .clone()
         };
-        // A brick another one in service depends on stays: the master is told why.
+        // A brick another one in service depends on stays: the user is told why.
         let refused = factory
             .post(
                 "/api/bricks/address-threads/enabled",
@@ -363,7 +400,7 @@ mod rest_api {
             (refused.status, refused.json()),
             (
                 StatusCode::UNPROCESSABLE_ENTITY,
-                json!({ "error": "le catalogue ne tiendrait plus : mr-watch : fixedBy cite une brique désactivée (address-threads)" })
+                json!({ "error": "la brique address-threads sert encore, désactivez d'abord mr-watch : mr-watch : fixedBy cite une brique désactivée (address-threads)" })
             )
         );
         let disabled = factory
@@ -376,6 +413,30 @@ mod rest_api {
             .await;
         assert_eq!(enabled.status, StatusCode::NO_CONTENT);
         assert_eq!(is_disabled(factory.get("/api/state").await.json(), "mr-watch"), false);
+    }
+
+    #[tokio::test]
+    async fn adds_a_brick_the_user_describes_once() {
+        let factory = factory();
+        let input = json!({ "name": "Vérifier l'accessibilité", "description": "Après l'implémentation: \"écrans\" # modifiés",
+            "instructions": "Vérifie:\n  - le contraste\n", "result": "Ce qui bloque", "model": "sonnet", "needsApproval": true });
+        let created = factory.post("/api/bricks", Some(input.clone())).await;
+        assert_eq!(created.status, StatusCode::NO_CONTENT);
+        let state = factory.get("/api/state").await.json();
+        let bricks = state["bricks"].as_array().expect("bricks");
+        let added = bricks.iter().find(|brick| brick["id"] == "verifier-l-accessibilite");
+        assert_eq!(
+            added.expect("brick")["description"],
+            "Après l'implémentation: \"écrans\" # modifiés"
+        );
+        let again = factory.post("/api/bricks", Some(input.clone())).await;
+        assert_eq!(again.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let mut unnamed = input;
+        unnamed["name"] = json!("42");
+        let refused = factory.post("/api/bricks", Some(unnamed)).await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let anonymous = factory.without_token(Method::POST, "/api/bricks").await;
+        assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
@@ -713,7 +774,7 @@ mod rest_api {
     }
 
     #[tokio::test]
-    async fn keeps_a_note_in_the_memory_of_a_project_when_the_master_accepts_it() {
+    async fn keeps_a_note_in_the_memory_of_a_project_when_the_user_accepts_it() {
         let factory = factory();
         let project = RepoInput {
             name: "shop".to_owned(),
@@ -774,7 +835,7 @@ mod rest_api {
     }
 
     #[tokio::test]
-    async fn takes_the_decision_of_the_master_on_a_pending_plan_and_says_why_it_refuses_one() {
+    async fn takes_the_decision_of_the_user_on_a_pending_plan_and_says_why_it_refuses_one() {
         let factory = factory();
         let agent = factory.launched().await;
         factory.env.walk_to(&agent.id, "plan").await;
@@ -783,18 +844,15 @@ mod rest_api {
             .call_tool(
                 &format!("/mcp/agent/{}", agent.id),
                 "complete_step",
-                json!({ "fields": { "plan": "## Approche", "commits": ["un"], "tests": "un" } }),
+                json!({ "fields": { "goal": "Des relances.", "steps": ["un"], "choices": "none", "notes": "none" } }),
             )
             .await;
-        assert!(
-            !is_error && reply.starts_with("Plan submitted to the master"),
-            "{reply}"
-        );
+        assert!(!is_error && reply.starts_with("Plan submitted to the user"), "{reply}");
         let path = format!("/api/agents/{}/plan-decision", agent.id);
         let plan = factory.get("/api/state").await.json()["agents"][0]["pendingPlan"].clone();
         assert_eq!(
             (&plan["version"], &plan["fields"][0]["name"]),
-            (&json!(1), &json!("plan"))
+            (&json!(1), &json!("goal"))
         );
         let decision = json!({ "stepId": plan["stepId"], "version": 1, "decision": { "type": "approve" } });
 
@@ -1016,12 +1074,12 @@ mod rest_api {
         let second = factory.env.last_message();
         assert_eq!(second.text, "deux");
         assert_eq!(
-            factory.get("/api/state").await.json()["queuedMessageIds"],
+            factory.get("/api/state").await.json()["activities"][0]["queuedMessageIds"],
             json!([second.id])
         );
         gate.add_permits(2);
         settle().await;
-        assert_eq!(factory.get("/api/state").await.json()["queuedMessageIds"], json!([]));
+        assert_eq!(factory.get("/api/state").await.json()["activities"], json!([]));
     }
 
     #[tokio::test]
@@ -1034,7 +1092,10 @@ mod rest_api {
         factory.post("/api/messages", Some(broadcast)).await;
         settle().await;
         assert_eq!(factory.env.last_message().text, "Message diffusé à 1 agent.");
-        assert_eq!(factory.get("/api/state").await.json()["queuedMessageIds"], json!([]));
+        assert_eq!(
+            factory.get("/api/state").await.json()["activities"][0]["queuedMessageIds"],
+            json!([])
+        );
     }
 
     #[tokio::test]
@@ -1095,8 +1156,10 @@ mod rest_api {
             settle().await;
         }
         let state = factory.get("/api/state").await.json();
-        let run_id = state["stoppableRunId"].as_str().expect("run").to_owned();
-        let waiting = state["queuedMessageIds"][0].as_str().expect("waiting").to_owned();
+        let activity = &state["activities"][0];
+        assert_eq!(activity["channelId"], Value::Null);
+        let run_id = activity["stoppableRunId"].as_str().expect("run").to_owned();
+        let waiting = activity["queuedMessageIds"][0].as_str().expect("waiting").to_owned();
         let withdraw = format!("/api/messages/{waiting}/withdraw");
         assert_eq!(factory.post(&withdraw, None).await.status, StatusCode::NO_CONTENT);
         assert_eq!(factory.post(&withdraw, None).await.status, StatusCode::CONFLICT);
@@ -1104,10 +1167,10 @@ mod rest_api {
         // What the queued run does through its own route is told; a validation's calls are not.
         let warning = json!({ "text": "Attention." });
         factory
-            .call_tool("/mcp/orchestrator/queue", "notify_master", warning)
+            .call_tool("/mcp/orchestrator/queue", "notify_user", warning)
             .await;
-        let feature = json!({ "title": "Panier" });
-        factory.call_tool("/mcp/orchestrator", "create_feature", feature).await;
+        let channel = json!({ "title": "Panier" });
+        factory.call_tool("/mcp/orchestrator", "create_channel", channel).await;
         let stop = format!("/api/orchestrator/runs/{run_id}/stop");
         assert_eq!(factory.post(&stop, None).await.status, StatusCode::NO_CONTENT);
         settle().await;
@@ -1118,14 +1181,30 @@ mod rest_api {
 
         assert_eq!(
             factory.env.last_message().text,
-            "Requête arrêtée. Déjà fait :\n\n- Avertissement posté dans le fil"
+            "Déjà fait avant l'arrêt :\n\n- Avertissement posté dans le fil"
         );
         let state = factory.get("/api/state").await.json();
-        assert_eq!(
-            (&state["stoppableRunId"], &state["orchestratorBusy"]),
-            (&Value::Null, &json!(false))
-        );
+        assert_eq!(state["activities"], json!([]));
         assert_eq!(factory.prompts(), ["un"]);
+    }
+
+    #[tokio::test]
+    async fn shows_a_generated_content_to_copy_and_refuses_an_empty_one() {
+        let factory = factory_whose_runs_wait_for(None);
+        let show = |body: &str| {
+            let card = json!({ "kind": "content", "title": "Mail", "body": body, "language": "text" });
+            factory.call_tool("/mcp/orchestrator", "show_card", card)
+        };
+        show("  ").await;
+        assert!(factory.env.store.open_cards().expect("cards").is_empty());
+        show("Bonjour,\nTout est prêt.").await;
+        let cards = factory.env.store.open_cards().expect("cards");
+        let [card] = cards.as_slice() else {
+            panic!("one card: {cards:?}")
+        };
+        assert_eq!(card.kind, CardKind::Content);
+        assert_eq!(card.content.body.as_deref(), Some("Bonjour,\nTout est prêt."));
+        assert_eq!(card.content.language.as_deref(), Some("text"));
     }
 
     #[tokio::test]
@@ -1136,6 +1215,7 @@ mod rest_api {
         let launch = json!({
             "ticketRef": "PROJ-12", "repoPath": factory.env.repo_path(),
             "steps": ["qualification", "implementation"], "reason": "Demandé.",
+            "branchType": "fix", "branchName": "export total",
         });
         let call = factory.call_tool("/mcp/orchestrator/queue", "launch_agent", launch);
         // Polled once, then dropped, as hyper does with the handler of a connection that closes.
@@ -1155,7 +1235,7 @@ mod rest_api {
         let factory = factory();
         let call = json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": { "name": "notify_master", "arguments": { "text": "Attention." } },
+            "params": { "name": "notify_user", "arguments": { "text": "Attention." } },
         });
         let answer = factory.post("/mcp/orchestrator/queue", Some(call)).await;
         assert_eq!(answer.status, StatusCode::CONFLICT);
@@ -1165,14 +1245,23 @@ mod rest_api {
     #[tokio::test]
     async fn tells_the_clients_the_stoppable_run_and_the_withdrawn_messages() {
         let env = Env::new();
-        let catalogue = env.catalogue();
-        let told =
-            |event: Event| serde_json::to_value(to_server_event(event, &catalogue).expect("told")).expect("json");
-        assert_eq!(
-            told(Event::Running(Some("r1".to_owned()))),
-            json!({ "type": "running", "runId": "r1" })
-        );
-        assert_eq!(told(Event::Running(None)), json!({ "type": "running", "runId": null }));
+        let told = |event: Event| {
+            let event = to_server_event(event, &env.service).expect("event").expect("told");
+            serde_json::to_value(event).expect("json")
+        };
+        let activity = |stoppable_run_id: Option<&str>| ThreadActivity {
+            is_busy: true,
+            stoppable_run_id: stoppable_run_id.map(str::to_owned),
+            ..ThreadActivity::default()
+        };
+        for run_id in [Some("r1"), None] {
+            assert_eq!(
+                told(Event::Activity(activity(run_id))),
+                json!({ "type": "activity", "activity": {
+                    "channelId": null, "isBusy": true, "queuedMessageIds": [], "stoppableRunId": run_id,
+                } })
+            );
+        }
         assert_eq!(
             told(Event::Withdrawn(vec!["m1".to_owned()])),
             json!({ "type": "messagesRemoved", "messageIds": ["m1"] })
@@ -1341,6 +1430,125 @@ mod daemon_lifecycle {
     }
 }
 
+mod the_limited_secret_of_the_orchestrator {
+    use super::*;
+
+    async fn send(factory: &Factory, path: &str, headers: &[(&str, &str)], body: Value) -> (StatusCode, Value) {
+        let secret = orchestrator_token(TOKEN);
+        let mut request = axum::http::Request::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header(HOST, HOST_HEADER)
+            .header(CONTENT_TYPE, "application/json")
+            .header(AUTHORIZATION, format!("Bearer {secret}"));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = factory
+            .router
+            .clone()
+            .oneshot(request.body(Body::from(body.to_string())).expect("request"))
+            .await
+            .expect("response");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn opens_its_tools_and_none_of_the_routes_of_the_user() {
+        let factory = factory();
+        let agent = factory.launched().await;
+        let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+        assert_eq!(
+            send(&factory, "/mcp/orchestrator", &[], ping.clone()).await.0,
+            StatusCode::OK
+        );
+        let agent_route = format!("/mcp/agent/{}", agent.id);
+        for path in [
+            "/api/settings",
+            "/api/cards/x/answer",
+            "/api/messages",
+            "/api/channels",
+            &agent_route,
+        ] {
+            assert_eq!(
+                send(&factory, path, &[], ping.clone()).await.0,
+                StatusCode::UNAUTHORIZED,
+                "{path}"
+            );
+        }
+        // Nor does it speak for an agent.
+        let headers = [("x-atlas-thread", "main"), ("x-atlas-agent", agent.id.as_str())];
+        assert_eq!(
+            send(&factory, "/hooks/pre-tool-use", &headers, json!({})).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn holds_a_sensitive_action_until_the_user_decides() {
+        let factory = factory();
+        let main = [("x-atlas-thread", "main")];
+        let call = |command: &str| json!({ "tool_name": "Bash", "tool_input": { "command": command }, "cwd": "/work" });
+        let (status, answer) = send(&factory, "/hooks/pre-tool-use", &main, call("ls")).await;
+        assert_eq!((status, answer), (StatusCode::OK, json!({ "output": null })));
+
+        for (input, is_allowed) in [(CardAnswerInput::Approve, true), (CardAnswerInput::Refuse, false)] {
+            let service = factory.env.service.clone();
+            let store = factory.env.store.clone();
+            let decide = async move {
+                settle().await;
+                let card = store.open_cards().expect("cards").remove(0);
+                assert_eq!(card.content.command.as_deref(), Some("gh pr merge 4"));
+                service.answer_card(&card.id, input).await.expect("answer");
+            };
+            let held = send(&factory, "/hooks/pre-tool-use", &main, call("gh pr merge 4"));
+            let ((_, answer), ()) = tokio::join!(held, decide);
+            let decision = &answer["output"]["hookSpecificOutput"]["permissionDecision"];
+            assert_eq!(answer["output"].is_null(), is_allowed, "{answer}");
+            assert_eq!(decision == "deny", !is_allowed, "{answer}");
+        }
+    }
+}
+
+mod channels_over_http {
+    use super::*;
+
+    #[tokio::test]
+    async fn opens_reads_archives_and_deletes_a_channel() {
+        let factory = factory();
+        let body = json!({ "title": "Panier" });
+        let opened = factory.post("/api/channels", Some(body)).await;
+        assert_eq!(opened.status, StatusCode::CREATED, "{}", opened.body);
+        let id = opened.json()["id"].as_str().expect("id").to_owned();
+        let message = json!({ "text": "Bonjour", "channelId": id });
+        assert_eq!(
+            factory.post("/api/messages", Some(message)).await.status,
+            StatusCode::ACCEPTED
+        );
+        settle().await;
+        let thread = factory.get(&format!("/api/channels/{id}/thread")).await.json();
+        assert_eq!(thread["messages"][0]["text"], "Bonjour");
+        assert_eq!(thread["messages"][1]["text"], "Agent lancé.");
+        assert_eq!(factory.get("/api/threads/main").await.json()["messages"], json!([]));
+
+        let archived = factory.post(&format!("/api/channels/{id}/archive"), None).await;
+        assert_eq!(archived.status, StatusCode::NO_CONTENT, "{}", archived.body);
+        assert_eq!(factory.get("/api/archived-channels").await.json()[0]["id"], id.as_str());
+        assert_eq!(factory.get("/api/state").await.json()["archivedChannelCount"], 1);
+
+        let deleted = factory
+            .request(Method::DELETE, &format!("/api/channels/{id}"), HOST_HEADER, true, None)
+            .await;
+        assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+        let gone = factory.get(&format!("/api/channels/{id}/thread")).await;
+        assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    }
+}
+
 mod hooks_endpoint {
     use super::*;
 
@@ -1450,7 +1658,11 @@ mod mcp_servers {
                 "request_repo",
                 "propose_note",
                 "ask_user",
+                "record_decision",
+                "propose_task",
                 "reply_to_thread",
+                "show_report",
+                "add_capture",
                 "block"
             ]
         );
@@ -1482,7 +1694,7 @@ mod mcp_servers {
         let (asked, _) = factory
             .call_tool(&path, "ask_user", json!({ "question": "Quel délai ?" }))
             .await;
-        assert!(asked.starts_with("The master is told"));
+        assert!(asked.starts_with("The user sees your question on a card"));
         assert_eq!(factory.env.agent(&agent.id).status, AgentStatus::Waiting);
     }
 
@@ -1592,14 +1804,24 @@ mod mcp_servers {
             json!(["PROJ"])
         );
 
-        let launch = json!({ "ticketRef": "PROJ-7", "title": "Corriger l'export", "steps": ["qualification", "implementation", "tests"], "reason": "Petit correctif." });
+        let mut launch = json!({ "ticketRef": "PROJ-7", "title": "Corriger l'export", "steps": ["qualification", "implementation", "tests"], "reason": "Petit correctif." });
+        // A new branch is named by who launches, in English: its title is in the language of the user.
+        for name in [None, Some("corrigé l'export")] {
+            launch["branchType"] = json!("fix");
+            launch["branchName"] = json!(name);
+            let (refused, is_error) = factory.call_tool(path, "launch_agent", launch.clone()).await;
+            assert!(is_error && refused.contains("branchName"), "{refused}");
+        }
+        launch["branchName"] = json!("fix export");
         let (launched, is_error) = factory.call_tool(path, "launch_agent", launch).await;
         assert!(!is_error, "{launched}");
         let agent = factory.env.store.list_agents(false).expect("agents").remove(0);
+        assert_eq!(agent.branch, "fix/PROJ-7/fixExport");
         assert_eq!(
             launched,
             format!(
-                "Launched. PROJ-7 | Corriger l'export | project shop | working | session open | [qualification] > implementation > tests | agentId {}",
+                "Launched. PROJ-7 | Corriger l'export | project shop | channel Corriger l'export (channelId {}) | working | session open | [qualification] > implementation > tests | agentId {}",
+                agent.channel.as_ref().expect("channel").id,
                 agent.id
             )
         );
@@ -1624,7 +1846,7 @@ mod mcp_servers {
         assert!(detail.get("report").is_none() && detail.get("note").is_some());
         assert!(detail.get("summary").is_none() && detail.get("steps").is_some());
 
-        let change = json!({ "agentId": agent.id, "steps": ["implementation", "tests", "review", "ship"], "reason": "Le maître veut une MR." });
+        let change = json!({ "agentId": agent.id, "steps": ["implementation", "tests", "review", "ship"], "reason": "L'utilisateur veut une MR." });
         let (changed, _) = factory.call_tool(path, "set_workflow", change).await;
         assert!(
             changed.starts_with("Workflow changed. PROJ-7")
@@ -1717,23 +1939,22 @@ mod websockets {
 
     type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-    /// Serves the factory on a free port, as the daemon does.
-    async fn served(factory: &Factory) -> u16 {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .expect("bind");
-        let port = listener.local_addr().expect("address").port();
-        let router = factory.router.clone();
-        tokio::spawn(async move { axum::serve(listener, router).await });
-        port
-    }
-
     async fn next_event(socket: &mut Socket) -> Value {
         loop {
             match socket.next().await.expect("an event").expect("a frame") {
                 WsMessage::Text(text) => return serde_json::from_str(text.as_str()).expect("json"),
                 WsMessage::Close(_) => panic!("socket closed"),
                 _ => {}
+            }
+        }
+    }
+
+    /// The next event but the updates of the channels, which follow every other one.
+    async fn next_besides_channels(socket: &mut Socket) -> Value {
+        loop {
+            let event = next_event(socket).await;
+            if event["type"] != "channel" {
+                return event;
             }
         }
     }
@@ -1765,22 +1986,32 @@ mod websockets {
             (&updated["type"], &updated["agent"]["status"]),
             (&json!("agent"), &json!("waiting"))
         );
+        let channel = next_event(&mut socket).await;
         assert_eq!(
-            next_event(&mut socket).await["message"]["text"],
+            (&channel["type"], &channel["channel"]["state"]),
+            (&json!("channel"), &json!("question"))
+        );
+        let card = next_besides_channels(&mut socket).await;
+        assert_eq!(
+            (&card["card"]["kind"], &card["card"]["content"]["title"]),
+            (&json!("question"), &json!("Question"))
+        );
+        assert_eq!(
+            next_besides_channels(&mut socket).await["message"]["text"],
             "L'agent qui travaille sur PROJ-224 a besoin de votre aide."
         );
 
         factory.env.service.archive(&agent.id).expect("archive");
-        let closed = next_event(&mut socket).await;
+        let closed = next_besides_channels(&mut socket).await;
         assert_eq!(
             (&closed["type"], &closed["agent"]["liveSessionId"]),
             (&json!("agent"), &Value::Null)
         );
+        let card = next_besides_channels(&mut socket).await;
+        assert_eq!(card["card"]["state"], "closed", "nobody is left to read the answer");
         // The last update of an archived agent must not bring it back on the board: only its leaving is told.
-        assert_eq!(
-            next_event(&mut socket).await,
-            json!({ "type": "archived", "agentId": agent.id })
-        );
+        let left = next_besides_channels(&mut socket).await;
+        assert_eq!(left, json!({ "type": "archived", "agentId": agent.id }));
 
         // A change of language is told with the whole state, which carries it.
         factory
@@ -1788,7 +2019,7 @@ mod websockets {
             .service
             .set_language(crate::contract::Language::En)
             .expect("language");
-        let spoken = next_event(&mut socket).await;
+        let spoken = next_besides_channels(&mut socket).await;
         assert_eq!(
             (&spoken["type"], &spoken["snapshot"]["language"]),
             (&json!("snapshot"), &json!("en"))

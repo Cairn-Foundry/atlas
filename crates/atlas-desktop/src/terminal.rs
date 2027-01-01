@@ -20,7 +20,6 @@ use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor, R
 use async_channel::Sender;
 use atlas_i18n::tr;
 use gpui_kit::component::input::{Copy, Paste, SelectAll};
-use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::{
     App, BorderStyle, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
     Font, FontFeatures, FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent,
@@ -33,6 +32,7 @@ use crate::client::{DaemonClient, SocketCloser, TerminalWriter};
 use crate::model::{TerminalClientEvent, TerminalServerEvent};
 use crate::store::{Store, retry_delay};
 use crate::terminal_keys::{MouseReport, key_sequence, mouse_sequence, pasted};
+use crate::text_menu;
 use crate::theme::{MONO_FONT, Palette};
 
 const FONT_SIZE: Pixels = px(13.0);
@@ -274,7 +274,7 @@ pub struct TerminalView {
     _blink: Task<()>,
 }
 
-/// Whether the master is typing in a field: a terminal that opens then must not take the keys.
+/// Whether the user is typing in a field: a terminal that opens then must not take the keys.
 fn is_typing(window: &Window) -> bool {
     window.context_stack().iter().any(|context| context.contains("Input"))
 }
@@ -889,12 +889,8 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
-            .context_menu(move |menu, _, _| {
-                menu.action_context(menu_focus.clone())
-                    .menu(tr!("Copier", "Copy"), Box::new(Copy))
-                    .menu(tr!("Coller", "Paste"), Box::new(Paste))
-                    .separator()
-                    .menu(tr!("Tout sélectionner", "Select all"), Box::new(SelectAll))
+            .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
+                text_menu::open(event.position, text_menu::terminal_rows(&menu_focus), window, cx);
             })
     }
 }

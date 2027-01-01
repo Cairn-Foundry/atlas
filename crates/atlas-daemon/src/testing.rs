@@ -16,20 +16,30 @@ use crate::catalogue::{Catalogue, LiveCatalogue};
 use crate::clock::tests::TestClock;
 use crate::config::{AtlasConfig, parse_config};
 use crate::contract::{
-    ChatMessage, CreateAgentInput, MergeRequestState, PipelineState, PlanDecision, PlanDecisionInput, PlannedStep,
-    StepState,
+    ApproverView, ChatMessage, CreateAgentInput, FileChange, FileStatus, JobView, MergeOptions, MergeRequestState,
+    PipelineState, PlanDecision, PlanDecisionInput, PlannedStep, ReviewThreadView, StepState, TriageField, TriageView,
 };
 use crate::contract::{MessageCard, MessageKind};
-use crate::forge::{ForgeClient, ForgeFuture, ForgeReading, ForgeThread, MergeRequestRef, parse_merge_request_url};
+use crate::forge::{
+    AssignedMergeRequest, ChangedFile, Changes, FileSides, ForgeClient, ForgeFuture, ForgeIssue, ForgeProject,
+    ForgeReading, ForgeThread, ForgeVerdict, IssueRef, MergeRequestRef, Reviews, parse_merge_request_url,
+};
+use crate::mcp::{Hands, McpServer};
 use crate::notifier::Notifier;
+use crate::orchestrator::{ClaudeResult, ClaudeRunner, Orchestrator, ThreadId};
 use crate::service::{AgentService, CompleteStepInput, FieldValue, ServiceDeps, Wakeup};
 use crate::store::{AgentRecord, Store, to_agent_view};
 use crate::terminal::{SpawnRequest, TerminalLauncher, TerminalProcess, TerminalSink};
+use crate::ticket::Stage;
 
 pub(crate) const TOKEN: &str = "secret";
 pub(crate) const DAEMON_URL: &str = "http://127.0.0.1:4317";
 pub(crate) const HOOK_EXECUTABLE: &str = "/opt/atlas/atlas-daemon";
-const CONFIG: &str = "agentArgs: [\"--effort\", \"high\"]\napprovalTimeoutSeconds: 1\n";
+/// The merge request the agents of the tests open.
+pub(crate) const MR: &str = "https://gitlab.com/team/shop/-/merge_requests/7";
+pub(crate) const DAY_MINUTES: i64 = 24 * 60;
+const CONFIG: &str = "agentArgs: [\"--effort\", \"high\"]\napprovalTimeoutSeconds: 1\n\
+defaultSteps: [qualification, plan, implementation, tests, review, correction, ship]\n";
 /// Long enough for the timers a closed step arms (the session switch) to run.
 const TIMER_SLACK: Duration = Duration::from_millis(250);
 
@@ -160,15 +170,195 @@ impl Notifier for RecordingNotifier {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct HttpRequest {
+    pub(crate) method: String,
+    /// The query included.
+    pub(crate) path: String,
+    pub(crate) authorization: String,
+    /// Null without one.
+    pub(crate) body: serde_json::Value,
+}
+
+/// A server on this machine that answers JSON over HTTP and keeps what it was asked.
+pub(crate) struct FakeServer {
+    pub(crate) address: String,
+    requests: Arc<Mutex<Vec<HttpRequest>>>,
+}
+
+impl FakeServer {
+    pub(crate) fn start(answer: impl Fn(&HttpRequest) -> (u16, serde_json::Value) + Send + 'static) -> Self {
+        use std::io::{BufRead, BufReader, Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+        let server = Self {
+            address: format!("http://{}", listener.local_addr().expect("address")),
+            requests: Arc::default(),
+        };
+        let requests = Arc::clone(&server.requests);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.expect("connection");
+                let mut reader = BufReader::new(&stream);
+                let lines: Vec<String> = reader
+                    .by_ref()
+                    .lines()
+                    .map(|line| line.expect("line"))
+                    .take_while(|line| !line.is_empty())
+                    .collect();
+                let header = |wanted: &str| {
+                    lines
+                        .iter()
+                        .filter_map(|line| line.split_once(": "))
+                        .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+                        .map(|(_, value)| value.to_owned())
+                };
+                let length = header("content-length").map_or(0, |length| length.parse().expect("length"));
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).expect("body");
+                let mut start = lines[0].split(' ').map(str::to_owned);
+                let request = HttpRequest {
+                    method: start.next().expect("method"),
+                    path: start.next().expect("path"),
+                    authorization: header("authorization").unwrap_or_default(),
+                    body: serde_json::from_slice(&body).unwrap_or_default(),
+                };
+                let (status, body) = answer(&request);
+                requests.lock().expect("requests").push(request);
+                let body = body.to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} Answer\r\nLocation: /login\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .expect("answer");
+            }
+        });
+        server
+    }
+
+    pub(crate) fn requests(&self) -> Vec<HttpRequest> {
+        self.requests.lock().expect("requests").clone()
+    }
+}
+
+/// A Jira with the account of Jane Doe and its issues.
+pub(crate) struct FakeJira {
+    pub(crate) site: String,
+    status: Arc<Mutex<u16>>,
+    server: FakeServer,
+}
+
+impl FakeJira {
+    pub(crate) fn start(issues: &[serde_json::Value]) -> Self {
+        let status = Arc::new(Mutex::new(200));
+        let answered = Arc::clone(&status);
+        let found = serde_json::json!({ "issues": issues });
+        let server = FakeServer::start(move |request| {
+            let body = if request.path == "/rest/api/2/myself" {
+                serde_json::json!({ "displayName": "Jane Doe" })
+            } else {
+                found.clone()
+            };
+            (*answered.lock().expect("status"), body)
+        });
+        Self {
+            site: server.address.clone(),
+            status,
+            server,
+        }
+    }
+
+    pub(crate) fn answer_with(&self, status: u16) {
+        *self.status.lock().expect("status") = status;
+    }
+
+    /// The path and the authorization of each request.
+    pub(crate) fn requests(&self) -> Vec<(String, String)> {
+        let requests = self.server.requests().into_iter();
+        requests.map(|request| (request.path, request.authorization)).collect()
+    }
+}
+
 /// A forge whose merge requests a test sets, recording the answers the agents post.
 #[derive(Default)]
 pub(crate) struct FakeForge {
     readings: Mutex<std::collections::HashMap<String, Result<ForgeReading, String>>>,
     replies: Mutex<Vec<(String, String, String)>>,
+    /// The open threads, as the user reads them.
+    threads: Mutex<Vec<ReviewThreadView>>,
     reads: AtomicUsize,
+    changes: Mutex<std::collections::HashMap<String, Changes>>,
+    merged: Mutex<Vec<(String, String, MergeOptions)>>,
+    approvals: Mutex<Vec<(String, String, bool)>>,
+    verdicts: Mutex<Vec<(String, ForgeVerdict)>>,
+    issues: Mutex<Vec<ForgeIssue>>,
+    assigned: Mutex<Vec<AssignedMergeRequest>>,
+    advanced: Mutex<Vec<(String, Stage)>>,
+    environment: Mutex<Option<String>>,
+    /// The names last given to a field of a merge request, read back as its labels.
+    labels: Mutex<Vec<String>>,
+    /// When set, what the forge says to every question about a project.
+    failure: Mutex<Option<String>>,
 }
 
 impl FakeForge {
+    pub(crate) fn fail_with(&self, failure: Option<String>) {
+        *self.failure.lock().expect("failure") = failure;
+    }
+
+    fn answer<T: Clone + Send + 'static>(&self, value: &Mutex<T>) -> ForgeFuture<T> {
+        let answer = match self.failure.lock().expect("failure").clone() {
+            Some(failure) => Err(failure),
+            None => Ok(value.lock().expect("value").clone()),
+        };
+        Box::pin(async move { answer })
+    }
+
+    /// The issues Atlas asked to move, those the forge refused included.
+    pub(crate) fn advanced(&self) -> Vec<(String, Stage)> {
+        self.advanced.lock().expect("advanced").clone()
+    }
+
+    pub(crate) fn set_environment(&self, url: Option<String>) {
+        *self.environment.lock().expect("environment") = url;
+    }
+
+    pub(crate) fn set_assigned(&self, assigned: Vec<AssignedMergeRequest>) {
+        *self.assigned.lock().expect("assigned") = assigned;
+    }
+
+    pub(crate) fn set_threads(&self, threads: Vec<ReviewThreadView>) {
+        *self.threads.lock().expect("threads") = threads;
+    }
+
+    pub(crate) fn set_issues(&self, issues: Vec<ForgeIssue>) {
+        *self.issues.lock().expect("issues") = issues;
+    }
+
+    pub(crate) fn set_changes(&self, url: &str, changes: Changes) {
+        let reference = parse_merge_request_url(url).expect("merge request link");
+        self.changes
+            .lock()
+            .expect("changes")
+            .insert(Self::key(&reference), changes);
+    }
+
+    /// Each merge request merged, with the commit it was merged at and what was done besides.
+    pub(crate) fn merged(&self) -> Vec<(String, String, MergeOptions)> {
+        self.merged.lock().expect("merged").clone()
+    }
+
+    /// Each approval given or taken back: the merge request, its commit and whether it was given.
+    pub(crate) fn approvals(&self) -> Vec<(String, String, bool)> {
+        self.approvals.lock().expect("approvals").clone()
+    }
+
+    /// What was posted of each merge request: the commit it is about, and the words.
+    pub(crate) fn verdicts(&self) -> Vec<(String, ForgeVerdict)> {
+        self.verdicts.lock().expect("verdicts").clone()
+    }
+
     fn key(merge_request: &MergeRequestRef) -> String {
         format!(
             "{}/{}#{}",
@@ -213,6 +403,139 @@ impl ForgeClient for FakeForge {
         replies.push((thread_id, body, note_id.clone()));
         Box::pin(async move { Ok(note_id) })
     }
+    fn threads(&self, _merge_request: MergeRequestRef) -> ForgeFuture<Vec<ReviewThreadView>> {
+        self.answer(&self.threads)
+    }
+    fn resolve_thread(&self, _merge_request: MergeRequestRef, thread_id: String) -> ForgeFuture<()> {
+        self.threads
+            .lock()
+            .expect("threads")
+            .retain(|thread| thread.id != thread_id);
+        self.answer(&Mutex::new(()))
+    }
+    fn changes(&self, merge_request: MergeRequestRef) -> ForgeFuture<Changes> {
+        let changes = self
+            .changes
+            .lock()
+            .expect("changes")
+            .get(&Self::key(&merge_request))
+            .cloned();
+        Box::pin(async move { changes.ok_or_else(|| "unknown merge request".to_owned()) })
+    }
+    fn merge(
+        &self,
+        merge_request: MergeRequestRef,
+        head_sha: String,
+        _is_draft: bool,
+        options: MergeOptions,
+    ) -> ForgeFuture<()> {
+        let key = Self::key(&merge_request);
+        if let Some(Ok(reading)) = self.readings.lock().expect("readings").get_mut(&key) {
+            reading.state = MergeRequestState::Merged;
+            reading.is_merged_by_viewer = true;
+        }
+        self.merged.lock().expect("merged").push((key, head_sha, options));
+        Box::pin(async { Ok(()) })
+    }
+    fn approve(&self, merge_request: MergeRequestRef, head_sha: String, is_approved: bool) -> ForgeFuture<()> {
+        if self.failure.lock().expect("failure").is_none() {
+            let key = Self::key(&merge_request);
+            if let Some(Ok(reading)) = self.readings.lock().expect("readings").get_mut(&key) {
+                let approvers = &mut reading.reviews.approvers;
+                approvers.retain(|approver| !approver.is_viewer);
+                if is_approved {
+                    approvers.push(approver("jane", true));
+                }
+            }
+            self.approvals
+                .lock()
+                .expect("approvals")
+                .push((key, head_sha, is_approved));
+        }
+        self.answer(&Mutex::new(()))
+    }
+    fn post_verdict(
+        &self,
+        _merge_request: MergeRequestRef,
+        head_sha: String,
+        verdict: ForgeVerdict,
+    ) -> ForgeFuture<()> {
+        if self.failure.lock().expect("failure").is_none() {
+            self.verdicts.lock().expect("verdicts").push((head_sha, verdict));
+        }
+        self.answer(&Mutex::new(()))
+    }
+    fn issues(&self, _project: ForgeProject) -> ForgeFuture<Vec<ForgeIssue>> {
+        self.answer(&self.issues)
+    }
+    fn assigned(&self, _project: ForgeProject) -> ForgeFuture<Vec<AssignedMergeRequest>> {
+        self.answer(&self.assigned)
+    }
+    fn advance_issue(&self, issue: IssueRef, stage: Stage, _last: Option<String>) -> ForgeFuture<Option<String>> {
+        let ticket = format!("{}#{}", issue.project.path, issue.number);
+        self.advanced.lock().expect("advanced").push((ticket, stage));
+        self.answer(&Mutex::new(Some(format!("{stage:?}"))))
+    }
+    fn environment(&self, _merge_request: MergeRequestRef, _head_sha: String) -> ForgeFuture<Option<String>> {
+        self.answer(&self.environment)
+    }
+    fn jobs(&self, _merge_request: MergeRequestRef, _head_sha: String) -> ForgeFuture<Vec<JobView>> {
+        self.answer(&Mutex::new(Vec::new()))
+    }
+    fn file(&self, _merge_request: MergeRequestRef, sha: String, path: String) -> ForgeFuture<String> {
+        self.answer(&Mutex::new(format!("{path} at {sha}")))
+    }
+    fn sides(&self, _merge_request: MergeRequestRef, sha: String, file: ChangedFile) -> ForgeFuture<FileSides> {
+        self.answer(&Mutex::new(FileSides {
+            before: file.previous_path.map(String::into_bytes),
+            after: Some(format!("{} at {sha}", file.path).into_bytes()),
+        }))
+    }
+    fn triage(&self, _merge_request: MergeRequestRef) -> ForgeFuture<TriageView> {
+        let labels = self.labels.lock().expect("labels").clone();
+        self.answer(&Mutex::new(TriageView {
+            author: "jane".to_owned(),
+            people: Vec::new(),
+            labels: Vec::new(),
+            assignees: Vec::new(),
+            reviewers: Vec::new(),
+            chosen_labels: labels,
+            branches: Vec::new(),
+            target: "main".to_owned(),
+            viewer: None,
+        }))
+    }
+    fn set_triage(&self, merge_request: MergeRequestRef, field: TriageField, names: Vec<String>) -> ForgeFuture<()> {
+        if field == TriageField::Target {
+            let mut readings = self.readings.lock().expect("readings");
+            if let Some(Ok(reading)) = readings.get_mut(&Self::key(&merge_request)) {
+                reading.target_branch = names.concat();
+            }
+        } else {
+            *self.labels.lock().expect("labels") = names;
+        }
+        self.answer(&Mutex::new(()))
+    }
+}
+
+impl Changes {
+    /// Files by their path and their patch.
+    pub(crate) fn of(files: &[(&str, &str)]) -> Self {
+        let count = |patch: &str, sign| u32::try_from(patch.lines().filter(|line| line.starts_with(sign)).count());
+        let files = files.iter().map(|(path, patch)| FileChange {
+            path: (*path).to_owned(),
+            previous_path: None,
+            status: FileStatus::Changed,
+            added: count(patch, '+').expect("lines"),
+            removed: count(patch, '-').expect("lines"),
+            patch: Some((*patch).to_owned()),
+            is_test: false,
+        });
+        Self {
+            files: files.collect(),
+            is_whole: true,
+        }
+    }
 }
 
 /// An open merge request with a green pipeline and no thread: a test changes what it is about.
@@ -224,6 +547,19 @@ pub(crate) fn reading() -> ForgeReading {
         pipeline: PipelineState::Success,
         failed_jobs: Vec::new(),
         threads: Vec::new(),
+        target_branch: "main".to_owned(),
+        has_conflicts: Some(false),
+        is_merged_by_viewer: false,
+        reviews: Reviews::default(),
+    }
+}
+
+/// An approval of the last commit.
+pub(crate) fn approver(login: &str, is_viewer: bool) -> ApproverView {
+    ApproverView {
+        login: login.to_owned(),
+        is_viewer,
+        is_on_head: true,
     }
 }
 
@@ -297,6 +633,8 @@ impl Env {
         let base = repo.ancestors().nth(2).expect("root").to_path_buf();
         let (home, claude_dir) = (base.join("home"), base.join("claude"));
         std::fs::create_dir_all(&home).expect("home");
+        // The longest workflow the engine can run: every shipped brick in service.
+        crate::catalogue::tests::keep_retired_bricks(&home);
         let clock = TestClock::new();
         let store = Store::in_memory(clock.clock()).expect("store");
         let terminals = Arc::new(FakeTerminals::default());
@@ -394,6 +732,24 @@ impl Env {
         self.messages().pop().expect("a message")
     }
 
+    /// The tools of the session of a thread, whose messages run a model that says nothing.
+    pub(crate) fn tools(&self, thread: ThreadId) -> McpServer {
+        let runner: ClaudeRunner = Arc::new(|_| Box::pin(async { Ok(ClaudeResult::default()) }));
+        McpServer::Orchestrator(Hands {
+            service: self.service.clone(),
+            store: self.store.clone(),
+            orchestrator: Orchestrator::new(
+                self.store.clone(),
+                self.service.clone(),
+                runner,
+                &self.config,
+                self.clock.clock(),
+            ),
+            thread,
+            actions: None,
+        })
+    }
+
     /// Has the service wake this test in place of the orchestrator.
     pub(crate) fn wakeups(&self) -> mpsc::UnboundedReceiver<Wakeup> {
         let (sender, receiver) = mpsc::unbounded_channel();
@@ -451,7 +807,7 @@ impl Env {
         reply
     }
 
-    /// The decision of the master on the plan the agent waits on, as the interface sends it.
+    /// The decision of the user on the plan the agent waits on, as the interface sends it.
     pub(crate) fn plan_decision(&self, agent_id: &str, decision: PlanDecision) -> PlanDecisionInput {
         let plan = to_agent_view(&self.agent(agent_id), &self.catalogue())
             .pending_plan

@@ -1,12 +1,12 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The language of the factory: the one the master picked, kept in the registry, and the system's
+//! The language of the factory: the one the user picked, kept in the registry, and the system's
 //! until he picks one.
 //!
-//! What Atlas writes for the master (cards, refusals, notifications, errors) is in that language,
+//! What Atlas writes for the user (cards, refusals, notifications, errors) is in that language,
 //! with `tr!`. What only a model reads (prompts, briefs, tool results, the catalogue) is written
-//! once, in English: the model is told which language to speak to the master instead.
+//! once, in English: the model is told which language to speak to the user instead.
 
 pub use atlas_i18n::{Language, current, tr};
 
@@ -15,7 +15,7 @@ use crate::store::Store;
 
 const LANGUAGE_KEY: &str = "language";
 
-/// The language the master picked, none as long as he follows the system's.
+/// The language the user picked, none as long as he follows the system's.
 pub fn picked(store: &Store) -> Result<Option<Language>> {
     Ok(store.get_value(LANGUAGE_KEY)?.and_then(|value| Language::parse(&value)))
 }

@@ -8,676 +8,58 @@
 
 use crate::brick::{CacheTtl, Effort};
 use crate::language::tr;
-use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use atlas_i18n::Language;
 pub use atlas_link::DAEMON_NAME;
+
+mod agents;
+mod channels;
+mod deliveries;
+mod forges;
+mod habits;
+mod jira;
+mod launch;
+mod merge_requests;
+mod messages;
+mod projects;
+mod quota;
+mod settings;
+mod tasks;
+mod usage;
+
+pub use agents::*;
+pub use channels::*;
+pub use deliveries::*;
+pub use forges::*;
+pub use habits::*;
+pub use jira::*;
+pub use launch::*;
+pub use merge_requests::*;
+pub use messages::*;
+pub use projects::*;
+pub use quota::*;
+pub use settings::*;
+pub use tasks::*;
+pub use usage::*;
 
 pub const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Lines of history the daemon keeps for a session's terminal.
 pub const TERMINAL_SCROLLBACK_LINES: usize = 5000;
 
-/// Field of `complete_step` that holds a rendering for the master, in Markdown.
+/// Field of `complete_step` that holds a rendering for the user, in Markdown.
 pub const REPORT_FIELD: &str = "report";
 
-const NOTE_MAX_CHARS: usize = 300;
-const SETUP_MAX_CHARS: usize = 500;
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AgentStatus {
-    Working,
-    Waiting,
-    Blocked,
-    Done,
-}
-
-impl AgentStatus {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Working => "working",
-            Self::Waiting => "waiting",
-            Self::Blocked => "blocked",
-            Self::Done => "done",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        [Self::Working, Self::Waiting, Self::Blocked, Self::Done]
-            .into_iter()
-            .find(|status| status.as_str() == value)
-    }
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StepState {
-    /// Planned, not started.
-    Upcoming,
-    Current,
-    Done,
-    /// Removed from the workflow before it started; kept so the board shows what was dropped.
-    Skipped,
-    /// Declared done outside Atlas when the agent was launched further down its workflow.
-    External,
-}
-
-impl StepState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Upcoming => "upcoming",
-            Self::Current => "current",
-            Self::Done => "done",
-            Self::Skipped => "skipped",
-            Self::External => "external",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        [Self::Upcoming, Self::Current, Self::Done, Self::Skipped, Self::External]
-            .into_iter()
-            .find(|state| state.as_str() == value)
-    }
-}
-
-/// Tokens a step consumed, read from the Claude Code transcripts of its sessions.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StepUsage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cache_read_tokens: u64,
-    pub cache_write_tokens: u64,
-}
-
-impl std::ops::AddAssign for StepUsage {
-    fn add_assign(&mut self, other: Self) {
-        self.input_tokens += other.input_tokens;
-        self.output_tokens += other.output_tokens;
-        self.cache_read_tokens += other.cache_read_tokens;
-        self.cache_write_tokens += other.cache_write_tokens;
-    }
-}
-
-/// Tokens and time added up over some closed steps.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageTotals {
-    pub tokens: StepUsage,
-    /// Milliseconds the steps worked, their wait for the master excluded.
-    pub active_ms: u64,
-    /// Milliseconds spent waiting for the master.
-    pub wait_ms: u64,
-    /// Distinct agents the steps belong to.
-    pub agent_count: u64,
-}
-
-/// One line of a breakdown of the usage report.
+/// The channel of an agent, as its view names it.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UsageLine {
-    /// What the line is about: a day (`YYYY-MM-DD`), a model, a repository path or a brick id.
-    pub key: String,
-    pub label: String,
-    pub totals: UsageTotals,
-}
-
-/// What one agent consumed over the period.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageAgent {
-    pub id: String,
-    pub ticket_ref: String,
-    pub title: String,
-    pub repo_name: String,
-    pub is_archived: bool,
-    pub tokens: StepUsage,
-    pub active_ms: u64,
-    pub wait_ms: u64,
-}
-
-/// What the orchestrator consumed over the period.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageOrchestrator {
-    pub tokens: StepUsage,
-    pub run_count: u64,
-    /// Milliseconds its runs lasted: not part of the active time of the agents.
-    pub duration_ms: u64,
-}
-
-/// What the factory consumed over a period. Only the closed steps of the agents count.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageReport {
-    /// Start of the period, none for all time.
-    pub since: Option<String>,
-    /// The orchestrator's tokens included.
-    pub totals: UsageTotals,
-    /// The days that have something to show, oldest first; the orchestrator's tokens included.
-    pub days: Vec<UsageLine>,
-    /// Most tokens first, as `projects` and `bricks`; the orchestrator's tokens included.
-    pub models: Vec<UsageLine>,
-    pub projects: Vec<UsageLine>,
-    pub bricks: Vec<UsageLine>,
-    /// The agents that consumed the most tokens, archived ones included.
-    pub top_agents: Vec<UsageAgent>,
-    pub orchestrator: UsageOrchestrator,
-    /// Closed steps whose tokens could not be read: their time counts, their tokens do not.
-    pub steps_without_usage: u64,
-}
-
-/// One step of an agent's own workflow: a brick of the catalogue, with what it cost.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentStepView {
-    pub id: String,
-    pub brick_id: String,
-    pub name: String,
-    pub state: StepState,
-    /// Review pass, 1 for anything that is not a repeated review.
-    pub pass: u32,
-    pub model: String,
-    /// Reasoning effort the step's brick declares; none leaves it to the daemon's configuration.
-    pub effort: Option<Effort>,
-    pub started_at: Option<String>,
-    pub ended_at: Option<String>,
-    /// Milliseconds spent waiting for the master during the step.
-    pub wait_ms: i64,
-    pub usage: Option<StepUsage>,
-    /// Tools called during the step, its subagents included; none until the step is closed.
-    pub tool_calls: Option<u32>,
-    /// Review steps: findings at the threshold reported by the pass.
-    pub findings: Option<u32>,
-    /// What the step delivered: the fields its brick asks of `complete_step`, in the brick's
-    /// order. The report is left out, sent apart as the agent's report.
-    pub delivered: Vec<StepField>,
-}
-
-/// One field a step handed over as it closed.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StepField {
-    pub name: String,
-    /// Markdown, written by the agent.
-    pub text: String,
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentReport {
-    /// Name of the step that wrote it.
-    pub step_name: String,
-    pub markdown: String,
-    pub written_at: String,
-}
-
-/// A piece of work several agents deliver together, such as an epic: the board draws it as a frame.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureView {
+pub struct ChannelRef {
     pub id: String,
     pub title: String,
-    /// Reference of the epic in the tracker, when there is one.
-    pub epic_ref: Option<String>,
-}
-
-/// A forge Atlas reads merge requests from.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Forge {
-    Github,
-    Gitlab,
-}
-
-impl Forge {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Github => "github",
-            Self::Gitlab => "gitlab",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        [Self::Github, Self::Gitlab]
-            .into_iter()
-            .find(|forge| forge.as_str() == value)
-    }
-}
-
-/// Where a merge request stands on its forge.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MergeRequestState {
-    Open,
-    Draft,
-    Merged,
-    Closed,
-}
-
-impl MergeRequestState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Draft => "draft",
-            Self::Merged => "merged",
-            Self::Closed => "closed",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        [Self::Open, Self::Draft, Self::Merged, Self::Closed]
-            .into_iter()
-            .find(|state| state.as_str() == value)
-    }
-
-    /// Merged or closed: nothing more happens on it.
-    pub fn is_final(self) -> bool {
-        matches!(self, Self::Merged | Self::Closed)
-    }
-}
-
-/// The checks of the last commit of a merge request, all of them taken together.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PipelineState {
-    /// No pipeline for the last commit, or none yet.
-    None,
-    Running,
-    Success,
-    Failed,
-    Canceled,
-}
-
-impl PipelineState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Running => "running",
-            Self::Success => "success",
-            Self::Failed => "failed",
-            Self::Canceled => "canceled",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        [Self::None, Self::Running, Self::Success, Self::Failed, Self::Canceled]
-            .into_iter()
-            .find(|state| state.as_str() == value)
-    }
-}
-
-/// A merge request of an agent, as the board shows it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MergeRequestView {
-    pub url: String,
-    /// None for a link of a forge Atlas does not read: it is only shown.
-    pub forge: Option<Forge>,
-    /// Path of the project on the forge, or the host of a forge Atlas does not read.
-    pub project: String,
-    pub number: Option<u64>,
-    /// What the forge last said, none until Atlas has read it or for a forge it does not read.
-    pub title: Option<String>,
-    pub state: Option<MergeRequestState>,
-    pub pipeline: Option<PipelineState>,
-    /// Threads still open that wait for an answer: new ones, or answered ones someone wrote in since.
-    pub pending_threads: u32,
-    /// Threads still open that the agent answered, with nothing written since.
-    pub answered_threads: u32,
-    /// ISO date of the last reading, none before the first.
-    pub checked_at: Option<String>,
-    /// Why the last reading failed (forge tool missing, access refused), none when it worked.
-    pub read_error: Option<String>,
-}
-
-/// A plan an agent handed to the master, waiting for his decision.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PendingPlanView {
-    pub step_id: String,
-    pub step_name: String,
-    /// 1 for the first submission of the step; a decision names the version it is about.
-    pub version: u32,
-    /// ISO date of the submission.
-    pub submitted_at: String,
-    /// The fields the step hands over, in the brick's order.
-    pub fields: Vec<StepField>,
-}
-
-/// A whole workflow added up. Its measures are those of the closed steps, none when none has them.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowSummary {
-    pub tokens: Option<StepUsage>,
-    /// Milliseconds the steps worked, their wait for the master excluded.
-    pub active_ms: Option<u64>,
-    /// Milliseconds spent waiting for the master.
-    pub wait_ms: Option<u64>,
-    pub tool_calls: Option<u64>,
-    /// Steps done, those done outside Atlas included.
-    pub done_step_count: u32,
-    /// Every step but the skipped ones.
-    pub step_count: u32,
-    /// Closed passes of the loops of the workflow.
-    pub loop_pass_count: u32,
-}
-
-/// A workflow taken off the board, as the list of the archives shows it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArchivedWorkflowView {
-    pub id: String,
-    pub ticket_ref: String,
-    pub title: String,
-    /// Name of the project the agent worked in: the declared one, else the repository folder.
-    pub repo_name: String,
-    pub branch: String,
-    /// ISO date of the archiving.
-    pub archived_at: String,
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentView {
-    pub id: String,
-    pub ticket_ref: String,
-    pub title: String,
-    /// Name of the project the agent works in: the declared one, else the repository folder.
-    pub repo_name: String,
-    pub repo_path: String,
-    pub worktree_path: String,
-    pub branch: String,
-    /// Names of the other projects the agent also works in, each in a worktree on the same branch.
-    pub extra_repos: Vec<String>,
-    /// Brick of the current step.
-    pub step_id: String,
-    /// The agent's workflow, in order: what it went through, where it is, what remains.
-    pub steps: Vec<AgentStepView>,
-    pub summary: WorkflowSummary,
-    pub status: AgentStatus,
-    pub status_reason: Option<String>,
-    /// ISO date the agent entered its current step.
-    pub step_started_at: String,
-    /// ISO date the agent started waiting, none when not waiting.
-    pub waiting_since: Option<String>,
-    /// Merge requests the agent opened or was given, one per repository, in the order they came.
-    pub merge_requests: Vec<MergeRequestView>,
-    /// Session currently attached to the agent's terminal, none when closed.
-    pub live_session_id: Option<String>,
-    /// Latest rendering written for the master, shown without reopening the session.
-    pub report: Option<AgentReport>,
-    /// The feature the orchestrator put the agent in, none for a work on its own.
-    pub feature: Option<FeatureView>,
-    /// The plan waiting for the master's decision, none when no decision is awaited.
-    pub pending_plan: Option<PendingPlanView>,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionView {
-    pub id: String,
-    pub agent_id: String,
-    /// Session group of the brick the session was opened for.
-    pub group: String,
-    pub model: String,
-    /// Brick the session was opened for.
-    pub step_id: String,
-    pub started_at: String,
-    pub ended_at: Option<String>,
-    pub outcome: Option<String>,
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum MessageKind {
-    Text,
-    /// The orchestrator launched an agent with this workflow.
-    Launch,
-    /// The orchestrator validated or sent back a step.
-    Decision,
-    /// The upcoming steps of an agent changed.
-    Workflow,
-    /// An agent opened merge requests, or was given one to work on: the card follows them live.
-    MergeRequest,
-    /// An agent waits for the master's answer in its terminal.
-    Question,
-    /// An agent cannot move forward alone.
-    Blocked,
-    /// A plan waits for the master's validation.
-    Plan,
-    /// A loop stopped: the master says what comes next.
-    Hold,
-    SessionFailed,
-    /// An agent needs a repository that is not a declared project.
-    RepoUndeclared,
-    /// An agent proposes a note for the memory of the projects.
-    Note,
-    /// The orchestrator proposes a change of the catalogue.
-    Catalogue,
-    /// An agent reached the end of its workflow.
-    Delivered,
-    InstallFailed,
-    OrchestratorError,
-    CatalogueRejected,
-    /// What became of a message the master broadcast.
-    Broadcast,
-}
-
-impl MessageKind {
-    pub(crate) const ALL: [Self; 18] = [
-        Self::Text,
-        Self::Launch,
-        Self::Decision,
-        Self::Workflow,
-        Self::MergeRequest,
-        Self::Question,
-        Self::Blocked,
-        Self::Plan,
-        Self::Hold,
-        Self::SessionFailed,
-        Self::RepoUndeclared,
-        Self::Note,
-        Self::Catalogue,
-        Self::Delivered,
-        Self::InstallFailed,
-        Self::OrchestratorError,
-        Self::CatalogueRejected,
-        Self::Broadcast,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Text => "text",
-            Self::Launch => "launch",
-            Self::Decision => "decision",
-            Self::Workflow => "workflow",
-            Self::MergeRequest => "merge-request",
-            Self::Question => "question",
-            Self::Blocked => "blocked",
-            Self::Plan => "plan",
-            Self::Hold => "hold",
-            Self::SessionFailed => "session-failed",
-            Self::RepoUndeclared => "repo-undeclared",
-            Self::Note => "note",
-            Self::Catalogue => "catalogue",
-            Self::Delivered => "delivered",
-            Self::InstallFailed => "install-failed",
-            Self::OrchestratorError => "orchestrator-error",
-            Self::CatalogueRejected => "catalogue-rejected",
-            Self::Broadcast => "broadcast",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
-    }
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CardStep {
-    pub name: String,
-    pub state: StepState,
-}
-
-/// What a card shows besides the text of its message.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MessageCard {
-    /// The ticket of the agent the card is about, null when it is about none.
+    /// Reference of its ticket or epic in the tracker, when there is one.
     pub ticket_ref: Option<String>,
-    pub steps: Vec<CardStep>,
-    /// Links of the merge requests a merge request card follows, or a delivery opened.
-    #[serde(default)]
-    pub merge_requests: Vec<String>,
-    /// The part of the card that changes from one message to the next: a reason, an error, the name
-    /// of a repository. The sentences around it are the client's.
-    #[serde(default)]
-    pub detail: Option<String>,
-}
-
-/// A change to the master's catalogue in `~/.atlas`, proposed by the orchestrator and applied only
-/// once the master validates it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
-pub enum CatalogueChange {
-    /// Writes `bricks/<id>.yml`: a new brick, or a new version of one.
-    Brick { id: String, content: String },
-    /// Writes the folder `skills/<name>/`, whole: each file by its path in the folder.
-    Skill {
-        name: String,
-        files: IndexMap<String, String>,
-    },
-    /// Writes `subagents/<name>.md`.
-    Subagent { name: String, content: String },
-    /// Takes a brick out of service; a brick is never deleted.
-    Disable { id: String },
-    /// Puts a disabled brick back in service.
-    Enable { id: String },
-}
-
-/// What the master made of a change to the catalogue the orchestrator proposed.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CatalogueDecision {
-    Applied,
-    Refused,
-}
-
-/// Body of `POST /api/messages/:id/catalogue-change`: the master's decision on the change the message proposes.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CatalogueDecisionInput {
-    pub decision: CatalogueDecision,
-}
-
-/// What the master decides about a plan.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
-pub enum PlanDecision {
-    Approve,
-    /// Sends the plan back to its agent with what to change.
-    RequestChanges {
-        comment: String,
-    },
-}
-
-/// Body of `POST /api/agents/:id/plan-decision`: the master's decision on the plan he read.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanDecisionInput {
-    pub step_id: String,
-    pub version: u32,
-    pub decision: PlanDecision,
-}
-
-/// What the master can do straight from a message: the buttons under it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
-pub enum MessageAction {
-    /// Open the agent's session view.
-    Session,
-    /// Open a page elsewhere, such as the merge request.
-    Link { label: String, url: String },
-    /// Reopen the agent's closed session.
-    Resume,
-    /// Take the agent off the board.
-    Archive,
-    /// Keep `note` in the memory of the project `repo`, or of every project when `repo` is none.
-    SaveNote { repo: Option<String>, note: String },
-    /// Apply or refuse a change to the catalogue the orchestrator proposed; `decision` is set once
-    /// the master made it, and the message keeps it.
-    ApplyCatalogueChange {
-        change: CatalogueChange,
-        #[serde(default)]
-        decision: Option<CatalogueDecision>,
-    },
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MessageRole {
-    User,
-    Assistant,
-}
-
-impl MessageRole {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::User => "user",
-            Self::Assistant => "assistant",
-        }
-    }
-}
-
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatMessage {
-    pub id: String,
-    pub role: MessageRole,
-    pub kind: MessageKind,
-    /// The message itself; for a card, the reason the orchestrator gave.
-    pub text: String,
-    pub card: Option<MessageCard>,
-    /// Buttons to offer under the message, in order; they act on `agent_id`.
-    pub actions: Vec<MessageAction>,
-    pub agent_id: Option<String>,
-    pub created_at: String,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -695,18 +77,10 @@ pub struct BrickSummary {
     pub is_disabled: bool,
     /// Run by the daemon itself: the watch of the merge requests.
     pub is_watch: bool,
-    /// Review and watch bricks: passes allowed before the master is asked.
+    /// Review and watch bricks: passes allowed before the user is asked.
     pub max_passes: Option<u32>,
     /// Review and watch bricks: the bricks that alternate with their passes, in order; empty for the others.
     pub fixed_by: Vec<String>,
-}
-
-/// A declared project, as the snapshot lists it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ProjectSummary {
-    pub name: String,
-    pub path: String,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -717,23 +91,50 @@ pub struct Snapshot {
     pub language: Language,
     /// The catalogue, for the names of the steps.
     pub bricks: Vec<BrickSummary>,
-    /// The declared projects, which the master can mention with @.
+    /// The declared projects, which the user can mention with @.
     pub projects: Vec<ProjectSummary>,
     /// Agents on the board: archived ones are left out.
     pub agents: Vec<AgentView>,
-    /// Messages of the current conversation, since the last reset.
+    /// The channels that are open.
+    pub channels: Vec<ChannelView>,
+    pub archived_channel_count: u32,
+    /// The latest messages of the main thread.
     pub messages: Vec<ChatMessage>,
-    /// True while the orchestrator is thinking, so a client that connects mid-run shows it.
-    pub orchestrator_busy: bool,
-    /// Ids of the master's messages whose run has not started, in the order they will run.
-    pub queued_message_ids: Vec<String>,
-    /// The run the master may stop; null when the orchestrator is idle or only validates steps.
-    pub stoppable_run_id: Option<String>,
-    /// True while `caffeinate` keeps the machine awake for the agents still in their workflow.
+    /// The cards that are open in any thread, and those the main thread shows.
+    pub cards: Vec<CardView>,
+    /// The threads where a session is thinking.
+    pub activities: Vec<ThreadActivity>,
+    /// The tasks that are open, then the latest that are over.
+    pub tasks: Vec<TaskView>,
+    pub habits: Vec<HabitView>,
+    pub quota: QuotaView,
+    /// The open merge requests of the agents, the safest to merge first.
+    pub deliveries: Vec<DeliveryView>,
+    pub approval_record: ApprovalRecord,
+    pub onboarding: OnboardingStep,
+    /// The value of every setting, for the scopes that set one and for everywhere.
+    pub settings: Vec<SettingView>,
+    /// True while Atlas keeps the machine awake for the agents still in their workflow.
     pub is_keeping_awake: bool,
 }
 
-/// Body of `POST /api/bricks/:id/enabled`: the master puts a brick out of service or back in.
+/// Body of `POST /api/bricks`: a brick the user describes in the settings.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrickInput {
+    pub name: String,
+    /// What it does and when to use it: all the orchestrator reads to put it in a workflow.
+    pub description: String,
+    pub instructions: String,
+    /// What the agent hands back at its end.
+    pub result: String,
+    pub model: String,
+    /// Whether its end waits for the user.
+    pub needs_approval: bool,
+}
+
+/// Body of `POST /api/bricks/:id/enabled`:the user puts a brick out of service or back in.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -741,7 +142,7 @@ pub struct BrickEnabledInput {
     pub is_enabled: bool,
 }
 
-/// Body of `POST /api/bricks/:id/cache-ttl`: the master picks the prompt cache TTL of a brick.
+/// Body of `POST /api/bricks/:id/cache-ttl`: the user picks the prompt cache TTL of a brick.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -749,7 +150,7 @@ pub struct BrickCacheTtlInput {
     pub cache_ttl: CacheTtl,
 }
 
-/// Body of `POST /api/language`: the language the master picks for the whole factory.
+/// Body of `POST /api/language`: the language the user picks for the whole factory.
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct LanguageInput {
@@ -775,51 +176,71 @@ pub enum ServerEvent {
     Message {
         message: Box<ChatMessage>,
     },
-    Orchestrator {
-        busy: bool,
+    /// What the session of a thread is doing changed.
+    Activity {
+        activity: ThreadActivity,
     },
-    /// The master's messages that wait their turn changed: the whole list.
-    Queued {
-        #[serde(rename = "messageIds")]
-        message_ids: Vec<String>,
+    /// A channel was opened, archived, or changed.
+    Channel {
+        channel: Box<ChannelView>,
+        #[serde(rename = "archivedCount")]
+        archived_count: u32,
     },
-    /// The run the master may stop changed.
-    Running {
-        #[serde(rename = "runId")]
-        run_id: Option<String>,
+    #[serde(rename = "channelRemoved")]
+    ChannelRemoved {
+        #[serde(rename = "channelId")]
+        channel_id: String,
+        #[serde(rename = "archivedCount")]
+        archived_count: u32,
     },
-    /// Messages left the thread, withdrawn by the master.
+    Card {
+        card: Box<CardView>,
+    },
+    /// What was decided or what waits in a channel changed: the whole of it.
+    Notes {
+        #[serde(rename = "channelId")]
+        channel_id: String,
+        decisions: Vec<DecisionView>,
+        launches: Vec<PlannedLaunchView>,
+    },
+    Task {
+        task: Box<TaskView>,
+    },
+    /// A habit changed: all of them.
+    Habits {
+        habits: Vec<HabitView>,
+    },
+    /// What is used of the subscription, or a limit, changed.
+    Quota {
+        quota: QuotaView,
+    },
+    /// A merge request, or what was decided about it, changed: all of them.
+    #[serde(rename_all = "camelCase")]
+    Deliveries {
+        deliveries: Vec<DeliveryView>,
+        approval_record: ApprovalRecord,
+    },
+    /// A setting changed: all of them.
+    Settings {
+        settings: Vec<SettingView>,
+    },
+    Onboarding {
+        step: OnboardingStep,
+    },
+    /// Messages left the thread, withdrawn by the user.
     #[serde(rename = "messagesRemoved")]
     MessagesRemoved {
         #[serde(rename = "messageIds")]
         message_ids: Vec<String>,
     },
-    /// `caffeinate` started or stopped keeping the machine awake.
+    /// Atlas started or stopped keeping the machine awake.
     #[serde(rename = "keepingAwake")]
     KeepingAwake {
         #[serde(rename = "isKeepingAwake")]
         is_keeping_awake: bool,
     },
-    /// The master started a new conversation: the client empties the chat thread.
+    /// The user started a new conversation: the client empties the chat thread.
     Reset,
-}
-
-/// Messages pushed on `GET /ws/terminal/:agentId`.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum TerminalServerEvent {
-    Output { data: String },
-    Exit { code: Option<i32> },
-}
-
-/// Messages the terminal of the page sends on `GET /ws/terminal/:agentId`.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum TerminalClientEvent {
-    Input { data: String },
-    Resize { cols: u16, rows: u16 },
 }
 
 /// Answer of `GET /api/health`.
@@ -867,40 +288,6 @@ pub struct ToolView {
     pub detail: Option<String>,
 }
 
-/// A project Atlas can launch agents in.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoView {
-    pub name: String,
-    pub path: String,
-    /// Ticket prefixes that belong to this project: `CAIRN` sends `CAIRN-123` here.
-    pub ticket_prefixes: Vec<String>,
-    /// Branch new work starts from, fetched from origin first; none means the branch checked out.
-    pub base_branch: Option<String>,
-    /// The project's memory: what the master taught an agent once and every later agent should know.
-    pub notes: Vec<String>,
-    /// Shell command that installs the dependencies, run in each worktree Atlas creates.
-    pub setup: Option<String>,
-}
-
-/// A declared project, as the settings list it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectView {
-    pub name: String,
-    pub path: String,
-    /// URL of the `origin` remote, without the credentials it may carry; none when there is none.
-    pub remote_url: Option<String>,
-    /// Branch new work starts from; none means the branch checked out.
-    pub base_branch: Option<String>,
-    /// Agents on the board that work in the project, as their main repository or another one.
-    pub agent_count: u32,
-    /// The project's memory: what the master taught an agent once and every later agent should know.
-    pub notes: Vec<String>,
-}
-
 /// A field that tells "absent" (outer none) from "null" (inner none).
 fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
@@ -925,26 +312,10 @@ fn single_line(value: &str, max_chars: usize) -> Result<String, String> {
     Ok(trimmed.to_owned())
 }
 
-/// One line of a project's memory.
-pub fn parse_repo_note(note: &str) -> Result<String, String> {
-    single_line(note, NOTE_MAX_CHARS)
-}
-
-/// The command that installs a project's dependencies.
-pub fn parse_repo_setup(setup: &str) -> Result<String, String> {
-    single_line(setup, SETUP_MAX_CHARS)
-}
-
 pub fn is_brick_id(value: &str) -> bool {
     let mut chars = value.chars();
     chars.next().is_some_and(|first| first.is_ascii_lowercase())
         && chars.all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-')
-}
-
-fn is_ticket_prefix(value: &str) -> bool {
-    let mut chars = value.chars();
-    chars.next().is_some_and(|first| first.is_ascii_alphabetic())
-        && chars.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
 /// One problem of an input, with the field it is about.
@@ -978,370 +349,12 @@ pub fn inline_issues(issues: &[Issue], is_path_shown: bool) -> String {
         .join(" ; ")
 }
 
-/// A project as the master or the orchestrator declares it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RepoInput {
-    pub name: String,
-    pub path: String,
-    #[serde(default)]
-    pub ticket_prefixes: Vec<String>,
-    #[serde(default)]
-    pub base_branch: Option<String>,
-    /// Notes to add to the project's memory; the ones it already holds are kept.
-    #[serde(default)]
-    pub notes: Vec<String>,
-    /// Command that installs the dependencies in a new worktree; absent keeps the current one, null removes it.
-    #[serde(default, deserialize_with = "present")]
-    pub setup: Option<Option<String>>,
-}
-
-impl RepoInput {
-    /// The input trimmed and checked, or what is wrong with it.
-    pub fn validated(mut self) -> Result<Self, Vec<Issue>> {
-        let mut issues = Vec::new();
-        self.name = self.name.trim().to_owned();
-        self.path = self.path.trim().to_owned();
-        let is_name_valid = !self.name.is_empty()
-            && self
-                .name
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-'));
-        if !is_name_valid {
-            issues.push(Issue::new(
-                "name",
-                &tr!(
-                    "nom : lettres, chiffres, point, tiret, souligné",
-                    "name: letters, digits, dot, dash, underscore"
-                ),
-            ));
-        }
-        if self.path.is_empty() {
-            issues.push(Issue::new("path", &tr!("chemin vide", "empty path")));
-        }
-        self.ticket_prefixes = self
-            .ticket_prefixes
-            .iter()
-            .map(|prefix| prefix.trim().to_owned())
-            .collect();
-        if !self.ticket_prefixes.iter().all(|prefix| is_ticket_prefix(prefix)) {
-            issues.push(Issue::new(
-                "ticketPrefixes",
-                &tr!(
-                    "préfixe : une lettre puis lettres, chiffres ou souligné",
-                    "prefix: a letter then letters, digits or underscore"
-                ),
-            ));
-        }
-        self.base_branch = self.base_branch.map(|branch| branch.trim().to_owned());
-        if self.base_branch.as_deref() == Some("") {
-            issues.push(Issue::new("baseBranch", &tr!("branche vide", "empty branch")));
-        }
-        let mut notes = Vec::new();
-        for note in &self.notes {
-            match parse_repo_note(note) {
-                Ok(note) => notes.push(note),
-                Err(reason) => issues.push(Issue::new("notes", reason)),
-            }
-        }
-        self.notes = notes;
-        if let Some(Some(setup)) = &self.setup {
-            match parse_repo_setup(setup) {
-                Ok(parsed) => self.setup = Some(Some(parsed)),
-                Err(reason) => issues.push(Issue::new("setup", reason)),
-            }
-        }
-        if issues.is_empty() { Ok(self) } else { Err(issues) }
-    }
-}
-
-/// Longest model name a planned step takes.
-const MODEL_MAX_CHARS: usize = 100;
-
-/// A step the orchestrator plans: a brick, and the model and effort that replace the brick's.
-/// Written as the brick id alone, or as an object.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "RawPlannedStep")]
-pub struct PlannedStep {
-    pub brick: String,
-    pub model: Option<String>,
-    pub effort: Option<Effort>,
-}
-
-impl From<String> for PlannedStep {
-    fn from(brick: String) -> Self {
-        Self {
-            brick,
-            model: None,
-            effort: None,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(untagged, expecting = "a step is a brick id, or an object {brick, model?, effort?}")]
-enum RawPlannedStep {
-    Id(String),
-    Object(RawStepObject),
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawStepObject {
-    brick: String,
-    model: Option<String>,
-    effort: Option<String>,
-}
-
-impl TryFrom<RawPlannedStep> for PlannedStep {
-    type Error = String;
-
-    fn try_from(raw: RawPlannedStep) -> Result<Self, String> {
-        let object = match raw {
-            RawPlannedStep::Id(brick) => return Ok(brick.into()),
-            RawPlannedStep::Object(object) => object,
-        };
-        let model = object.model.map(|model| parse_model(&model)).transpose()?;
-        let effort = object.effort.map(|effort| parse_effort(&effort)).transpose()?;
-        Ok(Self {
-            brick: object.brick,
-            model,
-            effort,
-        })
-    }
-}
-
-/// The model goes to the command line, through `cmd.exe` on Windows: only the characters of a
-/// model name pass.
-fn parse_model(value: &str) -> Result<String, String> {
-    let model = value.trim();
-    let is_valid = !model.is_empty()
-        && model.len() <= MODEL_MAX_CHARS
-        && model
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-' | '[' | ']'));
-    if !is_valid {
-        return Err(tr!("model invalide : « {value} »", "invalid model: \"{value}\""));
-    }
-    Ok(model.to_owned())
-}
-
-fn parse_effort(value: &str) -> Result<Effort, String> {
-    Effort::parse(value.trim()).ok_or_else(|| {
-        tr!(
-            "effort inconnu : « {value} » (low, medium, high, xhigh ou max)",
-            "unknown effort: \"{value}\" (low, medium, high, xhigh or max)"
-        )
-    })
-}
-
-/// What launches an agent. Its main project is found from `repo_path`, else from the first name of
-/// `repos`, else from the prefix of `ticket_ref` (CAIRN-123 goes to the project declaring CAIRN).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateAgentInput {
-    pub ticket_ref: String,
-    #[serde(default)]
-    pub title: Option<String>,
-    /// Names of the projects the agent works in, the main one first: one working folder each, on
-    /// the same branch. `base_branch`, `worktree_path` and `in_place` only concern the main one.
-    #[serde(default)]
-    pub repos: Option<Vec<String>>,
-    #[serde(default)]
-    pub repo_path: Option<String>,
-    #[serde(default)]
-    pub note: Option<String>,
-    /// The agent's workflow, in order; absent means the default workflow.
-    #[serde(default)]
-    pub steps: Option<Vec<PlannedStep>>,
-    /// Brick the agent starts at; the ones before it are recorded as done outside Atlas.
-    #[serde(default)]
-    pub start_at: Option<String>,
-    /// Why this workflow, shown in the chat.
-    #[serde(default)]
-    pub reason: Option<String>,
-    /// Existing branch to work on, local or remote; absent means a new branch.
-    #[serde(default)]
-    pub branch: Option<String>,
-    /// Branch the work starts from, instead of the project's. With `branch`, that branch is
-    /// created from it when it exists nowhere.
-    #[serde(default)]
-    pub base_branch: Option<String>,
-    /// Existing worktree to work in.
-    #[serde(default)]
-    pub worktree_path: Option<String>,
-    /// Work in the main folder of the project, without a worktree.
-    #[serde(default)]
-    pub in_place: Option<bool>,
-    /// New branch: its type (feat, fix...) and its short name.
-    #[serde(default)]
-    pub branch_type: Option<String>,
-    #[serde(default)]
-    pub branch_name: Option<String>,
-    /// Merge request the work is about, for a review of an existing MR.
-    #[serde(default)]
-    pub mr_url: Option<String>,
-    /// Feature the agent joins, created beforehand.
-    #[serde(default)]
-    pub feature_id: Option<String>,
-}
-
-fn is_url(value: &str) -> bool {
-    value.split_once("://").is_some_and(|(scheme, rest)| {
-        !rest.is_empty()
-            && !value.contains(char::is_whitespace)
-            && scheme.chars().next().is_some_and(|first| first.is_ascii_alphabetic())
-            && scheme
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '.'))
-    })
-}
-
-impl CreateAgentInput {
-    /// The input trimmed and checked, or what is wrong with it.
-    pub fn validated(mut self) -> Result<Self, Vec<Issue>> {
-        let mut issues = Vec::new();
-        let mut non_empty = |path: &str, value: &Option<String>| {
-            if value.as_deref() == Some("") {
-                issues.push(Issue::new(path, &tr!("texte vide", "empty text")));
-            }
-        };
-        let trimmed = |value: Option<String>| value.map(|text| text.trim().to_owned());
-        self.reason = trimmed(self.reason);
-        self.branch = trimmed(self.branch);
-        self.base_branch = trimmed(self.base_branch);
-        self.worktree_path = trimmed(self.worktree_path);
-        self.branch_type = trimmed(self.branch_type);
-        self.branch_name = trimmed(self.branch_name);
-        self.feature_id = trimmed(self.feature_id);
-        self.repos = self
-            .repos
-            .map(|names| names.iter().map(|name| name.trim().to_owned()).collect());
-        self.ticket_ref = self.ticket_ref.trim().to_owned();
-        non_empty("ticketRef", &Some(self.ticket_ref.clone()));
-        non_empty("title", &self.title);
-        non_empty("repoPath", &self.repo_path);
-        non_empty("reason", &self.reason);
-        non_empty("branch", &self.branch);
-        non_empty("baseBranch", &self.base_branch);
-        non_empty("worktreePath", &self.worktree_path);
-        non_empty("branchName", &self.branch_name);
-        non_empty("featureId", &self.feature_id);
-        if let Some(names) = &self.repos {
-            if names.is_empty() || names.iter().any(String::is_empty) {
-                issues.push(Issue::new(
-                    "repos",
-                    &tr!(
-                        "au moins un projet, aucun nom vide",
-                        "at least one project, no empty name"
-                    ),
-                ));
-            }
-            if names
-                .iter()
-                .enumerate()
-                .any(|(index, name)| names[..index].contains(name))
-            {
-                issues.push(Issue::new(
-                    "repos",
-                    &tr!("un projet est nommé deux fois", "a project is named twice"),
-                ));
-            }
-            if self.repo_path.is_some() {
-                issues.push(Issue::new(
-                    "repos",
-                    &tr!("repos ou repoPath, pas les deux", "repos or repoPath, not both"),
-                ));
-            }
-        }
-        if let Some(steps) = &self.steps {
-            if steps.is_empty() {
-                issues.push(Issue::new("steps", &tr!("au moins une brique", "at least one brick")));
-            }
-            if !steps.iter().all(|step| is_brick_id(&step.brick)) {
-                issues.push(Issue::new(
-                    "steps",
-                    &tr!("identifiant de brique invalide", "invalid brick id"),
-                ));
-            }
-        }
-        if self.start_at.as_deref().is_some_and(|start| !is_brick_id(start)) {
-            issues.push(Issue::new(
-                "startAt",
-                &tr!("identifiant de brique invalide", "invalid brick id"),
-            ));
-        }
-        if self
-            .branch_type
-            .as_deref()
-            .is_some_and(|kind| kind.is_empty() || !kind.chars().all(|c| c.is_ascii_lowercase()))
-        {
-            issues.push(Issue::new(
-                "branchType",
-                &tr!("lettres minuscules seulement", "lowercase letters only"),
-            ));
-        }
-        if self.mr_url.as_deref().is_some_and(|url| !is_url(url)) {
-            issues.push(Issue::new("mrUrl", &tr!("lien invalide", "invalid link")));
-        }
-        if issues.is_empty() { Ok(self) } else { Err(issues) }
-    }
-}
-
-/// What a client posts on `POST /api/messages`.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct PostMessageInput {
-    pub text: String,
-    #[serde(default)]
-    pub broadcast: bool,
-    /// Ids of the agents mentioned with @ in the message; the orchestrator gets their context.
-    #[serde(default)]
-    pub mentions: Vec<String>,
-    /// Names of the projects mentioned with @ in the message.
-    #[serde(default)]
-    pub projects: Vec<String>,
-}
-
-const MAX_MENTIONS: usize = 20;
-const MAX_PROJECT_MENTIONS: usize = 20;
-
-impl PostMessageInput {
-    pub fn validated(mut self) -> Result<Self, Vec<Issue>> {
-        self.text = self.text.trim().to_owned();
-        let mut issues = Vec::new();
-        if self.text.is_empty() {
-            issues.push(Issue::new("text", &tr!("texte vide", "empty text")));
-        }
-        if self.mentions.len() > MAX_MENTIONS || self.mentions.iter().any(String::is_empty) {
-            issues.push(Issue::new(
-                "mentions",
-                &tr!(
-                    "vingt agents au plus, identifiants non vides",
-                    "twenty agents at most, non-empty ids"
-                ),
-            ));
-        }
-        if self.projects.len() > MAX_PROJECT_MENTIONS || self.projects.iter().any(String::is_empty) {
-            issues.push(Issue::new(
-                "projects",
-                &tr!(
-                    "vingt projets au plus, noms non vides",
-                    "twenty projects at most, non-empty names"
-                ),
-            ));
-        }
-        if issues.is_empty() { Ok(self) } else { Err(issues) }
-    }
-}
-
-/// The fields a finished step handed over: its section of the agent's file, in the order the brick asks for them.
-pub type StepOutput = IndexMap<String, String>;
-
 #[cfg(test)]
 mod tests {
+    use indexmap::IndexMap;
     use serde_json::json;
 
+    use super::messages::MAX_PROJECT_MENTIONS;
     use super::*;
 
     #[test]
@@ -1574,11 +587,14 @@ mod tests {
         let message = ChatMessage {
             id: "message-1".into(),
             role: MessageRole::Assistant,
+            sender: None,
             kind: MessageKind::Launch,
+            topic: Some(MessageTopic::Review),
             text: "Lancé avec le parcours par défaut.".into(),
             card: Some(MessageCard {
                 merge_requests: vec!["https://github.test/team/shop/pull/4".into()],
                 detail: Some("un test échoue".into()),
+                report: Some("Trois causes trouvées.".into()),
                 ticket_ref: Some(agent.ticket_ref.clone()),
                 steps: vec![CardStep {
                     name: "Review".into(),
@@ -1615,19 +631,329 @@ mod tests {
                 }),
                 change(CatalogueChange::Disable { id: "review".into() }),
                 change(CatalogueChange::Enable { id: "review".into() }),
+                MessageAction::Channel {
+                    channel_id: "channel-1".into(),
+                },
+                MessageAction::Tasks,
+                MessageAction::Habits,
+                MessageAction::Deliveries,
+                MessageAction::Undo {
+                    target: UndoTarget::Habit {
+                        habit_id: "habit-1".into(),
+                    },
+                    is_undone: false,
+                },
+                MessageAction::Undo {
+                    target: UndoTarget::Route {
+                        message_id: "message-3".into(),
+                    },
+                    is_undone: false,
+                },
+                MessageAction::Undo {
+                    target: UndoTarget::Archive {
+                        channel_id: "channel-1".into(),
+                    },
+                    is_undone: true,
+                },
+                MessageAction::Undo {
+                    target: UndoTarget::Setting {
+                        change_id: "change-1".into(),
+                    },
+                    is_undone: false,
+                },
             ],
             agent_id: Some(agent.id.clone()),
+            channel_id: Some("channel-1".into()),
+            card_id: Some("card-1".into()),
+            suggestions: vec!["Vas-y".into()],
             created_at: "2026-01-01T10:00:00.000Z".into(),
         };
         let plain = ChatMessage {
             id: "message-2".into(),
             role: MessageRole::User,
+            sender: Some(MessageSender::Channel { title: "Panier".into() }),
             kind: MessageKind::Text,
+            topic: None,
             text: "Bonjour".into(),
             card: None,
             actions: Vec::new(),
             agent_id: None,
+            channel_id: None,
+            card_id: None,
+            suggestions: Vec::new(),
             created_at: "2026-01-01T10:01:00.000Z".into(),
+        };
+        let channel = ChannelView {
+            id: "channel-1".into(),
+            title: "Paiement".into(),
+            is_naming: true,
+            project: Some("shop".into()),
+            ticket_ref: Some("SHOP-1".into()),
+            summary: Some("Payer en deux fois.".into()),
+            origin: Some("github".into()),
+            state: ChannelState::Question,
+            state_detail: Some("Attend une réponse".into()),
+            waiting_count: 1,
+            agent_count: 2,
+            active_at: "2026-01-01T10:00:00.000Z".into(),
+            archived_at: Some("2026-01-03T10:00:00.000Z".into()),
+        };
+        let setting = SettingInput {
+            key: "tone.style".into(),
+            value: Some("direct".into()),
+            scope: SettingScope::Project { name: "shop".into() },
+        };
+        let card = CardView {
+            id: "card-1".into(),
+            channel_id: Some("channel-1".into()),
+            agent_id: Some(agent.id.clone()),
+            kind: CardKind::Question,
+            state: CardState::Answered,
+            content: CardContent {
+                title: "Quel prestataire ?".into(),
+                body: Some("Deux conviennent.".into()),
+                language: Some("rust".into()),
+                options: vec![CardOption {
+                    label: "Le premier".into(),
+                    detail: Some("Déjà en place".into()),
+                    is_advised: true,
+                }],
+                advice: Some("Le premier, déjà en place.".into()),
+                sections: vec![StepField {
+                    name: "Pourquoi le faire".into(),
+                    text: "Demandé souvent.".into(),
+                }],
+                suggestions: vec!["Pourquoi pas le second ?".into()],
+                command: Some("git push".into()),
+                step_id: Some("plan".into()),
+                version: Some(2),
+                merge_requests: vec!["https://github.test/team/shop/pull/4".into()],
+                setting: Some(setting.clone()),
+                launch_id: Some("launch-1".into()),
+                board: Some(ReportBoard {
+                    level: ReportLevel::Watch,
+                    figures: vec![ReportFigure {
+                        value: "3".into(),
+                        label: "prestataires comparés".into(),
+                        level: ReportLevel::Neutral,
+                    }],
+                    topics: vec![ReportTopic {
+                        title: "Frais".into(),
+                        level: ReportLevel::Problem,
+                        text: "Ils doublent au-delà de 100 euros.".into(),
+                        action: Some("Négocier avant de signer.".into()),
+                    }],
+                    text: Some("## Frais\n\nDétail.".into()),
+                }),
+            },
+            answer: Some("Le premier".into()),
+            created_at: "2026-01-01T10:00:00.000Z".into(),
+            updated_at: "2026-01-01T10:05:00.000Z".into(),
+        };
+        let decision = DecisionView {
+            id: "decision-1".into(),
+            channel_id: "channel-1".into(),
+            agent_id: Some(agent.id.clone()),
+            author: DecisionAuthor::Agent,
+            subject: "Nom de la table".into(),
+            choice: "payments".into(),
+            reason: Some("Comme les autres.".into()),
+            correction: Some("payment_plans".into()),
+            created_at: "2026-01-01T10:00:00.000Z".into(),
+        };
+        let launch = PlannedLaunchView {
+            id: "launch-1".into(),
+            channel_id: "channel-1".into(),
+            title: "Export".into(),
+            conditions: vec![
+                LaunchCondition::AgentMerged {
+                    agent_id: agent.id.clone(),
+                    label: "SHOP-1".into(),
+                    merge_requests: vec!["https://github.test/team/shop/pull/4".into()],
+                },
+                LaunchCondition::MergeRequestMerged {
+                    url: "https://github.test/team/shop/pull/4".into(),
+                },
+                LaunchCondition::Date {
+                    at: "2026-01-05T09:00:00.000Z".into(),
+                },
+                LaunchCondition::Check {
+                    about: "la relecture du document".into(),
+                    script: "atlas.tell('relu')".into(),
+                    next_at: Some("2026-01-05T09:00:00.000Z".into()),
+                    failures: 1,
+                },
+            ],
+            problem: Some("Fermée sans être mergée".into()),
+            created_at: "2026-01-01T10:00:00.000Z".into(),
+        };
+        let activity = ThreadActivity {
+            channel_id: Some("channel-1".into()),
+            is_busy: true,
+            queued_message_ids: vec!["message-2".into()],
+            stoppable_run_id: Some("run-1".into()),
+        };
+        let settings: Vec<SettingView> = [
+            SettingScope::Everywhere,
+            SettingScope::Project { name: "shop".into() },
+            SettingScope::Channel { id: "channel-1".into() },
+        ]
+        .into_iter()
+        .map(|scope| SettingView {
+            key: "tone.style".into(),
+            value: "direct".into(),
+            scope,
+        })
+        .collect();
+        let task = TaskView {
+            id: "task-1".into(),
+            title: "Index de recherche".into(),
+            summary: "Chaque recherche relit toute la liste.".into(),
+            sections: vec![StepField {
+                name: "Ce que je propose".into(),
+                text: "Ajouter un index.".into(),
+            }],
+            state: TaskState::Waiting,
+            project: Some("shop".into()),
+            channel_id: Some("channel-1".into()),
+            origins: vec![TaskOrigin {
+                author: TaskAuthor::External,
+                label: Some("SHOP-12".into()),
+                url: Some("https://example.com/SHOP-12".into()),
+            }],
+            kind: TaskKind::Change,
+            rank: 2,
+            is_sorted: true,
+            is_outdated: true,
+            reason: Some("La lenteur se voit à peine.".into()),
+            conditions: vec![LaunchCondition::Date {
+                at: "2026-01-05T09:00:00.000Z".into(),
+            }],
+            priority: TaskPriority::High,
+            priority_reason: Some("Le catalogue double.".into()),
+            missing: Some("Quel champ faut-il indexer ?".into()),
+            comments: vec![TaskComment {
+                id: "comment-1".into(),
+                role: MessageRole::User,
+                text: "Sur quelle table ?".into(),
+                created_at: "2026-01-01T11:00:00.000Z".into(),
+            }],
+            is_answering: true,
+            created_at: "2026-01-01T10:00:00.000Z".into(),
+            updated_at: "2026-01-01T11:00:00.000Z".into(),
+        };
+        let habits = vec![HabitView {
+            id: "habit-1".into(),
+            text: "Le matin, dis-moi par quoi commencer.".into(),
+            state: HabitState::On,
+            when: Some("Chaque jour à 9 h".into()),
+            action: Some("Un point sur ce qui attend".into()),
+            exception: Some("Le vendredi".into()),
+            project: Some("shop".into()),
+            problem: Some("Quel moment du matin ?".into()),
+            next_at: Some("2026-01-02T08:00:00.000Z".into()),
+            script: Some("import atlas".into()),
+            last_run_at: Some("2026-01-01T08:00:00.000Z".into()),
+            point: Some(PointView {
+                kind: DayPoint::Morning,
+                time: "09:00".into(),
+                days: vec![1, 2],
+            }),
+        }];
+        let deliveries = vec![DeliveryView {
+            agent_id: "agent-1".into(),
+            url: "https://github.com/cairn/shop/pull/12".into(),
+            head_sha: Some("abc123".into()),
+            title: "feat: export".into(),
+            project: "cairn/shop".into(),
+            channel_id: Some("channel-1".into()),
+            state: MergeRequestState::Open,
+            pipeline: PipelineState::Success,
+            kind: DeliveryKind::Feature,
+            risk: Some(RiskLevel::VeryLow),
+            reasons: vec!["change la configuration".into()],
+            added: 17,
+            removed: 1,
+            blocker: Some("pipeline en cours".into()),
+            approval: Some(DeliveryApproval::Suggested),
+            is_approved_on_forge: true,
+            is_environment_open: true,
+            assigned: Some(AssignedView {
+                author: "jane".into(),
+                review: ReviewProgress::UpToDate,
+                verdict: Some(Verdict::RequestChanges),
+                is_published: true,
+            }),
+            target_branch: Some("main".into()),
+            has_conflicts: true,
+            has_feedback: true,
+            findings_state: FindingsState::Fixable,
+            merge_options: MergeOptions {
+                deletes_branch: true,
+                squashes: false,
+            },
+            approvers: vec![ApproverView {
+                login: "john".into(),
+                is_viewer: true,
+                is_on_head: true,
+            }],
+            awaiting: Some(AwaitingState::Waiting),
+            discussion: Some(DiscussionMark {
+                channel_id: "channel-2".into(),
+                answered_at: Some("2026-01-01T10:00:00.000Z".into()),
+            }),
+        }];
+        let approval_record = ApprovalRecord {
+            agreed: 11,
+            disagreed: 1,
+        };
+        let delivery_detail = DeliveryDetail {
+            sections: vec![DeliverySection {
+                title: "Tests".into(),
+                text: "12 passent".into(),
+                is_main: true,
+            }],
+            findings: Some(vec![FindingView {
+                severity: Some(FindingSeverity::High),
+                category: Some("Data Integrity".into()),
+                path: Some("src/export.rs".into()),
+                line: Some(12),
+                title: "Le fichier perd une ligne".into(),
+                text: "Avec plus de mille factures.".into(),
+            }]),
+            risk_note: Some("Un seul écran change.".into()),
+            captures: vec![CaptureView {
+                screen: "Factures".into(),
+                before: Some(PictureView {
+                    caption: "Aucun export".into(),
+                    path: "/home/.atlas/agents/agent-1/captures/before.png".into(),
+                }),
+                after: Some(PictureView {
+                    caption: "Un bouton".into(),
+                    path: "/home/.atlas/agents/agent-1/captures/after.png".into(),
+                }),
+            }],
+            environment: Some(EnvironmentView::Online {
+                url: "https://preview.example.com".into(),
+            }),
+            files: vec![FileChange {
+                path: "src/export.rs".into(),
+                previous_path: Some("src/csv.rs".into()),
+                status: FileStatus::Changed,
+                added: 2,
+                removed: 1,
+                patch: Some("@@ -1 +1,2 @@".into()),
+                is_test: true,
+            }],
+        };
+        let window = |used_percent, limit_percent| QuotaWindow {
+            used_percent,
+            limit_percent,
+            resets_at: "2026-01-01T13:10:00.000Z".into(),
+        };
+        let quota = QuotaView {
+            five_hour: Some(window(42, 80)),
+            week: Some(window(31, 50)),
         };
         let snapshot = Snapshot {
             language: Language::Fr,
@@ -1647,10 +973,18 @@ mod tests {
                 path: "/repos/shop".into(),
             }],
             agents: vec![agent.clone()],
+            channels: vec![channel.clone()],
+            archived_channel_count: 12,
             messages: vec![message.clone(), plain],
-            orchestrator_busy: true,
-            queued_message_ids: vec!["message-2".into()],
-            stoppable_run_id: Some("run-1".into()),
+            cards: vec![card.clone()],
+            activities: vec![activity.clone()],
+            tasks: vec![task.clone()],
+            habits: habits.clone(),
+            quota: quota.clone(),
+            deliveries: deliveries.clone(),
+            approval_record: approval_record.clone(),
+            onboarding: OnboardingStep::Tone,
+            settings: settings.clone(),
             is_keeping_awake: true,
         };
         let mut planning_record = review_agent();
@@ -1685,12 +1019,101 @@ mod tests {
                 "mergeRequestState": names_of::<MergeRequestState>(),
                 "pipelineState": names_of::<PipelineState>(),
                 "messageKind": names_of::<MessageKind>(),
+                "messageTopic": names_of::<MessageTopic>(),
                 "messageRole": names_of::<MessageRole>(),
                 "catalogueDecision": names_of::<CatalogueDecision>(),
                 "toolId": names_of::<ToolId>(),
                 "toolState": names_of::<ToolState>(),
+                "channelState": names_of::<ChannelState>(),
+                "cardKind": names_of::<CardKind>(),
+                "cardState": names_of::<CardState>(),
+                "decisionAuthor": names_of::<DecisionAuthor>(),
+                "onboardingStep": names_of::<OnboardingStep>(),
+                "taskState": names_of::<TaskState>(),
+                "taskKind": names_of::<TaskKind>(),
+                "dayPoint": names_of::<DayPoint>(),
+                "taskAuthor": names_of::<TaskAuthor>(),
+                "taskPriority": names_of::<TaskPriority>(),
+                "habitState": names_of::<HabitState>(),
+                "riskLevel": names_of::<RiskLevel>(),
+                "deliveryKind": names_of::<DeliveryKind>(),
+                "deliveryApproval": names_of::<DeliveryApproval>(),
+                "reviewProgress": names_of::<ReviewProgress>(),
+                "findingsState": names_of::<FindingsState>(),
+                "findingSeverity": names_of::<FindingSeverity>(),
+                "jobState": names_of::<JobState>(),
+                "fileStatus": names_of::<FileStatus>(),
+                "awaitingState": names_of::<AwaitingState>(),
+            },
+            "thread": ThreadView {
+                channel_id: Some("channel-1".into()),
+                messages: vec![message.clone()],
+                cards: vec![card.clone()],
+                agents: vec![agent.clone()],
+                decisions: vec![decision.clone()],
+                launches: vec![launch.clone()],
+                has_more: true,
+            },
+            "messageSenders": [
+                MessageSender::MainThread,
+                MessageSender::Channel { title: "Panier".into() },
+                MessageSender::Task { title: "Export".into() },
+                MessageSender::Discussion { title: "feat: export".into() },
+            ],
+            "deliveryDiscussion": DiscussionView { channel_id: "discussion-1".into() },
+            "deliveryDetail": delivery_detail,
+            "deliveryJobs": [JobView {
+                name: "lint".into(),
+                stage: Some("test".into()),
+                state: JobState::Failed,
+                is_optional: true,
+                url: Some("https://gitlab.com/cairn/shop/-/jobs/1".into()),
+                started_at: Some("2026-01-01T10:00:00.000Z".into()),
+                ended_at: Some("2026-01-01T10:02:00.000Z".into()),
+            }],
+            "deliveryFile": FileText { text: "fn main() {}".into() },
+            "deliveryTriage": TriageView {
+                author: "jane".into(),
+                people: vec![PersonView { login: "john".into(), name: Some("John Doe".into()) }],
+                labels: vec![LabelView { name: "bug".into(), color: "d9534f".into() }],
+                assignees: vec!["jane".into()],
+                reviewers: vec!["john".into()],
+                chosen_labels: vec!["bug".into()],
+                branches: vec!["main".into(), "release".into()],
+                target: "main".into(),
+                viewer: Some("jane".into()),
+            },
+            "deliveryThreads": [ReviewThreadView {
+                id: "thread-1".into(),
+                url: "https://gitlab.com/cairn/shop/-/merge_requests/1#note_1".into(),
+                path: Some("src/export.rs".into()),
+                line: Some(4),
+                comments: vec![ReviewCommentView {
+                    author: "john".into(),
+                    is_viewer: true,
+                    text: "Pourquoi ici ?".into(),
+                    created_at: Some("2026-01-01T10:00:00.000Z".into()),
+                }],
+            }],
+            "deliveryPictures": FilePictures { before: Some("iVA=".into()), after: Some("iVA=".into()) },
+            "localEnvironment": EnvironmentView::Local,
+            "environmentAddress": EnvironmentAddress { url: "http://localhost:4000".into() },
+            "channelDeletion": ChannelDeletionView {
+                refusal: Some("Un agent travaille".into()),
+                dependents: vec!["Export".into()],
             },
             "tools": [ToolView { id: ToolId::Claude, state: ToolState::Ready, detail: Some("2.1.0".into()) }],
+            "jira": [JiraView {
+                site: "https://example.atlassian.net".into(),
+                account: "Jane Doe".into(),
+                problem: Some("Jira refuse le jeton".into()),
+            }],
+            "forges": [ForgeAccountView {
+                forge: Forge::Gitlab,
+                host: "gitlab.example.com".into(),
+                account: "jane".into(),
+                problem: Some("gitlab.example.com refuse le jeton".into()),
+            }],
             "archivedWorkflows": [ArchivedWorkflowView {
                 id: agent.id.clone(),
                 ticket_ref: agent.ticket_ref.clone(),
@@ -1723,9 +1146,21 @@ mod tests {
                 ServerEvent::Agent { agent: Box::new(planning) },
                 ServerEvent::Archived { agent_id: agent.id.clone() },
                 ServerEvent::Message { message: Box::new(message) },
-                ServerEvent::Orchestrator { busy: false },
-                ServerEvent::Queued { message_ids: vec!["message-2".into()] },
-                ServerEvent::Running { run_id: Some("run-1".into()) },
+                ServerEvent::Activity { activity },
+                ServerEvent::Channel { channel: Box::new(channel), archived_count: 12 },
+                ServerEvent::ChannelRemoved { channel_id: "channel-1".into(), archived_count: 11 },
+                ServerEvent::Card { card: Box::new(card) },
+                ServerEvent::Notes {
+                    channel_id: "channel-1".into(),
+                    decisions: vec![decision],
+                    launches: vec![launch],
+                },
+                ServerEvent::Task { task: Box::new(task) },
+                ServerEvent::Habits { habits },
+                ServerEvent::Quota { quota },
+                ServerEvent::Deliveries { deliveries, approval_record },
+                ServerEvent::Settings { settings },
+                ServerEvent::Onboarding { step: OnboardingStep::Done },
                 ServerEvent::MessagesRemoved { message_ids: vec!["message-2".into()] },
                 ServerEvent::KeepingAwake { is_keeping_awake: true },
                 ServerEvent::Reset,

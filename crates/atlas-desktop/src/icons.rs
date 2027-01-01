@@ -6,11 +6,27 @@
 use gpui_kit::{Bounds, Hsla, IntoElement, PathBuilder, Pixels, Point, Styled, Window, canvas, point, px};
 
 /// Path data and the side of the square it is drawn in.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Icon {
     path: &'static str,
     side: f32,
     stroke: f32,
+}
+
+#[cfg(test)]
+impl Icon {
+    pub fn is_drawable(self) -> bool {
+        parse_path(self.path).is_some_and(|segments| segments.len() > 1)
+    }
+}
+
+/// Finer than the icons of the actions: a tree shows many of them at once.
+pub const fn file_icon(path: &'static str) -> Icon {
+    Icon {
+        path,
+        side: 16.0,
+        stroke: 1.4,
+    }
 }
 
 const fn icon_16(path: &'static str) -> Icon {
@@ -46,39 +62,15 @@ pub const MERGE_REQUEST: Icon = icon_16(
     "M4.5 5v6M4.5 5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM4.5 14a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM11.5 14a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM11.5 11V7L9 4.5",
 );
 pub const CHEVRON_RIGHT: Icon = icon_16("M6 4l4 4-4 4");
-pub const CHEVRON_LEFT: Icon = icon_16("M10 4l-4 4 4 4");
 pub const CHEVRON_DOWN: Icon = icon_16("M4 6l4 4 4-4");
-pub const CHEVRON_UP: Icon = icon_16("M4 10l4-4 4 4");
-pub const LOOP: Icon = icon_16("M13 6.5A5 5 0 0 0 3.6 5M3 9.5A5 5 0 0 0 12.4 11M3.3 2.5V5h2.5M12.7 13.5V11h-2.5");
+pub const FOLD_ALL: Icon = icon_16("M4.5 2.5L8 6l3.5-3.5M4.5 13.5L8 10l3.5 3.5");
+pub const UNFOLD_ALL: Icon = icon_16("M4.5 6L8 2.5 11.5 6M4.5 10L8 13.5l3.5-3.5");
 pub const COPY: Icon = icon_16("M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3");
-pub const NEW_CONVERSATION: Icon = icon_16(
-    "M8.5 2.5H4A1.5 1.5 0 0 0 2.5 4v8A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5V7.5M11.5 2.5l2 2-5 5H6.5v-2z",
-);
-pub const BROADCAST: Icon = icon_16(
-    "M6.5 8a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M4.5 4.5a5 5 0 000 7M11.5 4.5a5 5 0 010 7M2.5 2.5a8 8 0 000 11M13.5 2.5a8 8 0 010 11",
-);
-pub const SEND: Icon = icon_16("M8 13V3M3.5 7.5L8 3l4.5 4.5");
+pub const EXPAND: Icon = icon_16("M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9");
 pub const COFFEE: Icon = icon_16(
     "M3 6.5h8v3.5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3zM11 7.5h0.75a1.75 1.75 0 0 1 0 3.5H10.6M5.5 2.25c-.5.6.5 1.15 0 1.75M8.5 2.25c-.5.6.5 1.15 0 1.75",
 );
-pub const ZOOM_IN: Icon = icon_14("M7 2v10M2 7h10");
-pub const ZOOM_OUT: Icon = icon_14("M2 7h10");
-pub const SHOW_ALL: Icon = icon_14("M2 5V2h3M9 2h3v3M12 9v3H9M5 12H2V9");
-pub const ARCHIVES: Icon = icon_14("M1.5 2.5h11v3h-11zM2.5 5.5v6h9v-6M5.5 8h3");
 pub const CLOSE: Icon = icon_14("M3.5 3.5l7 7M10.5 3.5l-7 7");
-pub const SETTINGS: Icon = icon_14(
-    "M2 4h6M11 4h1M2 10h1M6 10h6M8 4a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0M3 10a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0",
-);
-pub const REPORT: Icon = Icon {
-    path: "M3 1.5h4.5L9.5 3.5v7H3zM7.5 1.5v2h2M4.75 6h3M4.75 8h3",
-    side: 12.0,
-    stroke: 1.3,
-};
-pub const THREAD: Icon = Icon {
-    path: "M2 2.5h8v5.5H5.5L3 10V8H2z",
-    side: 12.0,
-    stroke: 1.3,
-};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Segment {
@@ -260,6 +252,48 @@ pub fn icon(icon: Icon, size: f32) -> impl IntoElement {
     .size(px(size))
 }
 
+/// The side of the ring of the quota, in its own units.
+const RING_SIDE: f32 = 36.0;
+const RING_RADIUS: f32 = 15.5;
+const RING_STROKE: f32 = 3.0;
+
+/// A point of a circle around the middle of the ring, `share` of a turn after the top.
+fn on_ring(share: f32, radius: f32) -> (f32, f32) {
+    let angle = share * std::f32::consts::TAU;
+    let middle = RING_SIDE / 2.0;
+    (middle + radius * angle.sin(), middle - radius * angle.cos())
+}
+
+/// A ring filled from the top up to `share`, with a mark at `limit`. Both go from 0 to 1.
+pub fn ring(size: f32, share: Option<(f32, f32)>, fill: Hsla, track: Hsla, mark: Hsla) -> impl IntoElement {
+    // A whole turn would end where it starts, and draw nothing.
+    let arc = |share: f32| {
+        let share = share.clamp(0.0, 0.999);
+        let ((from_x, from_y), (x, y)) = (on_ring(0.0, RING_RADIUS), on_ring(share, RING_RADIUS));
+        let is_large = u8::from(share > 0.5);
+        format!("M{from_x} {from_y} A{RING_RADIUS} {RING_RADIUS} 0 {is_large} 1 {x} {y}")
+    };
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let scale = size / RING_SIDE;
+            let mut stroke =
+                |path: &str, width: f32, color| paint_stroke(path, bounds.origin, scale, width, color, window);
+            stroke(&arc(1.0), RING_STROKE, track);
+            let Some((share, limit)) = share else {
+                return;
+            };
+            if share > 0.0 {
+                stroke(&arc(share), RING_STROKE, fill);
+            }
+            let ((from_x, from_y), (x, y)) = (on_ring(limit, RING_RADIUS - 3.0), on_ring(limit, RING_RADIUS + 2.0));
+            stroke(&format!("M{from_x} {from_y} L{x} {y}"), 2.0, mark);
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// Letter outlines on a 16-unit cap height: where each starts, its path, and the dot that bars an A.
 /// The legs of an A run past the baseline and are clipped flat.
 const LETTERS: [(f32, &str, Option<f32>); 5] = [
@@ -300,6 +334,46 @@ pub fn logo(height: f32, dot: Hsla) -> impl IntoElement {
     )
     .flex_none()
     .w(px(LOGO_WIDTH * scale))
+    .h(px(height))
+}
+
+/// The A of the application icon, its outline and its dot measured on the 256 pixels of that icon.
+const MARK_OUTLINE: [[f32; 2]; 6] = [
+    [128.0, 44.0],
+    [201.0, 196.0],
+    [168.5, 196.0],
+    [128.0, 110.0],
+    [87.5, 196.0],
+    [55.0, 196.0],
+];
+const MARK_DOT: [f32; 2] = [128.0, 171.0];
+const MARK_DOT_RADIUS: f32 = 18.5;
+
+/// The mark of the application icon, in the colour of the text around it, its height given.
+pub fn mark(height: f32, dot: Hsla) -> impl IntoElement {
+    let ([_, top], [right, bottom], [left, _]) = (MARK_OUTLINE[0], MARK_OUTLINE[1], MARK_OUTLINE[5]);
+    let scale = height / (bottom - top);
+    canvas(
+        |_, _, _| {},
+        move |bounds: Bounds<Pixels>, (), window, _| {
+            let at = |[x, y]: [f32; 2]| {
+                let (x, y) = ((x - left) * scale, (y - top) * scale);
+                point(bounds.origin.x + px(x), bounds.origin.y + px(y))
+            };
+            let mut outline = PathBuilder::fill();
+            outline.move_to(at(MARK_OUTLINE[0]));
+            for corner in &MARK_OUTLINE[1..] {
+                outline.line_to(at(*corner));
+            }
+            outline.close();
+            if let Ok(outline) = outline.build() {
+                window.paint_path(outline, window.text_style().color);
+            }
+            crate::points::paint_dot(at(MARK_DOT), MARK_DOT_RADIUS * scale, dot, window);
+        },
+    )
+    .flex_none()
+    .w(px((right - left) * scale))
     .h(px(height))
 }
 
@@ -355,23 +429,10 @@ mod tests {
             WORKFLOW,
             MERGE_REQUEST,
             CHEVRON_RIGHT,
-            CHEVRON_LEFT,
             CHEVRON_DOWN,
-            CHEVRON_UP,
-            LOOP,
             COPY,
-            NEW_CONVERSATION,
-            BROADCAST,
-            SEND,
             COFFEE,
-            ZOOM_IN,
-            ZOOM_OUT,
-            SHOW_ALL,
-            ARCHIVES,
             CLOSE,
-            SETTINGS,
-            REPORT,
-            THREAD,
         ];
         for path in icons
             .map(|icon| icon.path)

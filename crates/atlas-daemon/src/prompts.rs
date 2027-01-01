@@ -14,6 +14,9 @@ use crate::text::to_command_line_text;
 use crate::workflow::{describe_path, looping_review, render_command};
 
 pub const NO_BRANCH_NOTICE: &str = "You have no branch yet: this work is about code that already exists elsewhere. Before reading or changing the code, find the branch to take over (for a merge request: its source branch, and its target branch as the base) then call work_on_branch. Atlas settles you there.";
+/// An agent asked for the reference of its ticket would otherwise make one up, down to the title of
+/// the merge request.
+const NO_TICKET_NOTICE: &str = "This work has no ticket: no reference in the commits, the branch or the title of the merge request, even when the convention of the repository ends with one, unless the user or the code gives you a real one. Never make one up, and do not mention its absence.";
 pub const NEW_STEP_PROMPT: &str =
     "New Atlas step: call next_step of the atlas MCP server for its instructions, then do it.";
 /// First prompt of a session reopened to hand it a message: the message itself comes through the
@@ -30,13 +33,13 @@ fn working_rules(channel: Channel) -> String {
     WORKING_RULES.trim_end().replace("{home}", &channel.home_path())
 }
 
-/// The briefs are in English whatever the master speaks: this line is what makes the agent write
+/// The briefs are in English whatever the user speaks: this line is what makes the agent write
 /// to him in his language. Given at the start of a session and again with each step, since the
-/// master can change language while a session is open.
+/// user can change language while a session is open.
 fn language_rule() -> String {
     let language = language::name();
     format!(
-        "The master reads {language}: write to him in {language} (what you say in this terminal, your questions, a plan or a report he reads). Code, commits and merge requests follow the conventions of the repository."
+        "The user reads {language}: write to him in {language} (what you say in this terminal, your questions, a plan or a report he reads). Code, commits and merge requests follow the conventions of the repository."
     )
 }
 
@@ -95,13 +98,21 @@ fn working_folder_lines(agent: &AgentRecord) -> Vec<String> {
         .collect()
 }
 
+/// The ticket and the title of an agent, each cut on its own: a long ticket must not hide the title.
+fn command_line_name(agent: &AgentRecord) -> String {
+    let title = to_command_line_text(&agent.title);
+    match agent.ticket() {
+        Some(ticket) => format!("{} ({title})", to_command_line_text(ticket)),
+        None => title,
+    }
+}
+
 /// First prompt of a fresh session: it only sends the agent to `next_step`.
 pub fn launch_prompt(agent: &AgentRecord) -> String {
     // One line, and no double quote on Windows: the prompt is a command-line argument.
     format!(
-        "You are an Atlas agent in charge of {} ({}). Now call the next_step tool of the atlas MCP server and follow its instructions.",
-        to_command_line_text(&agent.ticket_ref),
-        to_command_line_text(&agent.title)
+        "You are an Atlas agent in charge of {}. Now call the next_step tool of the atlas MCP server and follow its instructions.",
+        command_line_name(agent)
     )
 }
 
@@ -149,7 +160,7 @@ pub(crate) fn previous_review_head<'a>(agent: &'a AgentRecord, step: &StepRecord
     previous_pass(agent, step)?.head_sha.as_deref()
 }
 
-/// The slash command a brick starts from, as if the master had typed it. `reviewed_head` is the
+/// The slash command a brick starts from, as if the user had typed it. `reviewed_head` is the
 /// `previous_review_head` the history still holds: without it, a later pass reads the whole work.
 pub fn command_prompt(
     agent: &AgentRecord,
@@ -167,10 +178,20 @@ pub fn command_prompt(
     // Passes after the first only re-read what the correction changed.
     let range = match reviewed_head {
         Some(head) => format!("the commits {head}..HEAD"),
-        _ if agent.branch.is_empty() => "the commit HEAD".to_owned(),
-        _ => format!("the branch {}", agent.branch),
+        // Its folder stands on the base: HEAD holds nothing of the merge request.
+        _ if agent.branch.is_empty() => match agent.merge_requests.first() {
+            Some(merge_request) => format!(
+                "the merge request {} (every commit, not only the last one)",
+                merge_request.url
+            ),
+            None => "the commit HEAD".to_owned(),
+        },
+        _ => format!(
+            "the branch {} (every commit since its base, not only the last one)",
+            agent.branch
+        ),
     };
-    let default_need = format!("{} ({})", agent.ticket_ref, agent.title);
+    let default_need = agent.full_name();
     let fail_on: Vec<&str> = brick
         .fail_on
         .iter()
@@ -180,7 +201,7 @@ pub fn command_prompt(
     let pass_note = match reviewed_head {
         _ if !is_later_pass => String::new(),
         Some(_) => format!(
-            "Pass {}: before reviewing, call next_step of the atlas MCP server for the findings of the previous pass, check that they are closed, and review nothing outside this range.",
+            "Pass {}: before reviewing, call next_step of the atlas MCP server for the report of the previous pass, check that its findings are closed, and review nothing outside this range. What you hand in is about the whole work all the same: complete the previous report instead of replacing it.",
             step.pass
         ),
         None => format!(
@@ -198,7 +219,7 @@ pub fn command_prompt(
             ("worktree", &agent.worktree_path),
             ("branch", &agent.branch),
             ("base", &agent.base_branch),
-            ("ticket", &to_command_line_text(&agent.ticket_ref)),
+            ("ticket", &to_command_line_text(agent.ticket().unwrap_or_default())),
             ("title", &to_command_line_text(&agent.title)),
             (
                 "need",
@@ -225,9 +246,9 @@ pub const SECTION_HELD_NOTICE: &str = "Already in this conversation: given or wr
 
 /// The case file of a step; a section of `held` is named but not repeated.
 fn dossier_lines(agent: &AgentRecord, brick: &Brick, held: &[String]) -> Vec<String> {
-    // The master's own words go to every step: no brick can do its work against them.
+    // The user's own words go to every step: no brick can do its work against them.
     let mut lines: Vec<String> = match agent.note.as_deref().filter(|note| !note.is_empty()) {
-        Some(note) => vec!["## Note of the master".to_owned(), note.to_owned()],
+        Some(note) => vec!["## Note of the user".to_owned(), note.to_owned()],
         None => Vec::new(),
     };
     for section in brick.reads.iter().filter(|section| *section != NOTE_SECTION) {
@@ -252,7 +273,7 @@ fn dossier_lines(agent: &AgentRecord, brick: &Brick, held: &[String]) -> Vec<Str
         match &source.output {
             Some(output) => lines.extend(output.iter().map(|(field, value)| format!("{field}: {value}"))),
             None => lines.push(
-                "Done outside Atlas: its result is to be read where it is, according to the note of the master (the merge request, its comments, the code)."
+                "Done outside Atlas: its result is to be read where it is, according to the note of the user (the merge request, its comments, the code)."
                     .to_owned(),
             ),
         }
@@ -263,10 +284,9 @@ fn dossier_lines(agent: &AgentRecord, brick: &Brick, held: &[String]) -> Vec<Str
 /// The rule that moves the ticket of the launch on entering a brick that stands for a stage of it:
 /// written once here, for every brick that declares a `ticketStatus`.
 fn ticket_status_lines(agent: &AgentRecord, brick: &Brick) -> Vec<String> {
-    let Some(status) = brick.ticket_status else {
+    let (Some(status), Some(ticket)) = (brick.ticket_status, agent.ticket()) else {
         return Vec::new();
     };
-    let ticket = &agent.ticket_ref;
     vec![
         String::new(),
         "Ticket, before the work of the step:".to_owned(),
@@ -302,10 +322,13 @@ pub fn step_brief(agent: &AgentRecord, step: &StepRecord, brick: &Brick, held: &
     }
     if let Some(review) = review {
         let fail_on: Vec<&str> = review.fail_on.iter().map(|severity| severity.as_str()).collect();
+        let limit = review
+            .max_passes
+            .map(|limit| format!(" of {limit}"))
+            .unwrap_or_default();
         lines.push(format!(
-            "Review pass {} of {}, threshold: {}",
+            "Review pass {}{limit}, threshold: {}",
             step.pass,
-            review.max_passes,
             fail_on.join(", ")
         ));
     }
@@ -339,7 +362,7 @@ pub fn step_brief(agent: &AgentRecord, step: &StepRecord, brick: &Brick, held: &
 fn project_memory_lines(agent: &AgentRecord, global_notes: &[String], repos: &[RepoView]) -> Vec<String> {
     let mut lines = Vec::new();
     if !global_notes.is_empty() {
-        lines.push("To know for all the projects, at the request of the master:".to_owned());
+        lines.push("To know for all the projects, at the request of the user:".to_owned());
         lines.extend(global_notes.iter().map(|note| format!("- {note}")));
     }
     let is_agent_repo = |repo: &RepoView| {
@@ -379,10 +402,10 @@ pub fn session_start_brief(
     global_notes: &[String],
     repos: &[RepoView],
 ) -> String {
-    let mut lines = vec![format!(
-        "You are the Atlas agent in charge of {} ({}).",
-        agent.ticket_ref, agent.title
-    )];
+    let mut lines = vec![format!("You are the Atlas agent in charge of {}.", agent.full_name())];
+    if agent.ticket().is_none() {
+        lines.push(NO_TICKET_NOTICE.to_owned());
+    }
     if !agent.workspaces.is_empty() {
         lines.extend(working_folder_lines(agent).into_iter().map(|line| format!("{line}.")));
     } else if agent.branch.is_empty() {
@@ -567,6 +590,25 @@ mod tests {
     }
 
     #[test]
+    fn starts_a_first_pass_on_a_merge_request_without_its_branch_from_the_whole_of_it() {
+        let catalogue = shipped_catalogue();
+        let url = "https://github.com/team/shop/pull/7";
+        let agent = AgentRecord {
+            merge_requests: vec![crate::store::MergeRequestRecord {
+                url: url.to_owned(),
+                ..Default::default()
+            }],
+            ..detached_agent()
+        };
+        let first_pass = step("p1", "review", "Review", StepState::Current, "opus");
+        let prompt = command_prompt(&agent, &first_pass, &catalogue["review"], "/deep-review {range}", None);
+        assert!(
+            prompt.starts_with(&format!("/deep-review the merge request {url} (every commit")),
+            "{prompt}"
+        );
+    }
+
+    #[test]
     fn tells_a_session_who_it_is_with_the_memory_of_its_projects_only() {
         let (agent, catalogue) = (review_agent(), shipped_catalogue());
         let brief = session_start_brief(
@@ -576,6 +618,17 @@ mod tests {
             &sample_repos(),
         );
         assert_fixture(&brief, "session-start-review.txt");
+    }
+
+    #[test]
+    fn tells_a_session_without_a_ticket_not_to_make_one_up() {
+        let agent = AgentRecord {
+            ticket_ref: review_agent().title,
+            ..review_agent()
+        };
+        let brief = session_start_brief(&agent, None, &[], &[]);
+        assert!(brief.contains(NO_TICKET_NOTICE), "{brief}");
+        assert!(!session_start_brief(&review_agent(), None, &[], &[]).contains(NO_TICKET_NOTICE));
     }
 
     #[test]

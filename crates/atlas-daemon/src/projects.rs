@@ -10,13 +10,16 @@ use std::path::Path;
 use tokio::sync::broadcast;
 
 use crate::contract::{
-    CreateAgentInput, ProjectView, RepoInput, RepoView, inline_issues, parse_repo_note, parse_repo_setup,
+    CreateAgentInput, ProjectSummary, ProjectView, RepoInput, RepoView, inline_issues, parse_repo_command,
+    parse_repo_note,
 };
 use crate::error::{Error, Result, refuse};
 use crate::service::Event;
 use crate::store::{RepoRecord, Store};
 
 const GLOBAL_NOTES_KEY: &str = "notes.global";
+/// Repositories offered at once: past those, the user picks the folder.
+const MAX_FOUND: usize = 8;
 
 /// Where a new agent works: the main repository, the branch its work starts from, and the other
 /// projects the same work spans.
@@ -62,6 +65,13 @@ fn parse_note(note: &str) -> Result<String> {
     parse_repo_note(note).map_err(|reason| Error::refusal(tr!("note refusée : {reason}", "note refused: {reason}")))
 }
 
+fn checked_command(command: Option<&str>) -> Result<Option<String>> {
+    let refused = |reason| Error::refusal(tr!("commande refusée : {reason}", "command refused: {reason}"));
+    command
+        .map(|command| parse_repo_command(command).map_err(refused))
+        .transpose()
+}
+
 /// Valid notes, each kept once.
 fn parse_notes(notes: &[String]) -> Result<Vec<String>> {
     let mut parsed: Vec<String> = Vec::new();
@@ -93,7 +103,7 @@ pub struct ProjectRegistry {
     events: broadcast::Sender<Event>,
 }
 
-/// Whether two spellings name the same folder: git writes `C:/x/repo` on Windows where the master
+/// Whether two spellings name the same folder: git writes `C:/x/repo` on Windows where the user
 /// may type `C:\x\repo`, and a trailing separator changes nothing. Windows paths ignore case.
 fn is_same_folder(left: &str, right: &str) -> bool {
     let spelling = |path: &str| {
@@ -156,7 +166,7 @@ impl ProjectRegistry {
         Ok(self.list()?.into_iter().find(|repo| is_same_folder(&repo.path, path)))
     }
 
-    /// The project an agent or the master means by `reference`: its name, its path, or the name of
+    /// The project an agent or the user means by `reference`: its name, its path, or the name of
     /// its folder, which is how a repository is called on the machine. Case, dashes and spaces do
     /// not count.
     pub fn find_by_reference(&self, reference: &str) -> Result<Option<RepoView>> {
@@ -220,7 +230,84 @@ impl ProjectRegistry {
         if let Some(setup) = input.setup {
             self.set_setup(&repo.name, setup.as_deref())?;
         }
+        if let Some(preview) = input.preview {
+            self.set_preview(&repo.name, preview.as_deref())?;
+        }
         self.require(&repo.name)
+    }
+
+    /// The repositories Claude Code already worked in, by its state file, that are not declared yet:
+    /// the last ones used first.
+    pub fn found(&self, state_path: &Path) -> Result<Vec<ProjectSummary>> {
+        let Ok(state) = std::fs::read_to_string(state_path) else {
+            return Ok(Vec::new());
+        };
+        let state: serde_json::Value = serde_json::from_str(&state)?;
+        let declared = self.list()?;
+        let mut found: Vec<_> = state["projects"]
+            .as_object()
+            .into_iter()
+            .flat_map(serde_json::Map::keys)
+            .filter(|path| !declared.iter().any(|repo| is_same_folder(&repo.path, path)))
+            .filter_map(|path| {
+                // A worktree has a file there: only the repository itself is offered.
+                let git = Path::new(path).join(".git");
+                let used_at = git.join("index").metadata().ok()?.modified().ok()?;
+                git.is_dir().then(|| (used_at, path.clone()))
+            })
+            .collect();
+        found.sort_by_key(|(used_at, _)| std::cmp::Reverse(*used_at));
+        Ok(found
+            .into_iter()
+            .take(MAX_FOUND)
+            .map(|(_, path)| ProjectSummary {
+                name: folder_name(&path).to_owned(),
+                path,
+            })
+            .collect())
+    }
+
+    /// Declares the repository of a folder the user picked, named after it.
+    pub async fn add_folder(&self, path: &str) -> Result<RepoView> {
+        let folder = path.to_owned();
+        let root = tokio::task::spawn_blocking(move || foundry_git::repository_root(&folder))
+            .await
+            .map_err(|error| Error::internal(error.to_string()))?;
+        let path = root.unwrap_or_else(|| path.to_owned());
+        // Saved again it would lose what the user told of it.
+        if let Some(repo) = self.find_by_path(&path)? {
+            return Ok(repo);
+        }
+        let base: String = folder_name(&path)
+            .chars()
+            .map(|character| {
+                let is_kept = character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-');
+                if is_kept { character } else { '-' }
+            })
+            .collect();
+        let mut name = base.clone();
+        let mut number = 2;
+        while self.store.get_repo(&name)?.is_some() {
+            name = format!("{base}-{number}");
+            number += 1;
+        }
+        self.add(RepoInput {
+            name,
+            path,
+            ..RepoInput::default()
+        })
+        .await
+    }
+
+    /// Takes away a project the user unticks, unless it would lose what was noted about it.
+    pub fn untick(&self, name: &str) -> Result<()> {
+        if !self.require(name)?.notes.is_empty() {
+            refuse!(
+                "{name} a une mémoire, qui serait perdue. Demandez-moi de le retirer si c'est voulu",
+                "{name} has a memory, which would be lost. Ask me to remove it if you mean it"
+            );
+        }
+        self.remove(name)
     }
 
     pub fn remove(&self, name: &str) -> Result<()> {
@@ -340,13 +427,15 @@ impl ProjectRegistry {
     /// Sets the command Atlas runs in each new worktree of the project to install its dependencies; none removes it.
     pub fn set_setup(&self, name: &str, setup: Option<&str>) -> Result<RepoView> {
         self.require(name)?;
-        let parsed = setup
-            .map(|command| {
-                parse_repo_setup(command)
-                    .map_err(|reason| Error::refusal(tr!("commande refusée : {reason}", "command refused: {reason}")))
-            })
-            .transpose()?;
-        self.store.set_repo_setup(name, parsed.as_deref())?;
+        self.store.set_repo_setup(name, checked_command(setup)?.as_deref())?;
+        self.require(name)
+    }
+
+    /// Sets the command that runs the application of the project from the folder of an agent; none removes it.
+    pub fn set_preview(&self, name: &str, preview: Option<&str>) -> Result<RepoView> {
+        self.require(name)?;
+        self.store
+            .set_repo_preview(name, checked_command(preview)?.as_deref())?;
         self.require(name)
     }
 
@@ -371,6 +460,42 @@ mod tests {
         assert!(is_same_folder("C:/x/repo", "C:\\x\\repo\\"));
         assert!(is_same_folder("/repos/shop/", "/repos/shop"));
         assert!(!is_same_folder("/repos/shop", "/repos/shop-web"));
+    }
+
+    #[tokio::test]
+    async fn offers_the_repositories_claude_code_knows_and_declares_the_one_picked() {
+        let dir = tempfile::tempdir().expect("dir");
+        let repository = |name: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(&path).expect("folder");
+            git(&path, &["init", "-q"]);
+            std::fs::write(path.join(".git/index"), "").expect("index");
+            path.canonicalize().expect("path").to_string_lossy().into_owned()
+        };
+        let (shop, other) = (repository("my shop"), repository("other/my shop"));
+        let worktree = dir.path().join("worktree");
+        std::fs::create_dir_all(&worktree).expect("folder");
+        std::fs::write(worktree.join(".git"), "gitdir: elsewhere").expect("worktree");
+        let projects: serde_json::Map<_, _> = [&shop, &other, &worktree.to_string_lossy().into_owned()]
+            .into_iter()
+            .chain([&"/gone".to_owned()])
+            .map(|path| (path.clone(), serde_json::json!({})))
+            .collect();
+        let state_path = dir.path().join("claude.json");
+        std::fs::write(&state_path, serde_json::json!({ "projects": projects }).to_string()).expect("state");
+
+        let registry = registry();
+        let found = registry.found(&state_path).expect("found");
+        assert_eq!(found.len(), 2);
+        assert_eq!(registry.add_folder(&shop).await.expect("shop").name, "my-shop");
+        assert_eq!(registry.add_folder(&other).await.expect("other").name, "my-shop-2");
+        assert_eq!(registry.add_folder(&shop).await.expect("again").name, "my-shop");
+        assert!(registry.found(&state_path).expect("found").is_empty());
+
+        registry.add_note("my-shop", "Tests need the database").expect("note");
+        assert!(refusal(registry.untick("my-shop")).contains("mémoire"));
+        registry.untick("my-shop-2").expect("unticked");
+        assert_eq!(registry.found(&state_path).expect("found")[0].path, other);
     }
 
     #[test]

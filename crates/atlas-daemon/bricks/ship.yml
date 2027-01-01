@@ -2,9 +2,9 @@ id: ship
 name: Ship
 description: >
   Pushes the branch and opens the merge request, or updates the one that exists. Last brick of
-  any work that delivers code. After a review, refused by the daemon as long as an acceptance
-  criterion is not covered or a finding at the threshold stays open.
-# What the master reads in the settings, in his language.
+  any work that delivers code. After a review, refused by the daemon as long as a finding at the
+  threshold stays open.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Livraison
@@ -30,7 +30,7 @@ writes:
   mrUrl: "URL of the merge request of the main repository; when it has no commit, of the first repository that has one."
   otherMrs: "URLs of the other merge requests, none when there are none."
 instructions: |
-  Goal: hand the master a merge request ready to review.
+  Goal: hand the user a merge request ready to review.
 
   The work is complete: a review or the handling of merge request feedback comes before this
   step. You do not review the code and you run nothing again.
@@ -46,8 +46,11 @@ instructions: |
   3. Open the MR towards the base branch with the forge tool. An MR already exists for this
      branch: update it.
   4. Title in the commit format of the repository, with the ticket reference of the case
-     file. Description drawn from the case file: the need, what was done, the criteria and the
-     test of each. Link the ticket.
+     file when there is one. Description drawn from the case file: the need, what was done and
+     the test of each part. Link the ticket. Its readers know neither the user nor Atlas:
+     mention neither, and say the need itself, never who asked for it. "The user asked to add
+     retries" becomes "Add retries to handle API timeouts". An existing description that names
+     them is corrected too.
 
   Several working folders: take them one by one. A folder whose branch has commits its base
   does not have (`git log origin/<base>..HEAD`) is pushed and gets its own MR; a folder with

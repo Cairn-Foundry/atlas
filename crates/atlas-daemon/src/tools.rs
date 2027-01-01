@@ -4,7 +4,6 @@
 //! The command-line tools of the machine Atlas relies on: how it runs them, and whether each one is ready.
 
 use std::future::Future;
-use std::path::Path;
 use std::pin::Pin;
 use std::process::{Output, Stdio};
 use std::time::Duration;
@@ -13,6 +12,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use crate::contract::{ToolId, ToolState, ToolView};
+use crate::keep_awake;
 use crate::language::tr;
 use crate::process_tree::in_own_group;
 
@@ -135,9 +135,9 @@ async fn check_claude(environment: &[(String, String)], command: &str) -> ToolVi
     }
 }
 
-/// `caffeinate` only says it exists by being on the path: started, it would hold the machine awake.
+/// What keeps the machine awake only says it exists by being on the path: started, it would do so.
 fn check_caffeinate(environment: &[(String, String)]) -> ToolView {
-    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+    if !keep_awake::is_supported() {
         return view(ToolId::Caffeinate, ToolState::Unsupported, None);
     }
     let path = environment
@@ -145,10 +145,7 @@ fn check_caffeinate(environment: &[(String, String)]) -> ToolView {
         .find(|(key, _)| key == "PATH")
         .map(|(_, value)| value.as_str())
         .unwrap_or_default();
-    match std::env::split_paths(path)
-        .map(|folder| folder.join("caffeinate"))
-        .find(|file| is_file(file))
-    {
+    match keep_awake::installed_program(path) {
         Some(file) => view(
             ToolId::Caffeinate,
             ToolState::Ready,
@@ -156,10 +153,6 @@ fn check_caffeinate(environment: &[(String, String)]) -> ToolView {
         ),
         None => view(ToolId::Caffeinate, ToolState::Unavailable, None),
     }
-}
-
-fn is_file(path: &Path) -> bool {
-    path.metadata().is_ok_and(|metadata| metadata.is_file())
 }
 
 /// A forge tool is ready once it is signed in to a host; it lists the hosts and accounts it holds.

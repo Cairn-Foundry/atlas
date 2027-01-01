@@ -8,7 +8,7 @@ use crate::error::Result;
 use crate::language::{self, Language};
 
 impl AgentService {
-    /// Makes the whole factory speak `language`: what Atlas writes for the master from now on, and
+    /// Makes the whole factory speak `language`: what Atlas writes for the user from now on, and
     /// what the orchestrator and the agents answer him. What was already written stays as it is.
     pub fn set_language(&self, language: Language) -> Result<()> {
         language::remember(self.store(), language)?;

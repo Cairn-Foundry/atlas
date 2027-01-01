@@ -1,35 +1,36 @@
 id: mr-watch
 name: MR feedback
 description: >
-  Run by the daemon itself, without a session: waits for the pipelines of the agent's merge
-  requests, then, once every one is green, for a quiet while without a new comment, and hands
-  over the failed jobs and the threads waiting for an answer. The daemon adds it after each ship
-  and alternates it with address-threads and ship until nothing is left: disable it to deliver
-  without waiting for the feedback of the merge requests.
-# What the master reads in the settings, in his language.
+  Run by the daemon itself, without a session: gathers at once the failed jobs and the threads
+  waiting for an answer of the agent's merge requests, for address-threads then ship to handle; it
+  never waits for more. Not a step of a new work: an agent ends at its ship, and the daemon plans
+  these three by itself on a delivered agent as soon as its merge requests got feedback. To have
+  the feedback of a merge request Atlas did not open handled, launch an agent with its link in
+  mrUrl and these three steps.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Retours de MR
     en: MR feedback
   description:
     fr: >
-      Exécutée par Atlas après chaque livraison : attend la fin des pipelines, puis quelques
-      minutes de calme, et transmet les jobs en échec et les threads ouverts. Désactivez-la pour
-      livrer sans attendre les retours.
+      Exécutée par Atlas quand une MR livrée a des retours : rassemble les jobs en échec et les
+      threads ouverts, pour que l'agent les traite. Aucun agent n'attend. Désactivez-la pour
+      qu'Atlas ne s'en occupe pas.
     en: >
-      Run by Atlas after each ship: waits for the pipelines to end, then a few quiet minutes,
-      and hands over the failed jobs and the open threads. Disable it to ship without waiting
-      for feedback.
+      Run by Atlas when a delivered MR gets feedback: gathers the failed jobs and the open
+      threads for the agent to handle. No agent waits for it. Disable it so that Atlas leaves
+      them alone.
 session: watch
-# Past this, a pipeline that never ends or a merge request nobody can read goes to the master.
-thresholdMinutes: 120
-requires: [ship]
-follows: [ship]
+# Past this, a merge request that could never be read goes to the user.
+thresholdMinutes: 10
+requires: []
 watch:
-  # Reviewers that come after the pipeline, bots included, get this long to have their say.
+  # Reviewers write several comments in a row, bots included: a round starts once they are done.
   quietMinutes: 5
+# Rounds Atlas starts by itself on the work of an agent; the user grants the others.
 maxPasses: 5
-# The fix, then the push that the next pass watches.
+# The fix, then the push.
 fixedBy: [address-threads, ship]
 writes:
   feedback: "For each merge request: its failed jobs and its threads waiting for an answer."

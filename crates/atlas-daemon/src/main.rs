@@ -11,9 +11,22 @@ use atlas_daemon::{daemon, hook};
 use atlas_i18n::{Language, tr};
 
 /// Never fails the agent: whatever happens, the hook exits 0 and prints at most the daemon's answer.
+/// The one that holds a sensitive action fails when nobody could be asked, which blocks the action.
 fn answer_hook(event: &str) -> ExitCode {
     let mut payload = String::new();
     let _ = std::io::stdin().read_to_string(&mut payload);
+    if hook::is_permission(event) {
+        return match hook::ask_permission(|name| std::env::var(name).ok(), &payload) {
+            Ok(output) => {
+                let _ = std::io::stdout().write_all(output.unwrap_or_default().as_bytes());
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("Atlas could not ask the user about this action, so it was not run: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Some(output) = hook::run_hook(event, |name| std::env::var(name).ok(), &payload) {
         let _ = std::io::stdout().write_all(output.as_bytes());
     }
@@ -43,7 +56,7 @@ fn run_daemon() -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    // The language of the system until the daemon reads the one the master picked.
+    // The language of the system until the daemon reads the one the user picked.
     atlas_i18n::set_current(Language::system());
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {

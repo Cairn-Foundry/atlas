@@ -1,10 +1,10 @@
 id: tests
 name: Tests
 description: >
-  Runs the full suite once and checks that the tests protect the changed code. To put after
-  any brick that changed code, before the review. Can be put again after a correction that
-  touched many files.
-# What the master reads in the settings, in his language.
+  Runs the full suite once and checks that the tests protect the changed code. The
+  implementation already writes and runs its tests: only when the user asks for a full run
+  apart, or for a project whose suite no pipeline runs.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Tests

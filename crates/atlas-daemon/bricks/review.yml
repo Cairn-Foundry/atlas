@@ -2,10 +2,10 @@ id: review
 name: Review
 description: >
   Review of the work by a fresh agent, with the deep-review skill. Returns a report, fixes
-  nothing. Also checks that each acceptance criterion is covered. To put before any ship of
+  nothing. Also checks that everything asked for is done and tested. To put before any ship of
   changed code. The findings at the threshold, with every data integrity or concurrency one
   whatever its severity, trigger a correction then a new pass, limited to the correction commits.
-# What the master reads in the settings, in his language.
+# What the user reads in the settings, in his language.
 labels:
   name:
     fr: Revue
@@ -24,21 +24,21 @@ session: review
 cacheTtl: 5m
 thresholdMinutes: 25
 requires: []
-reads: [qualification, plan, review]
+reads: [qualification, plan, implementation, review]
 approval: none
 # deep-review launches minos agents by itself past 400 changed lines. Both ship with Atlas,
 # in the skills and subagents folders of its home.
 subagents: true
 skills: [deep-review]
 subagentTypes: [minos]
-maxPasses: 3
-# Passes 2 and 3 reread only the fix commits, with the same skill.
+# No maxPasses: the loop ends when nothing is left at the threshold.
+# The passes after the first reread only the fix commits, with the same skill.
 laterPassModel: sonnet
 failOn: [critical, high, medium]
 # Brick that fixes the findings: the daemon alternates it with the later passes.
 fixedBy: correction
-# The session starts with this command, as if the master had typed it.
-# Pass 1: the whole branch. Passes 2 and 3: the range of the fix commits, the whole work when the
+# The session starts with this command, as if the user had typed it.
+# Pass 1: the whole branch. Later passes: the range of the fix commits, the whole work when the
 # history was rewritten.
 # Everything the reviewer must know before starting is in this command.
 command: >
@@ -50,9 +50,11 @@ command: >
   already ran. {repos} {passNote}
   Once the report is done, call next_step of the atlas MCP server then complete_step.
 writes:
-  findings: "Each real finding: severity, category when it is Data Integrity or Stability, file and line, scenario that triggers it."
-  criteria: "For each acceptance criterion: covered or not, with the code and the test."
+  # Read back by Atlas, which shows a card per finding.
+  findings: "Of the whole work: after a later pass, the findings of the previous report still open, those below the threshold included, with the new ones. One list item per real finding, the most severe first, on one line, in four parts: `- severity, category | path:line | title of ten words at most | scenario that triggers it, in two short sentences at most`. The severity stays critical, high, medium, low or nitpick; the category only when it is Data Integrity or Stability. No other text. none when there is none."
+  criteria: "For each thing asked for in the whole work, whatever the pass: covered or not, with the code and the test."
   dropped: "False positives set aside and their reason."
+  risk: "How risky it is to merge the whole work, not only the last commits, once the findings are fixed: starts with very low, low, medium or high, then why in one sentence."
 instructions: |
   You are a fresh reviewer: you did not write this code. The deep-review report is above in
   this conversation.
@@ -72,16 +74,20 @@ instructions: |
   concrete trigger is dropped, and an unverified QUESTION is not a finding.
 
   To do:
-  1. Pass 1: for each acceptance criterion of the case file, look for the code that carries it
-     out and the test that checks it. A criterion without one or the other is a critical
-     finding.
-  2. Passes 2 and 3: for each finding of the previous pass (review section of the case file),
-     check that it is closed. A finding left open counts again.
-  3. Count the findings at the threshold, uncovered criteria and every data integrity or
+  1. Pass 1: list what the case file asks for (the user's note, the plan he validated, the
+     need), and for each one look for the code that carries it out and the test that checks it.
+     One without the other is a critical finding. The implementation section is what its author
+     claims: check it, do not trust it.
+  2. Later passes: for each finding of the previous pass (review section of the case file),
+     check that it is closed. A finding left open counts again. Report nothing new outside the
+     fix commits: the loop goes on until nothing is left, so a doubt or a matter of taste would
+     make it turn for nothing. Only your last report is shown: carry over from the previous one
+     every finding that is still open, whatever its severity, and every criterion.
+  3. Count the findings at the threshold, uncovered requests and every data integrity or
      concurrency finding included, and give this number in findingsAboveThreshold. Announcing
      zero while some remain lets an incomplete work go out.
 
   Forbidden: changing a file, running the build or the tests, reviewing outside the range
-  given to passes 2 and 3.
+  given to a later pass.
 
   Done when: each finding has its severity, its location and its scenario.

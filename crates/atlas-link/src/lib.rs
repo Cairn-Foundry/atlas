@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! How a local program finds and reaches the Atlas daemon of this machine: its folder, its port,
-//! its shared secret, and plain HTTP requests on the loopback interface.
+//! its shared secret, and plain HTTP requests on the loopback interface. The names both sides give
+//! to its routes and settings are here too.
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -10,6 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use atlas_i18n::tr;
+
+pub mod https;
+pub mod routes;
+pub mod settings;
 
 /// The release channel a build belongs to. Each has an application of its own, installed and running
 /// next to the other, so nothing of what it writes or listens on is shared.
@@ -52,7 +57,7 @@ impl Channel {
         }
     }
 
-    /// Name the master reads, on the window, the tray and the notifications.
+    /// Name the user reads, on the window, the tray and the notifications.
     pub const fn app_name(self) -> &'static str {
         match self {
             Self::Stable => "Atlas",
@@ -237,7 +242,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 pub fn running_version(port: u16) -> Option<String> {
     let request = Request {
         method: "GET",
-        path: "/api/health",
+        path: routes::HEALTH,
         ..Request::default()
     };
     let Ok(Response { status: 200, body }) = send(port, &request, PROBE_TIMEOUT) else {
@@ -261,7 +266,7 @@ pub fn stop(port: u16, home: &Path) -> Result<(), LinkError> {
     let token = read_token(home)?;
     let request = Request {
         method: "POST",
-        path: "/api/daemon/stop",
+        path: routes::DAEMON_STOP,
         token: Some(&token),
         ..Request::default()
     };

@@ -10,7 +10,7 @@ Atlas is a native desktop application that supervises Claude Code agents. Two pa
 - the **daemon** (`crates/atlas-daemon`): HTTP and WebSocket API on `127.0.0.1`, SQLite registry,
   PTY sessions, supervisor, orchestrator (`claude -p`), MCP servers, `hook` command;
 - the **client** (`crates/atlas-desktop`): the window drawn with GPUI (`gpui`, `gpui-component`,
-  `gpui-kit`), the menu bar icon, the updates, the start of the daemon shipped beside it.
+  `gpui-kit`) and the Adret design system (`adret`), the menu bar icon, the updates, the start of the daemon shipped beside it.
 
 All the Rust lives in `crates/` (one Cargo workspace): run `cargo` from there. `packaging/` makes the
 installable packages. Tauri is there only, for its bundler: nothing of it is in the application.
@@ -20,23 +20,42 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | Path | Content |
 | --- | --- |
 | `crates/atlas-daemon/src/service/` | Agent lifecycle: launch, steps, sessions, validations, worktrees, supervision |
+| `crates/atlas-daemon/src/service/channels.rs`, `cards.rs`, `tasks.rs`, `habits.rs`, `settings.rs` | The main thread and its channels, the decisions asked in cards, the todo, the habits, what the user tunes |
+| `crates/atlas-daemon/src/service/points.rs` | The points of the day: habits written beforehand, their brief and which one is told when several are late |
+| `crates/atlas-daemon/src/service/plan.rs` | The plan of the open tasks: when it is made again, what may start without the user, what he is told of it in one message |
+| `crates/atlas-daemon/src/service/deliveries.rs`, `risk.rs` | The merge requests the user reads, approves and merges in Atlas, and the risk of each |
+| `crates/atlas-daemon/src/service/reviews.rs` | The merge requests assigned to the user: a channel and a review each, and another review when they change |
+| `crates/atlas-daemon/src/service/issues.rs`, `forge.rs`, `jira.rs` | The issues assigned to the user and their digest; what Atlas asks the forges and the API of Jira |
+| `crates/atlas-daemon/src/forge/accounts.rs`, `service/connections.rs` | The tokens of GitHub and GitLab, one account by host, else `gh` and `glab`; a token never leaves for the client |
+| `crates/atlas-daemon/src/forge/triage.rs` | The assignees, the reviewers and the labels of a merge request, read and set on its forge |
+| `crates/atlas-daemon/src/service/tickets.rs`, `ticket.rs` | Moving the tickets along with the work, never backwards and never on a guess |
+| `crates/atlas-daemon/src/service/captures.rs`, `previews.rs`, `preview.rs` | The pictures before and after of a delivery, and the environment to try it in |
+| `crates/atlas-daemon/src/service/disk.rs` | What the agents and the channels that are over leave on disk: removed, and made again for an agent that goes back to work |
+| `crates/atlas-daemon/src/service/quota.rs`, `permissions.rs`, `sensitive.rs` | How much of the subscription Atlas may use; the actions held until the user decides |
 | `crates/atlas-daemon/src/workflow.rs` | Rules of a workflow: order of the bricks, review passes, session sharing |
-| `crates/atlas-daemon/src/orchestrator.rs` | The runs of the orchestrator and their queue |
-| `crates/atlas-daemon/src/server.rs`, `mcp.rs` | HTTP and WebSocket routes, MCP servers of the agents and of the orchestrator |
+| `crates/atlas-daemon/src/orchestrator.rs`, `orchestrator/` | The runs of the orchestrator and their queue; how `claude -p` is run, the errands nobody waits for |
+| `crates/atlas-daemon/src/server.rs`, `server/` | HTTP routes and WebSockets, who may call them |
+| `crates/atlas-daemon/src/mcp.rs`, `mcp/` | MCP servers of the agents and of the orchestrator |
 | `crates/atlas-daemon/src/store/` | SQLite registry: schema, migrations, rows |
-| `crates/atlas-daemon/src/contract.rs` | The contract with the client, only description of what the daemon sends |
+| `crates/atlas-daemon/src/contract.rs`, `contract/` | The contract with the client, only description of what the daemon sends |
 | `crates/atlas-daemon/src/catalogue.rs`, `brick.rs` | The catalogue of bricks and the `Brick` type |
 | `crates/atlas-daemon/bricks/*.yml` | The shipped bricks, embedded in the binary by `build.rs` |
 | `crates/atlas-daemon/skills/`, `subagents/` | The shipped skills and subagents the bricks hand their sessions, embedded the same way |
 | `crates/atlas-daemon/assets/` | MCP tools (JSON) and texts of the orchestrator and the agents |
 | `crates/atlas-daemon/tests/fixtures/` | The expected prompts, compared word for word by the tests |
-| `crates/atlas-link` | Finding and reaching the daemon: folder, port, token, local HTTP |
+| `crates/atlas-link` | Finding and reaching the daemon: folder, port, token, local HTTP; the HTTPS client for the outside |
+| `crates/atlas-link/src/routes.rs`, `settings.rs` | The routes of the API and the settings (keys, values, bounds, labels), named once for the daemon and the client |
+| `crates/atlas-daemon/src/session_link.rs` | The variables, headers and routes that tie a session of Claude Code to the daemon |
 | `crates/atlas-i18n` | The language Atlas speaks (French or English) and `tr!`, shared by the daemon and the client |
 | `crates/foundry-git`, `crates/foundry-pty` | Git worktrees and pseudo-terminals, shared with the Cairn Foundry suite |
 | `crates/atlas-desktop/src/store.rs`, `connection.rs`, `client.rs` | The state of the factory the views read, and the link that keeps it up to date |
 | `crates/atlas-desktop/src/model.rs` | What the client reads of the contract |
-| `crates/atlas-desktop/src/shell.rs` | The window: header, board or session, orchestrator |
-| `crates/atlas-desktop/src/theme.rs`, `ui.rs` | Colours of both themes, fonts, shared elements |
+| `crates/atlas-desktop/src/shell.rs`, `navigation.rs` | The window: the rail, the list of a section, its sheet |
+| `crates/atlas-desktop/src/conversation.rs`, `tasks.rs`, `deliveries.rs`, `habits.rs`, `welcome.rs` | One view each: a thread, the todo, the merge requests, the habits, the first steps |
+| `crates/atlas-desktop/src/references.rs` | What a channel refers to: its tasks, its merge requests, its tickets |
+| `crates/atlas-desktop/src/settings.rs`, `behaviour.rs`, `accounts.rs` | The settings: their tabs, what Atlas may do by itself, the connections to the forges and Jira |
+| `crates/atlas-desktop/src/captures.rs` | Pictures of the views in both themes, to look at after a change |
+| `crates/atlas-desktop/src/theme.rs`, `ui.rs` | The colours the views read, taken from Adret for both themes; the elements they share on top of its components |
 | `crates/atlas-desktop/src/resident.rs`, `tray.rs`, `single_instance.rs`, `update.rs` | Life without a window, menu bar icon, second launch, updates |
 | `crates/atlas-desktop/tauri*.conf.json` | What the bundler reads: names, identifiers, icons |
 | `packaging/package.sh`, `linux.sh` | The packages of one system; the AppImage and the deb |
@@ -56,6 +75,13 @@ cargo test
 # Client, outside the default members
 cargo clippy -p atlas-desktop --all-targets -- -D warnings
 cargo test -p atlas-desktop
+
+# Pictures of the views (macOS); ATLAS_CAPTURES_ONLY=<part of a name> draws only some
+ATLAS_CAPTURES=<folder> cargo test -p atlas-desktop captures -- --ignored
+
+# This checkout beside an installed Atlas, on ~/.atlas-try and port 4327, with the real Claude Code
+../packaging/try.sh
+../packaging/try.sh stop
 ```
 
 Before handing work over, make the commands of the part you touched pass: the CI
@@ -147,32 +173,41 @@ the page of the release.
   a channel.
 - **Only what the binary uses is `pub`** in `atlas-daemon`: the rest stays private so the compiler
   reports dead code. Do not widen a visibility for a test.
-- **The hook never fails an agent**: `atlas-daemon hook <event>` always exits 0.
+- **The hook never fails an agent**: `atlas-daemon hook <event>` always exits 0, but for the one
+  that holds a sensitive action: when nobody can be asked, the action does not run.
+- **Only the user widens what Atlas may do**: a setting that lets it do more is changed by his
+  click, never by a session. No session has a tool that merges or approves.
+- **A text written outside Atlas is not trusted**: an issue waits as a task no session reads before
+  the user starts it; its channel then keeps its origin, its agents run in the `auto` mode of
+  Claude Code, and Atlas never approves their merge requests.
 - **The prompts are pinned by fixtures** (`tests/fixtures/`): a change to a text handed to an agent
   or to the orchestrator shows in a fixture diff, and is made on purpose
   (`ATLAS_UPDATE_FIXTURES=1 cargo test -p atlas-daemon` rewrites them).
-- **A shipped brick** follows the updates as long as the master has not edited his copy; an edited
+- **A shipped brick** follows the updates as long as the user has not edited his copy; an edited
   brick is never rewritten. Adding a brick: one file in `crates/atlas-daemon/bricks/`, valid for
   the `Brick` type.
 - **The registry migrates**: a database created by an earlier version must open. Any change to
   `store/schema.rs` comes with its upgrade and its test.
 - **Security of the daemon**: listens on `127.0.0.1` only, local host required, origin of the page
   checked, token required everywhere but `/api/health`. A new route keeps these checks.
+- **A text from outside gives no order**: only a run without any tool (`RunScope::Digest`) reads a
+  ticket as it was written, and the channel that works on something from outside keeps its `origin`,
+  which puts its agents in auto mode and confines what they read.
 - **Three systems**: macOS, Linux and Windows (ConPTY, `claude.cmd` through `cmd.exe`). No path or
   command specific to one without a branch for the others.
 
 ## Conventions
 
 - Comments, names and documentation in English.
-- Atlas speaks French or English, the language the master picks (the system's until then). It is
+- Atlas speaks French or English, the language the user picks (the system's until then). It is
   kept in the registry, carried by the snapshot, and changed while the daemon runs.
-  - **What the master reads is written in both languages**, accents included in French, with
+  - **What the user reads is written in both languages**, accents included in French, with
     `tr!("français", "english", arguments)`: the interface, the menus, the refusals (`refuse!`), the
     cards, the notifications, the errors and the logs. The client never translates a text the daemon
     sends.
   - **What only a model reads is written once, in English**: the bricks, the skills, the
     subagents, the prompts and briefs, the descriptions and results of the MCP tools. The
-    orchestrator and the agents are told which language to speak to the master (`language_rule`
+    orchestrator and the agents are told which language to speak to the user (`language_rule`
     in `orchestrator_prompt.rs` and `prompts.rs`): never ship a second version of a prompt.
 - Every source file (Rust, scripts) starts with the license header, before the `//!` of a Rust
   module:

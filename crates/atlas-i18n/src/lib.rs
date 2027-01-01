@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The language Atlas speaks: French or English, the same for everything a process writes for the
-//! master or for an agent.
+//! user or for an agent.
 //!
 //! A text is written once per language, side by side, with [`tr!`]; the language in service picks
 //! one when the text is built. It is a setting of the whole process, since a text is built far from
@@ -46,7 +46,7 @@ impl Language {
         if primary == "fr" { Self::Fr } else { Self::En }
     }
 
-    /// The language of the system, used until the master picks one.
+    /// The language of the system, used until the user picks one.
     pub fn system() -> Self {
         sys_locale::get_locale().map_or(Self::En, |locale| Self::from_locale(&locale))
     }

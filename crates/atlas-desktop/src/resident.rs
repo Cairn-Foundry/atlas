@@ -49,7 +49,7 @@ pub fn show_factory(cx: &mut App) {
 }
 
 /// Stops the daemon, then quits. A daemon that would not stop keeps the window open on the factory:
-/// quitting would tell the master that their agents stopped while they carry on.
+/// quitting would tell the user that their agents stopped while they carry on.
 pub fn stop_daemon_and_quit(cx: &mut App) {
     let stopping = cx.background_spawn(async { connection::stop_daemon() });
     cx.spawn(async move |cx| {
@@ -146,15 +146,20 @@ pub fn keep_window(shell: Entity<Shell>, window: &Window, cx: &mut App) {
         handle: window.window_handle(),
         shell,
     });
-    window.on_window_should_close(cx, |_window, _cx| {
-        #[cfg(target_os = "macos")]
-        _cx.hide();
-        #[cfg(windows)]
-        window_state::set_visible(_window, false);
-        #[cfg(target_os = "linux")]
-        _cx.quit();
+    window.on_window_should_close(cx, |window, cx| {
+        close_window(window, cx);
         false
     });
+}
+
+/// What closing the window does, from the system or from the button of its title bar.
+pub fn close_window(_window: &mut Window, _cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    _cx.hide();
+    #[cfg(windows)]
+    window_state::set_visible(_window, false);
+    #[cfg(target_os = "linux")]
+    _cx.quit();
 }
 
 /// GPUI has no call to hide a window on Windows.

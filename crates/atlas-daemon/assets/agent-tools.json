@@ -14,7 +14,7 @@
   },
   {
     "name": "complete_step",
-    "description": "Closes the current step and moves the agent on in its workflow. To call only when the step is done in full and checked: if work remains, go on; if you lack a decision, ask_user; if you cannot move forward, block. next_step lists the fields the step expects in fields. On a step the master validates, such as a plan, this call submits the fields to him in the interface without closing the step: end your turn, his decision comes back to you.",
+    "description": "Closes the current step and moves the agent on in its workflow. To call only when the step is done in full and checked: if work remains, go on; if you lack a decision, ask_user; if you cannot move forward, block. next_step lists the fields the step expects in fields. On a step the user validates, such as a plan, this call submits the fields to him in the interface without closing the step: end your turn, his decision comes back to you.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -88,7 +88,7 @@
         "reason": {
           "type": "string",
           "minLength": 1,
-          "description": "What you must change there, in one sentence: shown to the master."
+          "description": "What you must change there, in one sentence: shown to the user."
         }
       },
       "required": [
@@ -99,7 +99,7 @@
   },
   {
     "name": "propose_note",
-    "description": "Proposes to the master to keep a piece of information for all the future agents of this project: what he just taught you and that you should have known (host of an API, install command, access). Does not block your work.",
+    "description": "Proposes to the user to keep a piece of information for all the future agents of this project: what he just taught you and that you should have known (host of an API, install command, access). Does not block your work.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -114,7 +114,7 @@
           "type": "string"
         },
         "allProjects": {
-          "description": "True when the information holds for all the master's projects, not only this one.",
+          "description": "True when the information holds for all the user's projects, not only this one.",
           "type": "boolean"
         }
       },
@@ -125,18 +125,127 @@
   },
   {
     "name": "ask_user",
-    "description": "Tells the master you need him for a decision that is his (a question, a choice). He does not see this text in full: then write your complete question in the terminal, end your turn and wait for his answer.",
+    "description": "Asks the user for a decision that is his (a question, a choice). He reads it on a card and answers there, without opening your session: it must stand on its own. Then end your turn and wait for his answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "question": {
           "type": "string",
           "minLength": 1,
-          "description": "The subject of the request, in one sentence."
+          "description": "The question, in one sentence."
+        },
+        "context": {
+          "type": "string",
+          "description": "What he needs to decide without reading the code, in Markdown, short."
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 5,
+          "description": "The possible answers, when there are a few.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The answer, in a few words."
+              },
+              "detail": {
+                "type": "string",
+                "description": "What it implies, in one sentence."
+              },
+              "isAdvised": {
+                "type": "boolean",
+                "description": "True on the one you advise."
+              }
+            },
+            "required": [
+              "label"
+            ]
+          }
+        },
+        "advice": {
+          "type": "string",
+          "description": "What you advise and why, in one sentence."
         }
       },
       "required": [
         "question"
+      ]
+    }
+  },
+  {
+    "name": "record_decision",
+    "description": "Records a routine choice you made for the user, so he can correct it later: a choice that is his in principle but easy to go back on, for which you follow the option you would advise. Does not block your work. A choice that is hard to undo, or that changes what the user of the product sees, goes through ask_user.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What there was to choose, in a few words."
+        },
+        "choice": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What you chose, in one sentence."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why, in one sentence."
+        }
+      },
+      "required": [
+        "subject",
+        "choice"
+      ]
+    }
+  },
+  {
+    "name": "propose_task",
+    "description": "Reports something worth doing that is not your work: a bug you came across, a refactor, an optimisation. Atlas sorts it and decides with the user. Does not block your work, and you do not do it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "What there is to do, in a few words, in the language of the user."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What you saw and where, in one or two sentences."
+        },
+        "sections": {
+          "type": "array",
+          "description": "What helps to decide, each under a short name: what you propose, why it can wait.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "project": {
+          "type": "string",
+          "description": "Name of the project it is about, when it is not the one you work on."
+        }
+      },
+      "required": [
+        "title",
+        "summary"
       ]
     }
   },
@@ -163,8 +272,182 @@
     }
   },
   {
+    "name": "show_report",
+    "description": "Shows the user what an audit or an analysis found as a board of cards, in the discussion of the subject: he reads it at a glance and decides what comes next. Everything in it is in his language, in plain words, without a path nor a line number. Calling it again replaces the board.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "What was looked at, in a few words."
+        },
+        "conclusion": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The answer to what he asked, in one or two sentences."
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "good",
+            "watch",
+            "problem",
+            "neutral"
+          ],
+          "description": "How the whole stands. neutral: a fact, neither good nor bad."
+        },
+        "figures": {
+          "type": "array",
+          "maxItems": 4,
+          "description": "The figures worth reading at a glance, only ones you have from the work.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "maxLength": 12,
+                "description": "The figure with its unit, such as 12 or 340 ms."
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 40,
+                "description": "What it counts, in two to four words."
+              },
+              "level": {
+                "type": "string",
+                "enum": [
+                  "good",
+                  "watch",
+                  "problem",
+                  "neutral"
+                ]
+              }
+            },
+            "required": [
+              "value",
+              "label"
+            ]
+          }
+        },
+        "topics": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "description": "One card for each subject of the report, the one that matters most first.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 50,
+                "description": "The subject, in two to six words."
+              },
+              "level": {
+                "type": "string",
+                "enum": [
+                  "good",
+                  "watch",
+                  "problem",
+                  "neutral"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "description": "What was found and what it changes for him, in one or two short sentences."
+              },
+              "action": {
+                "type": "string",
+                "description": "What you would do about it, in one short sentence. Absent when nothing is to be done."
+              }
+            },
+            "required": [
+              "title",
+              "level",
+              "text"
+            ]
+          }
+        },
+        "advice": {
+          "type": "string",
+          "description": "What you advise next and why, in one sentence."
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 4,
+          "description": "What he can decide next, the one you advise first.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The decision, in a few words."
+              },
+              "detail": {
+                "type": "string",
+                "description": "What it implies, in one sentence."
+              },
+              "isAdvised": {
+                "type": "boolean",
+                "description": "True on the one you advise."
+              }
+            },
+            "required": [
+              "label"
+            ]
+          }
+        }
+      },
+      "required": [
+        "title",
+        "conclusion",
+        "level",
+        "topics"
+      ]
+    }
+  },
+  {
+    "name": "add_capture",
+    "description": "Hands the user a picture of a screen your work changes, shown with the merge request: once before the change, once after, with the same screen name so that both stand side by side. Handing the same screen and moment again replaces the picture. Take it with the tools of the project or a browser, on example data, with no secret nor personal data in sight.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "PNG, JPEG or WebP file, kept outside the repository. Atlas keeps its own copy."
+        },
+        "screen": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Name of the screen, the same before and after."
+        },
+        "moment": {
+          "type": "string",
+          "enum": ["before", "after"]
+        },
+        "caption": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "What to look at in the picture, in a few words, in the language of the user."
+        }
+      },
+      "required": [
+        "path",
+        "screen",
+        "moment",
+        "caption"
+      ]
+    }
+  },
+  {
     "name": "block",
-    "description": "Reports an obstacle you cannot remove alone (access denied, missing tool, broken environment) after having tried. For a simple question to the master, use ask_user.",
+    "description": "Reports an obstacle you cannot remove alone (access denied, missing tool, broken environment) after having tried. For a simple question to the user, use ask_user.",
     "inputSchema": {
       "type": "object",
       "properties": {

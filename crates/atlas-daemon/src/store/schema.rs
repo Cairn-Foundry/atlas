@@ -6,6 +6,7 @@
 use rusqlite::{Connection, params};
 
 use crate::contract::StepState;
+use crate::text::to_camel_case;
 
 use super::{NewStep, insert_steps};
 
@@ -33,9 +34,113 @@ CREATE TABLE IF NOT EXISTS agents (
   stop_blocks INTEGER NOT NULL DEFAULT 0,
   owns_worktree INTEGER NOT NULL DEFAULT 1,
   archived_at TEXT,
+  -- Read only to turn the feature of an earlier version into a channel.
   feature_id TEXT REFERENCES features(id),
+  channel_id TEXT REFERENCES channels(id),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channels (
+  id TEXT PRIMARY KEY,
+  -- Read only to retire the permanent channels of an earlier version: 'topic' for every other one.
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  is_title_chosen INTEGER NOT NULL DEFAULT 0,
+  repo_path TEXT,
+  ticket_ref TEXT,
+  summary TEXT,
+  origin TEXT,
+  -- The link of the merge request a discussion is about. Such a channel is shown beside it only.
+  discusses TEXT,
+  session_id TEXT,
+  context_tokens INTEGER NOT NULL DEFAULT 0,
+  active_at TEXT NOT NULL,
+  archived_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cards (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT,
+  agent_id TEXT,
+  kind TEXT NOT NULL,
+  state TEXT NOT NULL,
+  content TEXT NOT NULL,
+  answer TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cards_agent ON cards(agent_id, kind, state);
+CREATE TABLE IF NOT EXISTS decisions (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  agent_id TEXT,
+  author TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  choice TEXT NOT NULL,
+  reason TEXT,
+  correction TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS decisions_channel ON decisions(channel_id);
+CREATE TABLE IF NOT EXISTS planned_launches (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  input TEXT NOT NULL,
+  conditions TEXT NOT NULL,
+  problem TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  repo_path TEXT,
+  channel_id TEXT,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS task_comments (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  role TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS task_comments_task ON task_comments(task_id);
+CREATE TABLE IF NOT EXISTS ticket_moves (
+  url TEXT PRIMARY KEY,
+  content TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS captures (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  screen TEXT NOT NULL,
+  moment TEXT NOT NULL,
+  caption TEXT NOT NULL,
+  file TEXT NOT NULL,
+  UNIQUE (agent_id, screen, moment)
+);
+CREATE TABLE IF NOT EXISTS habits (
+  id TEXT PRIMARY KEY,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+-- The scope is '' for everywhere, 'project:<repo path>' or 'channel:<id>'.
+CREATE TABLE IF NOT EXISTS settings (
+  scope TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (scope, key)
+);
+CREATE TABLE IF NOT EXISTS setting_changes (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  key TEXT NOT NULL,
+  before TEXT,
+  after TEXT,
+  is_undone INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS features (
   id TEXT PRIMARY KEY,
@@ -77,7 +182,7 @@ CREATE TABLE IF NOT EXISTS agent_steps (
   session_id TEXT,
   head_sha TEXT,
   findings INTEGER,
-  -- Set while what the step submitted waits for the decision of the master.
+  -- Set while what the step submitted waits for the decision of the user.
   submitted_at TEXT,
   submissions INTEGER NOT NULL DEFAULT 0
 );
@@ -104,7 +209,16 @@ CREATE TABLE IF NOT EXISTS merge_requests (
   answers TEXT NOT NULL DEFAULT '{}',
   checked_at TEXT,
   read_error TEXT,
+  target_branch TEXT,
+  has_conflicts INTEGER NOT NULL DEFAULT 0,
+  reviews TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, url)
+);
+CREATE TABLE IF NOT EXISTS merge_request_decisions (
+  agent_id TEXT NOT NULL REFERENCES agents(id),
+  url TEXT NOT NULL,
+  content TEXT NOT NULL,
   PRIMARY KEY (agent_id, url)
 );
 CREATE TABLE IF NOT EXISTS orchestrator_runs (
@@ -128,6 +242,13 @@ CREATE TABLE IF NOT EXISTS messages (
   kind TEXT NOT NULL DEFAULT 'text',
   card TEXT,
   actions TEXT,
+  -- None is the main thread.
+  channel_id TEXT,
+  card_id TEXT,
+  suggestions TEXT,
+  -- None is the user, or Atlas.
+  sender TEXT,
+  topic TEXT,
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS broadcasts (
@@ -238,8 +359,6 @@ fn migrate_legacy_agents(db: &Connection) -> rusqlite::Result<()> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     for agent in agents {
-        // All of an agent's steps or none: a half-migrated agent would never be picked up again.
-        let transaction = db.unchecked_transaction()?;
         let is_done = agent.status == "done";
         let legacy_index = LEGACY_STEPS.iter().position(|step| step.legacy_id == agent.step_id);
         let current_index = if is_done {
@@ -277,16 +396,14 @@ fn migrate_legacy_agents(db: &Connection) -> rusqlite::Result<()> {
                 params![output, agent.id, current_index - 1],
             )?;
         }
-        transaction.commit()?;
     }
     Ok(())
 }
 
-/// Columns and rows added after the first release, for databases created before them.
+/// Columns and rows added after the first release, for databases created before them. In the
+/// transaction of the caller: a crash between a column and the rows it fills would leave them
+/// unfilled for good, since the column is then found and the fill skipped.
 pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
-    // All the columns or none: a crash between a column and the rows it fills would leave them
-    // unfilled for good, since the column is then found and the fill skipped.
-    let transaction = db.unchecked_transaction()?;
     add_column(db, "agents", "base_branch", "TEXT NOT NULL DEFAULT 'main'")?;
     add_column(db, "agents", "owns_worktree", "INTEGER NOT NULL DEFAULT 1")?;
     add_column(db, "agents", "archived_at", "TEXT")?;
@@ -296,6 +413,7 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
     add_column(db, "messages", "actions", "TEXT")?;
     add_column(db, "repos", "notes", "TEXT NOT NULL DEFAULT '[]'")?;
     add_column(db, "repos", "setup", "TEXT")?;
+    add_column(db, "repos", "preview", "TEXT")?;
     add_column(db, "agent_steps", "tool_calls", "INTEGER")?;
     add_column(db, "agent_steps", "effort", "TEXT")?;
     add_column(db, "sessions", "effort", "TEXT")?;
@@ -311,6 +429,83 @@ pub(super) fn migrate(db: &Connection) -> rusqlite::Result<()> {
            SELECT id, mr_url, updated_at FROM agents WHERE mr_url IS NOT NULL AND mr_url != '';
          UPDATE agents SET mr_url = NULL WHERE mr_url IS NOT NULL;",
     )?;
-    transaction.commit()?;
+    add_column(db, "agents", "channel_id", "TEXT REFERENCES channels(id)")?;
+    add_column(db, "messages", "channel_id", "TEXT")?;
+    add_column(db, "messages", "card_id", "TEXT")?;
+    add_column(db, "messages", "suggestions", "TEXT")?;
+    add_column(db, "messages", "sender", "TEXT")?;
+    add_column(db, "messages", "topic", "TEXT")?;
+    add_column(db, "channels", "discusses", "TEXT")?;
+    add_column(db, "merge_requests", "target_branch", "TEXT")?;
+    add_column(db, "merge_requests", "has_conflicts", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(db, "merge_requests", "reviews", "TEXT NOT NULL DEFAULT '{}'")?;
+    db.execute_batch("CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id)")?;
+    forget_made_up_tickets(db)?;
+    retire_upkeep_channels(db)?;
+    plan_older_tasks(db)?;
+    name_the_user(db)?;
     migrate_legacy_agents(db)
+}
+
+/// An earlier version called the user `master`. The quotes of a text are escaped in JSON: only the
+/// field itself matches.
+fn name_the_user(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        r#"UPDATE decisions SET author = 'user' WHERE author = 'master';
+           UPDATE tasks SET content = replace(content, '"author":"master"', '"author":"user"')
+             WHERE content LIKE '%"author":"master"%';"#,
+    )
+}
+
+/// An earlier version put a task off without saying until when, and kept apart those an agent found,
+/// those that came back and those Atlas could do. The plan sorts them all, but for the words of
+/// someone outside, which wait for the user.
+fn plan_older_tasks(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "UPDATE tasks SET content = json_set(json_remove(content, '$.isSmall'), '$.kind', 'fix')
+           WHERE json_extract(content, '$.isSmall') = 1;
+         UPDATE tasks SET state = CASE
+             WHEN EXISTS (SELECT 1 FROM json_each(tasks.content, '$.origins') AS origin
+                          WHERE json_extract(origin.value, '$.author') = 'external') THEN 'yours'
+             ELSE 'planned' END
+           WHERE state IN ('proposed', 'due', 'pool')
+              OR (state = 'waiting' AND COALESCE(json_array_length(content, '$.conditions'), 0) = 0);",
+    )
+}
+
+/// An earlier version drew a reference from the title of a work without a ticket, which ended up in
+/// its commits as if it were one.
+fn forget_made_up_tickets(db: &Connection) -> rusqlite::Result<()> {
+    let works: Vec<(String, String, String)> = db
+        .prepare("SELECT id, ticket_ref, title FROM agents WHERE ticket_ref != title")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, reference, title) in works {
+        if to_camel_case(&title) == reference {
+            db.execute("UPDATE agents SET ticket_ref = title WHERE id = ?", [id])?;
+        }
+    }
+    Ok(())
+}
+
+/// An earlier version opened a permanent channel for each project. Those nothing happened in go, the
+/// others live on as ordinary channels.
+fn retire_upkeep_channels(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch(
+        "DROP INDEX IF EXISTS channels_upkeep;
+         CREATE TEMP TABLE unused_channels AS SELECT id FROM channels WHERE kind = 'upkeep'
+           AND id NOT IN (SELECT channel_id FROM messages WHERE channel_id IS NOT NULL)
+           AND id NOT IN (SELECT channel_id FROM agents WHERE channel_id IS NOT NULL)
+           AND id NOT IN (SELECT channel_id FROM tasks WHERE channel_id IS NOT NULL)
+           AND id NOT IN (SELECT channel_id FROM planned_launches);
+         DELETE FROM settings WHERE scope IN (SELECT 'channel:' || id FROM unused_channels);
+         DELETE FROM channels WHERE id IN (SELECT id FROM unused_channels);
+         DROP TABLE unused_channels;
+         UPDATE channels SET kind = 'topic' WHERE kind = 'upkeep';",
+    )?;
+    // It was only on or off, on for as long as an agent worked.
+    db.execute_batch(
+        "UPDATE settings SET value = 'auto' WHERE key = 'machine.keepAwake' AND value = 'on';
+         UPDATE setting_changes SET before = 'auto' WHERE key = 'machine.keepAwake' AND before = 'on';",
+    )
 }

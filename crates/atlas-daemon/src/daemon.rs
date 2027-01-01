@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Benjamin Bonneton and the Cairn Foundry contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Running the daemon: loading what the master configured, serving the factory, stopping cleanly.
+//! Running the daemon: loading what the user configured, serving the factory, stopping cleanly.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -16,21 +16,26 @@ use crate::catalogue::LiveCatalogue;
 use crate::claude::{claude_dir, claude_state_path, process_env, write_secret};
 use crate::clock::system_clock;
 use crate::config::load_config;
-use crate::forge::CliForge;
+use crate::forge::RealForge;
 use crate::language::{self, tr};
 use crate::notifier::OsNotifier;
-use crate::orchestrator::{Orchestrator, create_claude_runner};
-use crate::server::{ServerDeps, build_router};
+use crate::orchestrator::{Orchestrator, RunnerLink, create_claude_runner};
+use crate::server::{ServerDeps, build_router, orchestrator_token};
 use crate::service::{AgentService, DEFAULT_CLOSE_DELAY, ServiceDeps};
 use crate::store::Store;
 use crate::terminal::PtyLauncher;
 use crate::tools::MachineTools;
-use crate::workflow::workflow_issues;
+use crate::workflow::default_workflow_issues;
 
 /// Longest the daemon waits for its clients to hang up once asked to stop.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 /// How often the daemon looks for merge requests due for a reading; each has its own pace.
 const MERGE_REQUEST_TICK: Duration = Duration::from_secs(10);
+/// How often the issues and the merge requests assigned to the user are looked for.
+const ASSIGNED_TICK: Duration = Duration::from_secs(5 * 60);
+/// How often Claude Code is asked what is used of the subscription.
+const QUOTA_TICK: Duration = Duration::from_secs(60);
+const DISK_TICK: Duration = Duration::from_secs(60 * 60);
 
 /// The secret shared between the daemon, the hooks and the MCP clients of the agents, created on first run.
 pub fn load_token(home: &Path) -> anyhow::Result<String> {
@@ -137,7 +142,7 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
         language::speak(picked);
     }
     let catalogue = LiveCatalogue::load(&home)?;
-    let issues = workflow_issues(&catalogue.current(), &config.default_steps, &[]);
+    let issues = default_workflow_issues(&catalogue.current(), &config.default_steps);
     if !issues.is_empty() {
         anyhow::bail!(
             "{}",
@@ -162,10 +167,11 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
         home: home.clone(),
         daemon_url: daemon_url.clone(),
         token: token.clone(),
-        hook_executable,
+        hook_executable: hook_executable.clone(),
         launcher: Box::new(PtyLauncher),
         notifier: Box::new(OsNotifier),
-        forge: Arc::new(CliForge {
+        forge: Arc::new(RealForge {
+            home: home.clone(),
             environment: process_env(),
         }),
         claude_dir: claude_dir(),
@@ -177,7 +183,7 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
     service
         .recover_after_restart()
         .context(tr!("reprise après redémarrage", "recovering after a restart"))?;
-    crate::keep_awake::keep_awake_while_agents_work(service.clone());
+    crate::keep_awake::keep_awake_as_chosen(service.clone());
     for repo in &config.repos {
         if let Err(error) = service.projects().add(repo.clone()).await {
             tracing::warn!(
@@ -190,15 +196,28 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             );
         }
     }
-    let runner = create_claude_runner(&config, &home, &daemon_url, &token, &catalogue)
+    service
+        .introduce_converted_channels()
+        .context(tr!("préparation des channels", "preparing the channels"))?;
+    let link = RunnerLink {
+        daemon_url: daemon_url.clone(),
+        token: orchestrator_token(&token),
+        hook_executable,
+    };
+    let runner = create_claude_runner(&config, &home, link, &catalogue)
         .context(tr!("préparation de l'orchestrateur", "preparing the orchestrator"))?;
     let orchestrator = Orchestrator::new(store.clone(), service.clone(), runner, &config, now);
-    orchestrator.rotate_chat_session().context(tr!(
-        "rotation de la session de l'orchestrateur",
-        "rotating the session of the orchestrator"
+    orchestrator.rotate_sessions().context(tr!(
+        "rotation des sessions de l'orchestrateur",
+        "rotating the sessions of the orchestrator"
     ))?;
     orchestrator.listen();
+    service.read_habits_again()?;
+    service.set_up_points()?;
+    service.plan_again()?;
 
+    let speaker = orchestrator.clone();
+    let starter = orchestrator.clone();
     let stop = Arc::new(Notify::new());
     let router = build_router(ServerDeps {
         store,
@@ -221,6 +240,66 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             if let Err(error) = supervisor.supervise() {
                 tracing::error!("{}", tr!("supervision : {error}", "supervision: {error}"));
             }
+            if let Err(error) = supervisor.sweep_channels() {
+                tracing::error!("{}", tr!("archivage : {error}", "archiving: {error}"));
+            }
+            let resumed = supervisor
+                .resume_paused()
+                .and_then(|()| supervisor.resume_interrupted());
+            if let Err(error) = resumed {
+                tracing::error!("{}", tr!("reprise des agents : {error}", "resuming agents: {error}"));
+            }
+        }
+    });
+    // Apart from the other watches: a big folder takes a while to go.
+    let tidier = service.clone();
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + ASSIGNED_TICK, DISK_TICK);
+        loop {
+            ticks.tick().await;
+            if let Err(error) = tidier.tidy_disk().await {
+                tracing::error!("{}", tr!("nettoyage du disque : {error}", "tidying the disk: {error}"));
+            }
+        }
+    });
+    let reader = service.clone();
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + MERGE_REQUEST_TICK, ASSIGNED_TICK);
+        loop {
+            ticks.tick().await;
+            if let Err(error) = reader.poll_issues().await {
+                tracing::error!("{}", tr!("tickets : {error}", "issues: {error}"));
+            }
+            if let Err(error) = reader.poll_project_merge_requests().await {
+                tracing::error!("{}", tr!("MR attribuées : {error}", "assigned MRs: {error}"));
+            }
+        }
+    });
+    let meter = service.clone();
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(QUOTA_TICK);
+        loop {
+            ticks.tick().await;
+            if let Err(error) = meter.refresh_quota().await {
+                tracing::error!("{}", tr!("quota : {error}", "quota: {error}"));
+            }
+        }
+    });
+    // Apart from the other watches: the script a task waits for may take a while.
+    let planner = service.clone();
+    tokio::spawn(async move {
+        let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + MERGE_REQUEST_TICK, MERGE_REQUEST_TICK);
+        loop {
+            ticks.tick().await;
+            let advanced = planner.advance_tasks().await.and_then(|messages| {
+                for message in messages {
+                    starter.say(message)?;
+                }
+                planner.explore_next_task()
+            });
+            if let Err(error) = advanced {
+                tracing::error!("{}", tr!("tâches : {error}", "tasks: {error}"));
+            }
         }
     });
     let watcher = service.clone();
@@ -230,6 +309,31 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             ticks.tick().await;
             if let Err(error) = watcher.poll_merge_requests().await {
                 tracing::error!("{}", tr!("merge requests : {error}", "merge requests: {error}"));
+            }
+            if let Err(error) = watcher.advance_tickets().await {
+                tracing::error!(
+                    "{}",
+                    tr!("statut des tickets : {error}", "status of the tickets: {error}")
+                );
+            }
+            if let Err(error) = watcher.close_idle_environments() {
+                tracing::error!(
+                    "{}",
+                    tr!("environnements de test : {error}", "test environments: {error}")
+                );
+            }
+            if let Err(error) = watcher.advance_launches().await {
+                tracing::error!("{}", tr!("lancements prévus : {error}", "planned launches: {error}"));
+            }
+            match watcher.take_due_habits() {
+                Ok(due) if due.is_empty() => {}
+                Ok(due) => drop(tokio::spawn(speaker.check_habits(due))),
+                Err(error) => tracing::error!("{}", tr!("habitudes : {error}", "habits: {error}")),
+            }
+            match watcher.take_due_follow_ups() {
+                Ok(due) if due.is_empty() => {}
+                Ok(due) => drop(tokio::spawn(speaker.handle_follow_ups(due))),
+                Err(error) => tracing::error!("{}", tr!("suivis : {error}", "follow-ups: {error}")),
             }
         }
     });
