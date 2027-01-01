@@ -5,17 +5,22 @@
 //! Their text is written by others: a session without any tool puts it in its own words, and the
 //! others read that digest only.
 
+use std::collections::HashMap;
+use std::sync::{MutexGuard, PoisonError};
+
 use atlas_link::settings::ISSUES;
 use serde::Deserialize;
 
-use crate::contract::{MessageAction, StepField, TaskAuthor, TaskKind, TaskOrigin, TaskPriority, TaskState};
+use crate::contract::{
+    DigestState, MessageAction, StepField, TaskAuthor, TaskKind, TaskOrigin, TaskPriority, TaskState,
+};
 use crate::error::{Error, Result};
 use crate::forge::ForgeIssue;
 use crate::language::tr;
 use crate::projects::ticket_prefix;
-use crate::store::{AgentRecord, MessageExtras, TaskNews};
+use crate::store::{AgentRecord, MessageExtras, TaskNews, TaskRecord};
 
-use super::tasks::{Errand, TEXT_MAX_CHARS, TITLE_MAX_CHARS, new_content};
+use super::tasks::{Errand, TEXT_MAX_CHARS, TITLE_MAX_CHARS, count_down, new_content};
 use super::{AgentService, blocking};
 
 /// A text no session manages to put in words of its own is left to the user.
@@ -188,9 +193,34 @@ impl AgentService {
             }
             task.content.digest_tries += 1;
             self.store().save_task(&task)?;
+            *self.digesting().entry(task.id.clone()).or_default() += 1;
             self.send_errand(Errand::Digest { task_id: task.id });
         }
         Ok(())
+    }
+
+    fn digesting(&self) -> MutexGuard<'_, HashMap<String, usize>> {
+        self.0.digesting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where the digest of a task stands, none when it needs none any more.
+    pub(super) fn digest_state(&self, task: &TaskRecord) -> Option<DigestState> {
+        // The last try counts from the moment it is asked for: it may still succeed.
+        let is_over = task.content.digest_tries >= DIGEST_TRIES && !self.digesting().contains_key(&task.id);
+        task.content.is_raw.then_some(if is_over {
+            DigestState::Failed
+        } else {
+            DigestState::Awaited
+        })
+    }
+
+    /// A try at the digest of a task is over, whether or not it gave one.
+    pub fn end_digest(&self, task_id: &str) -> Result<()> {
+        count_down(&mut self.digesting(), task_id);
+        match self.store().get_task(task_id)? {
+            Some(task) => self.tell_task(&task),
+            None => Ok(()),
+        }
     }
 
     /// Puts the digest of a ticket in place of its text, which stays on the page it comes from.
@@ -327,11 +357,24 @@ mod tests {
         let told = messages.last().expect("message");
         assert!(told.text.contains("nouveau ticket") && !told.text.contains("panier"));
 
+        for decision in [TaskDecision::Start, TaskDecision::StartRaw] {
+            assert!(
+                env.service.decide_task(&tasks[0].id, &decision).is_err(),
+                "not digested yet"
+            );
+        }
+        env.service
+            .keep_digest(
+                &tasks[0].id,
+                r#"{"title":"Corriger le total","summary":"Il ignore la remise."}"#,
+            )
+            .expect("digest");
         let message = env
             .service
             .decide_task(&tasks[0].id, &TaskDecision::Start)
             .expect("start")
             .expect("message");
+        assert!(!message.text.contains(RAW), "{}", message.text);
         let channel = env
             .store
             .get_channel(&message.channel_id.expect("channel"))
@@ -381,6 +424,27 @@ mod tests {
         assert_eq!(task.priority, TaskPriority::High);
         assert_eq!(task.sections.len(), 2);
         assert!(!serde_json::to_string(&task).expect("json").contains(RAW));
+    }
+
+    #[tokio::test]
+    async fn starts_a_ticket_no_session_could_digest_only_once_the_user_agreed_to_its_text() {
+        let env = env_with_shop().await;
+        follow_issues(&env);
+        for _ in 0..DIGEST_TRIES {
+            env.service.poll_issues().await.expect("poll");
+        }
+        let id = env.service.task_views().expect("tasks")[0].id.clone();
+        let state = || env.service.task_views().expect("tasks")[0].digest;
+        for _ in 0..DIGEST_TRIES {
+            assert_eq!(state(), Some(DigestState::Awaited), "the last try may still succeed");
+            assert!(env.service.decide_task(&id, &TaskDecision::StartRaw).is_err());
+            env.service.end_digest(&id).expect("end");
+        }
+        assert_eq!(state(), Some(DigestState::Failed));
+        assert!(env.service.decide_task(&id, &TaskDecision::Start).is_err());
+        let message = env.service.decide_task(&id, &TaskDecision::StartRaw).expect("start");
+        let words = message.expect("message").text;
+        assert!(words.contains(RAW) && words.contains("outil externe"), "{words}");
     }
 
     #[tokio::test]

@@ -271,6 +271,7 @@ impl Store {
             comments,
             // Only the service knows what is under way.
             is_answering: false,
+            digest: None,
             created_at: task.created_at,
             updated_at: task.updated_at,
         })

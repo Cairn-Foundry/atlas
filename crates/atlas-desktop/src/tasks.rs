@@ -22,7 +22,8 @@ use crate::factory::{Factory, is_new_task, is_waiting};
 use crate::groups::{self, Sections};
 use crate::markdown::{is_external_link, markdown, plain_text};
 use crate::model::{
-    ChannelState, ChannelView, LaunchCondition, MessageRole, TaskAuthor, TaskKind, TaskPriority, TaskState, TaskView,
+    ChannelState, ChannelView, DigestState, LaunchCondition, MessageRole, TaskAuthor, TaskKind, TaskPriority,
+    TaskState, TaskView,
 };
 use crate::navigation::{news_dot, search_field};
 use crate::preferences::Preferences;
@@ -205,6 +206,11 @@ fn state_text(
             palette.waiting_text,
             project,
         ),
+        TaskState::Yours if task.digest == Some(DigestState::Awaited) => (
+            tr!("Attend son résumé", "Waits for its summary"),
+            palette.subtle,
+            project,
+        ),
         TaskState::Yours => (tr!("À décider", "To decide"), palette.waiting_text, project),
         TaskState::Planned => (place(task), palette.subtle, project),
         TaskState::Running => match channel {
@@ -245,6 +251,8 @@ pub struct TasksView {
     draft: Option<Entity<TextInput>>,
     comment: Entity<TextInput>,
     is_choosing_day: bool,
+    /// The task the user is asked to start from the text of someone else, for want of a digest.
+    confirmed_id: Option<String>,
     scroll: ScrollHandle,
     /// The task on the sheet, how many comments it had and whether Atlas was answering them.
     discussion: Option<(String, usize, bool)>,
@@ -304,6 +312,7 @@ impl TasksView {
             draft: None,
             comment,
             is_choosing_day: false,
+            confirmed_id: None,
             scroll: ScrollHandle::new(),
             discussion: None,
             menu: None,
@@ -382,7 +391,14 @@ impl TasksView {
         self.shown_id = id;
         self.draft = None;
         self.is_choosing_day = false;
+        self.confirmed_id = None;
         cx.notify();
+    }
+
+    /// Opens the task on its text, for the user to read it before it is handed over as it is.
+    fn ask_to_start_raw(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.show(Some(id.to_owned()), cx);
+        self.confirmed_id = Some(id.to_owned());
     }
 
     fn post(&self, id: &str, route: &str, body: Value, cx: &mut Context<Self>) {
@@ -394,6 +410,7 @@ impl TasksView {
 
     fn decide(&mut self, id: &str, decision: Value, cx: &mut Context<Self>) {
         self.is_choosing_day = false;
+        self.confirmed_id = None;
         // The task leaves this tab: the sheet stays on it, to show what became of it.
         self.shown_id = Some(id.to_owned());
         self.post(id, routes::TASK_STATE, decision, cx);
@@ -780,12 +797,19 @@ impl TasksView {
         );
         if can_be_started(task.state) {
             let tomorrow = morning_in(store.now.with_timezone(&Local), 1);
-            row(
-                "task-start",
-                IconName::Play,
-                tr!("Lancer maintenant", "Start now"),
-                decide(json!({ "type": "start" })),
-            );
+            let start: Option<TaskAction> = match task.digest {
+                None => Some(decide(json!({ "type": "start" }))),
+                Some(DigestState::Awaited) => None,
+                Some(DigestState::Failed) => Some(Box::new(|this, id, cx| this.ask_to_start_raw(id, cx))),
+            };
+            if let Some(start) = start {
+                row(
+                    "task-start",
+                    IconName::Play,
+                    tr!("Lancer maintenant", "Start now"),
+                    start,
+                );
+            }
             let queued = |task: &&Arc<TaskView>| task.state == TaskState::Planned;
             let rank = task.rank;
             let place = store
@@ -1035,6 +1059,32 @@ impl TasksView {
                 ))
                 .child(back);
         }
+        let is_confirming = self.confirmed_id.as_ref() == Some(&task.id) && can_be_started(task.state);
+        if is_confirming && task.digest == Some(DigestState::Failed) {
+            let back = pill(
+                "keep-ticket",
+                tr!("Retour", "Back"),
+                Pill::Outline,
+                false,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.confirmed_id = None;
+                    cx.notify();
+                }),
+            );
+            let why = tr!(
+                "Je n'ai pas réussi à résumer ce ticket. Relisez son texte : il sera transmis tel quel.",
+                "I could not summarize this ticket. Read its text again: it will be handed over as it is."
+            );
+            return row
+                .child(div().w_full().text_color(palette.subtle).child(why))
+                .child(act(
+                    tr!("Lancer avec ce texte", "Start with this text"),
+                    Pill::Accent,
+                    json!({ "type": "start-raw" }),
+                ))
+                .child(back);
+        }
         let channel = task.channel_id.clone().filter(|id| store.factory.channel(id).is_some());
         let open = |look: Pill| {
             channel.clone().map(|id| {
@@ -1061,11 +1111,19 @@ impl TasksView {
             .into_any_element()
         };
         let start = || {
-            act(
-                tr!("Lancer maintenant", "Start now"),
-                Pill::Accent,
-                json!({ "type": "start" }),
-            )
+            let label = tr!("Lancer maintenant", "Start now");
+            match task.digest {
+                None => act(label, Pill::Accent, json!({ "type": "start" })),
+                Some(DigestState::Awaited) => {
+                    let label = tr!("Résumé en attente", "Waiting for the summary");
+                    pill("await-digest", label, Pill::Quiet, true, palette, |_, _, _| {}).into_any_element()
+                }
+                Some(DigestState::Failed) => {
+                    let id = task.id.clone();
+                    let ask = cx.listener(move |this, _, _, cx| this.ask_to_start_raw(&id, cx));
+                    pill("start-raw", label, Pill::Accent, store.is_pending(&key), palette, ask).into_any_element()
+                }
+            }
         };
         let drop = || {
             act(

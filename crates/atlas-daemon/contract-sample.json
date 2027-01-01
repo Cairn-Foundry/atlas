@@ -162,6 +162,10 @@
       "normal",
       "low"
     ],
+    "digestState": [
+      "awaited",
+      "failed"
+    ],
     "habitState": [
       "reading",
       "on",
@@ -1432,6 +1436,7 @@
               }
             ],
             "isAnswering": true,
+            "digest": "awaited",
             "createdAt": "2026-01-01T10:00:00.000Z",
             "updatedAt": "2026-01-01T11:00:00.000Z"
           }
@@ -2325,6 +2330,7 @@
           }
         ],
         "isAnswering": true,
+        "digest": "awaited",
         "createdAt": "2026-01-01T10:00:00.000Z",
         "updatedAt": "2026-01-01T11:00:00.000Z"
       }

@@ -839,6 +839,7 @@ mod tests {
                 created_at: "2026-01-01T11:00:00.000Z".into(),
             }],
             is_answering: true,
+            digest: Some(DigestState::Awaited),
             created_at: "2026-01-01T10:00:00.000Z".into(),
             updated_at: "2026-01-01T11:00:00.000Z".into(),
         };
@@ -1034,6 +1035,7 @@ mod tests {
                 "dayPoint": names_of::<DayPoint>(),
                 "taskAuthor": names_of::<TaskAuthor>(),
                 "taskPriority": names_of::<TaskPriority>(),
+                "digestState": names_of::<DigestState>(),
                 "habitState": names_of::<HabitState>(),
                 "riskLevel": names_of::<RiskLevel>(),
                 "deliveryKind": names_of::<DeliveryKind>(),

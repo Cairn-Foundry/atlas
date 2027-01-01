@@ -141,8 +141,21 @@ pub struct TaskView {
     pub comments: Vec<TaskComment>,
     /// Whether Atlas has yet to answer the last comments of the user.
     pub is_answering: bool,
+    /// None unless it still holds the words of someone outside Atlas, in place of their digest.
+    pub digest: Option<DigestState>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+/// Where the digest of a text written outside Atlas stands.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DigestState {
+    /// The task does not start before it.
+    Awaited,
+    /// Every try failed: the task starts from the text itself, once the user agreed to it.
+    Failed,
 }
 
 /// Body of `POST /api/tasks`: the user writes one down.
@@ -167,6 +180,9 @@ pub struct TaskCommentInput {
 pub enum TaskDecision {
     /// Do it now.
     Start,
+    /// Do it now, from the words of someone outside Atlas when no digest could be made of them: the
+    /// user read them and agreed.
+    StartRaw,
     /// Put it off to an ISO date.
     Later {
         at: String,

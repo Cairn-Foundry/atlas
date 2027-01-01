@@ -11,8 +11,8 @@ use serde::Deserialize;
 
 use crate::clock::{iso, parse_iso};
 use crate::contract::{
-    AgentStatus, LaunchCondition, MergeRequestState, MessageRole, MessageSender, StepField, TaskAuthor, TaskDecision,
-    TaskKind, TaskOrigin, TaskPriority, TaskState, TaskView,
+    AgentStatus, DigestState, LaunchCondition, MergeRequestState, MessageRole, MessageSender, StepField, TaskAuthor,
+    TaskDecision, TaskKind, TaskOrigin, TaskPriority, TaskState, TaskView,
 };
 use crate::error::{Result, refuse};
 use crate::language::tr;
@@ -84,6 +84,14 @@ fn clean_title(title: &str) -> Result<String> {
         );
     }
     Ok(title)
+}
+
+/// Takes one off what is counted for a task, forgotten once nothing is left.
+pub(super) fn count_down(counts: &mut HashMap<String, usize>, task_id: &str) {
+    if let Some(count) = counts.get_mut(task_id) {
+        *count -= 1;
+    }
+    counts.retain(|_, count| *count > 0);
 }
 
 pub(super) fn new_content(title: String, origin: TaskOrigin) -> TaskContent {
@@ -159,8 +167,10 @@ impl AgentService {
 
     fn task_view(&self, task: TaskRecord) -> Result<TaskView> {
         let is_answering = self.unanswered().contains_key(&task.id);
+        let digest = self.digest_state(&task);
         Ok(TaskView {
             is_answering,
+            digest,
             ..self.store().task_view(task)?
         })
     }
@@ -434,13 +444,7 @@ impl AgentService {
 
     /// A comment of the user was handled, whether or not it got an answer.
     pub fn end_answer(&self, task_id: &str) -> Result<()> {
-        {
-            let mut unanswered = self.unanswered();
-            if let Some(count) = unanswered.get_mut(task_id) {
-                *count -= 1;
-            }
-            unanswered.retain(|_, count| *count > 0);
-        }
+        count_down(&mut self.unanswered(), task_id);
         let Some(task) = self.store().get_task(task_id)? else {
             return Ok(());
         };
@@ -466,6 +470,10 @@ impl AgentService {
             TaskDecision::Start => {
                 task.content.is_autonomous = false;
                 return self.start_task(task, None).map(Some);
+            }
+            TaskDecision::StartRaw => {
+                task.content.is_autonomous = false;
+                return self.hand_over(task, None, true).map(Some);
             }
             TaskDecision::Later { at } => {
                 if parse_iso(at).is_none() {
@@ -536,12 +544,29 @@ impl AgentService {
 
     /// Hands a task to a channel, a new one when none is there for it. `thread` is the channel it is
     /// started from.
-    pub fn start_task(&self, mut task: TaskRecord, thread: Option<&str>) -> Result<ThreadMessage> {
+    pub fn start_task(&self, task: TaskRecord, thread: Option<&str>) -> Result<ThreadMessage> {
+        self.hand_over(task, thread, false)
+    }
+
+    /// The session that gets the task has tools, so a text of others waits for its digest.
+    /// `is_raw_accepted` tells that the user agreed to do without one that could not be made.
+    fn hand_over(&self, mut task: TaskRecord, thread: Option<&str>, is_raw_accepted: bool) -> Result<ThreadMessage> {
         if !task.state.is_open() || task.state == TaskState::Running {
             refuse!(
                 "cette tâche est déjà lancée ou terminée",
                 "this task is already started or over"
             );
+        }
+        match self.digest_state(&task) {
+            Some(DigestState::Awaited) => refuse!(
+                "ce ticket n'est pas encore résumé : il pourra être lancé ensuite",
+                "this ticket is not summarized yet: it can be started after that"
+            ),
+            Some(DigestState::Failed) if !is_raw_accepted => refuse!(
+                "ce ticket n'a pas pu être résumé : seul l'utilisateur peut le lancer avec son texte d'origine, depuis les tâches",
+                "this ticket could not be summarized: only the user can start it from its original text, in the tasks"
+            ),
+            Some(DigestState::Failed) | None => {}
         }
         let channel = match self.channel_of_task(&task, thread)? {
             Some(channel) => channel,

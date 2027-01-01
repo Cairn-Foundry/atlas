@@ -346,6 +346,8 @@ struct Inner {
     connection_problems: Mutex<HashMap<String, String>>,
     /// The comments of the user Atlas has yet to answer, counted by task.
     unanswered: Mutex<HashMap<String, usize>>,
+    /// The digests asked for and not over yet, counted by task.
+    digesting: Mutex<HashMap<String, usize>>,
     /// The channels whose name is being drawn from their first words.
     naming: Mutex<HashSet<String>>,
     /// Held while Atlas looks for the merge requests given to the user: two looks at once would
@@ -400,6 +402,7 @@ impl AgentService {
             paused: Mutex::new(HashMap::new()),
             connection_problems: Mutex::new(HashMap::new()),
             unanswered: Mutex::new(HashMap::new()),
+            digesting: Mutex::new(HashMap::new()),
             naming: Mutex::new(HashSet::new()),
             assigning: tokio::sync::Mutex::default(),
             folders: tokio::sync::Mutex::default(),

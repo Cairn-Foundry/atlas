@@ -392,8 +392,19 @@ pub struct TaskView {
     pub comments: Vec<TaskComment>,
     /// Whether Atlas has yet to answer the last comments of the user.
     pub is_answering: bool,
+    /// None unless it still holds the words of someone outside Atlas, in place of their digest.
+    pub digest: Option<DigestState>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DigestState {
+    /// The task does not start before it.
+    Awaited,
+    /// The task starts from the text itself, once the user agreed to it.
+    Failed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1388,6 +1399,7 @@ mod tests {
         read::<Vec<TaskKind>>(&names["taskKind"]);
         read::<Vec<TaskAuthor>>(&names["taskAuthor"]);
         read::<Vec<TaskPriority>>(&names["taskPriority"]);
+        read::<Vec<DigestState>>(&names["digestState"]);
         read::<Vec<HabitState>>(&names["habitState"]);
         read::<Vec<DayPoint>>(&names["dayPoint"]);
         read::<Vec<RiskLevel>>(&names["riskLevel"]);

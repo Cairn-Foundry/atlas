@@ -25,7 +25,8 @@ impl Orchestrator {
             let ended = match &errand {
                 Errand::Comment { task_id } => service.end_answer(task_id),
                 Errand::Plan => service.end_plan(),
-                _ => Ok(()),
+                Errand::Digest { task_id } => service.end_digest(task_id),
+                Errand::Explore { .. } => Ok(()),
             };
             orchestrator.report(&None, ended);
         }
