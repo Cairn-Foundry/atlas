@@ -12,8 +12,7 @@ A session runs commands and reads texts it does not control. With the user's sec
 
 - The user's secret is never handed to a session, a hook or a script, in a file, a variable or an argument.
 - A new kind of session or script gets a secret of its own, limited to what it calls.
-- A new route keeps the checks of host, origin and secret. Only the health check asks for no secret.
-- No part of Atlas is a web page: a request that carries an origin is refused, and the secret is never read in an address.
+- A new route keeps the checks of host, origin and secret: a request that carries an origin comes from a web page and is refused, and the secret is never read in an address. Only the health check asks for no secret.
 - A route that decides in the user's name opens to the user's secret only.
 - No tool given to a session approves or merges a merge request, or widens a right without a card.
 - The token of a forge is never sent to the window, nor to a host it was not given for.
