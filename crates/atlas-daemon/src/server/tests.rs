@@ -8,10 +8,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::Method;
-use axum::http::header::{
-    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_REQUEST_METHOD, AUTHORIZATION,
-    CONTENT_TYPE, HOST, ORIGIN,
-};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use tokio::sync::Semaphore;
@@ -529,7 +526,13 @@ mod rest_api {
             let router = factory.router.clone();
             async move { router.oneshot(request).await.expect("response").status() }
         };
-        for origin in ["https://evil.example", "null"] {
+        // A page served on this machine is no more trusted than one of the web.
+        for origin in [
+            "https://evil.example",
+            "null",
+            "http://localhost:5173",
+            "tauri://localhost",
+        ] {
             assert_eq!(from(origin, "/api/messages".to_owned()).await, StatusCode::FORBIDDEN);
             for path in ["/api/orchestrator/runs/r1/stop", "/api/messages/m1/withdraw"] {
                 assert_eq!(from(origin, path.to_owned()).await, StatusCode::FORBIDDEN, "{path}");
@@ -553,14 +556,6 @@ mod rest_api {
         settle().await;
         assert!(factory.prompts().is_empty());
         assert!(factory.env.agent(&agent.id).archived_at.is_none());
-        // The page of the desktop shell, on each system and in development, is let through.
-        for origin in ["tauri://localhost", "http://tauri.localhost", "http://localhost:5173"] {
-            assert_eq!(
-                from(origin, "/api/messages".to_owned()).await,
-                StatusCode::ACCEPTED,
-                "{origin}"
-            );
-        }
     }
 
     #[tokio::test]
@@ -592,9 +587,9 @@ mod rest_api {
             (Method::GET, "/api/repos".to_owned()),
             (Method::GET, "/ws".to_owned()),
             (Method::GET, format!("/ws/terminal/{id}")),
-            // The token is read in the address of a socket only, and must be the right one.
+            // An address ends up in logs: the token is not read there.
             (Method::GET, format!("/api/state?token={TOKEN}")),
-            (Method::GET, "/ws?token=guess".to_owned()),
+            (Method::GET, format!("/ws?token={TOKEN}")),
         ];
         for (method, path) in guarded {
             let answer = factory.without_token(method, &path).await;
@@ -608,46 +603,6 @@ mod rest_api {
         // No page is served: a browser opened on the daemon finds nothing.
         assert_eq!(factory.get("/").await.status, StatusCode::NOT_FOUND);
         assert_eq!(factory.get("/index.html").await.status, StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn lets_the_page_of_the_shell_call_it_from_its_own_origin() {
-        let factory = factory();
-        let send = |method: Method, has_token: bool| {
-            let mut request = axum::http::Request::builder()
-                .method(method.clone())
-                .uri("/api/state")
-                .header(HOST, HOST_HEADER)
-                .header(ORIGIN, "tauri://localhost");
-            if method == Method::OPTIONS {
-                request = request
-                    .header(ACCESS_CONTROL_REQUEST_METHOD, "GET")
-                    .header("access-control-request-headers", "authorization");
-            }
-            if has_token {
-                request = request.header(AUTHORIZATION, format!("Bearer {TOKEN}"));
-            }
-            let router = factory.router.clone();
-            async move {
-                let response = router
-                    .oneshot(request.body(Body::empty()).expect("request"))
-                    .await
-                    .expect("response");
-                (response.status(), response.headers().clone())
-            }
-        };
-        // A webview asks first, without the token, whether it may send the header that carries it.
-        let (status, headers) = send(Method::OPTIONS, false).await;
-        assert_eq!(status, StatusCode::NO_CONTENT);
-        assert_eq!(headers[ACCESS_CONTROL_ALLOW_ORIGIN], "tauri://localhost");
-        assert_eq!(headers[ACCESS_CONTROL_ALLOW_HEADERS], "authorization, content-type");
-        let (status, headers) = send(Method::GET, true).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(headers[ACCESS_CONTROL_ALLOW_ORIGIN], "tauri://localhost");
-        // A refusal is readable by the page too.
-        let (status, headers) = send(Method::GET, false).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-        assert_eq!(headers[ACCESS_CONTROL_ALLOW_ORIGIN], "tauri://localhost");
     }
 
     #[tokio::test]
@@ -1939,6 +1894,23 @@ mod websockets {
 
     type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
+    /// The opening of a socket, with the token where the desktop client gives it.
+    fn opening(port: u16, path: &str) -> axum::http::Request<()> {
+        let mut request = format!("ws://127.0.0.1:{port}{path}")
+            .into_client_request()
+            .expect("request");
+        let token = format!("Bearer {TOKEN}").parse().expect("token");
+        request.headers_mut().insert(AUTHORIZATION, token);
+        request
+    }
+
+    async fn connect(port: u16, path: &str) -> Socket {
+        let (socket, _) = tokio_tungstenite::connect_async(opening(port, path))
+            .await
+            .expect("connect");
+        socket
+    }
+
     async fn next_event(socket: &mut Socket) -> Value {
         loop {
             match socket.next().await.expect("an event").expect("a frame") {
@@ -1971,9 +1943,7 @@ mod websockets {
         let factory = factory();
         let agent = factory.launched().await;
         let port = served(&factory).await;
-        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?token={TOKEN}"))
-            .await
-            .expect("connect");
+        let mut socket = connect(port, "/ws").await;
         let snapshot = next_event(&mut socket).await;
         assert_eq!(
             (&snapshot["type"], &snapshot["snapshot"]["agents"][0]["id"]),
@@ -2030,9 +2000,7 @@ mod websockets {
     async fn sends_the_projects_again_when_one_is_declared_or_removed() {
         let factory = factory();
         let port = served(&factory).await;
-        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?token={TOKEN}"))
-            .await
-            .expect("connect");
+        let mut socket = connect(port, "/ws").await;
         assert_eq!(next_event(&mut socket).await["snapshot"]["projects"], json!([]));
 
         let project = json!({ "name": "shop", "path": factory.env.repo_path() });
@@ -2055,28 +2023,15 @@ mod websockets {
         let factory = factory();
         let agent = factory.launched().await;
         let port = served(&factory).await;
-        let mut request = format!("ws://127.0.0.1:{port}/ws?token={TOKEN}")
-            .into_client_request()
-            .expect("request");
-        request
-            .headers_mut()
-            .insert("Origin", "https://evil.example".parse().expect("origin"));
-        assert!(tokio_tungstenite::connect_async(request).await.is_err());
         // The terminal of an agent has no other guard: typing into it is driving the agent.
-        let mut terminal = format!("ws://127.0.0.1:{port}/ws/terminal/{}?token={TOKEN}", agent.id)
-            .into_client_request()
-            .expect("request");
-        terminal
-            .headers_mut()
-            .insert("Origin", "https://evil.example".parse().expect("origin"));
-        assert!(tokio_tungstenite::connect_async(terminal).await.is_err());
-        let mut local = format!("ws://127.0.0.1:{port}/ws?token={TOKEN}")
-            .into_client_request()
-            .expect("request");
-        local
-            .headers_mut()
-            .insert("Origin", "tauri://localhost".parse().expect("origin"));
-        assert!(tokio_tungstenite::connect_async(local).await.is_ok());
+        for path in ["/ws".to_owned(), format!("/ws/terminal/{}", agent.id)] {
+            connect(port, &path).await;
+            let mut request = opening(port, &path);
+            request
+                .headers_mut()
+                .insert(ORIGIN, "https://evil.example".parse().expect("origin"));
+            assert!(tokio_tungstenite::connect_async(request).await.is_err(), "{path}");
+        }
     }
 
     #[tokio::test]
@@ -2086,8 +2041,7 @@ mod websockets {
         let session = factory.env.terminals.last();
         session.print("déjà affiché\r\n");
         let port = served(&factory).await;
-        let url = format!("ws://127.0.0.1:{port}/ws/terminal/{}?token={TOKEN}", agent.id);
-        let (mut socket, _) = tokio_tungstenite::connect_async(&url).await.expect("connect");
+        let mut socket = connect(port, &format!("/ws/terminal/{}", agent.id)).await;
 
         // Nothing is sent before the browser gives its size.
         session.print("avant la taille\r\n");
@@ -2117,8 +2071,7 @@ mod websockets {
         let agent = factory.launched().await;
         factory.env.service.close(&agent.id).expect("close");
         let port = served(&factory).await;
-        let url = format!("ws://127.0.0.1:{port}/ws/terminal/{}?token={TOKEN}", agent.id);
-        let (mut socket, _) = tokio_tungstenite::connect_async(&url).await.expect("connect");
+        let mut socket = connect(port, &format!("/ws/terminal/{}", agent.id)).await;
         assert_eq!(next_event(&mut socket).await, json!({ "type": "exit", "code": null }));
     }
 }

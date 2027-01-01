@@ -3,15 +3,11 @@
 
 //! Who may call the daemon: the hosts and origins it answers and the secrets its routes ask for.
 
-use atlas_link::routes;
 use axum::extract::{Request, State};
-use axum::http::header::{
-    ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN,
-    ACCESS_CONTROL_REQUEST_METHOD, AUTHORIZATION, HOST, ORIGIN, VARY,
-};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::http::header::{AUTHORIZATION, HOST, ORIGIN};
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 
 use crate::language::tr;
 use crate::session_link::{AGENT_HEADER, AGENT_MCP, HOOKS, ORCHESTRATOR_MCP, PERMISSION_ROUTE, SCRIPTS, THREAD_HEADER};
@@ -19,12 +15,6 @@ use crate::session_link::{AGENT_HEADER, AGENT_MCP, HOOKS, ORCHESTRATOR_MCP, PERM
 use super::{AppState, error_response};
 
 const LOCAL_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
-/// Hosts of the pages allowed to call the daemon: the desktop shell (`tauri://localhost`, or
-/// `http://tauri.localhost` on Windows) and the Vite server it loads in development.
-const PAGE_HOSTS: [&str; 4] = ["127.0.0.1", "localhost", "[::1]", "tauri.localhost"];
-const TOKEN_PARAMETER: &str = "token";
-const ALLOWED_HEADERS: HeaderValue = HeaderValue::from_static("authorization, content-type");
-const ALLOWED_METHODS: HeaderValue = HeaderValue::from_static("GET, POST, DELETE");
 
 pub(super) fn hostname(authority: &str) -> &str {
     match authority.find(']') {
@@ -38,18 +28,6 @@ fn is_local_host(headers: &HeaderMap) -> bool {
         .get(HOST)
         .and_then(|host| host.to_str().ok())
         .is_some_and(|host| LOCAL_HOSTS.contains(&hostname(host)))
-}
-
-/// Whether the request comes from the page of the desktop shell, or from no page at all (a local program).
-fn is_shell_origin(headers: &HeaderMap) -> bool {
-    let Some(origin) = headers.get(ORIGIN) else {
-        return true;
-    };
-    origin
-        .to_str()
-        .ok()
-        .and_then(|origin| origin.split_once("://"))
-        .is_some_and(|(_, authority)| PAGE_HOSTS.contains(&hostname(authority.split('/').next().unwrap_or_default())))
 }
 
 /// The secret of one agent's sessions. It opens that agent's hooks and MCP endpoint and nothing
@@ -140,18 +118,7 @@ fn holds_script_token(request: &Request, token: &str) -> bool {
 }
 
 fn holds_token(request: &Request, token: &str) -> bool {
-    if bearer(request).is_some_and(|given| is_same_secret(given, token)) {
-        return true;
-    }
-    // A page cannot set a header on a WebSocket: the shell gives the token in the address instead.
-    let uri = request.uri();
-    uri.path().starts_with(routes::EVENTS)
-        && uri.query().is_some_and(|query| {
-            query
-                .split('&')
-                .filter_map(|pair| pair.split_once('='))
-                .any(|(name, value)| name == TOKEN_PARAMETER && is_same_secret(value, token))
-        })
+    bearer(request).is_some_and(|given| is_same_secret(given, token))
 }
 
 fn missing_token() -> Response {
@@ -159,32 +126,16 @@ fn missing_token() -> Response {
 }
 
 /// Refuses what does not come from this machine: a request that does not target localhost (DNS
-/// rebinding), and one sent by a page of another website, which a browser lets through to
-/// 127.0.0.1 without asking (a form or a `fetch` with a plain body). The page of the shell is of
-/// another origin than the daemon, so its requests are answered with the headers a webview asks for.
+/// rebinding), and one sent by a web page, which a browser lets through to 127.0.0.1 without asking
+/// (a form or a `fetch` with a plain body). No part of Atlas is a page: an origin is always refused.
 pub(super) async fn local_only(request: Request, next: Next) -> Response {
     if !is_local_host(request.headers()) {
         return error_response(StatusCode::FORBIDDEN, &tr!("hôte refusé", "host refused"));
     }
-    if !is_shell_origin(request.headers()) {
+    if request.headers().contains_key(ORIGIN) {
         return error_response(StatusCode::FORBIDDEN, &tr!("origine refusée", "origin refused"));
     }
-    let origin = request.headers().get(ORIGIN).cloned();
-    let is_preflight =
-        request.method() == Method::OPTIONS && request.headers().contains_key(ACCESS_CONTROL_REQUEST_METHOD);
-    let mut response = if is_preflight {
-        StatusCode::NO_CONTENT.into_response()
-    } else {
-        next.run(request).await
-    };
-    if let Some(origin) = origin {
-        let headers = response.headers_mut();
-        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin);
-        headers.insert(ACCESS_CONTROL_ALLOW_HEADERS, ALLOWED_HEADERS);
-        headers.insert(ACCESS_CONTROL_ALLOW_METHODS, ALLOWED_METHODS);
-        headers.insert(VARY, HeaderValue::from_static("origin"));
-    }
-    response
+    next.run(request).await
 }
 
 /// Refuses a client that does not hold the shared secret of this machine.
