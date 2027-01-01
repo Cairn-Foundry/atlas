@@ -5,7 +5,9 @@ product and its use; this file describes how to work in it.
 
 ## The project in short
 
-Atlas is a native desktop application that supervises Claude Code agents. Two parts:
+Atlas is a native desktop application that runs Claude Code agents for one developer, on one
+computer. The user talks to it in one conversation; it finds, sorts, starts and follows the work by
+itself, and comes back with decisions to make and merge requests to read. Two parts:
 
 - the **daemon** (`crates/atlas-daemon`): HTTP and WebSocket API on `127.0.0.1`, SQLite registry,
   PTY sessions, supervisor, orchestrator (`claude -p`), MCP servers, `hook` command;
@@ -15,6 +17,50 @@ Atlas is a native desktop application that supervises Claude Code agents. Two pa
 All the Rust lives in `crates/` (one Cargo workspace): run `cargo` from there. `packaging/` makes the
 installable packages. Tauri is there only, for its bundler: nothing of it is in the application.
 
+## The direction: a proactive Atlas
+
+Judge a new feature, a prompt or a screen against these rules.
+
+**Who does what**
+
+- **Three levels**: the main thread -> a channel per subject -> agents that follow a workflow of
+  bricks. The main thread hands over and never does the work; what comes out of a channel is done in
+  that channel.
+- **The user never has to open a session**: what he decides, reads, tries or merges has its place in
+  the threads, the tasks and the deliveries. The terminal of an agent stays available, never
+  required.
+- **An agent ends once it has shipped**: Atlas goes back to the open merge requests by itself when
+  they get feedback or their pipeline fails.
+
+**When Atlas acts by itself**
+
+- **It takes the obvious next step instead of asking whether to take it.** In doubt, it acts when the
+  step is easy to go back on, and asks when it is not.
+- **It asks for what is the user's to choose**, one question at a time, with the option it advises.
+  Atlas holds the sensitive actions (merge, deploy, write in his name, install, delete for good,
+  launch a big work) until he decides or a setting lets them go.
+- **A task always has someone who holds it**: Atlas, a channel, a condition Atlas can check, or the
+  user. One plan sorts them all, and the order the user gives wins.
+- **Work is woken by an event, a date or a script**, never by a session that waits or polls.
+- **It stays within its bounds**: the share of the subscription, the number of sessions and the merge
+  requests left to review, all settings of the user.
+- **A promise is kept**: Atlas says it will come back only on what something will wake it for.
+
+**How Atlas speaks**
+
+- The conclusion first, in a few plain sentences, in the first person: what is done, what it changes
+  for the user, what comes next. No template, no name of a tool, a brick or a step.
+- One message rather than many: what can wait is gathered, or kept for the next point of the day.
+- Never tell the user what he did himself, nor the same thing twice.
+- The main thread leads to the merge request in Atlas, never to the forge.
+
+**What the user sees**
+
+- A decision is a card in the thread, a report is a board: light at a glance, details on demand.
+- Habits are the words of the user, never a hardcoded list; the points of the day are the only ones
+  written beforehand.
+- What Atlas does by itself has its setting, in the settings and by asking in the conversation.
+
 ## Where things live
 
 | Path | Content |
@@ -23,6 +69,9 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | `crates/atlas-daemon/src/service/channels.rs`, `cards.rs`, `tasks.rs`, `habits.rs`, `settings.rs` | The main thread and its channels, the decisions asked in cards, the todo, the habits, what the user tunes |
 | `crates/atlas-daemon/src/service/points.rs` | The points of the day: habits written beforehand, their brief and which one is told when several are late |
 | `crates/atlas-daemon/src/service/plan.rs` | The plan of the open tasks: when it is made again, what may start without the user, what he is told of it in one message |
+| `crates/atlas-daemon/src/service/news.rs`, `follow_ups.rs`, `scripts.rs` | What the main thread is told of a work that moved, what Atlas promised to follow, the scripts that wake it only when there is news |
+| `crates/atlas-daemon/src/service/launches.rs`, `feedback.rs` | What starts without the user: the launches that wait, the agents a restart interrupted, the feedback on open merge requests |
+| `crates/atlas-daemon/src/service/discussions.rs`, `review_threads.rs` | The discussion of a merge request beside it, and the comments of its forge answered in Atlas |
 | `crates/atlas-daemon/src/service/deliveries.rs`, `risk.rs` | The merge requests the user reads, approves and merges in Atlas, and the risk of each |
 | `crates/atlas-daemon/src/service/reviews.rs` | The merge requests assigned to the user: a channel and a review each, and another review when they change |
 | `crates/atlas-daemon/src/service/issues.rs`, `forge.rs`, `jira.rs` | The issues assigned to the user and their digest; what Atlas asks the forges and the API of Jira |
@@ -41,7 +90,7 @@ installable packages. Tauri is there only, for its bundler: nothing of it is in 
 | `crates/atlas-daemon/src/catalogue.rs`, `brick.rs` | The catalogue of bricks and the `Brick` type |
 | `crates/atlas-daemon/bricks/*.yml` | The shipped bricks, embedded in the binary by `build.rs` |
 | `crates/atlas-daemon/skills/`, `subagents/` | The shipped skills and subagents the bricks hand their sessions, embedded the same way |
-| `crates/atlas-daemon/assets/` | MCP tools (JSON) and texts of the orchestrator and the agents |
+| `crates/atlas-daemon/assets/` | MCP tools (JSON) and texts of the orchestrator and the agents: one `*-role.txt` per kind of run (main thread, channel, news, discussion, errand, digest, naming) |
 | `crates/atlas-daemon/tests/fixtures/` | The expected prompts, compared word for word by the tests |
 | `crates/atlas-link` | Finding and reaching the daemon: folder, port, token, local HTTP; the HTTPS client for the outside |
 | `crates/atlas-link/src/routes.rs`, `settings.rs` | The routes of the API and the settings (keys, values, bounds, labels), named once for the daemon and the client |
