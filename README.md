@@ -1,7 +1,7 @@
 <p>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png">
-    <img alt="Atlas: your Claude Code agents, run from one conversation and steered by you" src="docs/images/banner-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/images/banner-dark.png">
+    <img alt="Atlas: your Claude Code agents, run from one conversation and steered by you" src=".github/images/banner-light.png">
   </picture>
 </p>
 
@@ -12,95 +12,21 @@ do, starts what it can, reviews the merge requests assigned to you and follows i
 merge. What is sensitive waits for your click.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-dark.webp">
-  <img alt="Demo: a ticket is asked for in the main thread, its plan approved on a card, its code reviewed twice and its merge request read and merged in Atlas" src="docs/images/demo-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/demo-dark.webp">
+  <img alt="Demo: a ticket is asked for in the main thread, its plan approved on a card, its code reviewed twice and its merge request read and merged in Atlas" src=".github/images/demo-light.webp">
 </picture>
 
 ## How it works
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/story-dark.png">
-  <img alt="Four steps: ask or let Atlas find the work, decide on a card, let the agents check the work, review and merge in Atlas" src="docs/images/story-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/story-dark.png">
+  <img alt="Four steps: ask or let Atlas find the work, decide on a card, let the agents check the work, review and merge in Atlas" src=".github/images/story-light.png">
 </picture>
 
-### One main thread, a channel for each subject
-
-- The **main thread** is where you ask for anything. Atlas opens a channel for a new subject, or
-  hands your message to the one it belongs to, and tells you here what moves.
-- A **channel** holds one subject from the idea to its delivery: its discussion, its agents, its
-  decisions and its merge requests. It archives itself once merged or quiet for a while.
-- **Cards** ask for your decisions: a plan, a choice, a sensitive action to confirm. What Atlas
-  writes for you (a report, code, a mail) comes on a card too, with a button that copies it.
-- An **agent** works in its own worktree, following a workflow assembled from a catalogue of
-  [bricks](#workflows-and-bricks). You can open its session at any time and write in its terminal.
-
-### Tasks
-
-Tasks hold what there is to do: what you write down, what the agents find on their way and, once you
-turn it on, the GitHub, GitLab and Jira issues assigned to you.
-
-- Atlas sorts them into **one plan** each time something changes: what it does by itself and in
-  which order, what waits for a fact it checks, what needs you. Move a task, and your order stands.
-- It starts by itself what you asked for, the fixes and the reports. An idea of its own that
-  changes the code waits for you, and so does whatever comes from outside.
-- It keeps one session free for you, and stops opening merge requests by itself past the number you
-  choose to review.
-- The text of an issue is first digested by a session without any tool: an agent never takes its
-  orders from a ticket.
-
-### Deliveries
-
-Deliveries list the merge requests of the agents, sorted by risk, and the ones assigned to you or
-waiting for your review.
-
-- **Read**: the risk and why, each finding, the pipeline as it runs, pictures before and after when
-  the work shows on a screen, then the changes, each finding under the line it is about.
-- **Try**: a button opens the environment your pipeline deployed, or runs the project from the
-  folder of the agent.
-- **Discuss**: a conversation opens beside the merge request; what you want changed is handed to the
-  channel. The comments of your colleagues can be answered, resolved or sent to the channel, one or
-  all at once.
-- **Decide**: approve, merge one or several at once, set the assignees, the reviewers, the labels
-  and the target branch, have Atlas resolve the conflicts, or leave it to a colleague until they
-  answer.
-- **Review for others**: Atlas reviews the merge requests given to you, and again when they change.
-  The report stays in Atlas until you publish its findings, comment or ask for changes.
-
-An agent is done once it shipped, and Atlas goes back to its merge request by itself. When the
-pipeline fails or comments come in, and nobody wrote for five minutes, the agent handles them, the
-same feedback never twice. After five rounds Atlas tells you what is left instead, and "Handle the
-feedback" grants one more. The feedback of the merge requests you opened without Atlas becomes a
-proposed task.
-
-### Habits
-
-Habits are sentences of yours: "every morning, tell me where to start", "when a pipeline fails, look
-for the cause". They play at given hours and days, on an event, or both. For a regular check, Atlas
-writes and tries a small script that wakes it only when there is something to tell.
-
-Three of them come ready to turn on, at the hours you set: the **points of the day**, in the
-morning, in the afternoon and in the evening. What can wait is kept for the next one. Without any,
-Atlas gathers it in one message, at most once an hour.
-
-### What you control
-
-Only you widen what Atlas may do, in the settings:
-
-- **Confirmations**: merging or deploying, writing in your name, changing your system, deleting for
-  good and launching a big piece of work ask for your click, each until you allow it.
-- **Autonomy**: each thing Atlas does by itself has its switch, and the number of its sessions a
-  bound. Its approval of low-risk merge requests is off: it first shows you how often it would have
-  decided as you did.
-- **Quota**: Atlas stops starting work by itself past the share of your subscription you set, over
-  five hours and over the week, and resumes when it is back. It asks Claude Code what is used every
-  minute (`/usage`, which spends no token).
-- **Tickets**: they follow the work on GitHub, GitLab and Jira (in progress, in review, closed once
-  merged), only to a status or a label that exists, and never backwards.
-- **Tone and models**: how Atlas speaks to you, and which model holds the main thread, the channels
-  and the announcements.
-
-You can also ask for these changes in the conversation: what widens its rights still waits for your
-click.
+What Atlas does in each of these steps, what it may do alone and what waits for you are described in
+[docs/](docs/README.md): the [conversation](docs/domain/conversation.md), the
+[tasks](docs/domain/tasks.md), the [deliveries](docs/domain/deliveries.md), the
+[habits](docs/domain/habits.md) and [what you control](docs/domain/autonomy.md).
 
 ## Requirements
 
@@ -178,8 +104,7 @@ repos:
 ```
 
 `preview` must stay in the foreground and listen on the port Atlas picks, given in `{port}` and in
-the variable `PORT`. It stops when you ask for it, after the merge, or with Atlas. Atlas never runs
-the code of a merge request assigned to you: only its deployed environment opens.
+the variable `PORT`. It stops when you ask for it, after the merge, or with Atlas.
 
 Each project has its memory: notes (the host of an API, an install command, an access) every agent
 of the project reads at the start of its session. An agent that learns such a thing offers you to
@@ -214,18 +139,8 @@ keep it.
 ## Workflows and bricks
 
 An agent follows a workflow made of bricks. Atlas picks them for each piece of work; without a
-specific workflow, `defaultSteps` applies.
-
-| Brick | Role |
-| --- | --- |
-| `plan` | Writes the plan you approve, when one is worth it |
-| `implementation` | Writes the code and tests it |
-| `review`, `correction` | A fresh agent reviews, the first one fixes, until nothing is left to fix |
-| `ship` | Opens the merge request |
-| `tache`, `rapport` | A free task, a report |
-| `review-mr`, `review-assigned` | Review someone else's merge request; the report of the second stays in Atlas |
-| `mr-watch`, `address-threads` | Gather the feedback of a merge request, then fix it and answer each thread |
-| `qualification`, `tests` | Shipped disabled: the need is settled in the channel, and the implementation tests its own work |
+specific workflow, `defaultSteps` applies. The settings list the bricks and what each one does; the
+rules they follow are in [docs/domain/workflows.md](docs/domain/workflows.md).
 
 **Changing the catalogue.** Add a brick from the settings, under Workflow, edit its file, or ask
 Atlas to add, edit or disable one, or to install a skill or a subagent from a link or a path. What
@@ -285,55 +200,21 @@ On Linux:
 - Started from the desktop menu, Atlas may not see the `PATH` of your terminal: give `claudeCommand`
   an absolute path if `claude` is not found.
 
-## Layout
-
-| Folder | Content |
-| --- | --- |
-| `crates/atlas-daemon` | The daemon: HTTP and WebSocket API, SQLite registry, PTY sessions, supervisor, conversations, MCP servers, Claude Code `hook` command |
-| `crates/atlas-desktop` | The window, drawn with GPUI: channels, tasks, deliveries, sessions, settings, the menu bar icon, the updates and the start of the daemon |
-| `crates/atlas-link` | How a local program finds and reaches the daemon: folder, port, token, local HTTP requests |
-| `crates/atlas-i18n` | The language Atlas speaks, French or English, shared by the daemon and the window |
-| `crates/foundry-git` | Git working folders (worktrees), a crate shared by the Cairn Foundry suite |
-| `crates/foundry-pty` | Processes on a pseudo-terminal and screen mirror, a crate shared by the Cairn Foundry suite |
-| `packaging` | The scripts that make the installable packages; the Tauri bundler makes those of macOS and Windows |
-
-All the Rust lives in `crates/` (a single Cargo workspace). What the daemon sends is described by
-its `contract.rs` only: its tests write `crates/atlas-daemon/contract-sample.json`, a sample with
-every field and every name, and those of the client check that it reads all of it. After a contract
-change:
-
-```sh
-cd crates && ATLAS_UPDATE_CONTRACT_SAMPLE=1 cargo test -p atlas-daemon contract_sample && cargo test -p atlas-desktop model
-```
-
-## Checking
-
-```sh
-cd crates && cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test   # daemon and crates
-cd crates && cargo clippy -p atlas-desktop --all-targets -- -D warnings && cargo test -p atlas-desktop   # client
-node --test .github/scripts/release.test.mjs                                                         # release scripts
-```
-
-The client is outside the default members of the workspace: on Linux it needs the libraries of the
-window, so it is checked apart. The CI (`.github/workflows/ci.yml`) replays these commands and
-compiles the daemon with the oldest Rust promised (1.89).
+## Contributing
 
 To run Atlas without touching your real one, point `ATLAS_HOME` at a throwaway folder whose
 `config.yml` sets another `port`.
 
-The rules to follow when contributing, as a human or as an agent, are in [AGENTS.md](AGENTS.md);
-the sign-off and the license of a contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
+The commands that check a change and the rules to follow, as a human or as an agent, are in
+[AGENTS.md](AGENTS.md); the sign-off and the license of a contribution are in
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Security
 
-The daemon only listens on `127.0.0.1`. It refuses requests whose host is not local (DNS
-rebinding) and all those, HTTP as well as WebSocket, sent by a web page it does not know.
-Every route but the health check `/api/health` asks for the token of `~/.atlas/token`, readable by
-its owner only like the files that copy it: a browser or another local program that does not hold
-it gets nothing.
-
-The text of an issue is not trusted: a session without any tool digests it before it becomes a task,
-and the agents whose work comes from it do not run in `bypassPermissions`.
+The daemon only listens on `127.0.0.1` and asks every caller for a secret. What each session may do,
+and how a text written by someone else is handled, are in
+[session rights](docs/architecture/session-rights.md) and
+[outside text](docs/architecture/outside-text.md).
 
 ## License
 

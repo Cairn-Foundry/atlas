@@ -90,7 +90,7 @@ fn in_project(mut delivery: Value, project: &str) -> Value {
 
 /// Any picture of the repository stands for one of an agent.
 fn picture(name: &str) -> String {
-    format!("{}/../../docs/screenshots/{name}", env!("CARGO_MANIFEST_DIR"))
+    format!("{}/../../.github/images/{name}", env!("CARGO_MANIFEST_DIR"))
 }
 
 fn read_delivery() -> ReadDelivery {
@@ -110,8 +110,8 @@ fn read_delivery() -> ReadDelivery {
         ],
         "riskNote": "Le changement est isolé et facile à annuler.",
         "captures": [{ "screen": "Liste des factures",
-            "before": { "caption": "Aucun moyen d'exporter", "path": picture("atlas-23-chat-cards-light.png") },
-            "after": { "caption": "Un bouton exporte la liste", "path": picture("atlas-22-plan-approval.png") } }],
+            "before": { "caption": "Aucun moyen d'exporter", "path": picture("banner-light.png") },
+            "after": { "caption": "Un bouton exporte la liste", "path": picture("story-light.png") } }],
         "environment": { "type": "local" },
         "files": [
             { "path": "src/invoices/invoice-list.tsx", "previousPath": null, "added": 2, "removed": 1, "isTest": false,

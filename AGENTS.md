@@ -1,113 +1,52 @@
 # AGENTS.md
 
-What an agent (or a human) must know before changing Atlas. The [README](README.md) describes the
-product and its use; this file describes how to work in it.
+What an agent (or a human) must know before changing Atlas. The [README](README.md) covers its setup
+and its configuration, [docs/](docs/README.md) what it is and why; this file describes how to work in
+it.
 
-## The project in short
+All the Rust lives in `crates/` (one Cargo workspace): run `cargo` from there. The daemon is
+`crates/atlas-daemon`, the client `crates/atlas-desktop`. `packaging/` makes the installable packages.
+Each Rust module opens with a sentence that says what it holds.
 
-Atlas is a native desktop application that runs Claude Code agents for one developer, on one
-computer. The user talks to it in one conversation; it finds, sorts, starts and follows the work by
-itself, and comes back with decisions to make and merge requests to read. Two parts:
+## Project documentation
 
-- the **daemon** (`crates/atlas-daemon`): HTTP and WebSocket API on `127.0.0.1`, SQLite registry,
-  PTY sessions, supervisor, orchestrator (`claude -p`), MCP servers, `hook` command;
-- the **client** (`crates/atlas-desktop`): the window drawn with GPUI (`gpui`, `gpui-component`,
-  `gpui-kit`) and the Adret design system (`adret`), the menu bar icon, the updates, the start of the daemon shipped beside it.
+`docs/` holds what the code cannot say, in two parts. `docs/README.md` is the index.
 
-All the Rust lives in `crates/` (one Cargo workspace): run `cargo` from there. `packaging/` makes the
-installable packages. Tauri is there only, for its bundler: nothing of it is in the application.
+- **What the project is**: its identity (`docs/project.md`), its place in the system (`docs/boundaries.md`), one page per business capability (`docs/domain/`). Read the page of the capability you work on before changing it.
+- **How it was chosen to be built**: one page per architecture choice (`docs/architecture/`), with its reason and what it imposes.
 
-## The direction: a proactive Atlas
+### Architecture choices are binding
 
-Judge a new feature, a prompt or a screen against these rules.
+- Before designing or writing code, read the `docs/architecture/` pages your change touches.
+- Respect what they impose, even when another way looks simpler, faster or more usual. Existing code that breaks a choice is not a precedent: report it.
+- A task that cannot be done without breaking a choice: stop before writing the code, name the page and the conflict, propose the options. A human decides.
+- A choice is changed only by that human decision, and its page is rewritten in the same merge request.
 
-**Who does what**
+### What may be written in `docs/`
 
-- **Three levels**: the main thread -> a channel per subject -> agents that follow a workflow of
-  bricks. The main thread hands over and never does the work; what comes out of a channel is done in
-  that channel.
-- **The user never has to open a session**: what he decides, reads, tries or merges has its place in
-  the threads, the tasks and the deliveries. The terminal of an agent stays available, never
-  required.
-- **An agent ends once it has shipped**: Atlas goes back to the open merge requests by itself when
-  they get feedback or their pipeline fails.
+The default is to write nothing. A line goes in only when it is one of these:
 
-**When Atlas acts by itself**
+- a change of the project's role, of what it owns or delegates, or of how it exchanges with others
+- a business rule that will still hold after the next feature
+- a business decision taken and validated, with its reason
+- an architecture choice, only when all three are true: another way was really possible, the code does not show why this one was taken, and someone unaware of the reason could undo it and cause harm
 
-- **It takes the obvious next step instead of asking whether to take it.** In doubt, it acts when the
-  step is easy to go back on, and asks when it is not.
-- **It asks for what is the user's to choose**, one question at a time, with the option it advises.
-  Atlas holds the sensitive actions (merge, deploy, write in his name, install, delete for good,
-  launch a big work) until he decides or a setting lets them go.
-- **A task always has someone who holds it**: Atlas, a channel, a condition Atlas can check, or the
-  user. One plan sorts them all, and the order the user gives wins.
-- **Work is woken by an event, a date or a script**, never by a session that waits or polls.
-- **It stays within its bounds**: the share of the subscription, the number of sessions and the merge
-  requests left to review, all settings of the user.
-- **A promise is kept**: Atlas says it will come back only on what something will wake it for.
+What never goes in `docs/`:
 
-**How Atlas speaks**
+- what reading the code explains: how a mechanism works, the steps the code runs, file paths, classes, routes, tables, columns, variables, values, lists of codes or statuses
+- a framework default, a common good practice, a coding convention (conventions go in this file)
+- a discussion, a meeting note, a plan, a progress state, a TODO, an open question
+- history: dates, ticket keys, "was X before", superseded decisions
+- anything that would change when a feature ships
 
-- The conclusion first, in a few plain sentences, in the first person: what is done, what it changes
-  for the user, what comes next. No template, no name of a tool, a brick or a step.
-- One message rather than many: what can wait is gathered, or kept for the next point of the day.
-- Never tell the user what he did himself, nor the same thing twice.
-- The main thread leads to the merge request in Atlas, never to the forge.
+### How it changes
 
-**What the user sees**
-
-- A decision is a card in the thread, a report is a board: light at a glance, details on demand.
-- Habits are the words of the user, never a hardcoded list; the points of the day are the only ones
-  written beforehand.
-- What Atlas does by itself has its setting, in the settings and by asking in the conversation.
-
-## Where things live
-
-| Path | Content |
-| --- | --- |
-| `crates/atlas-daemon/src/service/` | Agent lifecycle: launch, steps, sessions, validations, worktrees, supervision |
-| `crates/atlas-daemon/src/service/channels.rs`, `cards.rs`, `tasks.rs`, `habits.rs`, `settings.rs` | The main thread and its channels, the decisions asked in cards, the todo, the habits, what the user tunes |
-| `crates/atlas-daemon/src/service/points.rs` | The points of the day: habits written beforehand, their brief and which one is told when several are late |
-| `crates/atlas-daemon/src/service/plan.rs` | The plan of the open tasks: when it is made again, what may start without the user, what he is told of it in one message |
-| `crates/atlas-daemon/src/service/news.rs`, `follow_ups.rs`, `scripts.rs` | What the main thread is told of a work that moved, what Atlas promised to follow, the scripts that wake it only when there is news |
-| `crates/atlas-daemon/src/service/launches.rs`, `feedback.rs` | What starts without the user: the launches that wait, the agents a restart interrupted, the feedback on open merge requests |
-| `crates/atlas-daemon/src/service/discussions.rs`, `review_threads.rs` | The discussion of a merge request beside it, and the comments of its forge answered in Atlas |
-| `crates/atlas-daemon/src/service/deliveries.rs`, `risk.rs` | The merge requests the user reads, approves and merges in Atlas, and the risk of each |
-| `crates/atlas-daemon/src/service/reviews.rs` | The merge requests assigned to the user: a channel and a review each, and another review when they change |
-| `crates/atlas-daemon/src/service/issues.rs`, `forge.rs`, `jira.rs` | The issues assigned to the user and their digest; what Atlas asks the forges and the API of Jira |
-| `crates/atlas-daemon/src/forge/accounts.rs`, `service/connections.rs` | The tokens of GitHub and GitLab, one account by host, else `gh` and `glab`; a token never leaves for the client |
-| `crates/atlas-daemon/src/forge/triage.rs` | The assignees, the reviewers and the labels of a merge request, read and set on its forge |
-| `crates/atlas-daemon/src/service/tickets.rs`, `ticket.rs` | Moving the tickets along with the work, never backwards and never on a guess |
-| `crates/atlas-daemon/src/service/captures.rs`, `previews.rs`, `preview.rs` | The pictures before and after of a delivery, and the environment to try it in |
-| `crates/atlas-daemon/src/service/disk.rs` | What the agents and the channels that are over leave on disk: removed, and made again for an agent that goes back to work |
-| `crates/atlas-daemon/src/service/quota.rs`, `permissions.rs`, `sensitive.rs` | How much of the subscription Atlas may use; the actions held until the user decides |
-| `crates/atlas-daemon/src/workflow.rs` | Rules of a workflow: order of the bricks, review passes, session sharing |
-| `crates/atlas-daemon/src/orchestrator.rs`, `orchestrator/` | The runs of the orchestrator and their queue; how `claude -p` is run, the errands nobody waits for |
-| `crates/atlas-daemon/src/server.rs`, `server/` | HTTP routes and WebSockets, who may call them |
-| `crates/atlas-daemon/src/mcp.rs`, `mcp/` | MCP servers of the agents and of the orchestrator |
-| `crates/atlas-daemon/src/store/` | SQLite registry: schema, migrations, rows |
-| `crates/atlas-daemon/src/contract.rs`, `contract/` | The contract with the client, only description of what the daemon sends |
-| `crates/atlas-daemon/src/catalogue.rs`, `brick.rs` | The catalogue of bricks and the `Brick` type |
-| `crates/atlas-daemon/bricks/*.yml` | The shipped bricks, embedded in the binary by `build.rs` |
-| `crates/atlas-daemon/skills/`, `subagents/` | The shipped skills and subagents the bricks hand their sessions, embedded the same way |
-| `crates/atlas-daemon/assets/` | MCP tools (JSON) and texts of the orchestrator and the agents: one `*-role.txt` per kind of run (main thread, channel, news, discussion, errand, digest, naming) |
-| `crates/atlas-daemon/tests/fixtures/` | The expected prompts, compared word for word by the tests |
-| `crates/atlas-link` | Finding and reaching the daemon: folder, port, token, local HTTP; the HTTPS client for the outside |
-| `crates/atlas-link/src/routes.rs`, `settings.rs` | The routes of the API and the settings (keys, values, bounds, labels), named once for the daemon and the client |
-| `crates/atlas-daemon/src/session_link.rs` | The variables, headers and routes that tie a session of Claude Code to the daemon |
-| `crates/atlas-i18n` | The language Atlas speaks (French or English) and `tr!`, shared by the daemon and the client |
-| `crates/foundry-git`, `crates/foundry-pty` | Git worktrees and pseudo-terminals, shared with the Cairn Foundry suite |
-| `crates/atlas-desktop/src/store.rs`, `connection.rs`, `client.rs` | The state of the factory the views read, and the link that keeps it up to date |
-| `crates/atlas-desktop/src/model.rs` | What the client reads of the contract |
-| `crates/atlas-desktop/src/shell.rs`, `navigation.rs` | The window: the rail, the list of a section, its sheet |
-| `crates/atlas-desktop/src/conversation.rs`, `tasks.rs`, `deliveries.rs`, `habits.rs`, `welcome.rs` | One view each: a thread, the todo, the merge requests, the habits, the first steps |
-| `crates/atlas-desktop/src/references.rs` | What a channel refers to: its tasks, its merge requests, its tickets |
-| `crates/atlas-desktop/src/settings.rs`, `behaviour.rs`, `accounts.rs` | The settings: their tabs, what Atlas may do by itself, the connections to the forges and Jira |
-| `crates/atlas-desktop/src/captures.rs` | Pictures of the views in both themes, to look at after a change |
-| `crates/atlas-desktop/src/theme.rs`, `ui.rs` | The colours the views read, taken from Adret for both themes; the elements they share on top of its components |
-| `crates/atlas-desktop/src/resident.rs`, `tray.rs`, `single_instance.rs`, `update.rs` | Life without a window, menu bar icon, second launch, updates |
-| `crates/atlas-desktop/tauri*.conf.json` | What the bundler reads: names, identifiers, icons |
-| `packaging/package.sh`, `linux.sh` | The packages of one system; the AppImage and the deb |
+- Each decision has one home: the whole project's identity or limits in `docs/project.md` or `docs/boundaries.md`, a business capability in its `docs/domain/` page, a technical choice in its `docs/architecture/` page. There is no decision log.
+- An agent never edits `docs/` on its own initiative: it proposes the change in its answer, a human validates it, and the edit ships in the same merge request as the code it describes.
+- Before adding a line, look for the one it replaces. A decision that changes is rewritten in place, one that no longer holds is deleted; git keeps the history.
+- A rule is checked against what the code does, failure path included, never against a comment. A fact lives in one page; the others link to it.
+- When the code contradicts `docs/`, say so; fix neither side silently.
+- No other documentation file is created in this repository: `docs/` for what and why, this file for how to work, `README.md` for setup.
 
 ## Commands
 
@@ -142,6 +81,9 @@ A single test: `cargo test -p atlas-daemon <name>`.
 
 ## Releases
 
+Why the packages and the manifest keep their format, and why the beta has a feed of its own, is in
+[docs/architecture/updates.md](docs/architecture/updates.md).
+
 A tag `vX.Y.Z` (stable) or `vX.Y.Z-beta.N` (beta) builds the release
 (`.github/workflows/release.yml`): any other shape fails (`.github/scripts/release-channel.sh`), the
 version is checked against `crates/Cargo.toml`, then six targets are
@@ -164,20 +106,12 @@ installed and running next to Atlas:
 `.github/workflows/warm-cache.yml` runs the same compile on `main` so a tag build finds a
 Rust cache: its matrix must stay identical to the one of the release.
 
-The application updates itself (`crates/atlas-desktop/src/update.rs`), from a source that is not in
-the sources: when the repository holds the secret `TAURI_SIGNING_PRIVATE_KEY` (and
-`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) and the variable `ATLAS_UPDATE_PUBKEY`, the release job
-compiles the endpoint (`ATLAS_UPDATE_ENDPOINT`: `latest.json` of the latest release of this
-repository) and the public key into the client, signs the bundles and publishes the manifest. The
-names of the files, the signatures and the manifest are those the Tauri version of Atlas reads: the
-copies installed before GPUI update into this one, so do not change them. The beta reads
-`latest-beta.json` instead, from the branch `beta-feed` (through `raw.githubusercontent.com`):
-releases are immutable, so each beta release commits its manifest there, unless the branch already
-names a newer beta, and creates the branch the first time. A stable release never touches it, and a
-beta release uploads no `latest.json`. Releases are drafted, filled, then published, since an
-immutable release takes no asset once it is out. Without the key and the variable, as
-in a fork, the build of either channel looks for no update. The manifest carries no notes: the application links to
-the page of the release.
+Updates are built in when the repository holds the secret `TAURI_SIGNING_PRIVATE_KEY` (and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) and the variable `ATLAS_UPDATE_PUBKEY`: the release job
+compiles the endpoint (`ATLAS_UPDATE_ENDPOINT`) and the public key into the client, signs the bundles
+and publishes the manifest, `latest.json` for the stable version and `latest-beta.json` on the branch
+`beta-feed` for the beta. Without the key and the variable, as in a fork, the build of either channel
+looks for no update. The manifest carries no notes: the application links to the page of the release.
 
 ## Never touch the real factory
 
@@ -216,32 +150,21 @@ the page of the release.
 
 ## Invariants to keep
 
-- **A single thread** runs the daemon (`new_current_thread`): between two `.await`, nothing else
-  touches the registry, and the service relies on it. Blocking work goes through the `blocking`
-  helper of `service.rs`; the PTYs read on threads of their own and hand their output over through
-  a channel.
+- **A single thread** runs the daemon (`new_current_thread`). Blocking work goes through the
+  `blocking` helper of `service.rs`. Why: [concurrency](docs/architecture/concurrency.md).
 - **Only what the binary uses is `pub`** in `atlas-daemon`: the rest stays private so the compiler
   reports dead code. Do not widen a visibility for a test.
 - **The hook never fails an agent**: `atlas-daemon hook <event>` always exits 0, but for the one
-  that holds a sensitive action: when nobody can be asked, the action does not run.
-- **Only the user widens what Atlas may do**: a setting that lets it do more is changed by his
-  click, never by a session. No session has a tool that merges or approves.
-- **A text written outside Atlas is not trusted**: an issue waits as a task no session reads before
-  the user starts it; its channel then keeps its origin, its agents run in the `auto` mode of
-  Claude Code, and Atlas never approves their merge requests.
+  that holds a sensitive action ([autonomy](docs/domain/autonomy.md)).
+- **A new route** keeps the checks of host, origin and token
+  ([session rights](docs/architecture/session-rights.md)).
+- **A text written outside Atlas** follows [outside text](docs/architecture/outside-text.md).
 - **The prompts are pinned by fixtures** (`tests/fixtures/`): a change to a text handed to an agent
   or to the orchestrator shows in a fixture diff, and is made on purpose
   (`ATLAS_UPDATE_FIXTURES=1 cargo test -p atlas-daemon` rewrites them).
-- **A shipped brick** follows the updates as long as the user has not edited his copy; an edited
-  brick is never rewritten. Adding a brick: one file in `crates/atlas-daemon/bricks/`, valid for
-  the `Brick` type.
+- **Adding a brick**: one file in `crates/atlas-daemon/bricks/`, valid for the `Brick` type.
 - **The registry migrates**: a database created by an earlier version must open. Any change to
   `store/schema.rs` comes with its upgrade and its test.
-- **Security of the daemon**: listens on `127.0.0.1` only, local host required, origin of the page
-  checked, token required everywhere but `/api/health`. A new route keeps these checks.
-- **A text from outside gives no order**: only a run without any tool (`RunScope::Digest`) reads a
-  ticket as it was written, and the channel that works on something from outside keeps its `origin`,
-  which puts its agents in auto mode and confines what they read.
 - **Three systems**: macOS, Linux and Windows (ConPTY, `claude.cmd` through `cmd.exe`). No path or
   command specific to one without a branch for the others.
 
@@ -270,8 +193,8 @@ the page of the release.
 - Rust: edition 2024, `rustfmt` at 120 columns, `clippy` without a warning, `unused_must_use`
   denied. Tests live in a `mod tests` or a `tests.rs` next to the module.
 - Booleans are prefixed with `is` / `has` / `can`.
-- An animation repaints its window, and so costs energy: it stops when the window is hidden and
-  follows the reduced motion of the system.
+- An animation stops when the window is hidden and follows the reduced motion of the system
+  ([native client](docs/architecture/native-client.md)).
 - No new dependency without a real need; `crates/Cargo.lock` and `packaging/package-lock.json` are
   committed and the CI requires them up to date.
 
