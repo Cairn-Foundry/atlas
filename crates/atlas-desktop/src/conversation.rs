@@ -24,7 +24,7 @@ use crate::factory::{Factory, ThreadKey};
 use crate::format;
 use crate::merge_requests;
 use crate::model::{
-    AgentStatus, AgentView, CardAnswer, CardKind, CardState, ChannelDeletionView, ChannelView, DecisionView,
+    AgentStatus, AgentView, CardAnswerInput, CardKind, CardState, ChannelDeletionView, ChannelView, DecisionView,
     OnboardingStep, PlannedLaunchView, StepState,
 };
 use crate::navigation::main_mark;
@@ -798,7 +798,7 @@ impl ConversationView {
                 .update(cx, |composer, cx| composer.send_text(text, window, cx));
             return;
         };
-        let answer = CardAnswer::Reply { text: text.to_owned() };
+        let answer = CardAnswerInput::Reply { text: text.to_owned() };
         self.store.update(cx, |store, cx| {
             store.act(answer_key(&card_id), cx, move |client| {
                 client.answer_card(&card_id, &answer)
@@ -1302,7 +1302,8 @@ mod tests {
             json!({ "type": "card", "card": { "id": "c", "channelId": null, "agentId": null, "kind": "question",
                 "state": state, "content": { "title": "Which?", "body": null, "options": [], "advice": null,
                     "sections": [], "suggestions": ["other"], "command": null, "mergeRequests": [],
-                    "launchId": null }, "answer": null } })
+                    "launchId": null }, "answer": null,
+                "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z" } })
         };
         factory.apply(event(card("open")));
         factory.apply(event(message("b", json!("c"), json!([]))));

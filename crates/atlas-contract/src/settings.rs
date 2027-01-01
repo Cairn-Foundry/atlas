@@ -6,7 +6,6 @@
 use serde::{Deserialize, Serialize};
 
 /// Where a setting holds. The most precise one wins.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum SettingScope {
@@ -22,8 +21,7 @@ pub enum SettingScope {
 }
 
 /// A setting and its value in one scope.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingView {
     pub key: String,
     pub value: String,
@@ -31,7 +29,6 @@ pub struct SettingView {
 }
 
 /// Body of `POST /api/settings`: the user sets a value himself.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SettingInput {
     pub key: String,
@@ -41,8 +38,7 @@ pub struct SettingInput {
 }
 
 /// Where the user stands in the welcome.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum OnboardingStep {
     Discover,
@@ -50,6 +46,8 @@ pub enum OnboardingStep {
     Autonomy,
     Habits,
     Projects,
+    /// What a client shows before the daemon said: no welcome.
+    #[default]
     Done,
 }
 
@@ -63,7 +61,6 @@ super::channels::named!(OnboardingStep {
 });
 
 /// Body of `POST /api/onboarding`.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct OnboardingInput {
     pub step: OnboardingStep,

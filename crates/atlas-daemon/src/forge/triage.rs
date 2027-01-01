@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::contract::{Forge, LabelView, PersonView, TriageField, TriageView};
 use crate::language::tr;
 
-use super::{Api, MergeRequestRef, PAGE_SIZE, github, gitlab, text_at};
+use super::{Api, MergeRequestRef, PAGE_SIZE, github, gitlab, login_pointer, text_at};
 
 /// Pages of branches read at most: past that, a branch is not offered.
 const BRANCH_PAGES: usize = 5;
@@ -76,7 +76,7 @@ pub(super) async fn read(api: &Api, merge_request: &MergeRequestRef) -> Result<T
     )?;
     let triage = parse(merge_request.forge, &request, &people, &labels, branches);
     Ok(TriageView {
-        viewer: viewer.and_then(|user| text_at(&user, merge_request.forge.login_pointer())),
+        viewer: viewer.and_then(|user| text_at(&user, login_pointer(merge_request.forge))),
         ..triage.ok_or_else(|| api.unexpected_answer())?
     })
 }

@@ -18,7 +18,7 @@ use gpui_kit::{
 use crate::channel_text;
 use crate::markdown::{is_external_link, markdown, plain_text};
 use crate::model::{
-    AgentStatus, AgentStepView, AgentView, CardAnswer, CardContent, CardKind, CardOption, CardState, CardView,
+    AgentStatus, AgentStepView, AgentView, CardAnswerInput, CardContent, CardKind, CardOption, CardState, CardView,
     ChannelView, StepField, StepState,
 };
 use crate::recap::field_title;
@@ -234,7 +234,7 @@ impl Drawing<'_> {
         format!("{place}:{}:{part}", self.card.id)
     }
 
-    fn answer(&self, label: String, look: Pill, answer: CardAnswer) -> AnyElement {
+    fn answer(&self, label: String, look: Pill, answer: CardAnswerInput) -> AnyElement {
         let key = answer_key(&self.card.id);
         let (store, card_id, call_key) = (self.store.clone(), self.card.id.clone(), key.clone());
         call_pill(
@@ -654,7 +654,7 @@ impl Drawing<'_> {
         let actions = match self.card.kind {
             CardKind::Question => {
                 let choose = content.options.get(picked).map(|option| {
-                    let answer = CardAnswer::Reply {
+                    let answer = CardAnswerInput::Reply {
                         text: option.label.clone(),
                     };
                     self.answer(tr!("Choisir cette option", "Choose this option"), Pill::Accent, answer)
@@ -665,27 +665,27 @@ impl Drawing<'_> {
                 ]
             }
             CardKind::Plan => vec![
-                Some(self.answer(tr!("Valider", "Approve"), Pill::Accent, CardAnswer::Approve)),
+                Some(self.answer(tr!("Valider", "Approve"), Pill::Accent, CardAnswerInput::Approve)),
                 Some(self.ask_changes()),
             ],
             // Drawn apart, with their own actions.
             CardKind::Content | CardKind::Report => Vec::new(),
             CardKind::Block => vec![self.open_session(tr!("Voir la session", "See the session"), Pill::Accent)],
             CardKind::Confirmation => vec![
-                Some(self.answer(tr!("Autoriser", "Allow"), Pill::Accent, CardAnswer::Approve)),
+                Some(self.answer(tr!("Autoriser", "Allow"), Pill::Accent, CardAnswerInput::Approve)),
                 // A launch is one of a kind: there is nothing to allow from now on.
                 content.launch_id.is_none().then(|| {
                     self.answer(
                         tr!("Toujours, dans ce projet", "Always, in this project"),
                         Pill::Quiet,
-                        CardAnswer::ApproveAlways,
+                        CardAnswerInput::ApproveAlways,
                     )
                 }),
-                Some(self.answer(tr!("Refuser", "Refuse"), Pill::Quiet, CardAnswer::Refuse)),
+                Some(self.answer(tr!("Refuser", "Refuse"), Pill::Quiet, CardAnswerInput::Refuse)),
             ],
             CardKind::Setting => vec![
-                Some(self.answer(tr!("Accepter", "Accept"), Pill::Accent, CardAnswer::Approve)),
-                Some(self.answer(tr!("Refuser", "Refuse"), Pill::Quiet, CardAnswer::Refuse)),
+                Some(self.answer(tr!("Accepter", "Accept"), Pill::Accent, CardAnswerInput::Approve)),
+                Some(self.answer(tr!("Refuser", "Refuse"), Pill::Quiet, CardAnswerInput::Refuse)),
             ],
             CardKind::Progress | CardKind::Result | CardKind::Exploration => {
                 vec![self.open_session(tr!("Voir la session", "See the session"), Pill::Quiet)]

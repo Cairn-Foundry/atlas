@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ForgeProject, split_remote, text_at};
+use super::{ForgeProject, login_pointer, split_remote, text_at};
 use crate::claude::write_secret;
 use crate::contract::{Forge, ForgeAccountInput};
 use crate::error::{Error, Result, refuse};
@@ -80,7 +80,7 @@ impl ForgeAccount {
             };
             match account.call("GET", "user", None) {
                 Ok(user) => {
-                    if let Some(name) = text_at(&user, forge.login_pointer()) {
+                    if let Some(name) = text_at(&user, login_pointer(*forge)) {
                         account.account = name;
                         return Ok(account);
                     }

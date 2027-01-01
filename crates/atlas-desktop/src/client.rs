@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tungstenite::protocol::Role;
 use tungstenite::{Message, WebSocket};
 
-use crate::model::{CardAnswer, CatalogueDecision, OnboardingStep, TerminalClientEvent};
+use crate::model::{CardAnswerInput, CatalogueDecision, OnboardingStep, TerminalClientEvent};
 
 /// The daemon runs the tools of the machine to answer some calls: it may take a few seconds.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -95,7 +95,7 @@ impl DaemonClient {
         self.call("DELETE", path, None).map(drop)
     }
 
-    pub fn answer_card(&self, card_id: &str, answer: &CardAnswer) -> Result<(), ApiError> {
+    pub fn answer_card(&self, card_id: &str, answer: &CardAnswerInput) -> Result<(), ApiError> {
         self.post(&routes::path(routes::CARD_ANSWER, &[card_id]), Some(&json!(answer)))
     }
 

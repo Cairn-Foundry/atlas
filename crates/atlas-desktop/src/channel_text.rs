@@ -117,9 +117,9 @@ pub fn tone(state: ChannelState, palette: &Palette) -> Hsla {
 
 pub fn condition(condition: &LaunchCondition) -> String {
     match condition {
-        LaunchCondition::AgentMerged { label } => tr!("le merge de {label}", "the merge of {label}"),
+        LaunchCondition::AgentMerged { label, .. } => tr!("le merge de {label}", "the merge of {label}"),
         LaunchCondition::MergeRequestMerged { url } => tr!("le merge de {url}", "the merge of {url}"),
         LaunchCondition::Date { at } => format::date_time(at),
-        LaunchCondition::Check { about } => about.clone(),
+        LaunchCondition::Check { about, .. } => about.clone(),
     }
 }

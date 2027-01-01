@@ -6,7 +6,6 @@
 
 use serde::{Deserialize, Serialize};
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HabitState {
@@ -19,8 +18,7 @@ pub enum HabitState {
     Unclear,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HabitView {
     pub id: String,
@@ -46,8 +44,7 @@ pub struct HabitView {
 }
 
 /// The points of the day, which every user has, turned on or not.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DayPoint {
     Morning,
@@ -55,8 +52,7 @@ pub enum DayPoint {
     Evening,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PointView {
     pub kind: DayPoint,
     /// `HH:MM`, on the clock of the machine.
@@ -66,14 +62,12 @@ pub struct PointView {
 }
 
 /// Body of `POST /api/habits`: the user writes one in his words.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct CreateHabitInput {
     pub text: String,
 }
 
 /// Body of `POST /api/habits/:id`: new words, or turning it on or off. What is absent stays.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ChangeHabitInput {

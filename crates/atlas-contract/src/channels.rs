@@ -30,8 +30,7 @@ macro_rules! named {
 pub(super) use named;
 
 /// Where a channel stands, worked out from its cards and its agents, never told by a model.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChannelState {
     /// Nothing under way.
@@ -58,8 +57,7 @@ pub enum ChannelState {
     Merged,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelView {
     pub id: String,
@@ -86,7 +84,6 @@ pub struct ChannelView {
     pub archived_at: Option<String>,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CardKind {
@@ -130,7 +127,6 @@ impl CardKind {
     }
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CardState {
@@ -143,7 +139,6 @@ pub enum CardState {
 
 named!(CardState { Open => "open", Answered => "answered", Closed => "closed" });
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardOption {
@@ -156,7 +151,6 @@ pub struct CardOption {
 }
 
 /// How a part of a report stands.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ReportLevel {
@@ -170,7 +164,6 @@ pub enum ReportLevel {
 }
 
 /// A figure worth reading at a glance: `12` `routes without a test`.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportFigure {
@@ -181,7 +174,6 @@ pub struct ReportFigure {
 }
 
 /// One subject of a report.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReportTopic {
@@ -196,7 +188,6 @@ pub struct ReportTopic {
 }
 
 /// The board of a report; its conclusion is the body of the card, the choices it leaves its options.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReportBoard {
@@ -208,7 +199,6 @@ pub struct ReportBoard {
 }
 
 /// What a card says; what changes with its life is beside it, in `CardView`.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CardContent {
@@ -239,8 +229,16 @@ pub struct CardContent {
     pub board: Option<ReportBoard>,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+impl From<&str> for CardContent {
+    fn from(title: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardView {
     pub id: String,
@@ -257,8 +255,7 @@ pub struct CardView {
 }
 
 /// Body of `POST /api/cards/:id/answer`.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum CardAnswerInput {
     /// Words of the user, or the label of the option he picked.
@@ -271,7 +268,6 @@ pub enum CardAnswerInput {
     ApproveAlways,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DecisionAuthor {
@@ -283,8 +279,7 @@ pub enum DecisionAuthor {
 named!(DecisionAuthor { User => "user", Agent => "agent", Orchestrator => "orchestrator" });
 
 /// A choice made in a channel, by the user or for him.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DecisionView {
     pub id: String,
@@ -301,7 +296,6 @@ pub struct DecisionView {
 
 /// What must be true before a launch starts. The merge request is followed by its link, so the
 /// condition outlives the agent that opened it.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum LaunchCondition {
@@ -334,8 +328,7 @@ pub enum LaunchCondition {
     },
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannedLaunchView {
     pub id: String,
@@ -348,8 +341,7 @@ pub struct PlannedLaunchView {
 }
 
 /// One page of a thread, oldest message first. The main thread has no channel.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadView {
     pub channel_id: Option<String>,
@@ -365,8 +357,7 @@ pub struct ThreadView {
 }
 
 /// What the session of a thread is doing; the main thread has no channel.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadActivity {
     pub channel_id: Option<String>,
@@ -378,7 +369,6 @@ pub struct ThreadActivity {
 }
 
 /// Body of `POST /api/channels`: the user opens a channel.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CreateChannelInput {
@@ -388,15 +378,13 @@ pub struct CreateChannelInput {
 }
 
 /// Body of `POST /api/channels/:id/title`.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ChannelTitleInput {
     pub title: String,
 }
 
 /// What deleting a channel would lose, shown before the user confirms it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelDeletionView {
     /// Why it is refused, none when it can be deleted.

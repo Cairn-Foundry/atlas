@@ -33,15 +33,6 @@ pub struct ThreadMessage {
     pub sender: Option<MessageSender>,
 }
 
-impl From<&str> for CardContent {
-    fn from(title: &str) -> Self {
-        Self {
-            title: title.to_owned(),
-            ..Self::default()
-        }
-    }
-}
-
 impl AgentService {
     pub(super) fn emit_card(&self, card: &CardView) -> Result<()> {
         self.emit(Event::Card(Box::new(card.clone())));

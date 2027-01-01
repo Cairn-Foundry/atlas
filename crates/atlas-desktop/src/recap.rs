@@ -164,7 +164,10 @@ pub fn step_recap(agent: &Arc<AgentView>, step: &AgentStepView, store: &Entity<S
                     ))
                 })
                 .child(row(tr!("Modèle", "Model"), step.model.clone()))
-                .children(step.effort.clone().map(|effort| row(tr!("Effort", "Effort"), effort)))
+                .children(
+                    step.effort
+                        .map(|effort| row(tr!("Effort", "Effort"), effort.as_str().to_owned())),
+                )
                 .child(row(
                     tr!("Appels d'outils", "Tool calls"),
                     step.tool_calls

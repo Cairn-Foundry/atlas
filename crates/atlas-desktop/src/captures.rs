@@ -189,7 +189,7 @@ fn card(id: &str, channel: Option<&str>, kind: &str, content: Value) -> Value {
         full[key] = value.clone();
     }
     json!({ "id": id, "channelId": channel, "agentId": null, "kind": kind, "state": "open", "content": full,
-        "answer": null })
+        "answer": null, "createdAt": ago(60), "updatedAt": ago(60) })
 }
 
 fn step(name: &str, state: &str) -> Value {
@@ -284,7 +284,7 @@ fn factory(onboarding: &str) -> Factory {
     ];
     let mut routed = message("m4", "assistant", "Transmis à Export des commandes.", None, None, 12);
     routed["kind"] = json!("notice");
-    routed["actions"] = json!([{ "type": "channel", "channelId": "export" }, { "type": "undo", "isUndone": false }]);
+    routed["actions"] = json!([{ "type": "channel", "channelId": "export" }, { "type": "undo", "target": { "kind": "route", "messageId": "m4b" }, "isUndone": false }]);
     let mut ended = message(
         "m5",
         "assistant",
@@ -629,7 +629,8 @@ fn factory(onboarding: &str) -> Factory {
     for (id, messages) in threads {
         let page = json!({ "messages": messages, "cards": [], "agents": [], "launches": [], "hasMore": false,
             "decisions": if id == "export" { json!([{ "id": "d1", "author": "agent", "subject": "Séparateur",
-                "choice": "point-virgule", "reason": "Celui des tableurs en français.", "correction": null }]) }
+                "choice": "point-virgule", "reason": "Celui des tableurs en français.", "correction": null,
+                "channelId": id, "agentId": null, "createdAt": ago(35) }]) }
                 else { json!([]) } });
         let page = serde_json::from_value(page).expect("a page");
         factory.read_thread(&Some(id.to_owned()), page, false);

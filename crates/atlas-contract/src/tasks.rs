@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use super::channels::named;
 use super::{LaunchCondition, MessageRole, StepField};
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskState {
@@ -40,7 +39,6 @@ impl TaskState {
     }
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskAuthor {
@@ -58,7 +56,6 @@ named!(TaskAuthor {
     External => "external",
 });
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskPriority {
@@ -70,7 +67,6 @@ pub enum TaskPriority {
 named!(TaskPriority { High => "high", Normal => "normal", Low => "low" });
 
 /// What a task leaves behind, which says whether Atlas may start it without the user.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskKind {
@@ -86,7 +82,6 @@ pub enum TaskKind {
 named!(TaskKind { Fix => "fix", Report => "report", Change => "change" });
 
 /// Where a task comes from. A task merged into another leaves it its own.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskOrigin {
@@ -96,8 +91,7 @@ pub struct TaskOrigin {
     pub url: Option<String>,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskComment {
     pub id: String,
@@ -106,8 +100,7 @@ pub struct TaskComment {
     pub created_at: String,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskView {
     pub id: String,
@@ -148,8 +141,7 @@ pub struct TaskView {
 }
 
 /// Where the digest of a text written outside Atlas stands.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DigestState {
     /// The task does not start before it.
@@ -159,7 +151,6 @@ pub enum DigestState {
 }
 
 /// Body of `POST /api/tasks`: the user writes one down.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateTaskInput {
@@ -167,14 +158,12 @@ pub struct CreateTaskInput {
 }
 
 /// Body of `POST /api/tasks/:id/comments`.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct TaskCommentInput {
     pub text: String,
 }
 
 /// Body of `POST /api/tasks/:id/state`: what the user decides of a task.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum TaskDecision {

@@ -132,19 +132,15 @@ looks for no update. The manifest carries no notes: the application links to the
 
 ## The contract between the daemon and the client
 
-`contract.rs` is the only description of what the daemon sends.
+`crates/atlas-contract` is the only description of what travels between them: the daemon and the
+client compile the same types.
 
-- `crates/atlas-daemon/contract-sample.json` is **generated** by the daemon's tests, with every
-  field filled in and every name of every enum: do not edit it by hand.
-- The tests of `crates/atlas-desktop/src/model.rs` read that sample: a field the client neither
-  reads nor leaves aside on purpose, or a name it does not know, fails them.
-- After a change in `contract.rs`:
-
-  ```sh
-  cd crates && ATLAS_UPDATE_CONTRACT_SAMPLE=1 cargo test -p atlas-daemon contract_sample
-  cargo test -p atlas-desktop model
-  ```
-
+- A type of the wire lives there, never copied on one side. What only the daemon uses stays in
+  `crates/atlas-daemon`.
+- The same types write and read JSON kept in the registry: a renamed or newly required field needs a
+  `serde(alias)` or `serde(default)` for the rows already there.
+- On the wire both sides are of the same version: the client replaces a daemon of another version as
+  it starts.
 - `brick.schema.json` is derived from the `Brick` type and written by the daemon in
   `~/.atlas/bricks/`.
 

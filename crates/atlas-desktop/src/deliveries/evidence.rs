@@ -4,6 +4,7 @@
 //! What the user sees of a delivery without reading its code: the pictures before and after,
 //! and the environment to try it in.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use atlas_i18n::tr;
@@ -49,15 +50,17 @@ fn drawn(source: impl Into<ImageSource>, fit: ObjectFit) -> Img {
 }
 
 fn figure(label: String, picture: &PictureView, colors: Colors, palette: &Palette) -> Div {
-    let path = picture.path.clone();
-    let id = format!("capture:{}", picture.path.display());
+    // GPUI reads a string as an address, and a path as the file it is.
+    let path = PathBuf::from(&picture.path);
+    let id = format!("capture:{}", picture.path);
+    let shown = drawn(path.clone(), ObjectFit::Contain);
     let opened = div()
         .id(gpui_kit::SharedString::from(id))
         .cursor_pointer()
         .rounded(px(14.0))
         .keyboard_stop(palette)
         .on_click(move |_, _, cx| cx.open_with_system(&path))
-        .child(drawn(picture.path.clone(), ObjectFit::Contain));
+        .child(shown);
     framed(label, picture.caption.clone(), colors, opened)
 }
 

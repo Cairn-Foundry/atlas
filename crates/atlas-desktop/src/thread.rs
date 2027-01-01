@@ -32,7 +32,7 @@ use crate::frames;
 use crate::markdown::{link_channel, long_texts, markdown, plain_text};
 use crate::merge_request_card::merge_request_card;
 use crate::model::{
-    AgentView, CardAnswer, ChatMessage, MessageAction, MessageKind, MessageRole, MessageSender, MessageTopic,
+    AgentView, CardAnswerInput, ChatMessage, MessageAction, MessageKind, MessageRole, MessageSender, MessageTopic,
     OnboardingStep,
 };
 use crate::points::{PointCloud, SharedCloud, point_cloud};
@@ -570,7 +570,7 @@ impl Thread {
         if text.is_empty() {
             return;
         }
-        let (id, answer) = (card_id.to_owned(), CardAnswer::Reply { text });
+        let (id, answer) = (card_id.to_owned(), CardAnswerInput::Reply { text });
         self.store.update(cx, |store, cx| {
             store.act(answer_key(card_id), cx, move |client| client.answer_card(&id, &answer));
         });
@@ -723,7 +723,7 @@ impl Thread {
     /// Something Atlas did, told in a line, that the user can undo.
     fn notice(&self, message: &ChatMessage, words: String, palette: &Palette, cx: &Context<Self>) -> Div {
         let undo = message.actions.iter().find_map(|action| match action {
-            MessageAction::Undo { is_undone } => Some(*is_undone),
+            MessageAction::Undo { is_undone, .. } => Some(*is_undone),
             _ => None,
         });
         let is_undone = undo == Some(true);
@@ -1250,6 +1250,7 @@ mod tests {
             ..ChatMessage::clone(&message(id, role))
         };
         let page = |messages: Vec<ChatMessage>| crate::model::ThreadView {
+            channel_id: None,
             messages,
             cards: Vec::new(),
             agents: Vec::new(),
@@ -1355,6 +1356,7 @@ mod tests {
             message
         };
         let page = crate::model::ThreadView {
+            channel_id: None,
             messages: ["a", "b", "c"].map(delivered).into(),
             cards: Vec::new(),
             agents: Vec::new(),
@@ -1410,6 +1412,7 @@ mod tests {
         let mut messages = vec![long];
         messages.extend((0..60).map(|index| said(&format!("m{index}"))));
         let page = crate::model::ThreadView {
+            channel_id: None,
             messages,
             cards: Vec::new(),
             agents: Vec::new(),

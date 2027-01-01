@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 anyhow = "1"
+atlas-contract = { path = "../atlas-contract", features = ["schema"] }
 atlas-i18n = { path = "../atlas-i18n" }
 atlas-link = { path = "../atlas-link" }
 axum = { version = "0.8", features = ["ws"] }
@@ -39,9 +40,7 @@ uuid = { version = "1", features = ["v4"] }
 notify-rust = "4"
 
 [dev-dependencies]
-atlas-i18n = { path = "../atlas-i18n", features = ["ts"] }
 futures-util = "0.3.34"
 tempfile = "3"
 tokio-tungstenite = "0.30.0"
 tower = { version = "0.5.3", features = ["util"] }
-ts-rs = { version = "12.0.1", features = ["indexmap-impl"] }

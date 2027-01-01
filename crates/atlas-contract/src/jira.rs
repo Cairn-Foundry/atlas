@@ -6,8 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Never holds the token: it does not leave the daemon.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JiraView {
     pub site: String,
@@ -17,7 +16,6 @@ pub struct JiraView {
     pub problem: Option<String>,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Deserialize)]
 pub struct JiraInput {
     pub site: String,

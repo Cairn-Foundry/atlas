@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use super::{MergeRequestState, PipelineState};
 
 /// From the safest to the most dangerous.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RiskLevel {
@@ -19,7 +18,6 @@ pub enum RiskLevel {
     High,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeliveryKind {
@@ -33,7 +31,6 @@ pub enum DeliveryKind {
 }
 
 /// An approval holds for the commit it was given on. The user's own is given on the forge too.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeliveryApproval {
@@ -44,8 +41,7 @@ pub enum DeliveryApproval {
     Suggested,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryView {
     pub agent_id: String,
@@ -88,7 +84,13 @@ pub struct DeliveryView {
     pub discussion: Option<DiscussionMark>,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
+impl DeliveryView {
+    /// Whether the user is waited for: nothing holds it back, or the colleague he left it to answered.
+    pub fn is_for_user(&self) -> bool {
+        self.blocker.is_none() || self.awaiting == Some(AwaitingState::Answered)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApproverView {
@@ -99,7 +101,6 @@ pub struct ApproverView {
 }
 
 /// Where a merge request the user left to a colleague stands.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AwaitingState {
@@ -110,8 +111,7 @@ pub enum AwaitingState {
 }
 
 /// The discussion of a merge request, as told without opening it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscussionMark {
     pub channel_id: String,
@@ -120,7 +120,6 @@ pub struct DiscussionMark {
 }
 
 /// Body of `POST /api/deliveries/awaiting`.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AwaitingInput {
@@ -130,8 +129,7 @@ pub struct AwaitingInput {
 }
 
 /// A thread still open on the forge. `GET /api/deliveries/threads` answers a list of them.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewThreadView {
     pub id: String,
     pub url: String,
@@ -142,8 +140,7 @@ pub struct ReviewThreadView {
     pub comments: Vec<ReviewCommentView>,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewCommentView {
     pub author: String,
@@ -155,7 +152,6 @@ pub struct ReviewCommentView {
 
 /// Body of `POST /api/deliveries/threads`: what the user says in a thread, whether he closes it, or
 /// both. Answers the threads still open.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadAnswerInput {
@@ -169,7 +165,6 @@ pub struct ThreadAnswerInput {
 }
 
 /// What merging does besides: the choice of the user on this merge request, else his settings.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeOptions {
@@ -178,7 +173,6 @@ pub struct MergeOptions {
 }
 
 /// Body of `POST /api/deliveries/options`.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeOptionsInput {
@@ -188,7 +182,6 @@ pub struct MergeOptionsInput {
 }
 
 /// What the findings of a merge request are worth now.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FindingsState {
@@ -207,8 +200,7 @@ impl FindingsState {
     }
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssignedView {
     pub author: String,
@@ -220,7 +212,6 @@ pub struct AssignedView {
 }
 
 /// What a reviewer says of a merge request on its forge, apart from approving it.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Verdict {
@@ -228,7 +219,6 @@ pub enum Verdict {
     RequestChanges,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ReviewProgress {
@@ -239,7 +229,6 @@ pub enum ReviewProgress {
     Outdated,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FileStatus {
@@ -251,8 +240,7 @@ pub enum FileStatus {
     Changed,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
     pub path: String,
@@ -267,8 +255,7 @@ pub struct FileChange {
 }
 
 /// What the agent said of its work, under a title for the user.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliverySection {
     pub title: String,
@@ -278,8 +265,7 @@ pub struct DeliverySection {
 }
 
 /// From the most serious to the least.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FindingSeverity {
     Critical,
@@ -290,8 +276,7 @@ pub enum FindingSeverity {
 }
 
 /// One thing a review found.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingView {
     pub severity: Option<FindingSeverity>,
     /// Such as `Data Integrity`.
@@ -303,7 +288,6 @@ pub struct FindingView {
     pub text: String,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum JobState {
@@ -316,9 +300,15 @@ pub enum JobState {
     Skipped,
 }
 
+impl JobState {
+    /// Whether it still has to end.
+    pub fn is_going(self) -> bool {
+        matches!(self, Self::Pending | Self::Running)
+    }
+}
+
 /// A job of the pipeline of a delivery. `GET /api/deliveries/pipeline` answers a list of them.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobView {
     pub name: String,
@@ -333,7 +323,6 @@ pub struct JobView {
 }
 
 /// Query of `GET /api/deliveries/file`: a file as the merge request leaves it.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryFileQuery {
@@ -343,14 +332,12 @@ pub struct DeliveryFileQuery {
 }
 
 /// Answer of `GET /api/deliveries/file`.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileText {
     pub text: String,
 }
 
 /// Query of `GET /api/deliveries/pictures`: a picture a merge request changes.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryPicturesQuery {
@@ -362,16 +349,14 @@ pub struct DeliveryPicturesQuery {
 
 /// Answer of `GET /api/deliveries/pictures`: the bytes of both sides in base 64, none on the side
 /// the file is not on.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilePictures {
     pub before: Option<String>,
     pub after: Option<String>,
 }
 
 /// Answer of `GET /api/deliveries`.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryDetail {
     pub sections: Vec<DeliverySection>,
@@ -386,7 +371,6 @@ pub struct DeliveryDetail {
     pub files: Vec<FileChange>,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CaptureMoment {
@@ -410,16 +394,14 @@ impl CaptureMoment {
 }
 
 /// A screen the work changes, as the agent saw it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CaptureView {
     pub screen: String,
     pub before: Option<PictureView>,
     pub after: Option<PictureView>,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PictureView {
     pub caption: String,
     /// Its file on this machine, which the client reads itself.
@@ -427,8 +409,7 @@ pub struct PictureView {
 }
 
 /// Where a delivery can be tried.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum EnvironmentView {
     /// The forge deployed it.
@@ -438,21 +419,18 @@ pub enum EnvironmentView {
 }
 
 /// Answer of `POST /api/deliveries/environment`.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvironmentAddress {
     pub url: String,
 }
 
 /// How often the user decided as Atlas would have.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovalRecord {
     pub agreed: u32,
     pub disagreed: u32,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryRef {
@@ -463,7 +441,6 @@ pub struct DeliveryRef {
 }
 
 /// Body of `POST /api/deliveries/approve`.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApproveDeliveryInput {
@@ -473,7 +450,6 @@ pub struct ApproveDeliveryInput {
 }
 
 /// Body of `POST /api/deliveries/verdict`.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VerdictInput {
@@ -489,16 +465,14 @@ pub struct VerdictInput {
 
 /// Answer of `POST /api/deliveries/discussion`: the thread that holds the questions of the user
 /// about a merge request.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscussionView {
     pub channel_id: String,
 }
 
 /// Someone a merge request can be given to.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonView {
     /// What the forge knows the account by.
     pub login: String,
@@ -506,8 +480,7 @@ pub struct PersonView {
     pub name: Option<String>,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LabelView {
     pub name: String,
     /// Six hexadecimal digits.
@@ -516,8 +489,7 @@ pub struct LabelView {
 
 /// Answer of `GET` and `POST /api/deliveries/triage`: who the merge request is given to, its labels
 /// and its target branch, as its forge has them now, with those it could get.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TriageView {
     pub author: String,
@@ -532,7 +504,6 @@ pub struct TriageView {
     pub viewer: Option<String>,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TriageField {
@@ -544,7 +515,6 @@ pub enum TriageField {
 }
 
 /// Body of `POST /api/deliveries/triage`: the field then holds these names, and only them.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TriageInput {
@@ -555,7 +525,6 @@ pub struct TriageInput {
 }
 
 /// Body of `POST /api/deliveries/merge`.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct MergeDeliveriesInput {
     pub deliveries: Vec<DeliveryRef>,

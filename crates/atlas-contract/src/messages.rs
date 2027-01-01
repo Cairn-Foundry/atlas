@@ -3,13 +3,12 @@
 
 //! What the clients see of the messages: their cards, their buttons and what a client posts.
 
+use atlas_i18n::tr;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use super::{Issue, StepState};
-use crate::language::tr;
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MessageKind {
@@ -51,7 +50,7 @@ pub enum MessageKind {
 }
 
 impl MessageKind {
-    pub(crate) const ALL: [Self; 20] = [
+    pub const ALL: [Self; 20] = [
         Self::Text,
         Self::Launch,
         Self::Decision,
@@ -104,7 +103,6 @@ impl MessageKind {
     }
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardStep {
     pub name: String,
@@ -112,7 +110,6 @@ pub struct CardStep {
 }
 
 /// What a card shows besides the text of its message.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageCard {
@@ -133,7 +130,6 @@ pub struct MessageCard {
 
 /// A change to the user's catalogue in `~/.atlas`, proposed by the orchestrator and applied only
 /// once the user validates it.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum CatalogueChange {
@@ -153,7 +149,6 @@ pub enum CatalogueChange {
 }
 
 /// What the user made of a change to the catalogue the orchestrator proposed.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CatalogueDecision {
@@ -162,14 +157,12 @@ pub enum CatalogueDecision {
 }
 
 /// Body of `POST /api/messages/:id/catalogue-change`: the user's decision on the change the message proposes.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogueDecisionInput {
     pub decision: CatalogueDecision,
 }
 
 /// What the user can do straight from a message: the buttons under it.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum MessageAction {
@@ -205,7 +198,6 @@ pub enum MessageAction {
 }
 
 /// What an undo takes back.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum UndoTarget {
@@ -219,7 +211,6 @@ pub enum UndoTarget {
     Habit { habit_id: String },
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MessageRole {
@@ -237,7 +228,6 @@ impl MessageRole {
 }
 
 /// Who hands a request to a thread in place of the user.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum MessageSender {
@@ -269,7 +259,6 @@ impl MessageSender {
 }
 
 /// What a notice tells was done, which the client draws before its words.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MessageTopic {
@@ -285,8 +274,7 @@ pub enum MessageTopic {
     Ticket,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
     pub id: String,
@@ -312,7 +300,6 @@ pub struct ChatMessage {
 }
 
 /// What a client posts on `POST /api/messages`.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PostMessageInput {
     pub text: String,

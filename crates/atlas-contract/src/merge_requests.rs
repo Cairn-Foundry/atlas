@@ -6,7 +6,6 @@
 use serde::{Deserialize, Serialize};
 
 /// A forge Atlas reads merge requests from.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Forge {
@@ -30,7 +29,6 @@ impl Forge {
 }
 
 /// Where a merge request stands on its forge.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MergeRequestState {
@@ -63,7 +61,6 @@ impl MergeRequestState {
 }
 
 /// The checks of the last commit of a merge request, all of them taken together.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PipelineState {
@@ -94,8 +91,7 @@ impl PipelineState {
 }
 
 /// A merge request of an agent, as the board shows it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeRequestView {
     pub url: String,

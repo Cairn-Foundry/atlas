@@ -6,7 +6,6 @@
 use serde::{Deserialize, Serialize};
 
 /// Tokens a step consumed, read from the Claude Code transcripts of its sessions.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepUsage {
@@ -26,8 +25,7 @@ impl std::ops::AddAssign for StepUsage {
 }
 
 /// Tokens and time added up over some closed steps.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageTotals {
     pub tokens: StepUsage,
@@ -40,8 +38,7 @@ pub struct UsageTotals {
 }
 
 /// One line of a breakdown of the usage report.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageLine {
     /// What the line is about: a day (`YYYY-MM-DD`), a model, a repository path or a brick id.
@@ -51,8 +48,7 @@ pub struct UsageLine {
 }
 
 /// What one agent consumed over the period.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageAgent {
     pub id: String,
@@ -66,8 +62,7 @@ pub struct UsageAgent {
 }
 
 /// What the orchestrator consumed over the period.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageOrchestrator {
     pub tokens: StepUsage,
@@ -77,8 +72,7 @@ pub struct UsageOrchestrator {
 }
 
 /// What the factory consumed over a period. Only the closed steps of the agents count.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageReport {
     /// Start of the period, none for all time.

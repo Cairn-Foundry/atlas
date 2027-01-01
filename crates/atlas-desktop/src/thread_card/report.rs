@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 
 use super::{CardUse, Drawing};
-use crate::model::{CardAnswer, CardState, ReportBoard, ReportFigure, ReportLevel, ReportTopic};
+use crate::model::{CardAnswerInput, CardState, ReportBoard, ReportFigure, ReportLevel, ReportTopic};
 use crate::theme::{Palette, text};
 use crate::ui::{Pill, dot};
 
@@ -171,14 +171,14 @@ impl Drawing<'_> {
         });
         let has_options = is_open && !content.options.is_empty();
         let choose = content.options.get(picked).filter(|_| is_open).map(|option| {
-            let answer = CardAnswer::Reply {
+            let answer = CardAnswerInput::Reply {
                 text: option.label.clone(),
             };
             self.answer(tr!("Choisir cette option", "Choose this option"), Pill::Accent, answer)
         });
         let seen = is_open.then(|| {
             let label = tr!("Rien à faire de plus", "Nothing more to do");
-            self.answer(label, Pill::Quiet, CardAnswer::Approve)
+            self.answer(label, Pill::Quiet, CardAnswerInput::Approve)
         });
         let actions: Vec<_> = choose.into_iter().chain(seen).collect();
         let advice = content.advice.as_ref().filter(|_| is_open).map(|advice| {

@@ -589,7 +589,7 @@ impl ForgeClient for RealForge {
                     gitlab::project_path(&project.path)
                 ),
             };
-            let viewer = text_at(&api.get("user").await?, project.forge.login_pointer());
+            let viewer = text_at(&api.get("user").await?, login_pointer(project.forge));
             let viewer = viewer.ok_or_else(|| api.unexpected_answer())?;
             parse_assigned(&api.get(&path).await?, &viewer, &project).ok_or_else(|| api.unexpected_answer())
         })
@@ -631,13 +631,11 @@ impl ForgeClient for RealForge {
     }
 }
 
-impl Forge {
-    /// Where the API names the account in what it says of a user.
-    fn login_pointer(self) -> &'static str {
-        match self {
-            Self::Github => "/login",
-            Self::Gitlab => "/username",
-        }
+/// Where the API names the account in what it says of a user.
+fn login_pointer(forge: Forge) -> &'static str {
+    match forge {
+        Forge::Github => "/login",
+        Forge::Gitlab => "/username",
     }
 }
 

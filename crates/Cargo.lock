@@ -643,10 +643,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "atlas-contract"
+version = "2.0.0"
+dependencies = [
+ "atlas-i18n",
+ "indexmap",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "atlas-daemon"
 version = "2.0.0"
 dependencies = [
  "anyhow",
+ "atlas-contract",
  "atlas-i18n",
  "atlas-link",
  "axum",
@@ -670,7 +682,6 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
- "ts-rs",
  "unicode-normalization",
  "ureq",
  "uuid",
@@ -685,6 +696,7 @@ dependencies = [
  "anyhow",
  "ashpd 0.13.13",
  "async-channel",
+ "atlas-contract",
  "atlas-i18n",
  "atlas-link",
  "base64 0.23.1",
@@ -701,7 +713,6 @@ dependencies = [
  "raw-window-handle",
  "semver",
  "serde",
- "serde_ignored",
  "serde_json",
  "syntect",
  "tempfile",
@@ -720,7 +731,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sys-locale",
- "ts-rs",
 ]
 
 [[package]]
@@ -7234,16 +7244,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "serde_ignored"
-version = "0.1.14"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "115dffd5f3853e06e746965a20dcbae6ee747ae30b543d91b0e089668bb07798"
-dependencies = [
- "serde",
- "serde_core",
-]
-
-[[package]]
 name = "serde_json"
 version = "1.0.154"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8307,29 +8307,6 @@ dependencies = [
  "arc-swap",
  "serde",
  "stable_deref_trait",
-]
-
-[[package]]
-name = "ts-rs"
-version = "12.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "756050066659291d47a554a9f558125db17428b073c5ffce1daf5dcb0f7231d8"
-dependencies = [
- "indexmap",
- "thiserror 2.0.21",
- "ts-rs-macros",
-]
-
-[[package]]
-name = "ts-rs-macros"
-version = "12.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38d90eea51bc7988ef9e674bf80a85ba6804739e535e9cab48e4bb34a8b652aa"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "termcolor",
 ]
 
 [[package]]

@@ -17,13 +17,13 @@ use serde_json::{Value, json};
 use super::brick_form::{BrickForm, Closed};
 use super::rows::{measure_description, muted_line};
 use super::{DESCRIPTION_LINES, DESCRIPTION_SIZE, SettingsView};
-use crate::model::BrickSummary;
+use crate::model::{BrickSummary, CacheTtl};
 use crate::navigation::search_field;
 use crate::theme::{Palette, text};
 use crate::thread_card::frame;
 use crate::ui::{KeyboardStop as _, Pill, nothing_found, pill, segments, tag};
 
-const CACHE_TTLS: [&str; 2] = ["5m", "1h"];
+const CACHE_TTLS: [CacheTtl; 2] = [CacheTtl::FiveMinutes, CacheTtl::OneHour];
 
 impl SettingsView {
     /// One change at a time: the snapshot the daemon sends after it moves the control.
@@ -110,8 +110,7 @@ impl SettingsView {
         let failure = self.brick_failure.as_ref().filter(|(id, _)| *id == brick.id);
         let effort = brick
             .effort
-            .as_ref()
-            .map(|effort| tag(format!("Effort {effort}"), palette));
+            .map(|effort| tag(format!("Effort {}", effort.as_str()), palette));
         let watch = brick
             .is_watch
             .then(|| tag(tr!("Exécutée par Atlas", "Run by Atlas"), palette));

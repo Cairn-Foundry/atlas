@@ -11,8 +11,9 @@ use std::collections::HashSet;
 
 use indexmap::IndexMap;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
+pub use crate::contract::{CacheTtl, Effort};
 use crate::contract::{Issue, is_brick_id};
 
 /// Section of the agent's file that is not written by a brick: the user's note at launch.
@@ -71,56 +72,6 @@ impl TicketStatus {
 
 /// Field of the case file where a brick with a `ticketStatus` reports what became of the ticket.
 pub const TICKET_STATUS_FIELD: &str = "ticketStatus";
-
-/// How hard the model of a session reasons, the values Claude Code takes after `--effort`.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum Effort {
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
-}
-
-impl Effort {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Xhigh => "xhigh",
-            Self::Max => "max",
-        }
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        [Self::Low, Self::Medium, Self::High, Self::Xhigh, Self::Max]
-            .into_iter()
-            .find(|effort| effort.as_str() == value)
-    }
-}
-
-/// How long Claude Code keeps the prompt cache a session writes: a 5 minute write costs less, and
-/// is lost after a longer pause between two turns.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub enum CacheTtl {
-    #[serde(rename = "5m")]
-    FiveMinutes,
-    #[serde(rename = "1h")]
-    OneHour,
-}
-
-impl CacheTtl {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::FiveMinutes => "5m",
-            Self::OneHour => "1h",
-        }
-    }
-}
 
 /// Strict, so a misspelled key is refused instead of silently ignored.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]

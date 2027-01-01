@@ -173,8 +173,8 @@ async fn get_state(State(state): State<AppState>) -> Response {
 
 async fn get_health() -> axum::Json<DaemonHealth> {
     axum::Json(DaemonHealth {
-        name: DAEMON_NAME,
-        version: DAEMON_VERSION,
+        name: DAEMON_NAME.to_owned(),
+        version: DAEMON_VERSION.to_owned(),
     })
 }
 

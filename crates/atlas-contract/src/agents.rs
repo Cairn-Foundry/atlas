@@ -3,13 +3,10 @@
 
 //! What the clients see of the agents: their workflow, their sessions, their plans and their terminal.
 
-use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use super::{ChannelRef, MergeRequestView, StepUsage};
-use crate::brick::Effort;
+use super::{ChannelRef, Effort, MergeRequestView, StepUsage};
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentStatus {
@@ -36,7 +33,6 @@ impl AgentStatus {
     }
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StepState {
@@ -69,8 +65,7 @@ impl StepState {
 }
 
 /// One step of an agent's own workflow: a brick of the catalogue, with what it cost.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStepView {
     pub id: String,
@@ -97,7 +92,6 @@ pub struct AgentStepView {
 }
 
 /// One field a step handed over as it closed.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepField {
@@ -106,8 +100,7 @@ pub struct StepField {
     pub text: String,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentReport {
     /// Name of the step that wrote it.
@@ -117,8 +110,7 @@ pub struct AgentReport {
 }
 
 /// A plan an agent handed to the user, waiting for his decision.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingPlanView {
     pub step_id: String,
@@ -132,8 +124,7 @@ pub struct PendingPlanView {
 }
 
 /// A whole workflow added up. Its measures are those of the closed steps, none when none has them.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowSummary {
     pub tokens: Option<StepUsage>,
@@ -151,8 +142,7 @@ pub struct WorkflowSummary {
 }
 
 /// A workflow taken off the board, as the list of the archives shows it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchivedWorkflowView {
     pub id: String,
@@ -165,8 +155,7 @@ pub struct ArchivedWorkflowView {
     pub archived_at: String,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentView {
     pub id: String,
@@ -204,8 +193,14 @@ pub struct AgentView {
     pub updated_at: String,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+impl AgentView {
+    /// None when `ticket_ref` only holds the title again, as it does for a work without a ticket.
+    pub fn ticket(&self) -> Option<&str> {
+        (self.ticket_ref != self.title).then_some(self.ticket_ref.as_str())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionView {
     pub id: String,
@@ -221,7 +216,6 @@ pub struct SessionView {
 }
 
 /// What the user decides about a plan.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum PlanDecision {
@@ -233,7 +227,6 @@ pub enum PlanDecision {
 }
 
 /// Body of `POST /api/agents/:id/plan-decision`: the user's decision on the plan he read.
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanDecisionInput {
@@ -243,8 +236,7 @@ pub struct PlanDecisionInput {
 }
 
 /// Messages pushed on `GET /ws/terminal/:agentId`.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TerminalServerEvent {
     Output { data: String },
@@ -252,13 +244,9 @@ pub enum TerminalServerEvent {
 }
 
 /// Messages the terminal of the page sends on `GET /ws/terminal/:agentId`.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum TerminalClientEvent {
     Input { data: String },
     Resize { cols: u16, rows: u16 },
 }
-
-/// The fields a finished step handed over: its section of the agent's file, in the order the brick asks for them.
-pub type StepOutput = IndexMap<String, String>;

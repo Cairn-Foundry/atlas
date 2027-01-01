@@ -3,11 +3,10 @@
 
 //! What launches an agent: its planned steps and the checks of the request.
 
+use atlas_i18n::tr;
 use serde::Deserialize;
 
-use super::{Issue, is_brick_id};
-use crate::brick::Effort;
-use crate::language::tr;
+use super::{Effort, Issue, is_brick_id};
 
 /// Longest model name a planned step takes.
 const MODEL_MAX_CHARS: usize = 100;

@@ -153,8 +153,8 @@ impl SessionView {
         let name = div().child(label.clone());
         match step.state {
             StepState::Current => {
-                let model = match &step.effort {
-                    Some(effort) => format!("{}, {effort}", step.model),
+                let model = match step.effort {
+                    Some(effort) => format!("{}, {}", step.model, effort.as_str()),
                     None => step.model.clone(),
                 };
                 let took = elapsed_label(agent, self.store.read(cx).now);

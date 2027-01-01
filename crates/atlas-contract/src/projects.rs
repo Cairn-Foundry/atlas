@@ -3,25 +3,23 @@
 
 //! What the clients see of the projects, and the checks of what declares one.
 
+use atlas_i18n::tr;
 use serde::{Deserialize, Serialize};
 
 use super::{Issue, present, single_line};
-use crate::language::tr;
 
 const NOTE_MAX_CHARS: usize = 300;
 const COMMAND_MAX_CHARS: usize = 500;
 
 /// A declared project, as the snapshot lists it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectSummary {
     pub name: String,
     pub path: String,
 }
 
 /// A project Atlas can launch agents in.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepoView {
     pub name: String,
@@ -39,8 +37,7 @@ pub struct RepoView {
 }
 
 /// A declared project, as the settings list it.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectView {
     pub name: String,

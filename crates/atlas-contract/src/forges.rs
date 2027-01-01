@@ -8,8 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::Forge;
 
 /// Never holds the token: it does not leave the daemon.
-#[cfg_attr(test, derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForgeAccountView {
     pub forge: Forge,
@@ -21,7 +20,6 @@ pub struct ForgeAccountView {
     pub problem: Option<String>,
 }
 
-#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Clone, Deserialize)]
 pub struct ForgeAccountInput {
     /// Any page of the forge: which one it is, it says itself.
