@@ -344,6 +344,11 @@ struct Inner {
     paused: Mutex<HashMap<String, DateTime<Utc>>>,
     /// Why a server connected with a token could not be read the last time, by its address or host.
     connection_problems: Mutex<HashMap<String, String>>,
+    /// Where each project an agent works in is pushed to, by its folder.
+    remotes: Mutex<HashMap<String, Option<String>>>,
+    /// The commit the last review of an agent read, and whether its history still holds it. Only
+    /// there from the moment git tells until the session that needs it opens, without an await.
+    checked_heads: Mutex<HashMap<String, (String, bool)>>,
     /// The comments of the user Atlas has yet to answer, counted by task.
     unanswered: Mutex<HashMap<String, usize>>,
     /// The digests asked for and not over yet, counted by task.
@@ -401,6 +406,8 @@ impl AgentService {
             interrupted: Mutex::new(VecDeque::new()),
             paused: Mutex::new(HashMap::new()),
             connection_problems: Mutex::new(HashMap::new()),
+            remotes: Mutex::new(HashMap::new()),
+            checked_heads: Mutex::new(HashMap::new()),
             unanswered: Mutex::new(HashMap::new()),
             digesting: Mutex::new(HashMap::new()),
             naming: Mutex::new(HashSet::new()),

@@ -180,6 +180,7 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
         now: Arc::clone(&now),
         close_delay: DEFAULT_CLOSE_DELAY,
     });
+    service.refresh_remotes().await?;
     service
         .recover_after_restart()
         .context(tr!("reprise après redémarrage", "recovering after a restart"))?;
@@ -309,6 +310,12 @@ pub async fn run(home: PathBuf) -> anyhow::Result<()> {
             ticks.tick().await;
             if let Err(error) = watcher.poll_merge_requests().await {
                 tracing::error!("{}", tr!("merge requests : {error}", "merge requests: {error}"));
+            }
+            if let Err(error) = watcher.refresh_remotes().await {
+                tracing::error!(
+                    "{}",
+                    tr!("adresses des projets : {error}", "addresses of the projects: {error}")
+                );
             }
             if let Err(error) = watcher.advance_tickets().await {
                 tracing::error!(

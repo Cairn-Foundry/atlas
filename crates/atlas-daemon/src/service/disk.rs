@@ -178,17 +178,23 @@ impl AgentService {
             .any(|path| self.is_own_worktree(path) && (leaving.as_deref() == Some(path) || !Path::new(path).exists()))
     }
 
-    /// Makes the folders of an agent again, then goes on with what needed them. A failure reaches
-    /// the user: nobody waits for the answer.
-    pub(super) fn bring_folders_back(
+    /// Does what the session of an agent needs from git before it opens: its folders made again, and
+    /// the commit its last review read looked for. Then goes on with what needed it. A failure
+    /// reaches the user: nobody waits for the answer.
+    pub(super) fn prepare_session(
         &self,
         agent_id: &str,
         then: impl FnOnce(&AgentService) -> Result<()> + Send + 'static,
     ) {
         let (service, agent_id) = (self.clone(), agent_id.to_owned());
         tokio::spawn(async move {
-            let made = service.make_folders_again(&agent_id).await;
-            if let Err(error) = made.and_then(|()| then(&service))
+            let prepared = match service.make_folders_again(&agent_id).await {
+                Ok(()) => service.check_reviewed_head(&agent_id).await,
+                Err(error) => Err(error),
+            };
+            let outcome = prepared.and_then(|()| then(&service));
+            service.checked_heads().remove(&agent_id);
+            if let Err(error) = outcome
                 && let Err(error) = service.report_session_failure(&agent_id, &error)
             {
                 tracing::error!("{error}");

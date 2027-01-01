@@ -150,6 +150,7 @@ impl AgentService {
         request: WorkspaceRequest,
         describe_failure: impl FnOnce(&str) -> String,
     ) -> Result<Workspace> {
+        self.read_remotes([request.repo_path.clone()].into()).await?;
         blocking(move || foundry_git::prepare_workspace(&request))
             .await?
             .map_err(|error| Error::refusal(describe_failure(describe_workspace_error(&error).trim())))

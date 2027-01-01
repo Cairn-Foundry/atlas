@@ -1732,6 +1732,29 @@ mod planned_model_and_effort {
     }
 
     #[tokio::test]
+    async fn opens_no_later_review_pass_for_an_agent_stopped_while_git_was_asked() {
+        for is_stopped in [false, true] {
+            let env = Env::new();
+            let agent = env.launch_default().await;
+            env.walk_to(&agent.id, "review").await;
+            env.close_review_step(&agent.id, 2).await;
+            env.close_step(&agent.id).await;
+            let sessions_before = env.terminals.count();
+
+            env.service.restart(&agent.id).expect("restart");
+            if is_stopped {
+                env.service.stop(&agent.id, "pause").expect("stop");
+            }
+            settle().await;
+            let is_opened = env.agent(&agent.id).live_session_id.is_some();
+            assert_eq!(
+                (is_opened, env.terminals.count() - sessions_before),
+                (!is_stopped, usize::from(!is_stopped))
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn keeps_the_values_of_the_brick_for_whatever_a_step_leaves_out() {
         let env = Env::new();
         let catalogue = env.catalogue();

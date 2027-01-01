@@ -4,7 +4,7 @@
 //! The accounts the user connected with a token, on Jira and on the forges, and what goes wrong
 //! with them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{MutexGuard, PoisonError};
 
 use atlas_link::settings::{ISSUES, ON};
@@ -17,6 +17,11 @@ use crate::language::tr;
 use crate::store::{AgentRecord, MessageExtras};
 
 use super::{AgentService, blocking};
+
+fn repos_of(agent: &AgentRecord) -> impl Iterator<Item = &String> {
+    let others = agent.workspaces.iter().map(|workspace| &workspace.repo_path);
+    std::iter::once(&agent.repo_path).chain(others)
+}
 
 impl AgentService {
     fn connection_problems(&self) -> MutexGuard<'_, HashMap<String, String>> {
@@ -149,13 +154,38 @@ impl AgentService {
         Ok(variables.map(|(name, value)| (name, value.to_owned())).collect())
     }
 
-    /// The addresses the projects of an agent are pushed to.
+    fn remotes(&self) -> MutexGuard<'_, HashMap<String, Option<String>>> {
+        self.0.remotes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The addresses the projects of an agent are pushed to, as last read.
     pub(super) fn remotes_of(&self, agent: &AgentRecord) -> Vec<String> {
-        let others = agent.workspaces.iter().map(|workspace| &workspace.repo_path);
-        std::iter::once(&agent.repo_path)
-            .chain(others)
-            .filter_map(|path| foundry_git::remote_url(path, "origin"))
+        let remotes = self.remotes();
+        repos_of(agent)
+            .filter_map(|path| remotes.get(path).cloned().flatten())
             .collect()
+    }
+
+    /// Reads where projects are pushed to. An agent needs it while nothing can wait for git: it is
+    /// read before the agent exists, then again from time to time.
+    pub(super) async fn read_remotes(&self, repo_paths: BTreeSet<String>) -> Result<()> {
+        let read = blocking(move || {
+            let remote = |path: String| {
+                let url = foundry_git::remote_url(&path, "origin");
+                (path, url)
+            };
+            repo_paths.into_iter().map(remote).collect::<Vec<_>>()
+        })
+        .await?;
+        self.remotes().extend(read);
+        Ok(())
+    }
+
+    /// Reads again where the projects of every agent are pushed to.
+    pub async fn refresh_remotes(&self) -> Result<()> {
+        let agents = self.store().list_agents(true)?;
+        self.read_remotes(agents.iter().flat_map(repos_of).cloned().collect())
+            .await
     }
 }
 

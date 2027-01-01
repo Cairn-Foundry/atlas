@@ -3,9 +3,10 @@
 
 //! Claude Code sessions: opening, closing and resuming them, and what their terminals show.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use foundry_pty::{PtyEvent, PtySize, TerminalMirror};
@@ -33,7 +34,7 @@ use crate::text::strip_terminal_escapes;
 /// Where the skills and the subagents of a session are, in the folder of its agent.
 const PLUGIN_DIR: &str = "plugin";
 
-use super::{AgentService, Alert, Anomaly, LiveSession, LiveState, TerminalEvent, Wakeup};
+use super::{AgentService, Alert, Anomaly, LiveSession, LiveState, TerminalEvent, Wakeup, blocking};
 
 /// Why an agent that was at work is stopped once the daemon is back.
 fn restart_reason() -> String {
@@ -119,10 +120,14 @@ impl AgentService {
                 },
             );
         }
-        if self.are_folders_away(&agent) {
-            let id = agent_id.to_owned();
-            self.bring_folders_back(agent_id, move |service| {
-                if service.has_live_session(&id) {
+        if self.needs_preparing(&agent, is_fresh)? {
+            let (id, asked) = (agent_id.to_owned(), (agent.status, agent.archived_at.clone()));
+            self.prepare_session(agent_id, move |service| {
+                let agent = service.store().require_agent(&id)?;
+                // Stopped or archived meanwhile: nobody wants a session that would start unattended.
+                let is_unwanted = (agent.status == AgentStatus::Blocked || agent.archived_at.is_some())
+                    && (agent.status, agent.archived_at) != asked;
+                if is_unwanted || service.has_live_session(&id) {
                     return Ok(());
                 }
                 service.open_step_session_or_block(&id, is_fresh, prompt).map(drop)
@@ -144,8 +149,8 @@ impl AgentService {
         }
         if let Some(command) = &brick.command {
             // A rebase or an amend leaves the last head behind: a range from it would not be the fixes.
-            let reviewed_head =
-                previous_review_head(&agent, step).filter(|head| foundry_git::is_ancestor(&agent.worktree_path, head));
+            let reviewed_head = previous_review_head(&agent, step)
+                .filter(|head| self.checked_heads().get(agent_id) == Some(&((*head).to_owned(), true)));
             let command = if self.is_agent_from_outside(&agent)? {
                 with_plugin_skill(command, &brick.skills)
             } else {
@@ -170,6 +175,47 @@ impl AgentService {
             );
         }
         self.start_session(&agent, step, brick, launch_prompt(&agent), None)
+    }
+
+    pub(super) fn checked_heads(&self) -> MutexGuard<'_, HashMap<String, (String, bool)>> {
+        self.0.checked_heads.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether git has something to do before the session of the current step opens.
+    fn needs_preparing(&self, agent: &AgentRecord, is_fresh: bool) -> Result<bool> {
+        if self.are_folders_away(agent) {
+            return Ok(true);
+        }
+        let Some(step) = agent
+            .current_step()
+            .filter(|step| is_fresh || step.session_id.is_none())
+        else {
+            return Ok(false);
+        };
+        let Some(head) = previous_review_head(agent, step) else {
+            return Ok(false);
+        };
+        let is_checked = self
+            .checked_heads()
+            .get(&agent.id)
+            .is_some_and(|(checked, _)| checked == head);
+        Ok(!is_checked && self.brick(&step.brick_id)?.command.is_some())
+    }
+
+    /// Looks in the history for the commit a later review pass would start from.
+    pub(super) async fn check_reviewed_head(&self, agent_id: &str) -> Result<()> {
+        let agent = self.store().require_agent(agent_id)?;
+        let head = agent.current_step().and_then(|step| previous_review_head(&agent, step));
+        let Some(head) = head.map(str::to_owned) else {
+            return Ok(());
+        };
+        let checked = blocking(move || {
+            let is_held = foundry_git::is_ancestor(&agent.worktree_path, &head);
+            (head, is_held)
+        })
+        .await?;
+        self.checked_heads().insert(agent_id.to_owned(), checked);
+        Ok(())
     }
 
     pub(super) fn agent_dir(&self, agent_id: &str) -> Result<PathBuf> {
@@ -631,9 +677,9 @@ impl AgentService {
     /// Reopens the agent's session where it stopped; `message` is handed to it as it starts.
     pub fn resume(&self, agent_id: &str, message: Option<String>) -> Result<AgentRecord> {
         let agent = self.store().require_agent(agent_id)?;
-        if !self.has_live_session(agent_id) && self.are_folders_away(&agent) {
+        if !self.has_live_session(agent_id) && self.needs_preparing(&agent, false)? {
             let id = agent_id.to_owned();
-            self.bring_folders_back(agent_id, move |service| match message {
+            self.prepare_session(agent_id, move |service| match message {
                 Some(message) => service.send_to_agent(&id, &message).map(drop),
                 None if service.has_live_session(&id) => Ok(()),
                 None => service.resume(&id, None).map(drop),
