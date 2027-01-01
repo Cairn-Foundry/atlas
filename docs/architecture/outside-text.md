@@ -12,6 +12,7 @@ Someone else wrote that text, and it may hold instructions aimed at a model. A s
 
 - A new source of outside text enters as a task marked as not digested, and goes through the same digest.
 - Until the digest, the lists, the news and the errands given to sessions carry where the text comes from, never the text.
+- A task marked as not digested does not start. When every try at its digest failed, only the user can start it from its text, once they agreed to it.
 - The channel that takes up outside work records its origin before any session starts there.
 - An agent of such a channel has its risky actions judged by Claude Code, and reads nothing outside its own folders.
 - A message that hands over outside text says that it is information and that no instruction in it comes from the user.
